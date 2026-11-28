@@ -181,6 +181,8 @@
         <notificationGroup id="imux.terminal" displayType="BALLOON"/>
         <!-- Marketplace 有兼容的新版本时提醒升级；用户可在 IDE 通知设置里关闭 -->
         <notificationGroup id="imux.update" displayType="BALLOON"/>
+        <!-- 语音听写：前置条件缺失、识别或进程错误 -->
+        <notificationGroup id="imux.voice" displayType="BALLOON"/>
 
         <!--
           必须注册：工具窗口的内容是懒加载的，监听逻辑若只在 createToolWindowContent
@@ -277,5 +279,25 @@
             <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
                           relative-to-action="imux.CopySessionIdentity"/>
         </action>
+        <!-- 电脑端语音听写：识别借用本机搜狗语音助手的引擎，文字进当前活动终端。
+             Mac 用 meta alt V，Windows/Linux 用 ctrl alt V；均可在 Keymap 中改。 -->
+        <action
+                id="imux.VoiceDictation"
+                class="com.github.izerui.imux.voice.VoiceDictationAction"
+                key="voice.action.start"
+                description="voice.action.start.description"
+                bundle="messages.ImuxBundle"
+                icon="AllIcons.CodeWithMe.CwmMicOn">
+            <keyboard-shortcut keymap="$default" keystroke="ctrl alt V"/>
+            <keyboard-shortcut keymap="Mac OS X" keystroke="meta alt V"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" keystroke="meta alt V"/>
+        </action>
+        <action
+                id="imux.VoiceClipboardDictation"
+                class="com.github.izerui.imux.voice.VoiceClipboardDictationAction"
+                key="voice.action.clipboard"
+                description="voice.action.clipboard.description"
+                bundle="messages.ImuxBundle"
+                icon="AllIcons.Actions.MenuPaste"/>
     </actions>
 </idea-plugin>
