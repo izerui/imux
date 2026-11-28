@@ -132,6 +132,13 @@
                 key="bridge.settings.displayName"
                 bundle="messages.ImuxBundle"/>
 
+        <applicationConfigurable
+                parentId="com.github.izerui.imux.settings"
+                instance="com.github.izerui.imux.voice.settings.ImuxVoiceConfigurable"
+                id="com.github.izerui.imux.settings.voice"
+                key="voice.settings.displayName"
+                bundle="messages.ImuxBundle"/>
+
         <toolWindow
                 id="imux"
                 anchor="left"

@@ -27,6 +27,13 @@ class VoiceWiringSourceTest {
     }
 
     @Test
+    fun `语音设置注册为 Imux 设置的子页`() {
+        assertTrue(xml.contains("com.github.izerui.imux.voice.settings.ImuxVoiceConfigurable"))
+        assertTrue(xml.contains("""id="com.github.izerui.imux.settings.voice""""))
+        assertTrue(xml.contains("""parentId="com.github.izerui.imux.settings""""))
+    }
+
+    @Test
     fun `两个动作都挂在全局动作组且没有终端右键菜单之外的限制`() {
         // 注册在 <actions> 下即可全局快捷键唤起；不依赖某个终端标签存在
         assertTrue(xml.contains("imux.VoiceDictation"))
