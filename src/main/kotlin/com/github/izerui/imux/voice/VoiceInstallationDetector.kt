@@ -17,6 +17,11 @@ sealed interface DetectionResult {
     data class Missing(val reason: String) : DetectionResult
 }
 
+/** 安装探测的可注入抽象，便于状态机用假实现测试。 */
+fun interface VoiceInstallationSource {
+    fun detect(configuredPath: String): DetectionResult
+}
+
 /**
  * 探测本机搜狗语音助手安装并校验识别所需的原生文件是否齐全。只读不复制。
  *
@@ -30,7 +35,7 @@ class VoiceInstallationDetector(
     private val arch: String = System.getProperty("os.arch"),
     private val home: String = System.getProperty("user.home"),
     private val exists: (String) -> Boolean = { File(it).exists() },
-) {
+) : VoiceInstallationSource {
     private val osName = os.lowercase()
     private val mac: Boolean get() = osName.contains("mac")
     private val windows: Boolean get() = osName.contains("win")
@@ -43,7 +48,7 @@ class VoiceInstallationDetector(
             else -> ""
         }
 
-    fun detect(configuredPath: String): DetectionResult {
+    override fun detect(configuredPath: String): DetectionResult {
         if (!mac && !windows) {
             return DetectionResult.Missing("Linux 平台不支持语音听写：搜狗未提供 Linux 识别模块")
         }
