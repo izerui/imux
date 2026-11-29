@@ -116,6 +116,7 @@ class AgentTerminalFileEditor(
 
     /** 终端顶部叠放的提示条：审查进度与结果、断线、轨迹失败等，平时不占行。 */
     private val noticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
+    private val voiceNoticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
     private val pairNotices = noticeOverlay.sink(NoticeSource.PAIR)
 
     /** 点到轨迹卡片之外（终端正文、滚动条、叠加控件、提示条）就收起面板。 */
@@ -314,6 +315,7 @@ class AgentTerminalFileEditor(
 
         // 必须是 init 的最后一步：上面以及各字段初始化时发出的提示（例如轨迹已是失败状态）
         // 到这里才画出来，回调里用到的 resultChip、toolStrip 此时都已初始化
+        voiceNoticeOverlay.start()
         noticeOverlay.start()
     }
 
@@ -365,12 +367,16 @@ class AgentTerminalFileEditor(
         val progressNotices = noticeOverlay.sink(NoticeSource.PROGRESS)
         val toolButtons =
             listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
-                SessionDecorations.tools(project, virtualFile, this, noticeOverlay.sink(NoticeSource.PHONE)).map(::ToolPill) +
+                SessionDecorations.tools(project, virtualFile, this) { source ->
+                    if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE)
+                    else noticeOverlay.sink(source)
+                }.map(::ToolPill) +
                 ToolPill(infoTool) + warning
         val toolStrip = TerminalToolStrip(resultChip, toolButtons)
         this.toolStrip = toolStrip
         toolStrip.refresh()
         val notices = noticeOverlay.component
+        val voiceNotices = voiceNoticeOverlay.component
         // 标签页里固定不变、不属于轨迹卡片的组件；终端正文与滚动条随编辑器切换另行绑定。
         // 轨迹按钮自己负责展开收起，不挂“点外面收起”，否则按下时先收起、松开又展开。
         trailOutsideClicks.attach(navigatorComponent)
@@ -397,6 +403,8 @@ class AgentTerminalFileEditor(
             // 提示条压在提问导航横线之上
             add(notices)
             setLayer(notices, JLayeredPane.PALETTE_LAYER + 1)
+            add(voiceNotices)
+            setLayer(voiceNotices, JLayeredPane.PALETTE_LAYER + 1)
         }
         val terminalLayer =
             object : JBLayeredPane(), UiDataProvider {
@@ -429,7 +437,10 @@ class AgentTerminalFileEditor(
                             .coerceAtMost(width.coerceAtLeast(0))
                     val toolbarHeight = minimumButtonSize.height
                     val x = ((width - toolbarWidth) / 2).coerceAtLeast(0)
-                    val y = (height - toolbarHeight - JBUI.scale(12)).coerceAtLeast(0)
+                    val voiceHeight = if (voiceNotices.isVisible) voiceNotices.preferredSize.height.coerceAtMost(height.coerceAtLeast(0)) else 0
+                    // 独立覆盖在底部，不改变终端尺寸；回到底部按钮上移避让。
+                    voiceNotices.setBounds(0, (height - voiceHeight).coerceAtLeast(0), width, voiceHeight)
+                    val y = (height - voiceHeight - toolbarHeight - JBUI.scale(12)).coerceAtLeast(0)
                     scrollButton.setBounds(x, y, toolbarWidth, toolbarHeight)
 
                     // 提问导航横线在滚动条内侧，盖在终端上层但只有横线本身接收鼠标

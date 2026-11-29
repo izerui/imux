@@ -23,6 +23,8 @@ import com.intellij.openapi.util.Disposer
  * 听写是全局的、只作用于当前活动终端：每个终端标签订阅一次，只在自己被选中时显示。
  */
 class VoiceDictationDecorator : SessionDecorator {
+    override val noticeSource = NoticeSource.VOICE
+
     override fun isPhoneConnected(
         project: Project,
         tabId: String,
@@ -35,7 +37,11 @@ class VoiceDictationDecorator : SessionDecorator {
         notices: NoticeSink,
     ): SessionTool? {
         VoiceTerminalNotice(project, file, parent, notices)
-        return null
+        return VoiceSessionTool(
+            currentState = { VoiceDictationService.getInstance().state },
+            enabled = { VoiceSettings.getInstance().state.enabled },
+            toggle = { VoiceDictationController.getInstance().toggle(clipboardMode = false) },
+        )
     }
 }
 

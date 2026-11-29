@@ -278,6 +278,63 @@ class VoiceDictationServiceTest {
     }
 
     @Test
+    fun `关闭设置立即停止录音并拒绝迟到结果`() = runBlocking {
+        val bridge = FakeBridge()
+        val settings = VoiceSettings()
+        val service = newService(bridge, settings = settings)
+        val sink = RecordingSink().also { service.addSink(it) }
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        settings.update { it.copy(enabled = false) }
+        bridge.emit(VoiceEvent.Final("不能发送"))
+        assertTrue(bridge.exited)
+        assertTrue(sink.finals.isEmpty())
+        assertEquals(VoiceState.IDLE, service.state)
+    }
+
+    @Test
+    fun `就绪前停止不会被迟到的就绪事件重新开启`() = runBlocking {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        service.toggle()
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        assertTrue(bridge.exited)
+        assertTrue(bridge.commands.none { it == VoiceCommand.Start })
+        assertEquals(VoiceState.IDLE, service.state)
+    }
+
+    @Test
+    fun `正常完成后关闭本轮桥进程`() = runBlocking {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        service.toggle()
+        bridge.emit(VoiceEvent.Complete)
+        assertTrue(bridge.exited)
+        assertEquals(VoiceState.IDLE, service.state)
+    }
+
+    @Test
+    fun `关闭服务后迟到的最终结果不再投递`() = runBlocking {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val sink = RecordingSink().also { service.addSink(it) }
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        service.shutdown()
+        bridge.emit(VoiceEvent.Final("不应投递"))
+        bridge.die(0)
+        assertTrue(sink.finals.isEmpty())
+        assertEquals(VoiceState.IDLE, service.state)
+    }
+
+    @Test
     fun `关闭服务时桥进程被停止`() = runBlocking {
         val bridge = FakeBridge()
         val service = newService(bridge)

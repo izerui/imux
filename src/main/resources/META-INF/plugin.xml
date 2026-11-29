@@ -239,15 +239,18 @@
         </group>
         <!-- 在 IDE 任何地方新建会话，见 NewAgentSessionAction.kt。与双击 Shift（Search Everywhere）同一套双击修饰键机制。
              macOS 双击 ⌘：两个 Mac 基础 keymap 都要声明，其余 Mac keymap（含用户复制出来的）继承自它们；
-             keymap 自己声明了某个动作的快捷键，就整体覆盖上级的，所以 Mac 不会再继承 $default 的双击 Alt。
-             Windows / Linux 双击 Alt：Windows 用 $default，Linux 的 XWin / GNOME / KDE 都继承 $default。 -->
+             keymap 自己声明动作快捷键后覆盖上级；Windows 使用 $default 的双击 Ctrl，
+             Mac 保留双击 Cmd，Linux 基础键位显式保留双击 Alt。 -->
         <action
                 id="imux.NewAgentSession"
                 class="com.github.izerui.imux.toolwindow.NewAgentSessionAction"
                 text="New AI Agent Session..."
                 description="Choose an AI agent and start a new session"
                 icon="/icons/agent.svg">
-            <keyboard-gesture-shortcut keystroke="alt ALT" modifier="dblClick" keymap="$default"/>
+            <keyboard-gesture-shortcut keystroke="control CONTROL" modifier="dblClick" keymap="$default"/>
+            <keyboard-gesture-shortcut keystroke="alt ALT" modifier="dblClick" keymap="Default for XWin"/>
+            <keyboard-gesture-shortcut keystroke="alt ALT" modifier="dblClick" keymap="Default for GNOME"/>
+            <keyboard-gesture-shortcut keystroke="alt ALT" modifier="dblClick" keymap="Default for KDE"/>
             <keyboard-gesture-shortcut keystroke="meta META" modifier="dblClick" keymap="Mac OS X 10.5+"/>
             <keyboard-gesture-shortcut keystroke="meta META" modifier="dblClick" keymap="Mac OS X"/>
         </action>
@@ -296,9 +299,9 @@
                 description="voice.action.start.description"
                 bundle="messages.ImuxBundle"
                 icon="AllIcons.CodeWithMe.CwmMicOn">
-            <keyboard-shortcut keymap="$default" keystroke="ctrl alt V"/>
-            <keyboard-shortcut keymap="Mac OS X" keystroke="meta alt V"/>
-            <keyboard-shortcut keymap="Mac OS X 10.5+" keystroke="meta alt V"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt V"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt V"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt V"/>
         </action>
         <action
                 id="imux.VoiceClipboardDictation"

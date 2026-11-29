@@ -45,6 +45,22 @@ class VoiceProtocolTest {
     }
 
     @Test
+    fun `空值临时结果不会打断后续正常事件`() {
+        assertNull(VoiceProtocol.parseEvent("""{"type":"temp","text":null}"""))
+        assertEquals(VoiceEvent.Final("完整结果"), VoiceProtocol.parseEvent("""{"type":"final","text":"完整结果"}"""))
+    }
+
+    @Test
+    fun `非数字音量不会抛异常`() {
+        assertNull(VoiceProtocol.parseEvent("""{"type":"volume","value":"bad"}"""))
+    }
+
+    @Test
+    fun `对象类型事件名称不会抛异常`() {
+        assertNull(VoiceProtocol.parseEvent("""{"type":{}}"""))
+    }
+
+    @Test
     fun `命令序列化为桥脚本能识别的 JSON 行`() {
         assertEquals("""{"type":"start"}""", VoiceCommand.Start.toLine())
         assertEquals("""{"type":"stop"}""", VoiceCommand.Stop.toLine())

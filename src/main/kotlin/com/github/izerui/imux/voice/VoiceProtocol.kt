@@ -53,7 +53,15 @@ sealed interface VoiceCommand {
 object VoiceProtocol {
     private val gson = Gson()
 
-    fun parseEvent(line: String): VoiceEvent? {
+    fun parseEvent(line: String): VoiceEvent? =
+        try {
+            decodeEvent(line)
+        } catch (_: Exception) {
+            // JSON 语法合法不代表字段类型正确，坏帧不能终止 stdout 消费。
+            null
+        }
+
+    private fun decodeEvent(line: String): VoiceEvent? {
         val json =
             try {
                 gson.fromJson(line, JsonObject::class.java) ?: return null

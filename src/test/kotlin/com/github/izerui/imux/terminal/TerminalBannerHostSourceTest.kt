@@ -19,8 +19,9 @@ class TerminalBannerHostSourceTest {
     }
 
     @Test
-    fun `其它功能以按钮加进浮动图标组，提示发到手机来源`() {
-        assertTrue(editor.normalized.contains("SessionDecorations.tools(project, virtualFile, this, noticeOverlay.sink(NoticeSource.PHONE))"))
+    fun `其它功能以按钮加入图标组且语音提示使用独立通道`() {
+        assertTrue(editor.normalized.contains("SessionDecorations.tools(project, virtualFile, this) { source ->"))
+        assertTrue(editor.normalized.contains("if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE) else noticeOverlay.sink(source)"))
         assertTrue(editor.normalized.contains("setLayer(toolStrip.component, JLayeredPane.PALETTE_LAYER)"))
     }
 

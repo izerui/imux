@@ -48,7 +48,7 @@ class VoiceDictationService @JvmOverloads constructor(
     private val settings: VoiceSettings = VoiceSettings.getInstance(),
     private val bridgeFactory: () -> VoiceBridge = { RealVoiceBridge() },
     private val productId: String = if (System.getProperty("os.name").lowercase().contains("win")) "windows_trunk" else "macos_trunk",
-) {
+) : com.intellij.openapi.Disposable {
     private val sinks = CopyOnWriteArrayList<VoiceEventSink>()
     private val lock = Any()
 
@@ -58,6 +58,15 @@ class VoiceDictationService @JvmOverloads constructor(
     private var bridge: VoiceBridge? = null
     private var currentVersion = ""
     private var discardFinals = false
+    private val settingsListener: (VoiceSettingsState) -> Unit = { if (!it.enabled) shutdown() }
+
+    init { settings.addListener(settingsListener) }
+
+    override fun dispose() {
+        settings.removeListener(settingsListener)
+        shutdown()
+        sinks.clear()
+    }
 
     fun addSink(sink: VoiceEventSink) {
         sinks.add(sink)
@@ -89,11 +98,25 @@ class VoiceDictationService @JvmOverloads constructor(
     }
 
     fun shutdown() {
-        bridge?.stopProcess()
+        synchronized(lock) {
+            closeBridge()
+            discardFinals = true
+            setState(VoiceState.IDLE)
+        }
+    }
+
+    /** 先摘掉当前桥，再关闭进程，避免退出回调把主动关闭当成故障。 */
+    private fun closeBridge() {
+        val previous = bridge
         bridge = null
+        previous?.stopProcess()
     }
 
     private fun stopInternal(): VoiceToggleResult {
+        if (state == VoiceState.STARTING) {
+            shutdown()
+            return VoiceToggleResult.NowIn(VoiceState.IDLE)
+        }
         setState(VoiceState.STOPPING)
         bridge?.send(VoiceCommand.Stop)
         return VoiceToggleResult.NowIn(VoiceState.STOPPING)
@@ -136,8 +159,8 @@ class VoiceDictationService @JvmOverloads constructor(
                 productId = productId,
                 language = options.language,
             ),
-            onEvent = ::handleEvent,
-            onExit = ::handleExit,
+            onEvent = { event -> synchronized(lock) { if (bridge === b) handleEvent(event) } },
+            onExit = { code -> synchronized(lock) { if (bridge === b) handleExit(code) } },
         )
         return VoiceToggleResult.NowIn(VoiceState.STARTING)
     }
@@ -153,6 +176,7 @@ class VoiceDictationService @JvmOverloads constructor(
             VoiceEvent.Ready -> bridge?.send(VoiceCommand.Start)
             VoiceEvent.Started -> setState(VoiceState.RECORDING)
             VoiceEvent.Complete -> {
+                closeBridge()
                 discardFinals = false
                 setState(VoiceState.IDLE)
             }

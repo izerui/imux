@@ -22,8 +22,26 @@ class VoiceWiringSourceTest {
     @Test
     fun `听写动作同时声明 Mac 的 meta alt V 与默认 keymap 的 ctrl alt V`() {
         // 两个平台各自一套，不能只声明 Mac（Windows 用户无入口）
-        assertTrue(xml.contains("""keystroke="meta alt V""""))
-        assertTrue(xml.contains("""keystroke="ctrl alt V""""))
+        assertTrue(xml.contains("""first-keystroke="meta alt V""""))
+        assertTrue(xml.contains("""first-keystroke="ctrl alt V""""))
+    }
+
+    @Test
+    fun `语音提示接到底部独立浮层而非手机顶部通道`() {
+        val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt").normalized
+        assertTrue(editor.contains("voiceNoticeOverlay.sink(NoticeSource.VOICE)"))
+        assertTrue(editor.contains("add(voiceNotices)"))
+        assertTrue(editor.contains("voiceNotices.setBounds"))
+        val decorator = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationDecorator.kt").normalized
+        assertTrue(decorator.contains("override val noticeSource = NoticeSource.VOICE"))
+    }
+
+    @Test
+    fun `语音设置提供打开系统快捷键配置的入口`() {
+        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/settings/ImuxVoiceConfigurable.kt").normalized
+        assertTrue(source.contains("ShowSettingsUtil.getInstance().showSettingsDialog"))
+        assertTrue(source.contains("preferences.keymap"))
+        assertTrue(source.contains("voice.settings.shortcut.configure"))
     }
 
     @Test

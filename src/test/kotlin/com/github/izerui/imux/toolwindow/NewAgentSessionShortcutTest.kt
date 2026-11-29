@@ -33,8 +33,16 @@ class NewAgentSessionShortcutTest {
     }
 
     @Test
-    fun `Windows 与 Linux 共用的根键位绑了双击 Alt`() {
-        assertTrue("\$default 未绑双击 Alt", actionTag.contains(gesture("alt ALT", "\$default")))
+    fun `Windows 根键位改为双击 Ctrl`() {
+        assertTrue(actionTag.contains(gesture("control CONTROL", "\$default")))
+        org.junit.Assert.assertFalse(actionTag.contains(gesture("alt ALT", "\$default")))
+    }
+
+    @Test
+    fun `Linux 基础键位保留双击 Alt`() {
+        for (keymap in listOf("Default for XWin", "Default for GNOME", "Default for KDE")) {
+            assertTrue("$keymap 未保留双击 Alt", actionTag.contains(gesture("alt ALT", keymap)))
+        }
     }
 
     @Test

@@ -8,7 +8,7 @@ import com.intellij.openapi.project.DumbAwareAction
 
 /**
  * 全局「新建 AI 会话」：不用先切到 imux 工具窗口点「+」，在 IDE 任何地方双击 ⌘（macOS）
- * 或双击 Alt（Windows / Linux），就在窗口正中弹出与「+」相同的智能体选择菜单。
+ * 或双击 Ctrl（Windows）/ Alt（Linux），就在窗口正中弹出与「+」相同的智能体选择菜单。
  *
  * 快捷键在 plugin.xml 里用平台的 `keyboard-gesture-shortcut` 声明，与双击 Shift 打开
  * Search Everywhere 同一机制：由 IDE 事件队列在按键送达焦点组件之前识别，所以焦点在会话终端里也生效。

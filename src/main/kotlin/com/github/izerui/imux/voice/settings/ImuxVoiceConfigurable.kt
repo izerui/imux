@@ -50,6 +50,11 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
             }
             group(ImuxBundle.message("voice.settings.group.general")) {
                 row {
+                    button(ImuxBundle.message("voice.settings.shortcut.configure")) {
+                        com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(null, "preferences.keymap")
+                    }.comment(ImuxBundle.message("voice.settings.shortcut.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                row {
                     checkBox(ImuxBundle.message("voice.settings.enable"))
                         .bindSelected({ settings.state.enabled }, { v -> settings.update { it.copy(enabled = v) } })
                         .comment(

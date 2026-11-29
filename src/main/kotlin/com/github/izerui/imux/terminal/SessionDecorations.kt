@@ -18,6 +18,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * 因为标签图标和会话树会频繁询问。
  */
 interface SessionDecorator {
+    /** 各功能独立的提示通道，不能互相清除或覆盖。 */
+    val noticeSource: NoticeSource get() = NoticeSource.PHONE
+
     fun isPhoneConnected(
         project: Project,
         tabId: String,
@@ -61,8 +64,10 @@ object SessionDecorations {
         project: Project,
         file: AgentTerminalVirtualFile,
         parent: Disposable,
-        notices: NoticeSink,
-    ): List<SessionTool> = collectSafely(EP_NAME.extensionList, null) { it.createTool(project, file, parent, notices) }.filterNotNull()
+        notices: (NoticeSource) -> NoticeSink,
+    ): List<SessionTool> = collectSafely(EP_NAME.extensionList, null) {
+        it.createTool(project, file, parent, notices(it.noticeSource))
+    }.filterNotNull()
 
     /** 由装饰实现在 EDT 上调用。 */
     fun changed() {

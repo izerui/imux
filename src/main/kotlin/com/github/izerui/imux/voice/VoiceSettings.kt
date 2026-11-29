@@ -14,8 +14,15 @@ import com.intellij.openapi.components.Storage
 @Service(Service.Level.APP)
 @State(name = "ImuxVoice", storages = [Storage("imux-voice.xml", roamingType = RoamingType.DISABLED)])
 class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(VoiceSettingsState()) {
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<(VoiceSettingsState) -> Unit>()
+
+    fun addListener(listener: (VoiceSettingsState) -> Unit) { listeners.add(listener) }
+
+    fun removeListener(listener: (VoiceSettingsState) -> Unit) { listeners.remove(listener) }
+
     fun update(transform: (VoiceSettingsState) -> VoiceSettingsState) {
         updateState { transform(it) }
+        listeners.forEach { it(state) }
     }
 
     companion object {
