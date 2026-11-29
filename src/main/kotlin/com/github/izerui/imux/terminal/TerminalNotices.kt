@@ -154,3 +154,8 @@ interface SessionTool {
     /** 点了按钮；[anchor] 是按钮本身，弹菜单时挂在它下面。 */
     fun perform(anchor: javax.swing.JComponent)
 }
+
+/** 功能可以让自己在图标组里完全不占位（例如总开关关闭），而不是只显示一个禁用图标。 */
+interface ToolVisibility {
+    fun visible(): Boolean
+}

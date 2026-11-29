@@ -2,7 +2,9 @@ package com.github.izerui.imux.voice.settings
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.voice.DetectionResult
+import com.github.izerui.imux.voice.NodeExecutable
 import com.github.izerui.imux.voice.NodeRuntimeDetector
+import com.github.izerui.imux.voice.SogouInstallation
 import com.github.izerui.imux.voice.VoiceInstallationDetector
 import com.github.izerui.imux.voice.VoiceSettings
 import com.intellij.openapi.application.ApplicationManager
@@ -11,6 +13,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.ui.TextAccessor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.bindSelected
@@ -21,9 +24,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Settings → Tools → Imux → Voice：开关、自动发送、Node 与搜狗安装路径检测。 */
 class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settings.displayName")) {
-    private val checkGeneration = AtomicInteger()
+    // Node 与搜狗各自维护请求代次，避免两个检测互相作废；页面释放时一并失效。
+    private val nodeGeneration = AtomicInteger()
+    private val sogouGeneration = AtomicInteger()
     private var nodeStatus: JBLabel? = null
     private var sogouStatus: JBLabel? = null
+    private var nodeField: TextAccessor? = null
+    private var sogouField: TextAccessor? = null
 
     override fun createPanel(): DialogPanel {
         val settings = VoiceSettings.getInstance()
@@ -83,22 +90,24 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
             }
             group(ImuxBundle.message("voice.settings.group.runtime")) {
                 row(ImuxBundle.message("voice.settings.node.path")) {
-                    textField()
-                        .bindText({ settings.state.nodePath }, { v -> settings.update { it.copy(nodePath = v.trim()) } })
-                        .align(AlignX.FILL)
-                        .comment(
-                            ImuxBundle.message("voice.settings.node.path.comment"),
-                            maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
-                        )
+                    nodeField =
+                        textField()
+                            .bindText({ settings.state.nodePath }, { v -> settings.update { it.copy(nodePath = v.trim()) } })
+                            .align(AlignX.FILL)
+                            .comment(
+                                ImuxBundle.message("voice.settings.node.path.comment"),
+                                maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
+                            ).component
                     button(ImuxBundle.message("voice.settings.detect")) { checkNode() }
                     nodeStatus = cell(JBLabel("")).component
                 }
                 row(ImuxBundle.message("voice.settings.sogou.path")) {
-                    textFieldWithBrowseButton(
-                        FileChooserDescriptorFactory.createSingleFolderDescriptor()
-                            .withTitle(ImuxBundle.message("voice.settings.sogou.browse.title")),
-                    ).bindText({ settings.state.sogouAppPath }, { v -> settings.update { it.copy(sogouAppPath = v.trim()) } })
-                        .align(AlignX.FILL)
+                    sogouField =
+                        textFieldWithBrowseButton(
+                            FileChooserDescriptorFactory.createSingleFolderDescriptor()
+                                .withTitle(ImuxBundle.message("voice.settings.sogou.browse.title")),
+                        ).bindText({ settings.state.sogouAppPath }, { v -> settings.update { it.copy(sogouAppPath = v.trim()) } })
+                            .align(AlignX.FILL).component
                     button(ImuxBundle.message("voice.settings.detect")) { checkSogou() }
                     sogouStatus = cell(JBLabel("")).component
                 }
@@ -111,27 +120,26 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
     }
 
     override fun disposeUIResources() {
-        checkGeneration.incrementAndGet()
+        nodeGeneration.incrementAndGet()
+        sogouGeneration.incrementAndGet()
         nodeStatus = null
         sogouStatus = null
+        nodeField = null
+        sogouField = null
         super.disposeUIResources()
     }
 
     private fun checkNode() {
-        val token = checkGeneration.incrementAndGet()
+        val token = nodeGeneration.incrementAndGet()
+        // 检测输入框里当前的路径，而不是已保存值：用户填了新路径、还没 Apply 也能立刻验证。
+        val configured = nodeField?.text?.trim().orEmpty()
         nodeStatus?.text = ImuxBundle.message("voice.settings.checking")
-        val configured = VoiceSettings.getInstance().state.nodePath
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = NodeRuntimeDetector().detect(configured)
             ApplicationManager.getApplication().invokeLater(
                 {
-                    if (token != checkGeneration.get()) return@invokeLater
-                    nodeStatus?.text =
-                        if (result != null) {
-                            ImuxBundle.message("voice.settings.node.found", result.version ?: "?")
-                        } else {
-                            ImuxBundle.message("voice.settings.node.missing")
-                        }
+                    if (token != nodeGeneration.get()) return@invokeLater
+                    nodeStatus?.text = formatNode(result)
                 },
                 ModalityState.any(),
             )
@@ -139,24 +147,31 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
     }
 
     private fun checkSogou() {
-        val token = checkGeneration.incrementAndGet()
+        val token = sogouGeneration.incrementAndGet()
+        val configured = sogouField?.text?.trim().orEmpty()
         sogouStatus?.text = ImuxBundle.message("voice.settings.checking")
-        val configured = VoiceSettings.getInstance().state.sogouAppPath
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = VoiceInstallationDetector().detect(configured)
             ApplicationManager.getApplication().invokeLater(
                 {
-                    if (token != checkGeneration.get()) return@invokeLater
-                    sogouStatus?.text =
-                        when (result) {
-                            is DetectionResult.Found ->
-                                ImuxBundle.message("voice.settings.sogou.found", result.install.version)
-                            is DetectionResult.Missing ->
-                                ImuxBundle.message("voice.settings.sogou.missing", result.reason)
-                        }
+                    if (token != sogouGeneration.get()) return@invokeLater
+                    sogouStatus?.text = formatSogou(result)
                 },
                 ModalityState.any(),
             )
         }
     }
+
+    private fun formatNode(node: NodeExecutable?): String =
+        when {
+            node == null -> ImuxBundle.message("voice.settings.node.missing")
+            node.version != null -> "${node.version} · ${node.path}"
+            else -> node.path
+        }
+
+    private fun formatSogou(result: DetectionResult): String =
+        when (result) {
+            is DetectionResult.Found -> "${result.install.version} · ${result.install.appRoot}"
+            is DetectionResult.Missing -> result.reason
+        }
 }

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向三 · 纵向文档表单</title>
+<style>
+  :root {
+    --bg:#1e1f22; --panel:#2b2d30; --line:#393b40;
+    --text:#dfe1e5; --muted:#9da0a8; --faint:#6f737a;
+    --green:#5fad56; --yellow:#c7a13d; --accent:#5e9df0; --mono:"SF Mono","JetBrains Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:#111315;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:40px;}
+  .window{width:780px;margin:0 auto;background:var(--bg);border:1px solid #111;border-radius:10px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.5);}
+  .titlebar{display:flex;align-items:center;gap:8px;padding:12px 16px;background:#27292c;border-bottom:1px solid var(--line);}
+  .dot{width:11px;height:11px;border-radius:50%;background:#4a4d52;}
+  .crumb{margin-left:12px;color:var(--faint);font-size:12.5px;}
+  .content{padding:22px 26px 28px;}
+  h1{font-size:17px;font-weight:600;margin-bottom:3px;}
+  .sub{font-size:12.5px;color:var(--muted);line-height:1.7;margin-bottom:20px;}
+  /* 文档式两列网格：左列标签与说明常驻，右列控件纵向堆叠 */
+  .grid{display:grid;grid-template-columns:200px 1fr;column-gap:18px;row-gap:18px;align-items:start;}
+  .label-col .name{font-size:13px;color:var(--text);margin-bottom:5px;}
+  .label-col .desc{font-size:11.5px;color:var(--faint);line-height:1.65;}
+  .group-head{grid-column:1 / -1;font-size:11px;color:var(--faint);letter-spacing:.05em;border-bottom:1px solid var(--line);padding-bottom:6px;margin-top:6px;}
+  .switch{width:38px;height:22px;border-radius:11px;background:var(--accent);position:relative;}
+  .switch::after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;}
+  .switch.off{background:#4a4d52;}
+  .switch.off::after{left:2px;right:auto;background:#cfd2d8;}
+  .fieldline{display:flex;gap:8px;}
+  .fieldline input{flex:1;min-width:0;background:#232528;border:1px solid var(--line);border-radius:6px;color:var(--text);font-family:var(--mono);font-size:11.5px;padding:8px 10px;}
+  .btn{background:#36393f;border:1px solid var(--line);color:var(--text);border-radius:6px;font-size:12px;padding:0 13px;cursor:pointer;white-space:nowrap;}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+  /* 结果独占控件下方一整行，绝不和输入框、按钮挤在同一行 */
+  .status{margin-top:8px;border-radius:6px;padding:8px 11px;font-size:11.5px;line-height:1.55;display:flex;gap:8px;align-items:flex-start;}
+  .status.ok{background:rgba(95,173,86,.1);border:1px solid rgba(95,173,86,.3);}
+  .status .ico{color:var(--green);flex:0 0 auto;}
+  .status .meta{color:var(--muted);}
+  .status .path{display:block;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px;word-break:break-all;}
+  .status.warn{background:rgba(199,161,61,.1);border:1px solid rgba(199,161,61,.3);}
+  .link{color:var(--accent);font-size:12.5px;cursor:pointer;text-decoration:none;}
+  .privacy{grid-column:1 / -1;font-size:11.5px;color:var(--faint);line-height:1.7;border-top:1px solid var(--line);padding-top:12px;margin-top:4px;}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span class="crumb">Settings · Tools · Imux · 语音听写</span></div>
+  <div class="content">
+    <h1>语音听写</h1>
+    <div class="sub">对着活动终端说话，识别文字自动输入。</div>
+
+    <div class="grid">
+      <div class="group-head">通用</div>
+
+      <div class="label-col"><div class="name">启用语音听写</div><div class="desc">开启后可使用麦克风按钮或快捷键。</div></div>
+      <div><span class="switch"></span></div>
+
+      <div class="label-col"><div class="name">自动发送</div><div class="desc">识别完一句话后是否自动按回车。</div></div>
+      <div><span class="switch off"></span></div>
+
+      <div class="label-col"><div class="name">剪贴板模式</div><div class="desc">结果进剪贴板，不写入终端。</div></div>
+      <div><span class="switch off"></span></div>
+
+      <div class="label-col"><div class="name">快捷键</div><div class="desc">在 Keymap 中修改。</div></div>
+      <div style="padding-top:2px"><span class="link">⌥⌘V · 自定义…</span></div>
+
+      <div class="group-head">识别引擎</div>
+
+      <div class="label-col"><div class="name">Node.js</div><div class="desc">运行识别桥所需。留空则自动探测。</div></div>
+      <div>
+        <div class="fieldline"><input placeholder="留空则自动探测"><button class="btn">浏览…</button><button class="btn primary">检测</button></div>
+        <div class="status ok"><span class="ico">●</span><span class="meta">已就绪，v22.22.0
+          <span class="path">/Users/liuyuhua/.nvm/versions/node/v22.22.0/bin/node</span></span></div>
+      </div>
+
+      <div class="label-col"><div class="name">搜狗语音助手</div><div class="desc">只加载识别模块，不打开应用。</div></div>
+      <div>
+        <div class="fieldline"><input placeholder="留空则使用默认安装位置"><button class="btn">浏览…</button><button class="btn primary">检测</button></div>
+        <div class="status ok"><span class="ico">●</span><span class="meta">已就绪，v1.0.12
+          <span class="path">/Users/liuyuhua/Library/Application Support/Sogou/SpeechAssistant/sogou_voice_assistant.app</span></span></div>
+      </div>
+
+      <div class="privacy">语音发送到搜狗联网识别服务，非离线；需要麦克风权限。搜狗被卸载、升级或服务变更时功能可能失效，不影响插件其他部分。Windows 为实验性支持，Linux 不支持。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

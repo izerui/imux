@@ -48,4 +48,14 @@ class VoiceSessionToolTest {
         val tool = VoiceSessionTool({ VoiceState.IDLE }, { false }, {}, { it })
         assertFalse(tool.state().enabled)
     }
+
+    @Test
+    fun `功能关闭且空闲时整个按钮不占位显示`() {
+        assertFalse(VoiceSessionTool({ VoiceState.IDLE }, { false }, {}, { it }).visible())
+        assertTrue(VoiceSessionTool({ VoiceState.IDLE }, { true }, {}, { it }).visible())
+        // 录音进行中即便设置刚被关掉，仍要显示，让用户能停止
+        assertTrue(VoiceSessionTool({ VoiceState.RECORDING }, { false }, {}, { it }).visible())
+        assertTrue(VoiceSessionTool({ VoiceState.STARTING }, { false }, {}, { it }).visible())
+        assertTrue(VoiceSessionTool({ VoiceState.STOPPING }, { false }, {}, { it }).visible())
+    }
 }

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方向一 · 状态优先</title>
+<style>
+  :root {
+    --bg:#1e1f22; --panel:#2b2d30; --panel2:#27292c; --line:#393b40;
+    --text:#dfe1e5; --muted:#9da0a8; --faint:#6f737a;
+    --green:#5fad56; --yellow:#c7a13d; --accent:#5e9df0; --mono:"SF Mono","JetBrains Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#111315; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; padding:40px; }
+  .window { width:760px; margin:0 auto; background:var(--bg); border:1px solid #111; border-radius:10px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+  .titlebar { display:flex; align-items:center; gap:8px; padding:12px 16px; background:var(--panel2); border-bottom:1px solid var(--line); }
+  .dot{width:11px;height:11px;border-radius:50%;background:#4a4d52;}
+  .crumb{margin-left:12px;color:var(--faint);font-size:12.5px;}
+  .content{padding:22px 26px 30px;}
+  h1{font-size:17px;font-weight:600;color:var(--text);margin-bottom:4px;}
+  .sub{font-size:12.5px;color:var(--muted);line-height:1.7;margin-bottom:18px;}
+  .master{display:flex;align-items:flex-start;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:18px;}
+  .switch{flex:0 0 auto;width:38px;height:22px;border-radius:11px;background:var(--accent);position:relative;margin-top:1px;}
+  .switch::after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;}
+  .master b{font-size:14px;display:block;margin-bottom:2px;}
+  .master span{font-size:12px;color:var(--muted);line-height:1.6;}
+  .section-label{font-size:12px;color:var(--faint);letter-spacing:.04em;margin:20px 0 8px;}
+  .dep{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:13px 16px;margin-bottom:10px;}
+  .dep-head{display:flex;align-items:center;gap:10px;}
+  .badge{flex:0 0 auto;width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px rgba(95,173,86,.18);}
+  .dep-name{font-size:13.5px;font-weight:600;}
+  .ver{font-size:12px;color:var(--green);margin-left:auto;}
+  .retry{font-size:12px;color:var(--accent);text-decoration:none;cursor:pointer;margin-left:12px;}
+  .path{margin:9px 0 0 19px;font-family:var(--mono);font-size:11.5px;color:var(--muted);line-height:1.65;word-break:break-all;background:#232528;border:1px solid var(--line);border-radius:6px;padding:7px 10px;}
+  .dep.off .badge{background:var(--yellow);box-shadow:0 0 0 3px rgba(199,161,61,.16);}
+  .dep.off .ver{color:var(--yellow);}
+  .behaviors{display:flex;flex-direction:column;gap:4px;margin-top:6px;}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 4px;font-size:13px;color:var(--text);}
+  .row .hint{font-size:11.5px;color:var(--faint);margin-left:26px;}
+  .mini-switch{width:32px;height:18px;border-radius:9px;background:#4a4d52;position:relative;flex:0 0 auto;}
+  .mini-switch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#cfd2d8;}
+  .mini-switch.on{background:var(--accent);}
+  .mini-switch.on::after{left:auto;right:2px;background:#fff;}
+  .link{color:var(--accent);font-size:12.5px;text-decoration:none;cursor:pointer;}
+  .advanced summary{cursor:pointer;font-size:12.5px;color:var(--muted);list-style:none;padding:10px 2px;}
+  .advanced summary::before{content:"▸ ";color:var(--faint);}
+  .advanced[open] summary::before{content:"▾ ";}
+  .field{display:flex;gap:8px;margin-top:8px;}
+  .field input{flex:1;background:#232528;border:1px solid var(--line);border-radius:6px;color:var(--text);font-family:var(--mono);font-size:11.5px;padding:8px 10px;}
+  .field button{background:#36393f;border:1px solid var(--line);color:var(--text);border-radius:6px;font-size:12px;padding:0 14px;cursor:pointer;}
+  .privacy{margin-top:16px;font-size:11.5px;color:var(--faint);line-height:1.7;border-top:1px solid var(--line);padding-top:12px;}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+    <span class="crumb">Settings · Tools · Imux · 语音听写</span></div>
+  <div class="content">
+    <h1>语音听写</h1>
+    <div class="sub">对着活动终端说话，识别文字自动输入。识别引擎借用本机搜狗语音助手，搜狗应用本身不会被打开。</div>
+
+    <div class="master">
+      <div class="switch"></div>
+      <div><b>启用语音听写</b><span>开启后可使用终端右上角麦克风按钮或快捷键开始、停止。</span></div>
+    </div>
+
+    <div class="section-label">识别引擎</div>
+    <div class="dep">
+      <div class="dep-head"><span class="badge"></span><span class="dep-name">Node.js 运行环境</span>
+        <span class="ver">v22.22.0</span><a class="retry">重新检测</a></div>
+      <div class="path">/Users/liuyuhua/.nvm/versions/node/v22.22.0/bin/node</div>
+    </div>
+    <div class="dep">
+      <div class="dep-head"><span class="badge"></span><span class="dep-name">搜狗语音助手</span>
+        <span class="ver">v1.0.12</span><a class="retry">重新检测</a></div>
+      <div class="path">/Users/liuyuhua/Library/Application Support/Sogou/SpeechAssistant/sogou_voice_assistant.app</div>
+    </div>
+
+    <div class="section-label">听写行为</div>
+    <div class="behaviors">
+      <div class="row"><span class="mini-switch"></span>每句识别完自动发送<span class="hint">关闭时只填入终端，由你按回车</span></div>
+      <div class="row"><span class="mini-switch"></span>结果复制到剪贴板<span class="hint">用于终端之外的应用</span></div>
+      <div class="row"><a class="link">自定义快捷键…</a><span class="hint">在 Keymap 中搜索 imux.VoiceDictation</span></div>
+    </div>
+
+    <details class="advanced">
+      <summary>高级：手动指定路径</summary>
+      <div class="field"><input value=""><button>浏览…</button><button>检测</button></div>
+      <div class="field"><input value=""><button>浏览…</button><button>检测</button></div>
+    </details>
+
+    <div class="privacy">语音会发送到搜狗的联网识别服务，不是离线识别。需要麦克风权限。搜狗被卸载、升级或服务变更时，该功能可能失效，但不影响插件其他功能。</div>
+  </div>
+</div>
+</body>
+</html>

@@ -324,7 +324,7 @@ internal class ToolPill(
     val tool: SessionTool,
     val pinned: Boolean = false,
     tipWindow: TipWindow? = null,
-    val shown: () -> Boolean = { true },
+    val shown: () -> Boolean = { (tool as? ToolVisibility)?.visible() ?: true },
 ) : JComponent() {
     var state: ToolState = tool.state()
         private set

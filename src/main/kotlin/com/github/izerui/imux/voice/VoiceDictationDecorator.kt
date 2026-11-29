@@ -7,6 +7,7 @@ import com.github.izerui.imux.terminal.NoticeAction
 import com.github.izerui.imux.terminal.NoticeSink
 import com.github.izerui.imux.terminal.NoticeSource
 import com.github.izerui.imux.terminal.NoticeTone
+import com.github.izerui.imux.terminal.SessionDecorations
 import com.github.izerui.imux.terminal.SessionDecorator
 import com.github.izerui.imux.terminal.SessionTool
 import com.intellij.icons.AllIcons
@@ -36,10 +37,16 @@ class VoiceDictationDecorator : SessionDecorator {
         parent: Disposable,
         notices: NoticeSink,
     ): SessionTool? {
+        // 总开关切换后让所有终端的图标组重新计算可见性，按钮在关闭时不占位。
+        val settings = VoiceSettings.getInstance()
+        val settingsListener: (VoiceSettingsState) -> Unit = { SessionDecorations.changed() }
+        settings.addListener(settingsListener)
+        Disposer.register(parent) { settings.removeListener(settingsListener) }
+
         VoiceTerminalNotice(project, file, parent, notices)
         return VoiceSessionTool(
             currentState = { VoiceDictationService.getInstance().state },
-            enabled = { VoiceSettings.getInstance().state.enabled },
+            enabled = { settings.state.enabled },
             toggle = { VoiceDictationController.getInstance().toggle(clipboardMode = false) },
         )
     }
