@@ -225,8 +225,8 @@
         <terminalLaunchContributor implementation="com.github.izerui.imux.bridge.mcp.MobileLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.peer.mcp.PeerLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.code.CodeLaunchContributor"/>
-        <sessionDecorator implementation="com.github.izerui.imux.bridge.ui.BridgeSessionDecorator"/>
         <sessionDecorator implementation="com.github.izerui.imux.voice.VoiceDictationDecorator"/>
+        <sessionDecorator implementation="com.github.izerui.imux.bridge.ui.BridgeSessionDecorator"/>
     </extensions>
 
     <actions>

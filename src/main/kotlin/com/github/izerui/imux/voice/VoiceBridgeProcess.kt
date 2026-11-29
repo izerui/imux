@@ -41,6 +41,10 @@ class RealVoiceBridge : VoiceBridge {
     @Volatile
     private var process: Process? = null
 
+    // 主动关闭进程时，stdout/stderr 读线程会抛 IOException（流被关闭），这是正常收尾而非故障。
+    @Volatile
+    private var closing = false
+
     override val running: Boolean
         get() = process?.isAlive == true
 
@@ -69,20 +73,29 @@ class RealVoiceBridge : VoiceBridge {
         process = p
 
         Thread({
-            BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.UTF_8)).useLines { lines ->
-                lines.forEach { line ->
-                    VoiceProtocol.parseEvent(line)?.let(onEvent)
+            try {
+                BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.UTF_8)).useLines { lines ->
+                    lines.forEach { line ->
+                        VoiceProtocol.parseEvent(line)?.let(onEvent)
+                    }
                 }
+            } catch (e: java.io.IOException) {
+                // 主动 destroy 关闭了管道；非关闭中的异常仍记日志。
+                if (!closing) LOG.info("voice-bridge stdout 读取结束：${e.message}")
             }
         }, "voice-bridge-stdout").apply { isDaemon = true }.start()
 
         Thread({
-            BufferedReader(InputStreamReader(p.errorStream, StandardCharsets.UTF_8)).useLines { lines ->
-                lines.forEach { line ->
-                    if (!line.contains("profiling:") && !line.endsWith(".gcda")) {
-                        com.intellij.openapi.diagnostic.logger<RealVoiceBridge>().info("[voice-bridge] $line")
+            try {
+                BufferedReader(InputStreamReader(p.errorStream, StandardCharsets.UTF_8)).useLines { lines ->
+                    lines.forEach { line ->
+                        if (!line.contains("profiling:") && !line.endsWith(".gcda")) {
+                            LOG.info("[voice-bridge] $line")
+                        }
                     }
                 }
+            } catch (_: java.io.IOException) {
+                // 主动关闭管道，忽略。
             }
         }, "voice-bridge-stderr").apply { isDaemon = true }.start()
 
@@ -98,6 +111,7 @@ class RealVoiceBridge : VoiceBridge {
     }
 
     override fun stopProcess() {
+        closing = true
         process?.let { p ->
             try {
                 p.outputStream.write((VoiceCommand.Shutdown.toLine() + "\n").toByteArray(StandardCharsets.UTF_8))
@@ -108,5 +122,9 @@ class RealVoiceBridge : VoiceBridge {
             p.destroy()
         }
         process = null
+    }
+
+    private companion object {
+        val LOG = com.intellij.openapi.diagnostic.logger<RealVoiceBridge>()
     }
 }

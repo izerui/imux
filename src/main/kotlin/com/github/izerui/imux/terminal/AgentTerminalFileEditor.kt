@@ -365,12 +365,14 @@ class AgentTerminalFileEditor(
         val infoTool = SessionInfoTool(project, virtualFile, this) { toolStrip?.component }
         val progressStore = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
         val progressNotices = noticeOverlay.sink(NoticeSource.PROGRESS)
+        val decorationButtons =
+            SessionDecorations.tools(project, virtualFile, this) { source ->
+                if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE)
+                else noticeOverlay.sink(source)
+            }.map(::ToolPill)
         val toolButtons =
-            listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
-                SessionDecorations.tools(project, virtualFile, this) { source ->
-                    if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE)
-                    else noticeOverlay.sink(source)
-                }.map(::ToolPill) +
+            decorationButtons +
+                listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
                 ToolPill(infoTool) + warning
         val toolStrip = TerminalToolStrip(resultChip, toolButtons)
         this.toolStrip = toolStrip
