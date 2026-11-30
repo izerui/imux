@@ -290,7 +290,7 @@
             <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
                           relative-to-action="imux.CopySessionIdentity"/>
         </action>
-        <!-- 电脑端语音听写：识别借用本机搜狗语音助手的引擎，文字进当前活动终端。
+        <!-- 电脑端语音听写：语音识别由本机安装的搜狗语音助手提供，文字进当前活动终端。
              Mac 用 meta alt V，Windows/Linux 用 ctrl alt V；均可在 Keymap 中改。 -->
         <action
                 id="imux.VoiceDictation"
