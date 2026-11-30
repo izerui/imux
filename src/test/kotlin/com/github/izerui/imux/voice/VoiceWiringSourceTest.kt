@@ -57,11 +57,10 @@ class VoiceWiringSourceTest {
         assertTrue(c.contains("state.inSession -> { pendingSend.flush() target = session emitPending() SessionDecorations.changed() }"))
         // 会话关闭后话没处去，录音跟着停
         assertTrue(c.contains("if (service.state.inSession) stop()"))
-        assertEquals(
-            "service.toggle() 只能出现在开始录音那一处；停止走 toggle 时，会话恰好已结束会重新开始录音",
-            1,
-            Regex(Regex.escape("service.toggle()")).findAll(c).count(),
-        )
+        // 界面只用只启不停 / 只停不启，不用切换：连点或会话恰好已结束时，切换会把录音反着开关
+        assertFalse(c.contains("service.toggle()"))
+        assertTrue(c.contains("service.start()"))
+        assertTrue(c.contains("service.stop()"))
     }
 
     @Test
@@ -77,5 +76,16 @@ class VoiceWiringSourceTest {
         assertTrue(n.contains("controller.isTarget(file)"))
         assertTrue(n.contains("notices.persistent(if (isShowingTarget()) currentNotice() else null)"))
         assertTrue(n.contains("if (!isShowingTarget()) return@onEdt"))
+    }
+
+    @Test
+    fun `开着语音的会话关闭时停止录音`() {
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue("标签界面释放时通知控制器", n.contains("controller.sessionClosed(file)"))
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        assertTrue(
+            "只在语音开在这个会话、且会话确实不在时才停（拖动标签重建不停）",
+            c.contains("if (isTarget(file) && service.state.inSession && !sink.isOpen(target)) stop()"),
+        )
     }
 }

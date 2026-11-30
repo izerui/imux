@@ -14,6 +14,10 @@ class VoiceTerminalSinkTest {
 
         override fun currentTarget(): String? = selected
 
+        val closed = mutableSetOf<String>()
+
+        override fun isOpen(target: String): Boolean = target !in closed
+
         override fun isSelected(target: String): Boolean = target == selected
 
         override fun put(
@@ -77,5 +81,15 @@ class VoiceTerminalSinkTest {
         val putter = FakePutter().apply { results["A"] = VoicePutResult.NOT_READY }
         val sink = VoiceTerminalSink(putter)
         assertEquals(VoiceDeliveryResult.NotReady, sink.deliver("A", "准备好了吗", execute = false))
+    }
+
+    @Test
+    fun `会话关掉后判定为不在且没有会话时也判定为不在`() {
+        val putter = FakePutter()
+        val sink = VoiceTerminalSink(putter)
+        assertTrue(sink.isOpen("A"))
+        putter.closed += "A"
+        assertFalse(sink.isOpen("A"))
+        assertFalse(sink.isOpen(null))
     }
 }

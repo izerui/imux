@@ -34,6 +34,9 @@ interface VoiceTerminalPutter<T> {
     /** 当前焦点窗口里选中的会话；没有选中会话时为 null。 */
     fun currentTarget(): T?
 
+    /** [target] 这个会话还在不在（标签没关、工程没关）；拖动标签先拆后建时仍算在。 */
+    fun isOpen(target: T): Boolean
+
     /** [target] 是否仍是它所在窗口里选中的标签（用户还在看着它）。 */
     fun isSelected(target: T): Boolean
 
@@ -67,6 +70,8 @@ class VoiceTerminalSink<T>(
 
     fun isSelected(target: T?): Boolean = target != null && putter.isSelected(target)
 
+    fun isOpen(target: T?): Boolean = target != null && putter.isOpen(target)
+
     fun deliver(
         target: T?,
         text: String,
@@ -98,6 +103,10 @@ internal object ActiveTerminalPutter : VoiceTerminalPutter<VoiceTarget> {
                 ?: return null
         return VoiceTarget(project, selected)
     }
+
+    override fun isOpen(target: VoiceTarget): Boolean =
+        !target.project.isDisposed &&
+            target.project.serviceIfCreated<TerminalHost>()?.terminalViewOf(target.file.sessionKey) != null
 
     override fun isSelected(target: VoiceTarget): Boolean {
         if (target.project.isDisposed) return false

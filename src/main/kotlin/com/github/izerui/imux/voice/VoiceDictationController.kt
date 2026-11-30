@@ -152,13 +152,24 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             settings.state.enabled -> {
                 target = session
                 // 前置条件探测要跑 `node -v`，放到后台线程；失败原因经 onError 统一显示。
-                scope.launch(Dispatchers.IO) { service.toggle() }
+                scope.launch(Dispatchers.IO) { service.start() }
             }
         }
     }
 
     private fun stop() {
         scope.launch(Dispatchers.IO) { service.stop() }
+    }
+
+    /**
+     * 某个会话标签的界面被释放（关标签、关工程，或拖动标签时先拆后建）。语音开在这个会话上、且会话确实不在了，
+     * 就停止录音：会话一关，它的按钮和提示条也没了，别处的按钮都显示「开始」，不停的话麦克风会在看不见的地方一直开着。
+     * 推迟一拍再判断：标签界面先于 TerminalHost.closeSession 释放，等记账落定；拖动标签重建时会话仍在账上，不会误停。
+     */
+    fun sessionClosed(file: AgentTerminalVirtualFile) {
+        onEdt {
+            if (isTarget(file) && service.state.inSession && !sink.isOpen(target)) stop()
+        }
     }
 
     /** 语音是否开在 [file] 这个会话上；提示条和录音中的按钮只在这个会话上显示。 */

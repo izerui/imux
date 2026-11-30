@@ -56,6 +56,7 @@ internal class VoiceTerminalNotice(
         Disposer.register(parent) {
             service.removeSink(this)
             controller.removePendingListener(this)
+            controller.sessionClosed(file)
         }
         render()
     }
