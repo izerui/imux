@@ -49,6 +49,7 @@
         <li><b>Review Once</b>: a one-time review by any agent, with your own instructions</li>
         <li><b>Talk First</b>: before writing code, the agent asks the key questions one by one based on your project, then turns the answers into a plan</li>
         <li><b>Session Trail</b>: condense a long session into a timeline of progress, requirement changes, errors, and abandoned approaches</li>
+        <li><b>Read Aloud</b>: have the AI's replies spoken through your computer speakers paragraph by paragraph as they are written, using any OpenAI-compatible speech service; code blocks and tables are skipped</li>
       </ul>
 
       <p><b>Phone Bridge</b></p>
@@ -139,6 +140,13 @@
                 key="voice.settings.displayName"
                 bundle="messages.ImuxBundle"/>
 
+        <applicationConfigurable
+                parentId="com.github.izerui.imux.settings"
+                instance="com.github.izerui.imux.settings.ImuxSpeechConfigurable"
+                id="com.github.izerui.imux.settings.speech"
+                key="speech.settings.displayName"
+                bundle="messages.ImuxBundle"/>
+
         <toolWindow
                 id="imux"
                 anchor="left"
@@ -216,6 +224,11 @@
         <httpRequestHandler implementation="com.github.izerui.imux.peer.mcp.PeerMcpHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.code.CodeMcpHandler"/>
 
+        <!-- 朗读读会话记录：接口在 speech 包，实现在 bridge 包（复用解码器），守住「别人不依赖桥接」的方向 -->
+        <applicationService
+                serviceInterface="com.github.izerui.imux.speech.SpeechTranscripts"
+                serviceImplementation="com.github.izerui.imux.bridge.transcript.SpeechTranscriptsImpl"/>
+
         <statusBarWidgetFactory
                 id="imux.phoneBridge"
                 implementation="com.github.izerui.imux.bridge.ui.PhoneStatusWidgetFactory"/>
@@ -226,7 +239,9 @@
         <terminalLaunchContributor implementation="com.github.izerui.imux.peer.mcp.PeerLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.code.CodeLaunchContributor"/>
         <sessionDecorator implementation="com.github.izerui.imux.bridge.ui.BridgeSessionDecorator"/>
-        <sessionDecorator implementation="com.github.izerui.imux.voice.ui.VoiceDictationDecorator"/>
+        <!-- 图标组最前面：麦克风在前，朗读喇叭紧随其后 -->
+        <sessionDecorator id="voice" implementation="com.github.izerui.imux.voice.ui.VoiceDictationDecorator"/>
+        <sessionDecorator id="speech" order="after voice" implementation="com.github.izerui.imux.speech.ui.SpeechDecorator"/>
     </extensions>
 
     <actions>
@@ -302,6 +317,17 @@
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt V"/>
             <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt V"/>
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt V"/>
+        </action>
+        <!-- 朗读：把这个会话里 AI 写下的话念出来；与右上角喇叭同一个开关。默认不绑快捷键，可在 Keymap 里设置。 -->
+        <action
+                id="imux.ToggleSpeech"
+                class="com.github.izerui.imux.speech.ui.ToggleSpeechAction"
+                key="speech.action.start"
+                description="speech.action.start.description"
+                bundle="messages.ImuxBundle"
+                icon="/icons/speaker.svg">
+            <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
+                          relative-to-action="imux.CopySessionIdentity"/>
         </action>
     </actions>
 </idea-plugin>

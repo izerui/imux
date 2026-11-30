@@ -12,6 +12,7 @@ import com.github.izerui.imux.terminal.SessionDecorations
 import com.github.izerui.imux.terminal.SessionDecorationsListener
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.handoffActionGroup
+import com.github.izerui.imux.speech.ui.speechToggleAction
 import com.github.izerui.imux.terminal.promptRenameSessionTitle
 import com.github.izerui.imux.terminal.renameSessionTitleAction
 import com.github.izerui.imux.terminal.selectionAfterMigration
@@ -386,6 +387,7 @@ class AgentSessionTree(
                                     }
                                 },
                             )
+                            speechToggleAction(project, data.id)?.let(actions::add)
                             model.sessionOf(data.id)?.let { source ->
                                 actions.add(renameSessionTitleAction(project, source))
                                 actions.addSeparator()

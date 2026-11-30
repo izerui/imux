@@ -14,6 +14,7 @@ class PeerMcpProtocolTest {
         override suspend fun status() = result("status")
         override suspend fun enable(agent: String?) = result("enable:$agent")
         override suspend fun reviewOnce(agent: String?, instruction: String?) = result("review:$agent:$instruction")
+        override suspend fun speech(action: SpeechToolAction) = result("speech:$action")
         override suspend fun disable() = PeerToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = PeerToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -66,15 +67,41 @@ class PeerMcpProtocolTest {
     @Test fun `工具列表是会话工具包含单个进度入口且不暴露内部身份`() = runBlocking {
         val reply = PeerMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
         val tools = reply.getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject }
-        assertEquals(listOf("get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming"), tools.map { it["name"].asString })
+        assertEquals(
+            listOf(
+                "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
+                "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
+            ),
+            tools.map { it["name"].asString },
+        )
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
-        assertEquals(listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet()), properties)
+        assertEquals(
+            listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet()),
+            properties,
+        )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
         val progressDescription = tools[3]["description"].asString
         assertTrue(progressDescription.contains("directly", true))
         assertFalse(progressDescription.contains("stale", true))
         assertFalse(progressDescription.contains("observed foreground turn", true))
         assertTrue(tools[4]["description"].asString.contains("explicitly asks"))
+    }
+
+    @Test fun `朗读的三个工具各自分派到对应动作且不收参数`() = runBlocking {
+        val backend = Backend()
+        val protocol = PeerMcpProtocol(backend, this)
+        for ((name, action) in listOf(
+            "get_read_aloud_status" to "STATUS",
+            "enable_read_aloud" to "ENABLE",
+            "disable_read_aloud" to "DISABLE",
+        )) {
+            val reply = protocol.receive(call(name)).body!!.await()
+            val text = reply.getAsJsonObject("result").getAsJsonArray("content")[0].asJsonObject["text"].asString
+            assertTrue("$name 应分派到 $action：$text", text.contains("speech:$action"))
+            val rejected = protocol.receive(call(name, """{"agent":"claude"}""")).body!!.await()
+            assertEquals("$name 不接受参数", -32602, rejected.getAsJsonObject("error")["code"].asInt)
+        }
+        assertEquals(listOf("speech:STATUS", "speech:ENABLE", "speech:DISABLE"), backend.calls)
     }
 
     @Test fun `上报缺少字段不能当成获取上下文`() = runBlocking {

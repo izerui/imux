@@ -72,6 +72,12 @@ sealed interface SessionEvent {
     /** 助手的正文。工具调用之前的只是过程说明。 */
     data class AssistantText(val text: String) : SessionEvent
 
+    /**
+     * 记录里明确标为过程说明、不是回复的正文（Codex 的 commentary）。手机桥接不转发它（只转最终回复）；
+     * 朗读「全念」模式要念它，所以解码出来、由各消费方自己决定用不用。
+     */
+    data class AssistantNote(val text: String) : SessionEvent
+
     /** 助手发起一次工具调用：此前攒的正文是过程说明，作废。 */
     data object ToolStarted : SessionEvent
 

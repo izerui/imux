@@ -23,7 +23,8 @@ interface SessionDecorator {
 
     /**
      * 按钮放在右上角图标组最前面（true），还是排在结对、先聊再做、轨迹之后的原位（false）。
-     * 只有语音听写要求排第一；其余装饰（连接手机）保持原位，不能被挤动。
+     * 只有声音类按钮排最前：语音听写第一、朗读紧随其后（顺序由 plugin.xml 的 order 固定）；
+     * 其余装饰（连接手机）保持原位，不能被挤动。
      */
     val leading: Boolean get() = false
 

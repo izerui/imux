@@ -44,6 +44,19 @@ class TerminalBannerHostSourceTest {
         assertFalse("连接手机不能声明排在最前", bridgeDecorator.contains("leading = true"))
     }
 
+    /** 朗读喇叭紧跟在麦克风后面：两者都排最前，且注册顺序固定为麦克风在前。 */
+    @Test
+    fun `朗读喇叭排在麦克风之后、内置按钮之前`() {
+        val speechDecorator = SourceCode("src/main/kotlin/com/github/izerui/imux/speech/ui/SpeechDecorator.kt").normalized
+        assertTrue("朗读装饰要声明排在最前（与麦克风同组）", speechDecorator.contains("override val leading = true"))
+        val xml = java.io.File("src/main/resources/META-INF/plugin.xml").readText()
+        val voice = xml.indexOf("<sessionDecorator id=\"voice\"")
+        val speech = xml.indexOf("<sessionDecorator id=\"speech\" order=\"after voice\"")
+        assertTrue("麦克风装饰要有 id 供排序", voice >= 0)
+        assertTrue("朗读装饰要声明 order=\"after voice\"", speech >= 0)
+        assertTrue("注册顺序也是麦克风在前", voice < speech)
+    }
+
     @Test
     fun `会话轨迹是图标组里的开关按钮，不挂点外面收起`() {
         assertTrue(editor.normalized.contains("listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool))"))

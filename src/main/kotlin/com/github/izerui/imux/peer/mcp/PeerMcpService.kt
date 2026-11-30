@@ -36,6 +36,19 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 )
             },
         )
+        val speechTools = com.github.izerui.imux.speech.SpeechSessionTools(
+            target = {
+                if (project.isDisposed || !TerminalHost.getInstance(project).openTabsByTabId().containsKey(tabId)) null
+                else com.github.izerui.imux.speech.SpeechTarget(project, tabId, agentType)
+            },
+            control = com.github.izerui.imux.speech.SpeechService.getInstance(),
+            onSwitched = { enabled ->
+                notify(
+                    project,
+                    ImuxBundle.message(if (enabled) "speech.mcp.enabled" else "speech.mcp.disabled", titleOf(project, tabId)),
+                )
+            },
+        )
         return protocols.register(PeerMcpProtocol(object : PeerToolsBackend {
             override suspend fun lifecycle(event: String, sessionId: String) {
                 if (agentType != AgentType.CLAUDE) return
@@ -76,6 +89,8 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                     }, failed = !accepted)
                 }
             }
+
+            override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT) { speechTools.run(action) }
 
             override suspend fun status() = withContext(Dispatchers.EDT) { tools.status() }
             override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT) { tools.enable(agent) }

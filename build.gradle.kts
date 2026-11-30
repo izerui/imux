@@ -44,6 +44,10 @@ dependencies {
     // 飞书语音消息是 Ogg Opus，而飞书语音识别只收 16k pcm；JDK 解不了 Opus，用纯 Java 的 Concentus（BSD 风格许可证，无传递依赖）。
     implementation("io.github.jaredmdobson:concentus:1.0.2")
 
+    // 朗读：OpenAI 兼容的 /v1/audio/speech（open-tts 等）默认只回 MP3，JDK 的 javax.sound 解不了 MP3。
+    // JLayer 是纯 Java 的 MP3 解码器（LGPL，无传递依赖），三个平台都能直接把 PCM 交给 SourceDataLine。
+    implementation("javazoom:jlayer:1.0.1")
+
     testImplementation("junit:junit:4.13.2")
 
     intellijPlatform {

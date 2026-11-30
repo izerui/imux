@@ -572,6 +572,18 @@ class BridgeRouterTest {
         }
 
     @Test
+    fun `Codex 的过程说明不转发到手机，也不混进最终回复`() =
+        runBlocking {
+            registry.bind(robot, target)
+            router.onSessionEvents("tab-1", listOf(SessionEvent.UserText("开始")))
+            router.onSessionEvents(
+                "tab-1",
+                listOf(SessionEvent.AssistantNote("我先搜一下"), SessionEvent.AssistantText("结论"), SessionEvent.TurnEnded),
+            )
+            assertEquals(listOf("LOCAL:\n开始", "结论"), sentTexts())
+        }
+
+    @Test
     fun `一轮结束时还有后台任务：回复之后补一条；任务结束后的那一轮不再提示`() =
         runBlocking {
             registry.bind(robot, target)

@@ -760,6 +760,8 @@ class BridgeRouter(
         for (event in events) {
             when (event) {
                 is SessionEvent.AssistantText -> tab(tabId) { appendReply(binding.epoch, event.text) }
+                // 过程说明不转发到手机（只转最终回复），与解码出它之前一样
+                is SessionEvent.AssistantNote -> Unit
                 is SessionEvent.UserText -> {
                     // 上一轮没等到结算就开了新一轮：排着的状态先发，不能落到新一轮的输入后面
                     sendAfterReply(tabId)

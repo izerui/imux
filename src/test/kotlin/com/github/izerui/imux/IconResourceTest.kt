@@ -55,6 +55,15 @@ class IconResourceTest {
     }
 
     @Test
+    fun `朗读喇叭图标有深色变体，且两份只差颜色`() {
+        val light = icon("speaker.svg")
+        val dark = icon("speaker_dark.svg")
+        assertTrue(light.contains(lightColor))
+        assertTrue(dark.contains(darkColor) && !dark.contains(lightColor))
+        assertEquals(light.replace(lightColor, "COLOR"), dark.replace(darkColor, "COLOR"))
+    }
+
+    @Test
     fun `Agent 标签图标提供标准与高分辨率资源`() {
         listOf("codex.png", "codex_dark.png", "claude.png", "pi.png", "pi_dark.png").forEach { name ->
             val image = rasterIcon(name)

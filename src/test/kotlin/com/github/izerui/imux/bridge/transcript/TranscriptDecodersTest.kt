@@ -218,7 +218,8 @@ class TranscriptDecodersTest {
         assertTrue(CodexTranscriptDecoder.decode(item("""{"type":"reasoning","summary":[]}""")).isEmpty())
         val commentary = item("""{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"我先搜一下"}]}""")
         val answer = item("""{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"结论"}]}""")
-        assertTrue(CodexTranscriptDecoder.decode(commentary).isEmpty())
+        // 过程说明单独解成 AssistantNote：手机桥接不转发它，朗读「全念」时念它；不能混成 AssistantText
+        assertEquals(listOf(SessionEvent.AssistantNote("我先搜一下")), CodexTranscriptDecoder.decode(commentary))
         assertEquals(listOf(SessionEvent.AssistantText("结论")), CodexTranscriptDecoder.decode(answer))
     }
 

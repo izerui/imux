@@ -498,6 +498,9 @@ class TerminalHost(
     /** 打开着的标签的标题；标签已关闭时为 null。 */
     fun tabTitleOf(tabId: String): String? = files.values.firstOrNull { it.tabId == tabId }?.tabTitle
 
+    /** 打开着的标签是哪种 agent；标签已关闭时为 null。 */
+    fun agentTypeOfTab(tabId: String): AgentType? = files.values.firstOrNull { it.tabId == tabId }?.agentType
+
     /**
      * 当前开着标签页的 agent 种类。
      *

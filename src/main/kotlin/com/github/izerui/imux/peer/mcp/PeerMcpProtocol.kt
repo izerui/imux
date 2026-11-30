@@ -20,7 +20,11 @@ interface PeerToolsBackend {
     suspend fun reviewOnce(agent: String?, instruction: String?): PeerToolResult
     suspend fun progress(args: JsonObject): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
     suspend fun lifecycle(event: String, sessionId: String) = Unit
+    suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
 }
+
+/** 朗读的三个工具：查状态、开、关。 */
+enum class SpeechToolAction { STATUS, ENABLE, DISABLE }
 
 /** `imux_session` 服务：调用方终端自己这个会话的结对编程开关。 */
 class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: CoroutineScope) {
@@ -50,6 +54,13 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
+        SPEECH_TOOLS[name]?.let { action ->
+            if (args.keySet().isNotEmpty()) return error(-32602, "Unsupported argument")
+            return McpRpcReply(200, scope.async {
+                val result = backend.speech(action)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
         if (name !in setOf(STATUS, ENABLE, DISABLE, REVIEW_ONCE)) return error(-32602, "Unknown tool")
         val allowed = when (name) {
             ENABLE -> setOf("agent")
@@ -76,6 +87,14 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
         private const val ENABLE = "enable_pair_programming"
         private const val DISABLE = "disable_pair_programming"
         private const val REVIEW_ONCE = "review_once"
+        private const val SPEECH_STATUS = "get_read_aloud_status"
+        private const val SPEECH_ENABLE = "enable_read_aloud"
+        private const val SPEECH_DISABLE = "disable_read_aloud"
+        private val SPEECH_TOOLS = mapOf(
+            SPEECH_STATUS to SpeechToolAction.STATUS,
+            SPEECH_ENABLE to SpeechToolAction.ENABLE,
+            SPEECH_DISABLE to SpeechToolAction.DISABLE,
+        )
 
         fun tools(): JsonArray = JsonArray().apply {
             add(tool(STATUS, "Read whether pair programming is on for this terminal's own session, which partner agent reviews it, whether a review is running, and which agent will review once after this turn (scheduled_reviewer).", readOnly = true))
@@ -94,6 +113,9 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
                 add("message", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1); addProperty("maxLength", 200) })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { listOf("percent", "message").forEach(::add) }) })
             add(tool(DISABLE, "Turn off pair programming for this terminal's own session and cancel a running review. Call only when the user explicitly asks to turn it off; never to skip, avoid or end a review of your own work.", readOnly = false))
+            add(tool(SPEECH_STATUS, "Read whether read-aloud is on for this terminal's own session (the IDE speaks the assistant's replies through the computer's speakers), whether it is speaking right now, and the last failure if any.", readOnly = true))
+            add(tool(SPEECH_ENABLE, "Turn on read-aloud for this terminal's own session: from now on the IDE speaks each new piece of the assistant's reply text through the computer's speakers (code blocks and tables are skipped). Only one session is read aloud at a time; turning it on here turns it off elsewhere. Use only when the user asks to have replies read aloud, e.g. \"read it to me\", \"念给我听\".", readOnly = false))
+            add(tool(SPEECH_DISABLE, "Turn off read-aloud for this terminal's own session and stop speaking immediately. Use when the user asks to stop reading aloud, e.g. \"stop reading\", \"别念了\".", readOnly = false))
         }
 
         private fun JsonObject.agentProperty() = add("agent", JsonObject().apply {

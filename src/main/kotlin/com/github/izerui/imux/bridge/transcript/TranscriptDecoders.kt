@@ -267,7 +267,13 @@ object CodexTranscriptDecoder : TranscriptDecoder {
         return when (payload.string("role")) {
             // 过程说明（commentary）不是最终回复；只有 final_answer 或没有标注的才算
             "assistant" -> if (payload.string("phase") == "commentary") {
-                emptyList()
+                val text =
+                    blocks(content)
+                        .filter { it.string("type") == "output_text" }
+                        .mapNotNull { it.string("text") }
+                        .joinToString("\n")
+                        .trim()
+                listOfNotNull(text.takeIf(String::isNotEmpty)?.let(SessionEvent::AssistantNote))
             } else {
                 val text =
                     blocks(content)

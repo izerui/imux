@@ -61,6 +61,12 @@ internal object AgentIcons {
     /** 会话轨迹：终端框里一条时间线。 */
     val trail: Icon = IconLoader.getIcon("/icons/trail.svg", javaClass)
 
+    /**
+     * 朗读：喇叭。AllIcons（262）里没有扬声器或音量图标（只有麦克风、摄像头和播放控制），
+     * 播放三角会被误认成「运行」，所以自绘，线宽与配色沿用本目录其它图标。
+     */
+    val speaker: Icon = IconLoader.getIcon("/icons/speaker.svg", javaClass)
+
     // 动画帧只建一次：标签页会反复来取图标，每次新建不只是浪费，
     // 还会让动画每次都从第一帧重来，看着像卡住。
     private val claudeBusy by lazy { spinning(claude) }
