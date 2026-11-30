@@ -178,13 +178,15 @@ class AgentGuidanceTest {
             val text = agentGuidance(zh, idea, true, role)!!
             val rule =
                 if (zh) "先用这组 MCP 工具快速找到相关声明" else "start with these MCP tools to quickly locate relevant declarations"
-            val editing = if (zh) "先查受影响的用法。" else "Before changing an existing function, method, class or field, trace the affected uses."
+            // 干活的「改前先查用法」只在「什么时候用哪个」里讲一次，摸清链路一节不再重复。
+            val editing = if (zh) "动手改一个已有的函数" else "Before you change an existing function"
             val reviewing = if (zh) "先查改动涉及的函数、类、字段被谁在用" else "trace who uses the functions, classes and fields it touches"
             assertTrue(text.contains(rule))
             val intro = text.substringBefore("\n## ")
             assertTrue(intro.contains(if (zh) "比单靠文本搜索更快" else "faster than text search alone"))
             assertTrue(intro.contains(if (zh) "把相关实现仔细读完整" else "read the relevant implementations carefully and in full"))
             assertEquals(role == GuidanceRole.WORKER, text.contains(editing))
+            if (role == GuidanceRole.WORKER) assertEquals("改前先查用法只讲一次", text.indexOf(editing), text.lastIndexOf(editing))
             assertEquals(role == GuidanceRole.INVESTIGATOR, text.contains(reviewing))
             assertFalse(agentGuidance(zh, idea, false, role).orEmpty().contains(rule))
         }
@@ -312,8 +314,10 @@ class AgentGuidanceTest {
             // 「什么时候用哪个」一节在前面也会点到其中几个，所以按节取文字比对，不用第一次出现的位置。
             val lookSection = text.substring(lookAt, onDemandAt)
             val onDemandSection = text.substring(onDemandAt)
+            // 按名字找符号只在「什么时候用哪个」里讲，看清一节不再重复。
+            assertFalse("search_symbol", lookSection.contains("`search_symbol`"))
+            assertTrue("search_symbol", text.substring(0, lookAt).contains("`search_symbol`"))
             for (tool in listOf(
-                "search_symbol",
                 "get_symbol_info",
                 "read_file",
                 "analyze_calls",
@@ -330,6 +334,15 @@ class AgentGuidanceTest {
     }
 
     // region 什么时候用哪个
+
+    /** 「什么时候用哪个」已经讲了的，后面各节不再重复；重复会拉长篇幅、冲淡重点。 */
+    @Test
+    fun `干活的中文和英文引导词里，按名字找符号和改名各只点名一次`() {
+        assertEquals("中文 search_symbol", 1, Regex("`search_symbol`").findAll(zhFull).count())
+        assertEquals("英文 search_symbol", 1, Regex("`search_symbol`").findAll(enFull).count())
+        assertEquals("中文 rename_refactoring", 1, Regex("`rename_refactoring`").findAll(zhFull).count())
+        assertEquals("英文 rename_refactoring", 1, Regex("`rename_refactoring`").findAll(enFull).count())
+    }
 
     @Test
     fun `干活的中文引导词紧接开头讲什么时候用哪个，找名字、看大纲、改前、改名、改完各有一条`() {

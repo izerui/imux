@@ -98,7 +98,7 @@ private interface GuidanceText {
 }
 
 private object EN : GuidanceText {
-    private val outline = "- To see how a file fits together, `file_outline` lists declarations and their lines, including parent types and interfaces when available. Their absence does not prove there are none; use `type_hierarchy` when inheritance matters to the conclusion. A method's position can go straight into a reference or call query. Read the relevant implementation in full to understand its behavior. If several parts share state and their interaction is still unclear, read the whole file."
+    private val outline = "- `file_outline` lists declarations and their lines, with parent types and interfaces when available. Their absence does not prove there are none; use `type_hierarchy` when inheritance matters to the conclusion. A method's position can go straight into a reference or call query. Read the relevant implementation in full to understand its behavior. If several parts share state and their interaction is still unclear, read the whole file."
 
     override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
         append("You are working inside a JetBrains IDE such as IntelliJ IDEA, PyCharm, WebStorm, GoLand, Rider or CLion. ")
@@ -126,7 +126,7 @@ private object EN : GuidanceText {
         if (worker) {
             append("\n- Before you change an existing function, method, class or field (renaming it, adding or removing parameters, changing its return value or behavior, deleting it, or changing what a field means): $usage. $missed")
             if (ideaMcp) {
-                append("\n- To rename a function, class, field or variable: `rename_refactoring` from `idea`, which updates every use; renaming by hand misses or breaks some.")
+                append("\n- To rename a function, class, field or variable: `rename_refactoring` from `idea`, which updates every use and tells apart same-named things in other scopes; renaming by hand misses or breaks some.")
                 append("\n- After changing code and before telling the user it is done: `lint_files` from `idea` on the changed files, and `build_project` when the change reaches other files. They use the project's full IDE configuration, so they catch compiler and framework problems that generic checkers miss.")
             }
         } else {
@@ -143,7 +143,7 @@ private object EN : GuidanceText {
 
     override fun look(codeTools: Boolean, worker: Boolean): String = buildString {
         append("## See the code clearly\n")
-        append("\n- To find what a name refers to, `search_symbol` locates candidate declarations and `get_symbol_info` shows their type, signature and documentation.")
+        append("\n- `get_symbol_info` shows a name's type, signature and documentation.")
         if (codeTools) append("\n$outline")
         append("\n- To see how a dependency actually behaves, `read_file` reads library sources inside JARs and decompiled classes; do not infer it from memory.")
         append("\n- To see how modules depend on each other, use `get_project_modules` and `get_project_dependencies`. When the user mentions a file they just opened, `get_all_open_file_paths` can narrow it down.")
@@ -163,7 +163,7 @@ private object EN : GuidanceText {
                 - To see which contract a method or type implements, follow `supers` in `type_hierarchy`. When the contract changes, `implementations` shows which implementations may need updating.
                 - To trace a value, use `find_references` on its parameter, field or shared state and inspect the read and write sites; for state lifecycle questions, also check who clears it and whether exceptional exits skip cleanup. When the meaning of a return value changes, callers can reveal where the old meaning is still assumed.
 
-                ${if (worker) "Before changing an existing function, method, class or field, trace the affected uses." else "When reviewing an existing or proposed change, trace who uses the functions, classes and fields it touches."} Follow the locations returned by the queries and read the relevant callers and implementations, including code outside the diff, to understand how each entry point reaches the behavior and ${if (worker) "determine what to inspect, change or verify" else "determine what to investigate"}. Follow relationships that may affect the conclusion; unrelated branches need not be expanded.
+                ${if (worker) "" else "When reviewing an existing or proposed change, trace who uses the functions, classes and fields it touches. "}Follow the locations returned by the queries and read the relevant callers and implementations, including code outside the diff, to understand how each entry point reaches the behavior and ${if (worker) "determine what to inspect, change or verify" else "determine what to investigate"}. Follow relationships that may affect the conclusion; unrelated branches need not be expanded.
 
                 An empty result means this query found nothing, not that the code is unused. If the answer matters, check the declared interfaces, base methods, registrations or callbacks against the implementation. A call marked `via` is found through a shared contract; inspect the receiver before claiming which implementation runs.
             """.trimIndent(),
@@ -174,7 +174,6 @@ private object EN : GuidanceText {
         """
             ## While editing
 
-            - `rename_refactoring` updates references the IDE resolves to the declaration being renamed. It can distinguish a method with the same name in a different scope.
             - When the project configures its code style in the IDE, `reformat_file` applies those settings.
         """.trimIndent()
 
@@ -185,8 +184,8 @@ private object EN : GuidanceText {
 
                 Saying the work is done takes evidence. What result will the user get in practice? How much of that have you verified? Check which paths the test assertions actually cover. If the evidence covers only an intermediate step, verify the final result through the entry point the user normally uses. If the environment limits what you can check, say how far you got and what still needs confirmation. The IDE can help verify different aspects of the change.
 
-                - When the change reaches other files, `build_project` builds the current IDE project and reports compiler errors with file and line.
-                - `lint_files` reports errors, warnings and framework inspections enabled for the project, such as Spring annotations, Android resources and JPA mappings. When you change something other code uses, the callers' files are also worth checking.
+                - `build_project` reports compiler errors with file and line.
+                - `lint_files` also covers framework inspections enabled for the project, such as Spring annotations, Android resources and JPA mappings. When you change something other code uses, check the callers' files too.
             """.trimIndent(),
         )
         append("\n- ")
@@ -212,7 +211,7 @@ private object EN : GuidanceText {
 }
 
 private object ZH : GuidanceText {
-    private val outline = "- 想先纵观一个文件、决定从哪下手，用 `file_outline`。它列出文件里的声明和各自所在的行，可用时还会标出父类和接口。未列出不代表不存在；继承关系影响判断时，用 `type_hierarchy` 确认。认准一个方法以后，它的位置可以直接交给引用或调用查询。要判断一段代码的实际行为，先把相关实现读完整。如果几处逻辑共用同一份状态，读完局部仍拿不准它们怎样配合，就通读这个文件。"
+    private val outline = "- `file_outline` 列出文件里的声明和各自所在的行，可用时还会标出父类和接口。未列出不代表不存在；继承关系影响判断时，用 `type_hierarchy` 确认。认准一个方法以后，它的位置可以直接交给引用或调用查询。要判断一段代码的实际行为，先把相关实现读完整。如果几处逻辑共用同一份状态，读完局部仍拿不准它们怎样配合，就通读这个文件。"
 
     override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
         append("你正在 JetBrains IDE（IntelliJ IDEA、PyCharm、WebStorm、GoLand、Rider、CLion 等）里工作。")
@@ -240,7 +239,7 @@ private object ZH : GuidanceText {
         if (worker) {
             append("\n- 动手改一个已有的函数、方法、类或字段之前（改名、加减参数、改返回值、改行为、删除、改字段的含义）：$usage。$missed")
             if (ideaMcp) {
-                append("\n- 要给一个函数、类、字段或变量改名：用 `idea` 的 `rename_refactoring`，所有用到的地方一起改；逐处手改容易漏改、错改。")
+                append("\n- 要给一个函数、类、字段或变量改名：用 `idea` 的 `rename_refactoring`，所有用到的地方一起改，其他作用域里恰好同名的不会误改；逐处手改容易漏改、错改。")
                 append("\n- 改完代码、准备告诉用户做完了之前：用 `idea` 的 `lint_files` 查改过的文件，改动牵涉其他文件时再用 `build_project` 编译一遍。它们用的是工程在 IDE 里的完整配置，能查出通用查错工具发现不了的编译器和框架问题。")
             }
         } else {
@@ -257,7 +256,7 @@ private object ZH : GuidanceText {
 
     override fun look(codeTools: Boolean, worker: Boolean): String = buildString {
         append("## 看清代码\n")
-        append("\n- 一个名字指的是什么，`search_symbol` 按名字找到候选声明，`get_symbol_info` 看它的类型、签名和文档。")
+        append("\n- `get_symbol_info` 看一个名字的类型、签名和文档。")
         if (codeTools) append("\n$outline")
         append("\n- 依赖库里的东西到底怎么实现，用 `read_file` 读依赖库的源码和反编译出来的类，不要凭记忆推断。")
         append("\n- 模块之间怎么依赖，用 `get_project_modules` 和 `get_project_dependencies` 看工程结构。用户提到“刚才打开的那个文件”时，`get_all_open_file_paths` 可以列出 IDE 当前打开的文件，帮助缩小范围。")
@@ -277,7 +276,7 @@ private object ZH : GuidanceText {
                 - 它重写、实现了谁，又被谁重写、实现，用 `type_hierarchy`。往上看 `supers`，能找到它得遵守的约定。改的是约定本身，往下看 `implementations`，能找到哪些实现也得跟着变。
                 - 一个值从哪来、流到哪去，可以对参数、字段或共享状态用 `find_references`，沿 IDE 找到的使用位置看谁在写、谁在读；涉及状态生命周期时，还要看谁负责清理，以及异常退出时是否遗漏。改了方法返回值的含义，也可以沿调用处看，哪些地方还按旧约定处理结果。
 
-                ${if (worker) "动手改一个已有的函数、方法、类或字段之前，先查受影响的用法。" else "审查已有改动或评估拟议方案时，先查改动涉及的函数、类、字段被谁在用。"} 顺着查到的位置阅读相关调用方和实现，包括差异之外的代码，弄清各个入口是怎样走到这段逻辑的，并据此${if (worker) "确定需要检查、修改或验证的范围" else "确定需要核查的范围"}。可能影响结论的关系继续追查，无关分支不必展开。
+                ${if (worker) "" else "审查已有改动或评估拟议方案时，先查改动涉及的函数、类、字段被谁在用。"}顺着查到的位置阅读相关调用方和实现，包括差异之外的代码，弄清各个入口是怎样走到这段逻辑的，并据此${if (worker) "确定需要检查、修改或验证的范围" else "确定需要核查的范围"}。可能影响结论的关系继续追查，无关分支不必展开。
 
                 查不到，只能说明这次没找到，不能直接说没人用。这个判断关系到结论时，沿声明中的接口、父类、注册位置或回调继续核对。结果标了 `via`，说明调用经过共同的约定；具体落到哪个实现，还要看实际传入的对象。
             """.trimIndent(),
@@ -288,7 +287,6 @@ private object ZH : GuidanceText {
         """
             ## 改的时候
 
-            - 重命名符号时，`rename_refactoring` 按声明身份更新 IDE 识别出的引用。其他作用域里恰好有同名方法时，IDE 能把两者区分开。
             - 工程在 IDE 里配置了代码风格时，`reformat_file` 可以按这套设置格式化文件。
         """.trimIndent()
 
@@ -299,8 +297,8 @@ private object ZH : GuidanceText {
 
                 “做完了”是一个需要证据的判断。用户实际使用时会得到什么结果？手里的证据验证到了哪一步？看看测试断言实际覆盖了哪些路径。如果只验证了中间一段，就从实际入口核对最终结果。受环境限制时，说清楚已经验证到哪里，哪一步还有待确认。看这次改动要验证什么，IDE 能在相应的环节提供证据。
 
-                - 能不能编译。改动牵涉其他文件时，`build_project` 可以按当前 IDE 工程构建，给出带文件和行号的编译错误。
-                - IDE 能查到哪些问题。`lint_files` 可以看文件里的错误和警告，也能查到工程启用的框架规则，例如 Spring 注解、Android 资源和 JPA 映射。改了别处在用的函数或字段时，调用方所在的文件也值得一起看。
+                - `build_project` 给出带文件和行号的编译错误。
+                - `lint_files` 还能查到工程启用的框架规则，例如 Spring 注解、Android 资源和 JPA 映射。改了别处在用的函数或字段时，调用方所在的文件也一起查。
             """.trimIndent(),
         )
         append("\n- ")
