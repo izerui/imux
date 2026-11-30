@@ -31,6 +31,32 @@ class ProgressTurnBoundariesTest {
     }
 
     @Test
+    fun `停止钩子后运行态迟迟不空闲也必须在宽限期后收起`() {
+        val record = ProgressRecord { now }
+        record.start()
+        record.requestFinish()
+        now += 1_000
+        record.observe(true, sessionRunning = true)
+        assertTrue("停止钩子后先给运行态一点收尾时间", record.snapshot().active)
+
+        now += 5_000
+        record.observe(true, sessionRunning = true)
+        assertFalse("运行态一直停在忙碌，进度条不能永久显示执行中", record.snapshot().active)
+        assertEquals(ProgressEndReason.NORMAL, record.snapshot().endReason)
+    }
+
+    @Test
+    fun `宽限期过后开始的新一轮不会被上一轮的停止钩子收起`() {
+        val record = ProgressRecord { now }
+        record.start()
+        record.requestFinish()
+        now += 10_000
+        record.start()
+        record.observe(true, sessionRunning = true)
+        assertTrue("新一轮的 UserPromptSubmit 已经清掉停止请求", record.snapshot().active)
+    }
+
+    @Test
     fun `Claude短轮次无需先采到忙碌也能在停止后收起`() {
         val record = ProgressRecord { now }
         record.start()

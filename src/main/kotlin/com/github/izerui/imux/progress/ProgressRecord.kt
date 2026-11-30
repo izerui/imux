@@ -106,6 +106,13 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         val latestUpdate = listOfNotNull(value.reportedAt, startedAt, waitingChangedAt, finishRequestedAt).maxOrNull()
         if (latestUpdate != null && latestUpdate > sampledAt) return
         if (active) {
+            // 停止钩子已经确认本轮结束，运行态却迟迟不回到空闲（后台命令、状态文件滞后）：
+            // 不能再无限期挂着「执行中」。新一轮的 UserPromptSubmit 会清掉 finishRequestedAt，
+            // 真要继续跑的那一轮因此不受影响。
+            if (finishRequestedAt?.let { sampledAt - it >= FINISH_GRACE_MILLIS } == true) {
+                finish(endReason ?: ProgressEndReason.NORMAL, sampledAt)
+                return
+            }
             if (!value.active) value = ProgressSnapshot(active = true)
             value = value.copy(active = true, waiting = waiting ?: externalWaiting, endReason = null)
             runtimeSeenActive = true
@@ -125,6 +132,17 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         finishRequestedAt = null
         endedAt = maxOf(endedAt ?: Long.MIN_VALUE, at)
         if (waitingChangedAt?.let { it <= at } != false) externalWaiting = false
+    }
+
+    private companion object {
+        /**
+         * 停止钩子之后还给运行态多久回到空闲。
+         *
+         * 停止钩子只是「回答已经结束」，排在它后面的钩子还要几百毫秒；但实测会出现运行态一直
+         * 停在 busy/shell（后台命令、状态文件滞后），进度条于是永久挂着「执行中 · 尚未上报进度」。
+         * 5 秒足够越过正常收尾，又短到用户不会觉得卡住。
+         */
+        const val FINISH_GRACE_MILLIS = 5_000L
     }
 
     @Synchronized

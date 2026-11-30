@@ -94,4 +94,29 @@ class RunningSessionsTest {
 
         assertEquals(setOf("s1"), running)
     }
+
+    /**
+     * 真实故障：会话文件停在工具结果那一行，推断一直是「执行中」；CLI 写的运行态早已 idle。
+     * 两边并集就会让进度条永久挂着「执行中 · 尚未上报进度」。
+     */
+    @Test
+    fun `运行态说空闲时文件推断的陈旧执行态不得翻案`() {
+        assertTrue(RunningSessions.of(snapshot("s1" to "idle"), setOf("s1")).isEmpty())
+        assertTrue(RunningSessions.workingOf(snapshot("s1" to "idle"), setOf("s1")).isEmpty())
+    }
+
+    @Test
+    fun `等待确认时同样以运行态为准`() {
+        assertTrue(RunningSessions.of(snapshot("s1" to "waiting"), setOf("s1")).isEmpty())
+        assertTrue(RunningSessions.workingOf(snapshot("s1" to "waiting"), setOf("s1")).isEmpty())
+    }
+
+    /** 运行态里没有的会话（codex、pi、进程已退出）仍然靠文件推断补上。 */
+    @Test
+    fun `运行态查不到的会话仍由文件推断计入`() {
+        val runtime = snapshot("s1" to "idle")
+
+        assertEquals(setOf("c1"), RunningSessions.of(runtime, setOf("c1")))
+        assertEquals(setOf("c1"), RunningSessions.workingOf(runtime, setOf("c1")))
+    }
 }
