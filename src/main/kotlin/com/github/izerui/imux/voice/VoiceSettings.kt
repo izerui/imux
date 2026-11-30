@@ -20,9 +20,14 @@ class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(V
 
     fun removeListener(listener: (VoiceSettingsState) -> Unit) { listeners.remove(listener) }
 
+    /**
+     * 修改并通知监听者；值没变时不通知。监听者在调用线程上收到回调（可能是桥的 IO 线程），
+     * 需要碰界面的监听者自行切到 EDT。
+     */
     fun update(transform: (VoiceSettingsState) -> VoiceSettingsState) {
-        updateState { transform(it) }
-        listeners.forEach { it(state) }
+        val before = state
+        val after = updateState { transform(it) }
+        if (after != before) listeners.forEach { it(after) }
     }
 
     companion object {
@@ -33,16 +38,16 @@ class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(V
 /**
  * @param nodePath 手动指定的 node 可执行文件；空串表示自动探测。
  * @param sogouAppPath 手动指定的搜狗语音助手 .app；空串表示自动探测。
- * @param autoSubmit 识别出的稳定句是否自动回车发送；默认只填入输入行。
- * @param copyToClipboardMode true 时识别结果不进终端，改写剪贴板。
+ * @param autoSubmit 识别出的稳定句是否自动回车发送；默认开启。
+ * @param autoSubmitDelaySeconds 自动发送前等待多久没有新句子，留出补充、改口的时间。
  * @param lastWorkingVersion 上次成功识别所用的搜狗版本，用于检测其升级后提示。
  */
 data class VoiceSettingsState(
     @JvmField val enabled: Boolean = true,
     @JvmField val nodePath: String = "",
     @JvmField val sogouAppPath: String = "",
-    @JvmField val autoSubmit: Boolean = false,
+    @JvmField val autoSubmit: Boolean = true,
+    @JvmField val autoSubmitDelaySeconds: Int = 3,
     @JvmField val language: String = "zh-cmn-Hans-CN",
-    @JvmField val copyToClipboardMode: Boolean = false,
     @JvmField val lastWorkingVersion: String = "",
 )

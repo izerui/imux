@@ -1,19 +1,20 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.engine
 
+import com.github.izerui.imux.ImuxBundle
 import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** 探测到的搜狗语音助手安装。[archNodeDir] 是当前 CPU 架构对应的 prebuilds 目录。 */
+/** 探测到的搜狗语音助手安装；[version] 取不到（Windows）时为 null。 */
 data class SogouInstallation(
     val appRoot: String,
-    val version: String,
-    val archNodeDir: String,
+    val version: String?,
 )
 
 sealed interface DetectionResult {
     data class Found(val install: SogouInstallation) : DetectionResult
 
+    /** [reason] 已按插件语言本地化，可直接给用户看。 */
     data class Missing(val reason: String) : DetectionResult
 }
 
@@ -50,11 +51,11 @@ class VoiceInstallationDetector(
 
     override fun detect(configuredPath: String): DetectionResult {
         if (!mac && !windows) {
-            return DetectionResult.Missing("Linux 平台不支持语音听写：搜狗未提供 Linux 识别模块")
+            return DetectionResult.Missing(ImuxBundle.message("voice.settings.linux.unsupported"))
         }
         val appRoot = configuredPath.ifBlank { defaultAppRoot() }
         if (!exists(appRoot)) {
-            return DetectionResult.Missing("未找到搜狗语音助手安装：$appRoot")
+            return DetectionResult.Missing(ImuxBundle.message("voice.detect.not.found", appRoot))
         }
         val resources = if (mac) "$appRoot/Contents/Resources" else "$appRoot/Resources"
         val tencent = "$resources/app.asar.unpacked/node_modules/@tencent"
@@ -62,24 +63,17 @@ class VoiceInstallationDetector(
         for (pkg in PACKAGES) {
             val nodeFile = "$tencent/$pkg/prebuilds/$archDir/@tencent+$pkg.node"
             if (!exists(nodeFile)) {
-                return DetectionResult.Missing("搜狗安装中缺少识别文件：$nodeFile")
+                return DetectionResult.Missing(ImuxBundle.message("voice.detect.file.missing", nodeFile))
             }
         }
         if (mac) {
             val framework = "$resources/BeaconAPI_Base.framework/Versions/A/BeaconAPI_Base"
             if (!exists(framework)) {
-                return DetectionResult.Missing("搜狗安装中缺少 BeaconAPI_Base.framework：$framework")
+                return DetectionResult.Missing(ImuxBundle.message("voice.detect.file.missing", framework))
             }
         }
-        // Windows 版本来源待真机核实（安装目录可能无 Info.plist），取不到就用 unknown。
-        val version = if (mac) readMacVersion(appRoot) else null
-        return DetectionResult.Found(
-            SogouInstallation(
-                appRoot = appRoot,
-                version = version ?: "unknown",
-                archNodeDir = "$tencent/sogou_native_nsrss_pc/prebuilds/$archDir",
-            ),
-        )
+        // Windows 版本来源待真机核实（安装目录可能无 Info.plist），取不到就是 null。
+        return DetectionResult.Found(SogouInstallation(appRoot, if (mac) readMacVersion(appRoot) else null))
     }
 
     private fun defaultAppRoot(): String =

@@ -20,9 +20,28 @@ class TerminalBannerHostSourceTest {
 
     @Test
     fun `其它功能以按钮加入图标组且语音提示使用独立通道`() {
-        assertTrue(editor.normalized.contains("SessionDecorations.tools(project, virtualFile, this) { source ->"))
+        assertTrue(editor.normalized.contains("SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = true)"))
+        assertTrue(editor.normalized.contains("SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = false)"))
         assertTrue(editor.normalized.contains("if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE) else noticeOverlay.sink(source)"))
         assertTrue(editor.normalized.contains("setLayer(toolStrip.component, JLayeredPane.PALETTE_LAYER)"))
+    }
+
+    /** 语音按钮排第一，连接手机按钮留在结对、先聊再做、轨迹之后的原位，不能被语音挤动。 */
+    @Test
+    fun `图标组顺序是语音在前而连接手机仍在轨迹之后`() {
+        val n = editor.normalized
+        val voice = n.indexOf("leadingButtons +")
+        val builtIn = n.indexOf("listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +")
+        val phone = n.indexOf("decorationButtons + ToolPill(infoTool) + warning")
+        assertTrue("找不到语音按钮", voice >= 0)
+        assertTrue("找不到内置按钮", builtIn >= 0)
+        assertTrue("找不到连接手机等装饰按钮", phone >= 0)
+        assertTrue("语音按钮应排在内置按钮之前", voice < builtIn)
+        assertTrue("连接手机应排在内置按钮之后", builtIn < phone)
+        val voiceDecorator = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceDictationDecorator.kt").normalized
+        assertTrue("语音装饰声明排在最前", voiceDecorator.contains("override val leading = true"))
+        val bridgeDecorator = SourceCode("src/main/kotlin/com/github/izerui/imux/bridge/ui/BridgeSessionDecorator.kt").normalized
+        assertFalse("连接手机不能声明排在最前", bridgeDecorator.contains("leading = true"))
     }
 
     @Test

@@ -11,13 +11,10 @@
  *
  * 输入（stdin，每行一个 JSON）：
  *   {"type":"start"} {"type":"stop"} {"type":"cancel"} {"type":"shutdown"}
- *   {"type":"audio","pcm":"<base64 Int16 LE PCM 48k 单声道>"}（预留，本期不发送）
  * 输出（stdout，每行一个 JSON）：
- *   ready | started | volume | temp | final | error | complete
+ *   ready | started | temp | final | error | complete
  * 日志写 stderr；stdout 只输出协议行。
  */
-'use strict';
-
 import { createRequire } from 'node:module';
 import readline from 'node:readline';
 import os from 'node:os';
@@ -84,7 +81,6 @@ let state = S_IDLE;
 let engine = null;
 let recorder = null;
 let discardFinals = false;
-let lastVolumeAt = 0;
 
 function cleanup() {
   try {
@@ -105,19 +101,6 @@ function fail(code, message) {
   state = S_IDLE;
 }
 
-function rmsVolume(buf) {
-  // 每 480 个采样抽一个，足够反映音量
-  let sum = 0;
-  let n = 0;
-  for (let i = 0; i + 1 < buf.length; i += 960) {
-    const v = buf.readInt16LE(i);
-    sum += v * v;
-    n += 1;
-  }
-  if (n === 0) return 0;
-  return Math.min(1, Math.sqrt(sum / n) / 8000);
-}
-
 async function start() {
   if (state !== S_IDLE) return;
   state = S_STARTING;
@@ -133,9 +116,11 @@ async function start() {
       return;
     }
     if (!granted) {
-      fail('MIC_PERMISSION_DENIED', '没有麦克风权限');
+      fail('MIC_PERMISSION_DENIED', 'microphone permission denied');
       return;
     }
+    // 等授权弹窗期间用户可能已经停止或取消：不能再接着把引擎拉起来。
+    if (state !== S_STARTING) return;
   }
 
   let deviceUuid = '';
@@ -188,18 +173,13 @@ async function start() {
 
   const initRet = engine.initialize(params);
   if (initRet !== 0) {
-    fail('ENGINE_INIT_FAILED', `initialize 返回 ${initRet}`);
+    fail('ENGINE_INIT_FAILED', `initialize returned ${initRet}`);
     return;
   }
 
   recorder = new audioPkg.AudioRecorder({ sampleRate: 48000, channels: 1, bitsPerSample: 16 });
   recorder.on('data', (buf) => {
     if (state !== S_RECORDING || !engine) return;
-    const now = Date.now();
-    if (now - lastVolumeAt > 100) {
-      lastVolumeAt = now;
-      emit({ type: 'volume', value: Math.round(rmsVolume(buf) * 100) / 100 });
-    }
     const pcm = new Int16Array(buf.buffer, buf.byteOffset, buf.length / 2);
     try {
       engine.writeAudio(pcm);
@@ -211,7 +191,7 @@ async function start() {
 
   const startRet = engine.start();
   if (startRet !== 0) {
-    fail('ENGINE_START_FAILED', `start 返回 ${startRet}`);
+    fail('ENGINE_START_FAILED', `start returned ${startRet}`);
     return;
   }
   recorder.start();

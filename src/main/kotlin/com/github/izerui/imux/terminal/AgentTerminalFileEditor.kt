@@ -365,14 +365,19 @@ class AgentTerminalFileEditor(
         val infoTool = SessionInfoTool(project, virtualFile, this) { toolStrip?.component }
         val progressStore = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
         val progressNotices = noticeOverlay.sink(NoticeSource.PROGRESS)
+        val decorationNotices: (NoticeSource) -> NoticeSink = { source ->
+            if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE)
+            else noticeOverlay.sink(source)
+        }
+        // 语音听写排第一；连接手机等其余装饰仍在结对、先聊再做、轨迹之后的原位。
+        val leadingButtons =
+            SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = true).map(::ToolPill)
         val decorationButtons =
-            SessionDecorations.tools(project, virtualFile, this) { source ->
-                if (source == NoticeSource.VOICE) voiceNoticeOverlay.sink(NoticeSource.VOICE)
-                else noticeOverlay.sink(source)
-            }.map(::ToolPill)
+            SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = false).map(::ToolPill)
         val toolButtons =
-            decorationButtons +
+            leadingButtons +
                 listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
+                decorationButtons +
                 ToolPill(infoTool) + warning
         val toolStrip = TerminalToolStrip(resultChip, toolButtons)
         this.toolStrip = toolStrip

@@ -1,4 +1,6 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.ui
+
+import com.github.izerui.imux.voice.VoiceState
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

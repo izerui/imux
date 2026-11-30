@@ -1,4 +1,4 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -13,8 +13,8 @@ class VoiceProtocolTest {
     }
 
     @Test
-    fun `解析音量事件得到 0 到 1 的值`() {
-        assertEquals(VoiceEvent.Volume(0.42), VoiceProtocol.parseEvent("""{"type":"volume","value":0.42}"""))
+    fun `旧版桥脚本的音量事件被忽略而不是报错`() {
+        assertNull(VoiceProtocol.parseEvent("""{"type":"volume","value":0.42}"""))
     }
 
     @Test
@@ -51,28 +51,16 @@ class VoiceProtocolTest {
     }
 
     @Test
-    fun `非数字音量不会抛异常`() {
-        assertNull(VoiceProtocol.parseEvent("""{"type":"volume","value":"bad"}"""))
-    }
-
-    @Test
     fun `对象类型事件名称不会抛异常`() {
         assertNull(VoiceProtocol.parseEvent("""{"type":{}}"""))
     }
 
     @Test
     fun `命令序列化为桥脚本能识别的 JSON 行`() {
-        assertEquals("""{"type":"start"}""", VoiceCommand.Start.toLine())
-        assertEquals("""{"type":"stop"}""", VoiceCommand.Stop.toLine())
-        assertEquals("""{"type":"cancel"}""", VoiceCommand.Cancel.toLine())
-        assertEquals("""{"type":"shutdown"}""", VoiceCommand.Shutdown.toLine())
+        assertEquals("""{"type":"start"}""", VoiceCommand.START.toLine())
+        assertEquals("""{"type":"stop"}""", VoiceCommand.STOP.toLine())
+        assertEquals("""{"type":"cancel"}""", VoiceCommand.CANCEL.toLine())
+        assertEquals("""{"type":"shutdown"}""", VoiceCommand.SHUTDOWN.toLine())
     }
 
-    @Test
-    fun `音频命令携带 base64 的 PCM 数据`() {
-        assertEquals(
-            """{"type":"audio","pcm":"QUJDRA=="}""",
-            VoiceCommand.Audio("QUJDRA==").toLine(),
-        )
-    }
 }

@@ -1,9 +1,16 @@
 package com.github.izerui.imux.voice
 
-import com.github.izerui.imux.voice.VoiceState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import com.github.izerui.imux.voice.engine.BridgeConfig
+import com.github.izerui.imux.voice.engine.DetectionResult
+import com.github.izerui.imux.voice.engine.NodeExecutable
+import com.github.izerui.imux.voice.engine.NodeRuntimeDetector
+import com.github.izerui.imux.voice.engine.SogouInstallation
+import com.github.izerui.imux.voice.engine.VoiceBridge
+import com.github.izerui.imux.voice.engine.VoiceBridgeFiles
+import com.github.izerui.imux.voice.engine.VoiceCommand
+import com.github.izerui.imux.voice.engine.VoiceEvent
+import com.github.izerui.imux.voice.engine.VoiceInstallationSource
+import com.github.izerui.imux.voice.engine.VoiceResourceReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,7 +23,7 @@ class VoiceDictationServiceTest {
     val tmp = TemporaryFolder()
 
     private class FakeBridge : VoiceBridge {
-        @Volatile override var running = false
+        @Volatile var running = false
         val startedConfigs = mutableListOf<BridgeConfig>()
         val commands = mutableListOf<VoiceCommand>()
         var exited = false
@@ -34,8 +41,9 @@ class VoiceDictationServiceTest {
             exitCb = onExit
         }
 
-        override fun send(command: VoiceCommand) {
+        override fun send(command: VoiceCommand): Boolean {
             commands.add(command)
+            return running
         }
 
         override fun stopProcess() {
@@ -55,7 +63,6 @@ class VoiceDictationServiceTest {
         val states = mutableListOf<VoiceState>()
         val temps = mutableListOf<String>()
         val finals = mutableListOf<String>()
-        val volumes = mutableListOf<Double>()
         val errors = mutableListOf<String>()
         val notices = mutableListOf<String>()
 
@@ -65,10 +72,6 @@ class VoiceDictationServiceTest {
 
         override fun onTemp(text: String) {
             temps.add(text)
-        }
-
-        override fun onVolume(value: Double) {
-            volumes.add(value)
         }
 
         override fun onFinal(text: String) {
@@ -87,7 +90,7 @@ class VoiceDictationServiceTest {
     private fun detectorWith(
         node: NodeExecutable? = NodeExecutable("/usr/local/bin/node", "22.22.0"),
         result: DetectionResult = DetectionResult.Found(
-            SogouInstallation("/Applications/sogou.app", "1.0.12", "/arch"),
+            SogouInstallation("/Applications/sogou.app", "1.0.12"),
         ),
     ): Pair<NodeRuntimeDetector, VoiceInstallationSource> {
         val nodeDetector =
@@ -96,6 +99,7 @@ class VoiceDictationServiceTest {
                 pathEnv = node?.path?.substringBeforeLast('/').orEmpty(),
                 home = tmp.root.absolutePath,
                 isExecutable = { node != null && it == node.path },
+                windows = false,
                 runVersion = { node?.version },
             )
         val installDetector = VoiceInstallationSource { result }
@@ -106,13 +110,12 @@ class VoiceDictationServiceTest {
         bridge: FakeBridge,
         node: NodeExecutable? = NodeExecutable("/usr/local/bin/node", "22.22.0"),
         result: DetectionResult = DetectionResult.Found(
-            SogouInstallation("/Applications/sogou.app", "1.0.12", "/arch"),
+            SogouInstallation("/Applications/sogou.app", "1.0.12"),
         ),
         settings: VoiceSettings = VoiceSettings(),
     ): VoiceDictationService {
         val (nd, id) = detectorWith(node, result)
         return VoiceDictationService(
-            scope = CoroutineScope(Dispatchers.Unconfined),
             nodeDetector = nd,
             installationSource = id,
             bridgeFiles = VoiceBridgeFiles(tmp.root, object : VoiceResourceReader {
@@ -127,7 +130,7 @@ class VoiceDictationServiceTest {
     private fun VoiceDictationService.recordWith(sink: RecordingSink) = addSink(sink)
 
     @Test
-    fun `就绪并开始后进入录音状态并把临时结果与音量转给监听者`() = runBlocking {
+    fun `就绪并开始后进入录音状态并把临时结果转给监听者`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink()
@@ -136,17 +139,15 @@ class VoiceDictationServiceTest {
         val r = service.toggle()
         bridge.emit(VoiceEvent.Ready)
         bridge.emit(VoiceEvent.Started)
-        bridge.emit(VoiceEvent.Volume(0.3))
         bridge.emit(VoiceEvent.Temp("今天"))
 
         assertTrue(r is VoiceToggleResult.NowIn)
         assertEquals(VoiceState.RECORDING, service.state)
-        assertEquals(listOf(0.3), sink.volumes)
         assertEquals(listOf("今天"), sink.temps)
     }
 
     @Test
-    fun `稳定句作为最终结果转给监听者并记录可用版本`() = runBlocking {
+    fun `稳定句作为最终结果转给监听者并记录可用版本`() {
         val bridge = FakeBridge()
         val settings = VoiceSettings()
         val service = newService(bridge, settings = settings)
@@ -161,7 +162,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `停止并收到完成后回到空闲`() = runBlocking {
+    fun `停止并收到完成后回到空闲`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         service.toggle()
@@ -172,11 +173,11 @@ class VoiceDictationServiceTest {
         assertEquals(VoiceState.STOPPING, service.state)
         bridge.emit(VoiceEvent.Complete)
         assertEquals(VoiceState.IDLE, service.state)
-        assertTrue(bridge.commands.contains(VoiceCommand.Stop))
+        assertTrue(bridge.commands.contains(VoiceCommand.STOP))
     }
 
     @Test
-    fun `取消后本轮最终结果不投递给监听者`() = runBlocking {
+    fun `取消后本轮最终结果不投递给监听者`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink().also { service.addSink(it) }
@@ -189,12 +190,12 @@ class VoiceDictationServiceTest {
         bridge.emit(VoiceEvent.Complete)
 
         assertTrue(sink.finals.isEmpty())
-        assertTrue(bridge.commands.contains(VoiceCommand.Cancel))
+        assertTrue(bridge.commands.contains(VoiceCommand.CANCEL))
         assertEquals(VoiceState.IDLE, service.state)
     }
 
     @Test
-    fun `进程中途退出时进入错误状态并允许再次开始`() = runBlocking {
+    fun `进程中途退出时进入错误状态并允许再次开始`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink().also { service.addSink(it) }
@@ -214,7 +215,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `找不到 node 时返回带原因的不可用结果`() = runBlocking {
+    fun `找不到 node 时返回带原因的不可用结果`() {
         val bridge = FakeBridge()
         val service = newService(bridge, node = null)
         val r = service.toggle()
@@ -225,7 +226,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `未装搜狗时返回带原因的不可用结果`() = runBlocking {
+    fun `未装搜狗时返回带原因的不可用结果`() {
         val bridge = FakeBridge()
         val service =
             newService(
@@ -239,14 +240,14 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `搜狗版本与上次可用版本不同时给出非阻断提示但仍启动`() = runBlocking {
+    fun `搜狗版本与上次可用版本不同时给出非阻断提示但仍启动`() {
         val bridge = FakeBridge()
         val settings = VoiceSettings().apply { update { it.copy(lastWorkingVersion = "1.0.10") } }
         val service =
             newService(
                 bridge,
                 result = DetectionResult.Found(
-                    SogouInstallation("/Applications/sogou.app", "1.0.99", "/arch"),
+                    SogouInstallation("/Applications/sogou.app", "1.0.99"),
                 ),
                 settings = settings,
             )
@@ -261,7 +262,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `启动桥时把节点脚本搜狗路径和产品参数都传到位`() = runBlocking {
+    fun `启动桥时把节点脚本搜狗路径和产品参数都传到位`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         service.toggle()
@@ -274,11 +275,11 @@ class VoiceDictationServiceTest {
         assertEquals("1.0.12", cfg.productVersion)
         assertEquals("macos_trunk", cfg.productId)
         assertTrue(cfg.nodeModulesRoot.endsWith("bridge/node_modules"))
-        assertTrue(bridge.commands.contains(VoiceCommand.Start))
+        assertTrue(bridge.commands.contains(VoiceCommand.START))
     }
 
     @Test
-    fun `关闭设置立即停止录音并拒绝迟到结果`() = runBlocking {
+    fun `关闭设置立即停止录音并拒绝迟到结果`() {
         val bridge = FakeBridge()
         val settings = VoiceSettings()
         val service = newService(bridge, settings = settings)
@@ -294,7 +295,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `就绪前停止不会被迟到的就绪事件重新开启`() = runBlocking {
+    fun `就绪前停止不会被迟到的就绪事件重新开启`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         service.toggle()
@@ -302,12 +303,12 @@ class VoiceDictationServiceTest {
         bridge.emit(VoiceEvent.Ready)
         bridge.emit(VoiceEvent.Started)
         assertTrue(bridge.exited)
-        assertTrue(bridge.commands.none { it == VoiceCommand.Start })
+        assertTrue(bridge.commands.none { it == VoiceCommand.START })
         assertEquals(VoiceState.IDLE, service.state)
     }
 
     @Test
-    fun `正常完成后关闭本轮桥进程`() = runBlocking {
+    fun `正常完成后关闭本轮桥进程`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         service.toggle()
@@ -320,7 +321,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `关闭服务后迟到的最终结果不再投递`() = runBlocking {
+    fun `关闭服务后迟到的最终结果不再投递`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink().also { service.addSink(it) }
@@ -335,12 +336,121 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `关闭服务时桥进程被停止`() = runBlocking {
+    fun `关闭服务时桥进程被停止`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         service.toggle()
         bridge.emit(VoiceEvent.Ready)
         service.shutdown()
         assertTrue(bridge.exited)
+    }
+
+    /** 真实缺陷：探测 node 期间再按一次，界面回到空闲，后台却照样拉起录音进程。 */
+    @Test
+    fun `探测前置条件期间用户停止则不再拉起桥进程`() {
+        val bridge = FakeBridge()
+        lateinit var service: VoiceDictationService
+        val nodeDetector =
+            NodeRuntimeDetector(
+                pathEnv = "/usr/local/bin",
+                home = tmp.root.absolutePath,
+                windows = false,
+                isExecutable = { it == "/usr/local/bin/node" },
+                // 模拟 `node -v` 还没返回时用户又按了一次
+                runVersion = { service.toggle(); "22.0.0" },
+            )
+        service =
+            VoiceDictationService(
+                nodeDetector = nodeDetector,
+                installationSource = { DetectionResult.Found(SogouInstallation("/Applications/sogou.app", "1.0.12")) },
+                bridgeFiles = VoiceBridgeFiles(tmp.root) { ByteArray(1) },
+                settings = VoiceSettings(),
+                bridgeFactory = { bridge },
+                productId = "macos_trunk",
+            )
+
+        service.toggle()
+
+        assertTrue("停止后不能再起桥", bridge.startedConfigs.isEmpty())
+        assertEquals(VoiceState.IDLE, service.state)
+    }
+
+    /** 真实缺陷：识别出错后旧 node 进程不关，每重试一次漏一个进程。 */
+    @Test
+    fun `识别出错时关闭本轮桥进程并进入可重试的错误状态`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val sink = RecordingSink().also { service.addSink(it) }
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+
+        bridge.emit(VoiceEvent.Error("ENGINE_ERROR", "-1: network"))
+
+        assertTrue("出错的桥必须被关闭", bridge.exited)
+        assertEquals(VoiceState.ERROR, service.state)
+        assertTrue(sink.errors.single().contains("network"))
+    }
+
+    @Test
+    fun `麦克风被拒时给出可操作的本地化说明而不是原始错误码`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val sink = RecordingSink().also { service.addSink(it) }
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+
+        bridge.emit(VoiceEvent.Error("MIC_PERMISSION_DENIED", "microphone permission denied"))
+
+        assertEquals(VoiceState.ERROR, service.state)
+        assertTrue(sink.errors.single().contains("icrophone"))
+        assertTrue("不能把错误码原样给用户", sink.errors.single().none { it == '_' })
+    }
+
+    /** 真实缺陷：node 路径无效时 ProcessBuilder 抛异常，按钮永远停在“启动中”。 */
+    @Test
+    fun `桥进程启动失败时回到可重试状态而不是卡在启动中`() {
+        val failing =
+            object : VoiceBridge {
+                override fun start(
+                    cfg: BridgeConfig,
+                    onEvent: (VoiceEvent) -> Unit,
+                    onExit: (Int?) -> Unit,
+                ) = throw java.io.IOException("Cannot run program \"node\"")
+
+                override fun send(command: VoiceCommand) = false
+
+                override fun stopProcess() = Unit
+            }
+        val (nd, id) = detectorWith()
+        val service =
+            VoiceDictationService(
+                nodeDetector = nd,
+                installationSource = id,
+                bridgeFiles = VoiceBridgeFiles(tmp.root) { ByteArray(1) },
+                settings = VoiceSettings(),
+                bridgeFactory = { failing },
+                productId = "macos_trunk",
+            )
+
+        val r = service.toggle()
+
+        assertTrue(r is VoiceToggleResult.Unavailable)
+        assertEquals(VoiceState.UNAVAILABLE, service.state)
+    }
+
+    @Test
+    fun `每句都识别时只在版本变化那一次写设置`() {
+        val bridge = FakeBridge()
+        val settings = VoiceSettings()
+        var notifications = 0
+        settings.addListener { notifications++ }
+        val service = newService(bridge, settings = settings)
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        repeat(3) { bridge.emit(VoiceEvent.Final("第${it}句。")) }
+
+        assertEquals(1, notifications)
     }
 }

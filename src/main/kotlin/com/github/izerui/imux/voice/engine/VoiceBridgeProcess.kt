@@ -1,7 +1,9 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.engine
 
+import com.intellij.openapi.diagnostic.logger
 import java.io.BufferedReader
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 
@@ -18,15 +20,16 @@ data class BridgeConfig(
 
 /** 听写状态机与桥进程之间的窄接口，便于测试注入假实现。 */
 interface VoiceBridge {
-    val running: Boolean
-
+    /** 启动失败（node 路径无效、权限不足）时抛 [IOException]，由调用方转成可重试的错误。 */
+    @Throws(IOException::class)
     fun start(
         cfg: BridgeConfig,
         onEvent: (VoiceEvent) -> Unit,
         onExit: (Int?) -> Unit,
     )
 
-    fun send(command: VoiceCommand)
+    /** 进程已退出或管道已关闭时返回 false，不抛异常。 */
+    fun send(command: VoiceCommand): Boolean
 
     fun stopProcess()
 }
@@ -45,9 +48,6 @@ class RealVoiceBridge : VoiceBridge {
     @Volatile
     private var closing = false
 
-    override val running: Boolean
-        get() = process?.isAlive == true
-
     override fun start(
         cfg: BridgeConfig,
         onEvent: (VoiceEvent) -> Unit,
@@ -63,68 +63,66 @@ class RealVoiceBridge : VoiceBridge {
                 "--product-id=${cfg.productId}",
                 "--language=${cfg.language}",
             )
-        val pb =
-            ProcessBuilder(command)
-                .directory(cfg.script.parentFile)
-                .redirectErrorStream(false)
+        val pb = ProcessBuilder(command).directory(cfg.script.parentFile)
         // 只追加桥需要的 NODE_PATH，不覆盖其余环境。
         pb.environment()["NODE_PATH"] = cfg.nodeModulesRoot
         val p = pb.start()
         process = p
 
-        Thread({
-            try {
-                BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.UTF_8)).useLines { lines ->
-                    lines.forEach { line ->
-                        VoiceProtocol.parseEvent(line)?.let(onEvent)
-                    }
-                }
-            } catch (e: java.io.IOException) {
-                // 主动 destroy 关闭了管道；非关闭中的异常仍记日志。
-                if (!closing) LOG.info("voice-bridge stdout 读取结束：${e.message}")
+        daemon("voice-bridge-stdout") {
+            readLines(p.inputStream) { line -> VoiceProtocol.parseEvent(line)?.let(onEvent) }
+        }
+        daemon("voice-bridge-stderr") {
+            readLines(p.errorStream) { line ->
+                if (!line.contains("profiling:") && !line.endsWith(".gcda")) LOG.info("[voice-bridge] $line")
             }
-        }, "voice-bridge-stdout").apply { isDaemon = true }.start()
-
-        Thread({
-            try {
-                BufferedReader(InputStreamReader(p.errorStream, StandardCharsets.UTF_8)).useLines { lines ->
-                    lines.forEach { line ->
-                        if (!line.contains("profiling:") && !line.endsWith(".gcda")) {
-                            LOG.info("[voice-bridge] $line")
-                        }
-                    }
-                }
-            } catch (_: java.io.IOException) {
-                // 主动关闭管道，忽略。
-            }
-        }, "voice-bridge-stderr").apply { isDaemon = true }.start()
-
-        Thread({
-            onExit(p.waitFor())
-        }, "voice-bridge-exit").apply { isDaemon = true }.start()
+        }
+        daemon("voice-bridge-exit") { onExit(p.waitFor()) }
     }
 
-    override fun send(command: VoiceCommand) {
-        val p = process ?: return
-        p.outputStream.write((command.toLine() + "\n").toByteArray(StandardCharsets.UTF_8))
-        p.outputStream.flush()
+    override fun send(command: VoiceCommand): Boolean {
+        val p = process ?: return false
+        return try {
+            p.outputStream.write((command.toLine() + "\n").toByteArray(StandardCharsets.UTF_8))
+            p.outputStream.flush()
+            true
+        } catch (e: IOException) {
+            LOG.info("voice-bridge 命令未送达（进程可能已退出）：${e.message}")
+            false
+        }
     }
 
     override fun stopProcess() {
         closing = true
-        process?.let { p ->
-            try {
-                p.outputStream.write((VoiceCommand.Shutdown.toLine() + "\n").toByteArray(StandardCharsets.UTF_8))
-                p.outputStream.flush()
-            } catch (_: Exception) {
-                // 进程可能已关闭，destroy 兜底
-            }
-            p.destroy()
-        }
+        val p = process ?: return
         process = null
+        try {
+            p.outputStream.write((VoiceCommand.SHUTDOWN.toLine() + "\n").toByteArray(StandardCharsets.UTF_8))
+            p.outputStream.flush()
+        } catch (_: IOException) {
+            // 进程可能已关闭，destroy 兜底
+        }
+        p.destroy()
     }
 
+    private fun readLines(
+        stream: java.io.InputStream,
+        onLine: (String) -> Unit,
+    ) {
+        try {
+            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).useLines { lines -> lines.forEach(onLine) }
+        } catch (e: IOException) {
+            // 主动 destroy 关闭了管道；非关闭中的异常仍记日志。
+            if (!closing) LOG.info("voice-bridge 读取结束：${e.message}")
+        }
+    }
+
+    private fun daemon(
+        name: String,
+        body: () -> Unit,
+    ) = Thread(body, name).apply { isDaemon = true }.start()
+
     private companion object {
-        val LOG = com.intellij.openapi.diagnostic.logger<RealVoiceBridge>()
+        val LOG = logger<RealVoiceBridge>()
     }
 }

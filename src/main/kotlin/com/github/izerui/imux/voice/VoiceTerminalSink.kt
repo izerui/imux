@@ -4,23 +4,27 @@ import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
-import java.awt.datatransfer.StringSelection
 
 sealed interface VoiceDeliveryResult {
     data object SentToTerminal : VoiceDeliveryResult
 
-    data class CopiedToClipboard(val reason: String) : VoiceDeliveryResult
+    /** 没有活动的运行中终端，一个字都没写进去。 */
+    data object NoTerminal : VoiceDeliveryResult
+
+    /** 终端在但括号粘贴未就绪，一个字都没写进去。 */
+    data object NotReady : VoiceDeliveryResult
 }
 
 /** 向“当前活动终端”发送一段文字的窄端口，平台交互集中在真实实现里。 */
 interface VoiceTerminalPutter {
     fun put(text: String, execute: Boolean): VoicePutResult
+
+    fun hasActiveTerminal(): Boolean
 }
 
 enum class VoicePutResult {
@@ -35,38 +39,24 @@ enum class VoicePutResult {
 }
 
 /**
- * 识别文字的投递决策：默认进活动终端输入行（不回车）；剪贴板模式、没有终端、
- * 终端未就绪三种情况统一改写剪贴板，保证文字永远不丢。
+ * 识别文字的投递决策：只进活动终端输入行，由调用方按 [VoiceDeliveryResult]
+ * 决定发送失败时怎么告知用户——文字不再改走剪贴板。
  */
 class VoiceTerminalSink(
     private val putter: VoiceTerminalPutter = ActiveTerminalPutter,
-    private val toClipboard: (String) -> Unit = ::copyToClipboard,
 ) {
+    /** 当前有没有能显示语音提示条的会话终端；没有时错误改用气泡。必须在 EDT 调用。 */
+    fun hasActiveTerminal(): Boolean = putter.hasActiveTerminal()
+
     fun deliver(
         text: String,
-        autoSubmit: Boolean,
-        clipboardMode: Boolean,
-    ): VoiceDeliveryResult {
-        if (clipboardMode) {
-            toClipboard(text)
-            return VoiceDeliveryResult.CopiedToClipboard("剪贴板模式")
-        }
-        return when (putter.put(text, autoSubmit)) {
+        execute: Boolean,
+    ): VoiceDeliveryResult =
+        when (putter.put(text, execute)) {
             VoicePutResult.SENT -> VoiceDeliveryResult.SentToTerminal
-            VoicePutResult.NO_TERMINAL -> {
-                toClipboard(text)
-                VoiceDeliveryResult.CopiedToClipboard("当前没有运行中的终端，文字已复制到剪贴板")
-            }
-            VoicePutResult.NOT_READY -> {
-                toClipboard(text)
-                VoiceDeliveryResult.CopiedToClipboard("终端未就绪（括号粘贴未开启），文字已复制到剪贴板")
-            }
+            VoicePutResult.NO_TERMINAL -> VoiceDeliveryResult.NoTerminal
+            VoicePutResult.NOT_READY -> VoiceDeliveryResult.NotReady
         }
-    }
-}
-
-internal fun copyToClipboard(text: String) {
-    CopyPasteManager.getInstance().setContents(StringSelection(text))
 }
 
 /**
@@ -81,6 +71,8 @@ internal object ActiveTerminalPutter : VoiceTerminalPutter {
         val withExecute = if (execute) builder.shouldExecute() else builder
         return if (withExecute.trySend(text)) VoicePutResult.SENT else VoicePutResult.NOT_READY
     }
+
+    override fun hasActiveTerminal(): Boolean = activeTerminalView() != null
 
     private fun activeTerminalView(): TerminalView? {
         val project =

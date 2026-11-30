@@ -7,10 +7,11 @@ import org.junit.Test
 
 class VoiceSettingsTest {
     @Test
-    fun `默认状态开启听写且不自动发送`() {
+    fun `默认状态开启听写且每句自动发送`() {
         val s = VoiceSettingsState()
         assertTrue(s.enabled)
-        assertFalse(s.autoSubmit)
+        assertTrue(s.autoSubmit)
+        assertEquals(3, s.autoSubmitDelaySeconds)
     }
 
     @Test
@@ -21,7 +22,7 @@ class VoiceSettingsTest {
                 enabled = false,
                 nodePath = "/custom/node",
                 sogouAppPath = "/custom/Sogou.app",
-                autoSubmit = true,
+                autoSubmit = false,
                 lastWorkingVersion = "1.0.12",
             )
         }
@@ -29,7 +30,7 @@ class VoiceSettingsTest {
         assertFalse(s.enabled)
         assertEquals("/custom/node", s.nodePath)
         assertEquals("/custom/Sogou.app", s.sogouAppPath)
-        assertTrue(s.autoSubmit)
+        assertFalse(s.autoSubmit)
         assertEquals("1.0.12", s.lastWorkingVersion)
     }
 
@@ -37,8 +38,8 @@ class VoiceSettingsTest {
     fun `多次 update 字段累积不回退`() {
         val store = VoiceSettings()
         store.update { it.copy(nodePath = "/a/node") }
-        store.update { it.copy(autoSubmit = true) }
+        store.update { it.copy(autoSubmit = false) }
         assertEquals("/a/node", store.state.nodePath)
-        assertTrue(store.state.autoSubmit)
+        assertFalse(store.state.autoSubmit)
     }
 }

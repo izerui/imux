@@ -21,6 +21,12 @@ interface SessionDecorator {
     /** 各功能独立的提示通道，不能互相清除或覆盖。 */
     val noticeSource: NoticeSource get() = NoticeSource.PHONE
 
+    /**
+     * 按钮放在右上角图标组最前面（true），还是排在结对、先聊再做、轨迹之后的原位（false）。
+     * 只有语音听写要求排第一；其余装饰（连接手机）保持原位，不能被挤动。
+     */
+    val leading: Boolean get() = false
+
     fun isPhoneConnected(
         project: Project,
         tabId: String,
@@ -65,7 +71,8 @@ object SessionDecorations {
         file: AgentTerminalVirtualFile,
         parent: Disposable,
         notices: (NoticeSource) -> NoticeSink,
-    ): List<SessionTool> = collectSafely(EP_NAME.extensionList, null) {
+        leading: Boolean,
+    ): List<SessionTool> = collectSafely(EP_NAME.extensionList.filter { it.leading == leading }, null) {
         it.createTool(project, file, parent, notices(it.noticeSource))
     }.filterNotNull()
 

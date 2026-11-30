@@ -134,7 +134,7 @@
 
         <applicationConfigurable
                 parentId="com.github.izerui.imux.settings"
-                instance="com.github.izerui.imux.voice.settings.ImuxVoiceConfigurable"
+                instance="com.github.izerui.imux.settings.ImuxVoiceConfigurable"
                 id="com.github.izerui.imux.settings.voice"
                 key="voice.settings.displayName"
                 bundle="messages.ImuxBundle"/>
@@ -225,8 +225,8 @@
         <terminalLaunchContributor implementation="com.github.izerui.imux.bridge.mcp.MobileLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.peer.mcp.PeerLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.code.CodeLaunchContributor"/>
-        <sessionDecorator implementation="com.github.izerui.imux.voice.VoiceDictationDecorator"/>
         <sessionDecorator implementation="com.github.izerui.imux.bridge.ui.BridgeSessionDecorator"/>
+        <sessionDecorator implementation="com.github.izerui.imux.voice.ui.VoiceDictationDecorator"/>
     </extensions>
 
     <actions>
@@ -294,7 +294,7 @@
              Mac 用 meta alt V，Windows/Linux 用 ctrl alt V；均可在 Keymap 中改。 -->
         <action
                 id="imux.VoiceDictation"
-                class="com.github.izerui.imux.voice.VoiceDictationAction"
+                class="com.github.izerui.imux.voice.ui.VoiceDictationAction"
                 key="voice.action.start"
                 description="voice.action.start.description"
                 bundle="messages.ImuxBundle"
@@ -303,12 +303,5 @@
             <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt V"/>
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt V"/>
         </action>
-        <action
-                id="imux.VoiceClipboardDictation"
-                class="com.github.izerui.imux.voice.VoiceClipboardDictationAction"
-                key="voice.action.clipboard"
-                description="voice.action.clipboard.description"
-                bundle="messages.ImuxBundle"
-                icon="AllIcons.Actions.MenuPaste"/>
     </actions>
 </idea-plugin>

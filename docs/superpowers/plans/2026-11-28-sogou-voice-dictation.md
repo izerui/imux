@@ -276,7 +276,7 @@ Expected: `ready`/`started`/`temp...`/`final` 含真实中文。**此步必须�
 ### Task 9: 设置页与多语言
 
 **Files:**
-- Create: `src/main/kotlin/com/github/izerui/imux/voice/settings/ImuxVoiceConfigurable.kt`
+- Create: `src/main/kotlin/com/github/izerui/imux/settings/ImuxVoiceConfigurable.kt`
 - Modify: `src/main/resources/META-INF/plugin.xml`（applicationConfigurable 挂 `parentId="com.github.izerui.imux.settings"`，key/bundle 引用）
 - Modify: `src/main/resources/messages/ImuxBundle*.properties`（10 个文件全部同步）
 

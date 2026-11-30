@@ -1,10 +1,9 @@
-package com.github.izerui.imux.voice.settings
+package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.voice.DetectionResult
-import com.github.izerui.imux.voice.NodeExecutable
-import com.github.izerui.imux.voice.NodeRuntimeDetector
-import com.github.izerui.imux.voice.VoiceInstallationDetector
+import com.github.izerui.imux.voice.engine.DetectionResult
+import com.github.izerui.imux.voice.engine.NodeRuntimeDetector
+import com.github.izerui.imux.voice.engine.VoiceInstallationDetector
 import com.github.izerui.imux.voice.VoiceSettings
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -15,13 +14,18 @@ import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
+import com.intellij.ui.dsl.builder.MutableProperty
+import com.intellij.ui.dsl.builder.bindIntText
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.dsl.builder.selected
 import com.intellij.util.ui.JBUI
 import java.awt.Font
 import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.JCheckBox
 import javax.swing.text.JTextComponent
 
 /**
@@ -44,6 +48,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
 
     override fun createPanel(): DialogPanel {
         val settings = VoiceSettings.getInstance()
+        lateinit var autoSubmitToggle: Cell<JCheckBox>
 
         return panel {
             row {
@@ -76,23 +81,26 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                         )
                 }
                 row {
-                    checkBox(ImuxBundle.message("voice.settings.autosubmit"))
-                        .bindSelected({ settings.state.autoSubmit }, { v -> settings.update { it.copy(autoSubmit = v) } })
-                        .comment(
-                            ImuxBundle.message("voice.settings.autosubmit.comment"),
-                            maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
-                        )
+                    autoSubmitToggle =
+                        checkBox(ImuxBundle.message("voice.settings.autosubmit"))
+                            .bindSelected({ settings.state.autoSubmit }, { v -> settings.update { it.copy(autoSubmit = v) } })
+                            .comment(
+                                ImuxBundle.message("voice.settings.autosubmit.comment"),
+                                maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
+                            )
                 }
-                row {
-                    checkBox(ImuxBundle.message("voice.settings.clipboard"))
-                        .bindSelected(
-                            { settings.state.copyToClipboardMode },
-                            { v -> settings.update { it.copy(copyToClipboardMode = v) } },
+                row(ImuxBundle.message("voice.settings.autosubmit.delay")) {
+                    intTextField(1..10)
+                        .bindIntText(
+                            MutableProperty(
+                                { settings.state.autoSubmitDelaySeconds },
+                                { v -> settings.update { it.copy(autoSubmitDelaySeconds = v) } },
+                            ),
                         ).comment(
-                            ImuxBundle.message("voice.settings.clipboard.comment"),
+                            ImuxBundle.message("voice.settings.autosubmit.delay.comment"),
                             maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                         )
-                }
+                }.enabledIf(autoSubmitToggle.selected)
                 row(ImuxBundle.message("voice.settings.shortcut.label")) {
                     link(ImuxBundle.message("voice.settings.shortcut.configure")) {
                         ShowSettingsUtil.getInstance().showSettingsDialog(null, "preferences.keymap")
@@ -234,11 +242,11 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                     if (token != sogouGeneration.get()) return@invokeLater
                     when (result) {
                         is DetectionResult.Found -> {
-                            sogouStatus?.text = ImuxBundle.message("voice.settings.sogou.ready", result.install.version)
+                            sogouStatus?.text = ImuxBundle.message("voice.settings.sogou.ready", result.install.version ?: "?")
                             sogouPath?.text = result.install.appRoot
                         }
                         is DetectionResult.Missing -> {
-                            sogouStatus?.text = ImuxBundle.message("voice.settings.sogou.missing", result.reason)
+                            sogouStatus?.text = result.reason
                         }
                     }
                 },

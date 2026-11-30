@@ -1,4 +1,4 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -57,7 +57,6 @@ class VoiceInstallationDetectorTest {
         val found = result as DetectionResult.Found
         assertEquals(app.absolutePath, found.install.appRoot)
         assertEquals("1.0.12", found.install.version)
-        assertTrue(found.install.archNodeDir.endsWith("darwin-arm64"))
     }
 
     @Test
@@ -111,8 +110,8 @@ class VoiceInstallationDetectorTest {
             arch = "darwin-x64",
         )
         val result = detector(os = "Mac OS X", arch = "x86_64").detect("")
-        assertTrue(result is DetectionResult.Found)
-        assertTrue((result as DetectionResult.Found).install.archNodeDir.endsWith("darwin-x64"))
+        // 只放了 x64 二进制：能判定为完整，说明 Intel 机器查的就是 darwin-x64 目录
+        assertTrue(result.toString(), result is DetectionResult.Found)
     }
 
     @Test

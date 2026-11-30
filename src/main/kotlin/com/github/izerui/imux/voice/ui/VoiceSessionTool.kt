@@ -1,9 +1,10 @@
-package com.github.izerui.imux.voice
+package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.terminal.SessionTool
 import com.github.izerui.imux.terminal.ToolState
 import com.github.izerui.imux.terminal.ToolVisibility
+import com.github.izerui.imux.voice.VoiceState
 import com.intellij.icons.AllIcons
 import javax.swing.JComponent
 
@@ -15,14 +16,7 @@ internal class VoiceSessionTool(
     private val text: (String) -> String = { ImuxBundle.message(it) },
 ) : SessionTool, ToolVisibility {
     /** 功能关闭时不占位；录音相关状态下始终显示，保证用户能停止。 */
-    override fun visible(): Boolean {
-        val active =
-            when (currentState()) {
-                VoiceState.STARTING, VoiceState.RECORDING, VoiceState.STOPPING -> true
-                else -> enabled()
-            }
-        return active
-    }
+    override fun visible(): Boolean = currentState().inSession || enabled()
 
     override fun state(): ToolState {
         val state = currentState()

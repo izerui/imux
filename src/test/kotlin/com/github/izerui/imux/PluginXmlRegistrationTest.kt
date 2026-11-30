@@ -229,6 +229,16 @@ class PluginXmlRegistrationTest {
     }
 
     @Test
+    fun `注册了语音听写子页`() {
+        assertTrue(
+            "语音听写设置必须挂在 Imux 设置页下，否则用户找不到入口",
+            pluginXml.contains("com.github.izerui.imux.settings.ImuxVoiceConfigurable") &&
+                pluginXml.contains("""id="com.github.izerui.imux.settings.voice"""") &&
+                pluginXml.contains("""parentId="com.github.izerui.imux.settings""""),
+        )
+    }
+
+    @Test
     fun `注册了 LSP 体检子页`() {
         assertTrue(
             "LSP 体检必须挂在 Imux 设置页下，否则用户找不到入口",
