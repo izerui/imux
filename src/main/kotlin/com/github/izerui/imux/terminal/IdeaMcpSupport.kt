@@ -34,6 +34,9 @@ private val LOG = logger<IdeaMcpReadiness>()
  */
 internal const val IDEA_MCP_PROJECT_HEADER = "IJ_MCP_SERVER_PROJECT_PATH"
 
+/** TOML 字符串数组，给 Codex 的 `-c` 参数用。 */
+internal fun tomlStringArray(values: List<String>): String = values.joinToString(",", "[", "]") { tomlBasicString(it) }
+
 internal data class IdeaMcpEndpoint(
     val port: Int,
     val projectPath: String,

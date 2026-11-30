@@ -24,7 +24,9 @@ export default function (pi) {
       headers: state.projectPath
         ? { IJ_MCP_SERVER_PROJECT_PATH: state.projectPath }
         : {},
-      exposure: "deferred",
+      // 整组一开始就交给模型（用户定的，Claude Code、Codex 同样整组提前）：要先搜索时模型常常不去搜，
+      // 转头用文字搜索或不做检查。代价是五十多个工具的说明每轮都要带。
+      exposure: "direct",
       description: "IntelliJ IDEA code intelligence, inspections, refactoring, and run configurations.",
       // Builds and run configurations can take minutes; Pi owns request cancellation.
       timeout: 600,

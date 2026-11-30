@@ -50,7 +50,7 @@ class AgentCommandTest {
     fun `Claude 新建与续聊都临时注入 IDEA MCP`() {
         val config =
             """{"mcpServers":{"idea":{"type":"http","url":"${IDEA_MCP.url}",""" +
-                """"headers":{"IJ_MCP_SERVER_PROJECT_PATH":"/workspace"}}}}"""
+                """"headers":{"IJ_MCP_SERVER_PROJECT_PATH":"/workspace"},"alwaysLoad":true}}}"""
 
         assertEquals(
             "claude --mcp-config '$config'",
@@ -66,7 +66,8 @@ class AgentCommandTest {
     fun `Codex 新建与续聊都临时注入 IDEA MCP`() {
         val args =
             """-c 'mcp_servers.idea.url="${IDEA_MCP.url}"' """ +
-                """-c 'mcp_servers.idea.http_headers.IJ_MCP_SERVER_PROJECT_PATH="/workspace"'"""
+                """-c 'mcp_servers.idea.http_headers.IJ_MCP_SERVER_PROJECT_PATH="/workspace"' """ +
+                """-c 'mcp_servers.idea.omit_tools_from=["deferred"]'"""
 
         assertEquals(
             "$CODEX_POSIX $args",

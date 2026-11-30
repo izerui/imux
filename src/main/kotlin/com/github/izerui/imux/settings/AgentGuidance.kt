@@ -34,7 +34,11 @@ enum class GuidanceRole {
  *
  * 写法上的几条约定：
  * - 介绍每项能力适用的情形以及能提供的证据；
- * - 按干活的时刻排：看清 → 摸清链路 → 改 → 证明改对了 → 运行时出错，冷门能力单独放在「用得上再用」；
+ * - 开头先给「什么时候用哪个」：按智能体一眼就能对上号的具体动作写（「动手改一个已有的函数……之前」），不写
+ *   「改签名」这类要它自己归类的说法；每条配上理由（实测里 IDE 赢在哪），并明确哪些事放手给自带工具。
+ *   实测里智能体读完客气的建议仍习惯性地用文字搜索，所以这一节写得硬、放最前；
+ * - 三个 CLI 共用一份：只说「自带的文字搜索」这类通用办法，不点任何一家自带工具或扩展的名字；
+ * - 其后按干活的时刻排：看清 → 摸清链路 → 改 → 证明改对了 → 运行时出错，冷门能力单独放在「用得上再用」；
  * - 没挂的工具一个字不提：提到用不了的工具，智能体会去调、失败、再换路，白白浪费回合；
  * - 各节不编号：节是按工具组合和角色取舍的，编号会断（只挂 IDEA MCP 时曾经从「2.」开始）。
  *
@@ -52,6 +56,7 @@ internal fun agentGuidance(
     val worker = role == GuidanceRole.WORKER
     return buildList {
         add(text.intro(ideaMcp, codeTools, worker))
+        add(text.priorities(ideaMcp, codeTools, worker))
         if (ideaMcp) add(text.look(codeTools, worker))
         if (codeTools) add(text.chain(ideaMcp, worker))
         if (ideaMcp && worker) {
@@ -76,6 +81,9 @@ internal fun PluginLanguage.isChinese(): Boolean =
 
 private interface GuidanceText {
     fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String
+
+    /** 做什么事先用哪个工具：只列挂上了的；干活的讲改前、改名、改完，只查不改的讲判断影响、认定错误、按规矩检查。 */
+    fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String
 
     /** IDEA MCP 里用来看清代码的工具：干活的在改之前用，只查不改的拿它查证事实。 */
     fun look(codeTools: Boolean, worker: Boolean): String
@@ -103,13 +111,41 @@ private object EN : GuidanceText {
                 else "\n- `idea` provides symbol lookup, dependency sources, module structure and IDE diagnostics.",
             )
         }
-        if (codeTools) append("\n- When you know the relevant file or symbol location, prefer `$CODE_TOOLS_SERVER` to understand structure, relationships and call chains; otherwise, use available search tools to find candidates first. Choose tools for the current question, without a fixed order or a requirement to use them all. `file_outline`, `find_references`, `call_hierarchy` and `type_hierarchy` use the IDE's file structure and symbol index to find relevant code and its relationships faster than text search alone. Once you find where to look, read the relevant implementations carefully and in full to understand the details.")
+        if (codeTools) append("\n- `$CODE_TOOLS_SERVER` provides file outlines, references, call chains and inheritance from the IDE's file structure and symbol index, which finds relevant code and its relationships faster than text search alone. Once you find where to look, read the relevant implementations carefully and in full to understand the details.")
+        append("\n\nYour own text search, file reading and checking tools see only text. The IDE has resolved the whole project and knows which declaration each name refers to and where it is used. The next section says which tool to use for which task; the sections after it give the details. If a tool named here is not in your tool list yet, find it by name with tool search.")
+    }
+
+    override fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
+        append("## Which tool when\n\nFor these tasks, use the IDE first:\n")
+        if (ideaMcp) append("\n- To find where a function, class or field is defined, or how many things share a name: `search_symbol` from `idea`. Text search also returns comments, strings and unrelated things with the same name, which you then have to rule out.")
+        if (codeTools) append("\n- When you open an unfamiliar or long file: `file_outline` from `$CODE_TOOLS_SERVER`, to see its structure before deciding what to read.")
+        val usage =
+            if (codeTools) "`find_references`, `call_hierarchy` and `type_hierarchy` from `$CODE_TOOLS_SERVER`, to see who uses it, who calls it and who implements it"
+            else "`analyze_calls` from `idea`, to see who calls it"
+        val missed = "Text search misses uses through interfaces, base types and renamed imports."
+        if (worker) {
+            append("\n- Before you change an existing function, method, class or field (renaming it, adding or removing parameters, changing its return value or behavior, deleting it, or changing what a field means): $usage. $missed")
+            if (ideaMcp) {
+                append("\n- To rename a function, class, field or variable: `rename_refactoring` from `idea`, which updates every use; renaming by hand misses or breaks some.")
+                append("\n- After changing code and before telling the user it is done: `lint_files` from `idea` on the changed files, and `build_project` when the change reaches other files. They use the project's full IDE configuration, so they catch compiler and framework problems that generic checkers miss.")
+            }
+        } else {
+            append("\n- Before judging how far a change reaches, or concluding that code is unused: $usage. $missed")
+            if (ideaMcp) {
+                append("\n- Before claiming that something is an error: `lint_files` from `idea` on that file.")
+                append("\n- To check the changed files against a project rule or by type, when text search cannot tell: the custom inspection tools from `idea` (`run_inspection_kts`; Java and Kotlin only, one file per run).")
+            }
+        }
+        append("\n\nYour own tools are the better fit for finding files, reading file contents and searching for text, configuration keys, log messages or comments.")
+        if (ideaMcp) append(" `idea` also has tools for text search, finding files, running commands and Git status; use them only when your own tools cannot do the job.")
+        append("\n\nWhen an IDE tool cannot answer (unsupported language, indexing still running, an error), fall back to your own tools and say in your conclusion which step the IDE could not confirm.")
     }
 
     override fun look(codeTools: Boolean, worker: Boolean): String = buildString {
         append("## See the code clearly\n")
         append("\n- To find what a name refers to, `search_symbol` locates candidate declarations and `get_symbol_info` shows their type, signature and documentation.")
         if (codeTools) append("\n$outline")
+        append("\n- To see how a dependency actually behaves, `read_file` reads library sources inside JARs and decompiled classes; do not infer it from memory.")
         append("\n- To see how modules depend on each other, use `get_project_modules` and `get_project_dependencies`. When the user mentions a file they just opened, `get_all_open_file_paths` can narrow it down.")
         if (!codeTools) append("\n- `analyze_calls` looks up call relationships by fully qualified name. Resolution depends on the language plugin. `No callable symbol found` means this query could not locate the target method.")
         if (!worker) append("\n- `lint_files` shows errors and warnings in a file.")
@@ -127,13 +163,9 @@ private object EN : GuidanceText {
                 - To see which contract a method or type implements, follow `supers` in `type_hierarchy`. When the contract changes, `implementations` shows which implementations may need updating.
                 - To trace a value, use `find_references` on its parameter, field or shared state and inspect the read and write sites; for state lifecycle questions, also check who clears it and whether exceptional exits skip cleanup. When the meaning of a return value changes, callers can reveal where the old meaning is still assumed.
 
-                ${if (worker) "Before editing a signature, shared state or behavior that other code relies on, trace the affected uses." else "When reviewing an existing or proposed change to a shared contract, trace the affected uses."} Follow the locations returned by the queries and read the relevant callers and implementations, including code outside the diff, to understand how each entry point reaches the behavior and ${if (worker) "determine what to inspect, change or verify" else "determine what to investigate"}. Follow relationships that may affect the conclusion; unrelated branches need not be expanded.
-
-                To locate a symbol, give its `file`, declaration `line` and `symbol` name. Add `column` to distinguish candidates on the same line. If a call fails, read the reason. It may give the actual declaration line.
+                ${if (worker) "Before changing an existing function, method, class or field, trace the affected uses." else "When reviewing an existing or proposed change, trace who uses the functions, classes and fields it touches."} Follow the locations returned by the queries and read the relevant callers and implementations, including code outside the diff, to understand how each entry point reaches the behavior and ${if (worker) "determine what to inspect, change or verify" else "determine what to investigate"}. Follow relationships that may affect the conclusion; unrelated branches need not be expanded.
 
                 An empty result means this query found nothing, not that the code is unused. If the answer matters, check the declared interfaces, base methods, registrations or callbacks against the implementation. A call marked `via` is found through a shared contract; inspect the receiver before claiming which implementation runs.
-
-                Follow up where `truncated`, `not_expanded`, `overrides_incomplete`, `unanalyzed_mentions` or `unanalyzed_not_checked` affects your conclusion. For `language_not_supported` or an unavailable index, use an available language server; if that cannot resolve the relationship, search for candidates and read their call sites. Explain any gap that still affects the answer. Read the error before retrying a failed query.
             """.trimIndent(),
         )
     }
@@ -153,8 +185,8 @@ private object EN : GuidanceText {
 
                 Saying the work is done takes evidence. What result will the user get in practice? How much of that have you verified? Check which paths the test assertions actually cover. If the evidence covers only an intermediate step, verify the final result through the entry point the user normally uses. If the environment limits what you can check, say how far you got and what still needs confirmation. The IDE can help verify different aspects of the change.
 
-                - For changes involving cross-file references or public signatures, `build_project` builds the current IDE project and reports compiler errors with file and line.
-                - `lint_files` reports errors, warnings and framework inspections enabled for the project, such as Spring annotations, Android resources and JPA mappings. When a shared contract changes, the callers' files are also worth checking.
+                - When the change reaches other files, `build_project` builds the current IDE project and reports compiler errors with file and line.
+                - `lint_files` reports errors, warnings and framework inspections enabled for the project, such as Spring annotations, Android resources and JPA mappings. When you change something other code uses, the callers' files are also worth checking.
             """.trimIndent(),
         )
         append("\n- ")
@@ -193,13 +225,41 @@ private object ZH : GuidanceText {
                 else "\n- `idea` 可以查询符号、依赖源码、模块结构和 IDE 诊断。",
             )
         }
-        if (codeTools) append("\n- 已知相关文件或符号位置时，优先用 `$CODE_TOOLS_SERVER` 了解结构、逻辑关系和调用链；尚不知道位置时，先用可用的搜索工具找到候选。按当前问题选择工具，不必固定顺序或全部调用。`file_outline`、`find_references`、`call_hierarchy` 和 `type_hierarchy` 利用 IDE 的文件结构和符号索引，比单靠文本搜索更快找到相关代码、了解它们怎样联系。找到位置后，把相关实现仔细读完整，理解具体细节。")
+        if (codeTools) append("\n- `$CODE_TOOLS_SERVER` 提供文件大纲、查谁在用、查调用链和继承关系，利用 IDE 的文件结构和符号索引，比单靠文本搜索更快找到相关代码、了解它们怎样联系。找到位置后，把相关实现仔细读完整，理解具体细节。")
+        append("\n\n你自带的文字搜索、读文件和查错工具只看得到文字；IDE 已经把整个工程解析过一遍，知道每个名字指的是哪一处声明、在哪些地方被用到。下一节讲做什么事先用哪个工具，后面各节讲细节。这里提到的工具如果还不在你的工具列表里，用工具搜索按名字找到它。")
+    }
+
+    override fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
+        append("## 什么时候用哪个\n\n做下面这几件事时，先用 IDE：\n")
+        if (ideaMcp) append("\n- 想知道某个函数、类、字段定义在哪、叫这个名字的有几个：用 `idea` 的 `search_symbol`。文字搜索会把注释、字符串和同名的其他东西一起搜出来，还得逐个排除。")
+        if (codeTools) append("\n- 打开一个不熟或较长的文件：先用 `$CODE_TOOLS_SERVER` 的 `file_outline` 看清结构，再决定读哪里。")
+        val usage =
+            if (codeTools) "用 `$CODE_TOOLS_SERVER` 的 `find_references`、`call_hierarchy`、`type_hierarchy` 查清谁在用它、谁调用它、谁实现了它"
+            else "用 `idea` 的 `analyze_calls` 查清谁调用它"
+        val missed = "文字搜索会漏掉经过接口、父类和改名导入的用法。"
+        if (worker) {
+            append("\n- 动手改一个已有的函数、方法、类或字段之前（改名、加减参数、改返回值、改行为、删除、改字段的含义）：$usage。$missed")
+            if (ideaMcp) {
+                append("\n- 要给一个函数、类、字段或变量改名：用 `idea` 的 `rename_refactoring`，所有用到的地方一起改；逐处手改容易漏改、错改。")
+                append("\n- 改完代码、准备告诉用户做完了之前：用 `idea` 的 `lint_files` 查改过的文件，改动牵涉其他文件时再用 `build_project` 编译一遍。它们用的是工程在 IDE 里的完整配置，能查出通用查错工具发现不了的编译器和框架问题。")
+            }
+        } else {
+            append("\n- 判断一处改动影响多大、或认定某段代码没人用之前：$usage。$missed")
+            if (ideaMcp) {
+                append("\n- 认定某处有错之前：用 `idea` 的 `lint_files` 查那个文件。")
+                append("\n- 要按项目规矩或按类型精确检查改动涉及的文件、文字搜索判断不了时：用 `idea` 的自定义检查工具（`run_inspection_kts`，只支持 Java 和 Kotlin，一次查一个文件）。")
+            }
+        }
+        append("\n\n找文件、读文件内容、搜一段文字、配置项、日志或注释，用你自带的工具更顺手。")
+        if (ideaMcp) append("`idea` 里也有搜文字、找文件、执行命令、看 Git 状态的工具，只在自带工具用不了时再用。")
+        append("\n\nIDE 的工具答不了时（不支持这种语言、还在建索引、调用出错），换回自带工具，并在结论里说明哪一步没能用 IDE 核实。")
     }
 
     override fun look(codeTools: Boolean, worker: Boolean): String = buildString {
         append("## 看清代码\n")
         append("\n- 一个名字指的是什么，`search_symbol` 按名字找到候选声明，`get_symbol_info` 看它的类型、签名和文档。")
         if (codeTools) append("\n$outline")
+        append("\n- 依赖库里的东西到底怎么实现，用 `read_file` 读依赖库的源码和反编译出来的类，不要凭记忆推断。")
         append("\n- 模块之间怎么依赖，用 `get_project_modules` 和 `get_project_dependencies` 看工程结构。用户提到“刚才打开的那个文件”时，`get_all_open_file_paths` 可以列出 IDE 当前打开的文件，帮助缩小范围。")
         if (!codeTools) append("\n- 调用关系可以用 `analyze_calls`。它按完整限定名定位目标，解析能力取决于语言插件。返回 `No callable symbol found` 表示这次查询没有定位到目标方法。")
         if (!worker) append("\n- `lint_files` 可以查看文件里的错误和警告。")
@@ -217,13 +277,9 @@ private object ZH : GuidanceText {
                 - 它重写、实现了谁，又被谁重写、实现，用 `type_hierarchy`。往上看 `supers`，能找到它得遵守的约定。改的是约定本身，往下看 `implementations`，能找到哪些实现也得跟着变。
                 - 一个值从哪来、流到哪去，可以对参数、字段或共享状态用 `find_references`，沿 IDE 找到的使用位置看谁在写、谁在读；涉及状态生命周期时，还要看谁负责清理，以及异常退出时是否遗漏。改了方法返回值的含义，也可以沿调用处看，哪些地方还按旧约定处理结果。
 
-                ${if (worker) "准备修改签名、共享状态或其他代码依赖的行为时，动手前先查受影响的用法。" else "审查已有改动或评估拟议方案时，先查谁依赖涉及的共享约定。"} 顺着查到的位置阅读相关调用方和实现，包括差异之外的代码，弄清各个入口是怎样走到这段逻辑的，并据此${if (worker) "确定需要检查、修改或验证的范围" else "确定需要核查的范围"}。可能影响结论的关系继续追查，无关分支不必展开。
-
-                定位符号时，给出文件 `file`、声明所在行 `line` 和符号名 `symbol`。同一行有几个候选时，再加列号 `column`。一次调用失败，先看返回的原因，有时结果里已经指出了声明实际在哪一行。
+                ${if (worker) "动手改一个已有的函数、方法、类或字段之前，先查受影响的用法。" else "审查已有改动或评估拟议方案时，先查改动涉及的函数、类、字段被谁在用。"} 顺着查到的位置阅读相关调用方和实现，包括差异之外的代码，弄清各个入口是怎样走到这段逻辑的，并据此${if (worker) "确定需要检查、修改或验证的范围" else "确定需要核查的范围"}。可能影响结论的关系继续追查，无关分支不必展开。
 
                 查不到，只能说明这次没找到，不能直接说没人用。这个判断关系到结论时，沿声明中的接口、父类、注册位置或回调继续核对。结果标了 `via`，说明调用经过共同的约定；具体落到哪个实现，还要看实际传入的对象。
-
-                `truncated`、`not_expanded`、`overrides_incomplete`、`unanalyzed_mentions` 或 `unanalyzed_not_checked` 涉及结论所依赖的分支时，继续补查。遇到 `language_not_supported` 或索引不可用，先用可用的语言服务器；仍查不清，再搜索候选位置并逐处读调用上下文。影响判断的缺口要说明。查询失败先看原因，再决定下一步。
             """.trimIndent(),
         )
     }
@@ -243,8 +299,8 @@ private object ZH : GuidanceText {
 
                 “做完了”是一个需要证据的判断。用户实际使用时会得到什么结果？手里的证据验证到了哪一步？看看测试断言实际覆盖了哪些路径。如果只验证了中间一段，就从实际入口核对最终结果。受环境限制时，说清楚已经验证到哪里，哪一步还有待确认。看这次改动要验证什么，IDE 能在相应的环节提供证据。
 
-                - 能不能编译。改动涉及跨文件引用或公共签名时，`build_project` 可以按当前 IDE 工程构建，给出带文件和行号的编译错误。
-                - IDE 能查到哪些问题。`lint_files` 可以看文件里的错误和警告，也能查到工程启用的框架规则，例如 Spring 注解、Android 资源和 JPA 映射。共享约定发生变化时，调用方所在的文件也值得一起看。
+                - 能不能编译。改动牵涉其他文件时，`build_project` 可以按当前 IDE 工程构建，给出带文件和行号的编译错误。
+                - IDE 能查到哪些问题。`lint_files` 可以看文件里的错误和警告，也能查到工程启用的框架规则，例如 Spring 注解、Android 资源和 JPA 映射。改了别处在用的函数或字段时，调用方所在的文件也值得一起看。
             """.trimIndent(),
         )
         append("\n- ")

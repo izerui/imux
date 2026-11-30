@@ -242,9 +242,8 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
          * 或用文本搜索找到调用处就先改了、事后才查。`anthropic/alwaysLoad` 是它认的工具级标记（用户在配置里
          * 对整个服务写 `alwaysLoad: false` 时仍以用户为准）；终端启动时 `claudeIdeaMcpConfig` 也在服务级写了
          * `alwaysLoad: true`，两处任一生效即可。Pi 不认这个标记，由 `pi-imux-mcp.js` 注册时设 `exposure: "direct"`。
-         * Codex 不认：它（0.172 起）把所有外接 MCP 工具一律放在工具搜索后面，原先的开关已移除，
-         * 也没有按服务或按工具的设置，只能靠说明和引导词写准工具名，让它搜得到。
-         * 只标这四个：说明加起来不长，IDEA MCP 那五十多个照旧延迟。
+         * Codex 也不认：它把外接 MCP 工具一律放在工具搜索后面，由终端启动参数给该服务写
+         * `omit_tools_from = ["deferred"]` 解决（见 `ideaMcpCliArgument`）。
          */
         private fun JsonObject.addToolHints() {
             add("annotations", JsonObject().apply { addProperty("readOnlyHint", true) })

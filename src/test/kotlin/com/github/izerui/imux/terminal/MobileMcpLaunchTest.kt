@@ -81,9 +81,9 @@ class MobileMcpLaunchTest {
 
     /**
      * Claude Code 默认把外接工具藏在工具搜索后面：进度上报要先搜才用得上，常被跳过，用户就看不到进度条。
-     * 三组 imux 工具各自断言一次；IDEA MCP 五十多个工具不提前，也单独断言。
+     * IDEA MCP 和三组 imux 工具各自断言一次。
      */
-    @Test fun `Claude 配置里 imux 的查代码、会话、手机三组工具各自始终加载，IDEA MCP 不提前`() {
+    @Test fun `Claude 配置里 IDEA MCP 与 imux 的查代码、会话、手机三组工具各自始终加载`() {
         val servers = listOf(
             TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
             TerminalMcpServer("imux_session", "http://127.0.0.1:63342/imux/session-mcp", "IMUX_SESSION_TOKEN"),
@@ -93,7 +93,7 @@ class MobileMcpLaunchTest {
         assertTrue("imux_code", config.getAsJsonObject("imux_code")["alwaysLoad"].asBoolean)
         assertTrue("imux_session", config.getAsJsonObject("imux_session")["alwaysLoad"].asBoolean)
         assertTrue("imux_mobile", config.getAsJsonObject("imux_mobile")["alwaysLoad"].asBoolean)
-        assertFalse("idea 不写 alwaysLoad", config.getAsJsonObject("idea").has("alwaysLoad"))
+        assertTrue("idea", config.getAsJsonObject("idea")["alwaysLoad"].asBoolean)
     }
 
     /** 用户关掉 IDEA MCP 时只剩 imux 自己的工具，始终加载不能跟着 idea 一起没了。 */
@@ -117,6 +117,39 @@ class MobileMcpLaunchTest {
         assertTrue(fresh, fresh.contains("mcp_servers.imux_mobile.tool_timeout_sec=180"))
         assertTrue(restored, restored.contains("mcp_servers.imux_mobile.tool_timeout_sec=180") && restored.endsWith("resume 'session'"))
         assertTrue(fresh.contains("bearer_token_env_var=\"IMUX_MOBILE_TOKEN\""))
+    }
+
+    /**
+     * Codex 把外接工具一律放在工具搜索后面；`omit_tools_from = ["deferred"]` 让 imux 的工具一开始就交给模型。
+     * IDEA MCP 和三组 imux 工具各自断言、新建与恢复各自断言。
+     */
+    @Test fun `Codex 新建与恢复时 IDEA MCP 与 imux 的查代码、会话、手机三组工具各自不进工具搜索`() {
+        val servers = listOf(
+            TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
+            TerminalMcpServer("imux_session", "http://127.0.0.1:63342/imux/session-mcp", "IMUX_SESSION_TOKEN"),
+            mobile,
+        )
+        val endpoint = IdeaMcpEndpoint(64342, "/project")
+        val fresh = launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = endpoint, additionalMcpServers = servers).last()
+        val restored = launchCommand("/bin/zsh", AgentType.CODEX, "session", ideaMcp = endpoint, additionalMcpServers = servers).last()
+        for (name in listOf("idea", "imux_code", "imux_session", "imux_mobile")) {
+            assertTrue("新建 $name", fresh.contains("mcp_servers.$name.omit_tools_from=[\"deferred\"]"))
+            assertTrue("恢复 $name", restored.contains("mcp_servers.$name.omit_tools_from=[\"deferred\"]"))
+        }
+        assertTrue(restored, restored.endsWith("resume 'session'"))
+    }
+
+    /** IDEA MCP 整组注册一份，不再拆成两份、也不按工具过滤。 */
+    @Test fun `Codex 里 IDEA MCP 只注册一份且不过滤工具`() {
+        val command = launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IdeaMcpEndpoint(64342, "/project")).last()
+        assertFalse(command, command.contains("idea_more"))
+        assertFalse(command, command.contains("enabled_tools"))
+        assertFalse(command, command.contains("disabled_tools"))
+    }
+
+    @Test fun `Codex 关闭 IDEA 注入时不写任何 idea 的配置`() {
+        val command = launchCommand("/bin/zsh", AgentType.CODEX, null, additionalMcpServers = listOf(mobile)).last()
+        assertFalse(command, command.contains("mcp_servers.idea."))
     }
 
     @Test fun `POSIX 与 PowerShell 都保留 Claude 的变量占位符`() {

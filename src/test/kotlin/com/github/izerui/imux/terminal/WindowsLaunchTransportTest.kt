@@ -81,9 +81,11 @@ class WindowsLaunchTransportTest(private val launcher: String, private val agent
             AgentType.CODEX -> listOf(
                 "--no-alt-screen", "-c", "mcp_servers.idea.url=${tomlBasicString(endpoint.url)}",
                 "-c", "mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(endpoint.projectPath)}",
+                "-c", "mcp_servers.idea.omit_tools_from=[\"deferred\"]",
                 "-c", "mcp_servers.imux_mobile.url=${tomlBasicString(server.url)}",
                 "-c", "mcp_servers.imux_mobile.bearer_token_env_var=${tomlBasicString(server.tokenEnvironment)}",
                 "-c", "mcp_servers.imux_mobile.tool_timeout_sec=180",
+                "-c", "mcp_servers.imux_mobile.omit_tools_from=[\"deferred\"]",
                 "-c", "developer_instructions=${tomlBasicString(guidance)}",
             ) + if (newSession) emptyList() else listOf("resume", id)
             AgentType.PI -> listOf("--tui-mode", "regular", "--session-id", id, "-e", extension.toString())

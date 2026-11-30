@@ -182,11 +182,20 @@ internal fun ideaMcpCliArgument(
 
             AgentType.CODEX -> {
                 buildString {
-                    if (endpoint != null) {
-                        val url = "mcp_servers.idea.url=${tomlBasicString(endpoint.url)}"
-                        val header = "mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(endpoint.projectPath)}"
-                        append("-c ${quoteEmbeddingDoubleQuotes(dialect, url, agentType.cli)} ")
-                        append("-c ${quoteEmbeddingDoubleQuotes(dialect, header, agentType.cli)}")
+                    // `omit_tools_from = ["deferred"]`：Codex（实测 0.172）把外接 MCP 工具一律放在工具搜索后面，这一项让该服务的
+                    // 工具不进「先搜索」那一层、一开始就交给模型（理由见 [claudeIdeaMcpConfig]）。实测加上后模型不经搜索直接调用；
+                    // 不认这一项的旧版 Codex 读配置时忽略未知字段，不会报错。IDEA MCP 与 imux 自带的几组一样整组提前。
+                    val deferred = tomlStringArray(listOf("deferred"))
+                    val arguments = buildList {
+                        if (endpoint != null) {
+                            add("mcp_servers.idea.url=${tomlBasicString(endpoint.url)}")
+                            add("mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(endpoint.projectPath)}")
+                            add("mcp_servers.idea.omit_tools_from=$deferred")
+                        }
+                    }
+                    arguments.forEach { argument ->
+                        if (isNotEmpty()) append(' ')
+                        append("-c ${quoteEmbeddingDoubleQuotes(dialect, argument, agentType.cli)}")
                     }
                     additionalServers.forEach { server ->
                         val prefix = "mcp_servers.${server.name}"
@@ -194,6 +203,7 @@ internal fun ideaMcpCliArgument(
                             "$prefix.url=${tomlBasicString(server.url)}",
                             "$prefix.bearer_token_env_var=${tomlBasicString(server.tokenEnvironment)}",
                             "$prefix.tool_timeout_sec=${server.timeoutSeconds}",
+                            "$prefix.omit_tools_from=$deferred",
                         ).forEach { argument ->
                             if (isNotEmpty()) append(' ')
                             append("-c ${quoteEmbeddingDoubleQuotes(dialect, argument, agentType.cli)}")
@@ -272,11 +282,12 @@ internal fun claudeHookSettings(url: String, tokenEnvironment: String): String {
 /**
  * 用 Gson 生成配置，避免 Windows 反斜杠、引号和控制字符破坏 JSON。
  *
- * imux 自带的几组工具（`imux_code`、`imux_session`、`imux_mobile`）都写 `alwaysLoad: true`：Claude Code 默认把
- * 外接工具藏在工具搜索后面，模型得先搜到才能用。会话记录里，进度上报每次都要先搜一次，常被跳过，用户就看不到
- * 进度；查代码工具藏起来时，模型直接用文字搜索、改完才查。这几组工具少、说明短，直接放进提示里。
- * 副作用是 Claude 启动时会等这几个服务连上（有上限）；它们都在本机 IDE 里，几乎不耽误。
- * IDEA MCP（`idea`）不写：它有五十多个工具，Claude 只能整组提前，每轮多带一万多 token，仍按需搜索。
+ * 所有服务（IDEA MCP 的 `idea`，以及 imux 自带的 `imux_code`、`imux_session`、`imux_mobile`）都写
+ * `alwaysLoad: true`（Codex 对应的是 `omit_tools_from`，见 [ideaMcpCliArgument]；Pi 是注册时的 `exposure: "direct"`）：
+ * Claude Code 默认把外接工具藏在工具搜索后面，模型得先搜到才能用。会话记录里，进度上报每次都要先搜一次、常被
+ * 跳过，用户就看不到进度；查代码、查错、编译工具藏起来时，模型直接用文字搜索、不做检查。
+ * 用户定的：IDEA MCP 也整组提前（Claude 不能只提前其中一部分），代价是五十多个工具的说明每轮多带约一万五千 token。
+ * 副作用是 Claude 启动时会等这些服务连上（有上限）；它们都在本机 IDE 里，几乎不耽误。
  */
 internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: List<TerminalMcpServer> = emptyList()): String {
     val server = endpoint?.let {
@@ -289,6 +300,7 @@ internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: 
                     addProperty(IDEA_MCP_PROJECT_HEADER, endpoint.projectPath)
                 },
             )
+            addProperty("alwaysLoad", true)
         } }
     return JsonObject()
         .apply {
