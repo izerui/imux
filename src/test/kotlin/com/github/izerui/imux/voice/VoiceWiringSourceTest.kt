@@ -46,24 +46,17 @@ class VoiceWiringSourceTest {
     }
 
     @Test
-    fun `开始录音锁定当前会话且离开会话自动停止`() {
+    fun `语音属于开启它的会话且切走不停`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
-        // 开始时锁定；没有会话不开始
-        assertTrue(c.contains("val current = sink.currentTarget()"))
-        assertTrue(c.contains("voice.error.no.session"))
-        assertTrue(c.contains("lockTarget(current)"))
-        // 投递一律走锁定的会话
+        // 投递一律进开着语音的会话
         assertTrue(c.contains("sink.deliver(target, text, execute)"))
-        // 离开的三种来源：切换标签、工程关闭、切出 IDE
-        assertTrue(c.contains("FileEditorManagerListener.FILE_EDITOR_MANAGER"))
-        assertTrue(c.contains("if (target === next && !sink.isSelected(next)) leave(VoiceLeaveReason.TAB_SWITCHED)"))
-        assertTrue(c.contains("Disposer.newDisposable(next.project"))
-        assertTrue(c.contains("ApplicationActivationListener.TOPIC"))
-        assertTrue(c.contains("leave(VoiceLeaveReason.IDE_DEACTIVATED)"))
-        // 离开后：先把攒着的放进去（不回车），只停不启，并告知用户
-        assertTrue(c.contains("leftTarget = true pendingSend.flush()"))
-        assertTrue(c.contains("service.stop()"))
-        assertTrue(c.contains("voice.notice.left.session"))
+        // 不再有任何离开即停的监听：切标签、切出 IDE 都照常收音
+        assertFalse(c.contains("ApplicationActivationListener"))
+        assertFalse(c.contains("FileEditorManagerListener"))
+        // 在别的会话开启：原会话攒着的先放回原会话，再转过去
+        assertTrue(c.contains("state.inSession -> { pendingSend.flush() target = session emitPending() SessionDecorations.changed() }"))
+        // 会话关闭后话没处去，录音跟着停
+        assertTrue(c.contains("if (service.state.inSession) stop()"))
         assertEquals(
             "service.toggle() 只能出现在开始录音那一处；停止走 toggle 时，会话恰好已结束会重新开始录音",
             1,
@@ -72,7 +65,14 @@ class VoiceWiringSourceTest {
     }
 
     @Test
-    fun `语音提示条只在锁定的会话上显示`() {
+    fun `会话按钮在自己的会话上开关语音`() {
+        val d = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceDictationDecorator.kt").normalized
+        assertTrue(d.contains("toggle = { controller.toggle(VoiceTarget(project, file)) }"))
+        assertTrue(d.contains("sessionState(VoiceDictationService.getInstance().state, controller.isTarget(file))"))
+    }
+
+    @Test
+    fun `语音提示条只在开着语音的会话上显示`() {
         val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
         assertTrue(n.contains("controller.isTarget(file)"))
         assertTrue(n.contains("notices.persistent(if (isShowingTarget()) currentNotice() else null)"))

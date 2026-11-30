@@ -60,4 +60,26 @@ class VoiceSessionToolTest {
         assertTrue(VoiceSessionTool({ VoiceState.STARTING }, { false }, {}, { it }).visible())
         assertTrue(VoiceSessionTool({ VoiceState.STOPPING }, { false }, {}, { it }).visible())
     }
+
+    @Test
+    fun `语音开在别的会话时本会话按钮显示开始而开着语音的会话显示停止`() {
+        assertEquals(VoiceState.IDLE, sessionState(VoiceState.RECORDING, ownsVoice = false))
+        assertEquals(VoiceState.IDLE, sessionState(VoiceState.STARTING, ownsVoice = false))
+        assertEquals(VoiceState.RECORDING, sessionState(VoiceState.RECORDING, ownsVoice = true))
+        val other = VoiceSessionTool({ sessionState(VoiceState.RECORDING, ownsVoice = false) }, { true }, {}, { it })
+        assertEquals("voice.action.start", other.state().title)
+        assertTrue("别的会话可点，点了把语音转过来", other.state().enabled)
+    }
+
+    @Test
+    fun `原会话收尾最后一句时别的会话按钮也不可点`() {
+        assertEquals(VoiceState.STOPPING, sessionState(VoiceState.STOPPING, ownsVoice = false))
+    }
+
+    @Test
+    fun `没有会话在录音时各会话如实显示全局状态`() {
+        for (state in listOf(VoiceState.IDLE, VoiceState.ERROR, VoiceState.UNAVAILABLE)) {
+            assertEquals(state, sessionState(state, ownsVoice = false))
+        }
+    }
 }
