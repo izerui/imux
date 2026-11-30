@@ -258,19 +258,39 @@ class SessionListModelTest {
      * 「新会话（等待第一条消息）」就重新冒出来，而且已绑定的占位永不过期。
      */
     @Test
-    fun `预知 id 的会话落盘后被删除，占位不会重新出现`() {
+    fun `预知 id 的 claude 会话落盘后被删除，占位不会重新出现`() = assertDeletedPreassignedLeavesNoPlaceholder(AgentType.CLAUDE)
+
+    /** pi 会在会话文件只有文件头时就上报迁移（走 claimPending），再落盘、再被删。 */
+    @Test
+    fun `预知 id 的 pi 会话提前上报迁移、落盘后被删除，占位不会重新出现`() {
         val clock = FakeClock(base)
         val model = model(clock)
-        val pending = model.registerPending(AgentType.CLAUDE, sessionId = "转移id")
+        val pending = model.registerPending(AgentType.PI, sessionId = "pi-x")
+        model.claimPending(pending.key, "pi-x")
         clock.now = base.plusSeconds(30)
-        scanResult = listOf(session("转移id", AgentType.CLAUDE, base.plusSeconds(20)))
+        scanResult = listOf(session("pi-x", AgentType.PI, base.plusSeconds(20)))
+        model.refresh()
+
+        model.cancelPending("pi-x")
+        scanResult = emptyList()
+        model.refresh()
+
+        assertEquals(emptyList<ListEntry>(), model.entries(AgentType.PI))
+    }
+
+    private fun assertDeletedPreassignedLeavesNoPlaceholder(type: AgentType) {
+        val clock = FakeClock(base)
+        val model = model(clock)
+        val pending = model.registerPending(type, sessionId = "转移id")
+        clock.now = base.plusSeconds(30)
+        scanResult = listOf(session("转移id", type, base.plusSeconds(20)))
         model.refresh()
 
         model.cancelPending("转移id")
         scanResult = emptyList()
         model.refresh()
 
-        assertEquals(emptyList<ListEntry>(), model.entries(AgentType.CLAUDE))
+        assertEquals(emptyList<ListEntry>(), model.entries(type))
         assertEquals("转移id", model.boundIdFor(pending.key))
     }
 

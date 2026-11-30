@@ -120,59 +120,58 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
 
         fun defaultDepth(direction: CallDirection) = if (direction == CallDirection.CALLERS) 3 else 1
 
-        private const val POSITION_NOTE =
-            "Locate the symbol by file and line (1-based): give `symbol` (its name as written on that line) or `column`; " +
-                "the line can be a declaration or any line that uses the symbol. Works for the languages the IDE understands " +
-                "(resolved by position, so it needs no qualified name) and answers `language_not_supported` for the ones it does not. " +
-                "Positions from search results, compiler errors, or grep can be passed directly. " +
-                "`unresolved` means the name is on that line but the IDE cannot tell what it refers to — usually a library name whose SDK or dependency is not set up in the IDE. " +
-                "Entries in files the IDE treats as test code are marked `in_test` (test source roots, plus language rules such as Go `_test.go` and JS `.spec`/`.test`; " +
-                "Python has no such rule, so its tests are marked only when their directory is marked as a test source root): unmarked does not prove it is production code. " +
-                "Results cover what the IDE can resolve statically: uses through reflection, names built from strings, or generated code are not in any result, so an empty result is not proof that nothing uses it. " +
-                "`overrides_incomplete: true` means the search for what a method overrides stopped early because too many declarations share its name: " +
-                "the overrides, and calls made through them, may be incomplete — check the enclosing type's interfaces yourself."
+        /** 按位置定位的三个工具共用：怎么指定要查的符号。 */
+        private const val LOCATE =
+            "Locate the symbol with `file` and `line` (1-based; its declaration or any line that uses it), plus `symbol` (the name as written there) or `column`. " +
+                "Positions from search results or compiler errors can be passed as they are. "
 
-        /** 框架隐式使用：只有接入了的插件能认出来，没标不能当作没人用。 */
-        private const val IMPLICIT_NOTE =
-            "`implicit_usage: true` means a framework or the runtime uses it without any call in the code (Spring beans and their scheduled, event-listener and `@Bean` methods, JPA fields, Vue/React/Angular members, Next.js exports such as `metadata`; " +
-                "in IDEs with Java support also test methods, `main`, and other entry points, for Kotlin code too): do not treat it as unused. " +
-                "Only what the IDE recognizes is covered — nothing for Python or Go, and not every entry point (Spring web request handlers and a Next.js page's default export are not marked) — so its absence proves nothing. "
+        /**
+         * 按位置定位的三个工具共用：下结论前要知道的边界。每一条都对应一种实测出现过的误判——
+         * 空结果当成「没人用」、认不出库里的名字当成没有、语言不支持还硬查、重写关系没查全、没标测试就当正式代码。
+         */
+        private const val LIMITS =
+            "Before concluding: only what the IDE resolves statically is shown — uses through reflection, names built from strings, and generated code are not, " +
+                "so an empty result does not mean unused. `unresolved` usually means the IDE lacks that library's SDK or dependency; " +
+                "`language_not_supported` means fall back to your own tools; `overrides_incomplete` means check the type's interfaces yourself; " +
+                "an entry without `in_test` is not proven to be production code."
 
-        /** 只有查用法、查调用方会补查「分析不了的文件」；继承、查依赖不会，说明里不能写。 */
-        private const val UNANALYZED_NOTE =
-            "Files in languages the IDE cannot analyze are listed separately as `unanalyzed_mentions`: check those yourself. "
-
+        /**
+         * 四个工具的说明，写法约定：
+         * - 固定四块，按顺序：什么时候用、比自带的办法强在哪 → 怎么定位 → 能拿到什么（只点 AI 要据此行动的标记，
+         *   字段名一看就懂的不解释）→ 下结论前注意什么（只留防误判的要点）。实测里模型读完只讲结果格式的长说明，
+         *   知道它能干什么，却想不起在哪个时刻该用它，转头就用了文字搜索；所以触发时刻和理由放最前，篇幅压短。
+         * - 「强在哪」写实测里真正赢的地方：走 IDE 自己的索引，CLI 那边不用装语言服务器（CLI 自带的语言服务器
+         *   工具在 Kotlin 等语言上常常起不来）、认得出每处指的是谁、标出注释和测试里的用法。
+         * - 三个 CLI（Claude Code、Codex、Pi）共用同一份说明：只说「文字搜索」「从头读文件」这类通用办法，
+         *   不点任何一家自带工具或扩展的名字；也不提别的 MCP 服务的工具（见 `CodeMcpProtocolTest`）。
+         */
         fun tools(): JsonArray = JsonArray().apply {
             add(tool(
                 FIND_REFERENCES,
-                "Find what actually refers to a function, method, type, field, variable, or constant, through the IDE's own reference index — " +
-                    "the same engine as the IDE's Find Usages. Text search only matches names that look alike; this resolves each usage to the symbol it means. " +
-                    "Use it to see everything that depends on a symbol — before changing it, and when reviewing, reading, or debugging code that involves it. " +
-                    "Returns each usage with file, line, column, the line text, and the " +
-                    "function or class it sits in. For a method that overrides or implements another, `overrides` lists what it overrides and " +
-                    "`references_via_overridden` lists usages made through that interface or base type (e.g. `greeter.greet()` where greeter is the interface) — " +
-                    "they can run this implementation too; `overridden_by` lists what overrides or implements it. " +
-                    "An import that renames it (`from m import f as g`) is followed: uses through the new name are included and marked `via_alias`. " +
-                    "For variables, fields, and properties each usage carries `access`: read, write, or read_write (`x += 1`), judged by where the name sits — " +
-                    "`items.add(x)` is a read of items, so read does not mean the object it points to was left unchanged. " +
-                    "$IMPLICIT_NOTE" +
-                    "`tests` lists the tests the IDE pairs with it by naming convention (as in its Go to Test), including tests that never call it directly; " +
-                    "when it is itself a test, `tested_code` lists what it tests. Neither is given for variables, fields, or parameters; `tests_omitted` counts entries beyond the first 20. $UNANALYZED_NOTE$POSITION_NOTE",
+                "Use it before changing a function, method, type, field, variable, or constant, and when reviewing or debugging code that uses it. " +
+                    "Unlike text search, which only matches names that look alike, it resolves each usage to the symbol it really means through the IDE's Find Usages index; " +
+                    "nothing needs to be installed on your side. " +
+                    LOCATE +
+                    "Returns each usage with its line text and the function or class it sits in, plus the related `tests` (and `tested_code` when it is itself a test). " +
+                    "Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (through a renaming import), and `references_via_overridden` " +
+                    "(calls through an interface or base method it implements, which may run this code too). " +
+                    "Framework calls are marked `implicit_usage` only where the IDE recognizes them, so a missing mark proves nothing. " +
+                    "Mentions in files the IDE cannot analyze are listed as `unanalyzed_mentions`; check those yourself. " +
+                    LIMITS,
             ))
             add(tool(
                 CALL_HIERARCHY,
-                "Build the call chain of a function or method through the IDE's own reference index: who relies on it and what it relies on. " +
-                    "Use it before changing it, and when reviewing, reading, or debugging code. " +
-                    "direction=\"callers\" walks up who calls it, who calls those, and so on (default depth 3), grouping call sites under each caller. " +
-                    "Calls made through an interface or base method it overrides are included and marked `via`; calls through a renaming import (`import f as g`) are included and marked `via_alias`. Each site is marked usage=call, reference or unknown; `unconfirmed_callers` contains owners with uncertain sites and no confirmed calls. " +
-                    "places that only pass it as a value (method references, callbacks, event handlers) are listed under `referenced_without_calling` and not walked further. " +
-                    "A caller already shown elsewhere in the tree is marked expanded_above instead of repeated. " +
-                    "The queried function, and any caller whose chain ends with no callers of its own, is marked `implicit_usage` when a framework or the runtime uses it without any call in the code, so the chain may end there and still be in use. " +
-                    "direction=\"callees\" lists functions, methods, types and fields used by the body. Each dependency has `sites` with file, line, column, text and usage. Read individual sites for mixed uses; `site_count` gives the total when abbreviated. Only confirmed calls expand at deeper levels (default depth 1; a call to itself is marked recursive). " +
-                    "Every node carries file, line, and column, so any node can be queried again. " +
-                    "For callers: $UNANALYZED_NOTE" +
-                    "A node marked `unanalyzed_not_checked` or `not_expanded` was not checked or walked further because the query ran out of time or max_results: " +
-                    "query that node again if it matters. $POSITION_NOTE",
+                "Use it before changing a function or method, and when tracing how a behavior is reached. " +
+                    "Unlike text search, which only finds lines that mention the name, it follows real calls up (`direction: callers`, default 3 levels) " +
+                    "or down (`callees`, default 1), including calls through interfaces, base methods, and renaming imports; nothing needs to be installed on your side. " +
+                    LOCATE +
+                    "Every node carries its file, line, and column, so any node can be queried again. " +
+                    "Marks: `via` (called through an interface or base method — check which object is actually passed), " +
+                    "`referenced_without_calling` (only passed as a value, such as a callback; not walked further), " +
+                    "and `implicit_usage` (a framework calls it, so the chain may end there and still be in use). " +
+                    "Callers in files the IDE cannot analyze are listed as `unanalyzed_mentions`; nodes marked `not_expanded` or `unanalyzed_not_checked` " +
+                    "were cut off by time or size — query them again if they matter. " +
+                    LIMITS,
             ) {
                 add("direction", JsonObject().apply {
                     addProperty("type", "string")
@@ -186,10 +185,12 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             })
             add(tool(
                 TYPE_HIERARCHY,
-                "Show the inheritance around a method or type through the IDE's own index: whose contract it has to keep, and who has to change with it. " +
-                    "direction=\"supers\" lists what it overrides, implements, or extends (base methods, interface methods, base classes, interfaces it satisfies); " +
-                    "direction=\"implementations\" lists what overrides, implements, or extends it (overriding methods, implementing classes, subclasses). " +
-                    "Use it before changing a method signature or a type (overriding and implementing members must change together), and when reviewing or analyzing code to see which implementation can run. $POSITION_NOTE",
+                "Use it before changing a method signature, an interface, or a base class, and to find which implementation can actually run. " +
+                    "A declaration names only its direct parents; this walks the whole inheritance through the IDE's index, " +
+                    "up (`direction: supers`: what it overrides, implements, or extends) or down (`implementations`: what overrides, implements, or extends it). " +
+                    "Members that override or implement each other must change together. " +
+                    LOCATE +
+                    LIMITS,
             ) {
                 add("direction", JsonObject().apply {
                     addProperty("type", "string")
@@ -201,24 +202,22 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
         }
 
         /**
-         * 文件大纲：先纵观一个文件、决定从哪下手的第一层。它不替代阅读——要改、要下结论的代码照样完整读（用户定的），
- * 说明里写明这一点，免得智能体看完大纲就跳过细读。和另外三个工具不同，它不定位符号，
+         * 文件大纲：先纵观一个文件、决定从哪下手的第一层。写法同上面四块的约定；它不替代阅读——要改、要下结论的代码
+         * 照样完整读（用户定的），说明里写明这一点，免得智能体看完大纲就跳过细读。和另外三个工具不同，它不定位符号，
          * 所以参数只有文件和条数上限，不带位置说明和「分析不了的文件」那一栏。
          */
         private fun outlineTool() = JsonObject().apply {
             addProperty("name", FILE_OUTLINE)
             addProperty(
                 "description",
-                "Get an overview of a file from the IDE's structure view: its declarations as a tree (classes, functions, fields; for other files headings, keys, or tags), " +
-                    "each with its display name (with signature where the language shows one), kind, the line and column of its name, and its end line. " +
-                    "Use it to see how a file is laid out and decide where to look. It is an overview, not a substitute for reading: read in full whatever you will change or draw a conclusion about. " +
-                    "To query a node with the other tools, pass this file, its `line` and `column`, and its `symbol` (the plain name, when the display name has a signature) or its name. " +
-                    "When available, types list in `supers` the parents written in their declaration, with file and line (`in_project: false` means a library). Missing parents do not prove there are none; use `type_hierarchy` when inheritance matters to the conclusion. " +
-                    "inherited members are not listed — use `type_hierarchy` for the full inheritance. " +
-                    "`non_public: true` marks non-public members when `visibility_known` is true; otherwise the IDE gives no visibility, so unmarked does not mean public. " +
-                    "When nodes exceed max_results, top levels come first; `top_level_omitted` and `children_omitted` say what was left out, and `total_nodes` the size " +
-                    "(a lower bound when `total_nodes_is_lower_bound` is set). Local variables in function bodies are left out; for flat files such as .properties, text search is often more direct. " +
-                    "Needs no index: while the IDE is indexing it still works, without parents (`supers_skipped`). Answers `language_not_supported` when the file type has no structure view.",
+                "Use it first when you open an unfamiliar or long file, instead of reading it top to bottom, to decide where to look. " +
+                    "It comes from the IDE's structure view: nothing needs to be installed on your side, and it works while the IDE is still indexing " +
+                    "(then without parents, marked `supers_skipped`). " +
+                    "Returns each declaration as a tree with its signature, kind, line, column, and end line; types also list the parents they declare (`supers`) with file and line. " +
+                    "Pass any entry's `line`, `column`, and plain name as `symbol` to `find_references`, `call_hierarchy`, or `type_hierarchy`. " +
+                    "It is an overview, not the code: read in full whatever you will change or draw a conclusion about. " +
+                    "Inherited members and local variables are not listed, and missing `supers` does not mean there are no parents. " +
+                    "Answers `language_not_supported` for file types without a structure view.",
             )
             add("inputSchema", JsonObject().apply {
                 addProperty("type", "object"); addProperty("additionalProperties", false)
@@ -241,7 +240,10 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
          * 四个工具共有的提示：只读；并要求 Claude Code 直接加载，不藏到工具搜索后面。
          * Claude Code 默认把外接工具一律延迟加载，模型要先搜索才看得到说明：实测里 Claude 因此跳过这几个工具，
          * 或用文本搜索找到调用处就先改了、事后才查。`anthropic/alwaysLoad` 是它认的工具级标记（用户在配置里
-         * 对整个服务写 `alwaysLoad: false` 时仍以用户为准）；Codex、Pi 不认，本来就直接加载，不受影响。
+         * 对整个服务写 `alwaysLoad: false` 时仍以用户为准）；终端启动时 `claudeIdeaMcpConfig` 也在服务级写了
+         * `alwaysLoad: true`，两处任一生效即可。Pi 不认这个标记，由 `pi-imux-mcp.js` 注册时设 `exposure: "direct"`。
+         * Codex 不认：它（0.172 起）把所有外接 MCP 工具一律放在工具搜索后面，原先的开关已移除，
+         * 也没有按服务或按工具的设置，只能靠说明和引导词写准工具名，让它搜得到。
          * 只标这四个：说明加起来不长，IDEA MCP 那五十多个照旧延迟。
          */
         private fun JsonObject.addToolHints() {

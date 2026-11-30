@@ -84,74 +84,103 @@ class CodeMcpProtocolTest {
         assertEquals(emptyList<String>(), backend.calls)
     }
 
-    @Test fun `文件大纲的说明讲清它是总览、不替代阅读、怎么交给其它工具、父类与可见性、截断怎么标、扁平文件和建索引时怎么办`() {
-        val description = toolList()[3]["description"].asString
-        assertTrue(description.startsWith("Get an overview of a file from the IDE's structure view"))
-        assertTrue(description.contains("It is an overview, not a substitute for reading: read in full whatever you will change or draw a conclusion about."))
-        assertTrue(description.contains("To query a node with the other tools, pass this file, its `line` and `column`, and its `symbol`"))
-        assertTrue(description.contains("When available, types list in `supers` the parents written in their declaration, with file and line (`in_project: false` means a library)."))
-        assertTrue(description.contains("Missing parents do not prove there are none; use `type_hierarchy` when inheritance matters to the conclusion."))
-        assertTrue(description.contains("inherited members are not listed — use `type_hierarchy` for the full inheritance."))
-        assertTrue(description.contains("otherwise the IDE gives no visibility, so unmarked does not mean public."))
-        assertTrue("截断时先给顶层，并说明漏了什么", description.contains("When nodes exceed max_results, top levels come first; `top_level_omitted` and `children_omitted` say what was left out"))
-        assertTrue(description.contains("Local variables in function bodies are left out; for flat files such as .properties, text search is often more direct."))
-        assertTrue(description.contains("Needs no index: while the IDE is indexing it still works, without parents (`supers_skipped`)."))
-        assertFalse("节点里没有 file 字段，不能说节点的 file", description.contains("each node's file"))
-        assertFalse("不再有时限、也不会标不全", description.contains("supers_incomplete"))
-        assertFalse("不能写成替代阅读", description.contains("only the parts you need"))
+    private fun descriptions() = toolList().associate { it["name"].asString to it["description"].asString }
+
+    /** 开头先讲什么时候用：只讲结果格式时，模型知道它能干什么，却想不起该在哪一刻用它，转头用了文字搜索。 */
+    @Test fun `四个工具的说明各自以什么时候用开头`() {
+        val d = descriptions()
+        assertTrue(d.getValue("find_references").startsWith("Use it before changing a function, method, type, field, variable, or constant, and when reviewing or debugging code that uses it."))
+        assertTrue(d.getValue("call_hierarchy").startsWith("Use it before changing a function or method, and when tracing how a behavior is reached."))
+        assertTrue(d.getValue("type_hierarchy").startsWith("Use it before changing a method signature, an interface, or a base class, and to find which implementation can actually run."))
+        assertTrue(d.getValue("file_outline").startsWith("Use it first when you open an unfamiliar or long file, instead of reading it top to bottom, to decide where to look."))
     }
 
-    @Test fun `查用法和查调用链的说明都写明会顺着改名导入继续找并标出经由别名`() {
-        val descriptions = toolList().map { it["description"].asString }
-        assertTrue(descriptions[0].contains("An import that renames it (`from m import f as g`) is followed: uses through the new name are included and marked `via_alias`."))
-        assertTrue(descriptions[1].contains("calls through a renaming import (`import f as g`) are included and marked `via_alias`."))
+    @Test fun `四个工具的说明各自讲清比自带的办法强在哪`() {
+        val d = descriptions()
+        assertTrue(d.getValue("find_references").contains("Unlike text search, which only matches names that look alike, it resolves each usage to the symbol it really means through the IDE's Find Usages index"))
+        assertTrue(d.getValue("call_hierarchy").contains("Unlike text search, which only finds lines that mention the name, it follows real calls up (`direction: callers`, default 3 levels) or down (`callees`, default 1), including calls through interfaces, base methods, and renaming imports"))
+        assertTrue(d.getValue("type_hierarchy").contains("A declaration names only its direct parents; this walks the whole inheritance through the IDE's index"))
+        assertTrue(d.getValue("file_outline").contains("It comes from the IDE's structure view"))
     }
 
-    @Test fun `三个按位置定位的工具都说明认不出名字时多半是没配 SDK 或缺依赖`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val note = "`unresolved` means the name is on that line but the IDE cannot tell what it refers to — usually a library name whose SDK or dependency is not set up in the IDE."
-        assertTrue(descriptions[0].contains(note))
-        assertTrue(descriptions[1].contains(note))
-        assertTrue(descriptions[2].contains(note))
+    /** CLI 自带的语言服务器工具在 Kotlin 等语言上常常起不来，这是实测里 IDE 索引最大的优势。 */
+    @Test fun `查用法、调用链、大纲的说明都写明你那边不用另装东西`() {
+        val d = descriptions()
+        val note = "nothing needs to be installed on your side"
+        assertTrue("查用法", d.getValue("find_references").contains(note))
+        assertTrue("调用链", d.getValue("call_hierarchy").contains(note))
+        assertTrue("大纲", d.getValue("file_outline").contains(note))
     }
 
-    @Test fun `查用法的说明写明读写区分及其看不出内容被改`() {
-        val description = toolList()[0]["description"].asString
-        assertTrue(description.contains("each usage carries `access`: read, write, or read_write (`x += 1`)"))
-        assertTrue(description.contains("`items.add(x)` is a read of items, so read does not mean the object it points to was left unchanged."))
+    @Test fun `三个按位置定位的工具的说明都写明怎么定位`() {
+        val d = descriptions()
+        val locate = "Locate the symbol with `file` and `line` (1-based; its declaration or any line that uses it), plus `symbol` (the name as written there) or `column`."
+        assertTrue("查用法", d.getValue("find_references").contains(locate))
+        assertTrue("调用链", d.getValue("call_hierarchy").contains(locate))
+        assertTrue("继承", d.getValue("type_hierarchy").contains(locate))
     }
 
-    @Test fun `查用法和查调用链的说明都写明框架隐式使用，且没标不能当没人用`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val mark = "`implicit_usage: true` means a framework or the runtime uses it without any call in the code"
-        val caveat = "nothing for Python or Go, and not every entry point (Spring web request handlers and a Next.js page's default export are not marked) — so its absence proves nothing."
-        assertTrue("查用法", descriptions[0].contains(mark) && descriptions[0].contains(caveat))
-        assertTrue("带 Java 支持时还认程序入口，Kotlin 也算", descriptions[0].contains("in IDEs with Java support also test methods, `main`, and other entry points, for Kotlin code too"))
-        assertFalse("实测认不出 JUnit 5 测试，不能再这么写", descriptions[0].contains("JUnit 5 tests"))
-        assertTrue("查调用链", descriptions[1].contains("The queried function, and any caller whose chain ends with no callers of its own, is marked `implicit_usage` when a framework or the runtime uses it without any call in the code, so the chain may end there and still be in use."))
+    /** 每一条都防一种实测出现过的误判：空结果当没人用、缺 SDK 当没有、语言不支持还硬查、重写没查全、没标测试当正式代码。 */
+    @Test fun `三个按位置定位的工具的说明都带上下结论前的五条边界`() {
+        val d = descriptions()
+        val limits = listOf(
+            "so an empty result does not mean unused",
+            "`unresolved` usually means the IDE lacks that library's SDK or dependency",
+            "`language_not_supported` means fall back to your own tools",
+            "`overrides_incomplete` means check the type's interfaces yourself",
+            "an entry without `in_test` is not proven to be production code",
+        )
+        for (limit in limits) {
+            assertTrue("查用法：$limit", d.getValue("find_references").contains(limit))
+            assertTrue("调用链：$limit", d.getValue("call_hierarchy").contains(limit))
+            assertTrue("继承：$limit", d.getValue("type_hierarchy").contains(limit))
+        }
     }
 
-    @Test fun `查用法的说明写明按命名配对的测试与反查被测代码`() {
-        val description = toolList()[0]["description"].asString
-        assertTrue(description.contains("`tests` lists the tests the IDE pairs with it by naming convention (as in its Go to Test), including tests that never call it directly;"))
-        assertTrue(description.contains("when it is itself a test, `tested_code` lists what it tests. Neither is given for variables, fields, or parameters; `tests_omitted` counts entries beyond the first 20."))
+    @Test fun `查用法的说明点出注释、测试、读写、改名导入、经由接口的用法和相关测试`() {
+        val d = descriptions().getValue("find_references")
+        assertTrue(d.contains("plus the related `tests` (and `tested_code` when it is itself a test)"))
+        assertTrue(d.contains("Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (through a renaming import), and `references_via_overridden` (calls through an interface or base method it implements, which may run this code too)."))
     }
 
-    @Test fun `三个按位置定位的工具都说明测试代码标 in_test，且没标不等于是产品代码`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val note = "Entries in files the IDE treats as test code are marked `in_test`"
-        val caveat = "Python has no such rule, so its tests are marked only when their directory is marked as a test source root): unmarked does not prove it is production code."
-        assertTrue("查用法", descriptions[0].contains(note) && descriptions[0].contains(caveat))
-        assertTrue("查调用链", descriptions[1].contains(note) && descriptions[1].contains(caveat))
-        assertTrue("查继承", descriptions[2].contains(note) && descriptions[2].contains(caveat))
+    @Test fun `查用法的说明写明框架调用没标不能说明什么，分析不了的文件要自己核对`() {
+        val d = descriptions().getValue("find_references")
+        assertTrue(d.contains("Framework calls are marked `implicit_usage` only where the IDE recognizes them, so a missing mark proves nothing."))
+        assertTrue(d.contains("Mentions in files the IDE cannot analyze are listed as `unanalyzed_mentions`; check those yourself."))
     }
 
-    @Test fun `三个工具的说明都如实写明适用范围：IDE 能解析的语言可用，解析不了会明确告知`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val scope = "Works for the languages the IDE understands (resolved by position, so it needs no qualified name) and answers `language_not_supported` for the ones it does not."
-        assertTrue(descriptions[0].contains(scope))
-        assertTrue(descriptions[1].contains(scope))
-        assertTrue(descriptions[2].contains(scope))
+    @Test fun `调用链的说明点出经由接口要看实际对象、只当值传递不往上追、框架调用时链条可能断在那里`() {
+        val d = descriptions().getValue("call_hierarchy")
+        assertTrue(d.contains("`via` (called through an interface or base method — check which object is actually passed)"))
+        assertTrue(d.contains("`referenced_without_calling` (only passed as a value, such as a callback; not walked further)"))
+        assertTrue(d.contains("`implicit_usage` (a framework calls it, so the chain may end there and still be in use)"))
+    }
+
+    @Test fun `调用链的说明写明节点可以接着查，被截断的节点要再查`() {
+        val d = descriptions().getValue("call_hierarchy")
+        assertTrue(d.contains("Every node carries its file, line, and column, so any node can be queried again."))
+        assertTrue(d.contains("Callers in files the IDE cannot analyze are listed as `unanalyzed_mentions`"))
+        assertTrue(d.contains("nodes marked `not_expanded` or `unanalyzed_not_checked` were cut off by time or size — query them again if they matter."))
+    }
+
+    @Test fun `继承的说明讲清往上往下两个方向，并提醒互相重写的成员一起改`() {
+        val d = descriptions().getValue("type_hierarchy")
+        assertTrue(d.contains("up (`direction: supers`: what it overrides, implements, or extends)"))
+        assertTrue(d.contains("down (`implementations`: what overrides, implements, or extends it)"))
+        assertTrue(d.contains("Members that override or implement each other must change together."))
+    }
+
+    @Test fun `大纲的说明讲清返回什么、怎么交给另外三个工具、不替代阅读、哪些不列出、建索引时和不支持时怎样`() {
+        val d = descriptions().getValue("file_outline")
+        assertTrue(d.contains("Returns each declaration as a tree with its signature, kind, line, column, and end line; types also list the parents they declare (`supers`) with file and line."))
+        assertTrue(d.contains("Pass any entry's `line`, `column`, and plain name as `symbol` to `find_references`, `call_hierarchy`, or `type_hierarchy`."))
+        assertTrue(d.contains("It is an overview, not the code: read in full whatever you will change or draw a conclusion about."))
+        assertTrue(d.contains("Inherited members and local variables are not listed, and missing `supers` does not mean there are no parents."))
+        assertTrue(d.contains("it works while the IDE is still indexing (then without parents, marked `supers_skipped`)"))
+        assertTrue(d.contains("Answers `language_not_supported` for file types without a structure view."))
+        assertFalse("节点里没有 file 字段，不能说节点的 file", d.contains("each node's file"))
+        assertFalse("不再有时限、也不会标不全", d.contains("supers_incomplete"))
+        assertFalse("不能写成替代阅读", d.contains("only the parts you need"))
     }
 
     /** 关掉 IDEA MCP 时智能体照样读得到这些说明：提到没挂的工具，它会去调。 */
@@ -167,59 +196,22 @@ class CodeMcpProtocolTest {
         }
     }
 
-    @Test fun `查用法和调用链的说明提醒 IDE 分析不了的文件要自己核对，继承的说明不提（它不返回这一栏）`() {
-        val descriptions = toolList().map { it["description"].asString }
-        assertTrue(descriptions[0].contains("listed separately as `unanalyzed_mentions`: check those yourself"))
-        assertTrue(descriptions[1].contains("For callers: Files in languages the IDE cannot analyze are listed separately as `unanalyzed_mentions`"))
-        assertFalse(descriptions[2].contains("unanalyzed_mentions"))
+    /** 三个 CLI 共用一份说明：点了某一家自带工具或扩展的名字，另外两家读到就对不上。 */
+    @Test fun `四个工具的说明都不点任何一家 CLI 自带工具或扩展的名字`() {
+        val names = listOf("grep", "Grep", "ripgrep", "`rg`", "Glob", "pi-lens", "Claude", "Codex", "Pi ")
+        for ((tool, text) in descriptions()) {
+            for (name in names) assertFalse("$tool 提到了 $name", text.contains(name))
+        }
+        assertEquals(setOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline"), descriptions().keys)
     }
 
-    @Test fun `调用链说明解释没查和没展开的节点`() {
-        assertTrue(toolList()[1]["description"].asString.contains("A node marked `unanalyzed_not_checked` or `not_expanded` was not checked or walked further"))
-    }
-
-    @Test fun `三个工具的说明都解释继承没查全的标记`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val note = "`overrides_incomplete: true` means the search for what a method overrides stopped early"
-        assertTrue(descriptions[0].contains(note))
-        assertTrue(descriptions[1].contains(note))
-        assertTrue(descriptions[2].contains(note))
-    }
-
-    @Test fun `查引用和调用链的说明都讲清楚经由接口调用的结果`() {
-        val descriptions = toolList().map { it["description"].asString }
-        assertTrue(descriptions[0].contains("`references_via_overridden` lists usages made through that interface or base type"))
-        assertTrue(descriptions[1].contains("Calls made through an interface or base method it overrides are included and marked `via`"))
-    }
-
-    @Test fun `调用链说明讲清只引用不调用的地方单列且不往上追`() {
-        val description = toolList()[1]["description"].asString
-        assertTrue(description.contains("listed under `referenced_without_calling` and not walked further"))
-        assertTrue(description.contains("a call to itself is marked recursive"))
-    }
-
-    @Test fun `三个工具的说明都写明不只改代码前用，审查、分析代码时也用`() {
-        val descriptions = toolList().map { it["description"].asString }
-        assertTrue(descriptions[0].contains("before changing it, and when reviewing, reading, or debugging code"))
-        assertTrue(descriptions[1].contains("before changing it, and when reviewing, reading, or debugging code"))
-        assertTrue(descriptions[2].contains("and when reviewing or analyzing code"))
-    }
-
-    /** 工具能看到的只是 IDE 能静态解析的引用：不说明这一点，空结果会被当成「没人用」。 */
-    @Test fun `三个工具的说明都写明看不到反射和字符串拼出的用法，空结果不等于没人用`() {
-        val descriptions = toolList().map { it["description"].asString }
-        val limit = "Results cover what the IDE can resolve statically: uses through reflection, names built from strings, or generated code are not in any result, so an empty result is not proof that nothing uses it."
-        assertTrue(descriptions[0].contains(limit))
-        assertTrue(descriptions[1].contains(limit))
-        assertTrue(descriptions[2].contains(limit))
-    }
-
-    @Test fun `三个工具的说明开头各自讲清它回答什么问题`() {
-        val descriptions = toolList().map { it["description"].asString }
-        assertTrue(descriptions[0].startsWith("Find what actually refers to a function, method, type, field, variable, or constant"))
-        assertTrue(descriptions[0].contains("Text search only matches names that look alike; this resolves each usage to the symbol it means."))
-        assertTrue(descriptions[1].startsWith("Build the call chain of a function or method through the IDE's own reference index: who relies on it and what it relies on."))
-        assertTrue(descriptions[2].startsWith("Show the inheritance around a method or type through the IDE's own index: whose contract it has to keep, and who has to change with it."))
+    /** 说明每轮都要发给模型；越写越长会把「什么时候用」淹掉，所以给每个设一个上限。 */
+    @Test fun `四个工具的说明各自不超过 1800 个字符`() {
+        val d = descriptions()
+        assertTrue("查用法 ${d.getValue("find_references").length}", d.getValue("find_references").length <= 1800)
+        assertTrue("调用链 ${d.getValue("call_hierarchy").length}", d.getValue("call_hierarchy").length <= 1800)
+        assertTrue("继承 ${d.getValue("type_hierarchy").length}", d.getValue("type_hierarchy").length <= 1800)
+        assertTrue("大纲 ${d.getValue("file_outline").length}", d.getValue("file_outline").length <= 1800)
     }
 
     @Test fun `列号参数的说明讲清它和名字一起给时用来挑同一行的同名符号`() {

@@ -79,6 +79,30 @@ class MobileMcpLaunchTest {
         assertEquals("Bearer \${IMUX_MOBILE_TOKEN}", added.getAsJsonObject("headers")["Authorization"].asString)
     }
 
+    /**
+     * Claude Code 默认把外接工具藏在工具搜索后面：进度上报要先搜才用得上，常被跳过，用户就看不到进度条。
+     * 三组 imux 工具各自断言一次；IDEA MCP 五十多个工具不提前，也单独断言。
+     */
+    @Test fun `Claude 配置里 imux 的查代码、会话、手机三组工具各自始终加载，IDEA MCP 不提前`() {
+        val servers = listOf(
+            TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
+            TerminalMcpServer("imux_session", "http://127.0.0.1:63342/imux/session-mcp", "IMUX_SESSION_TOKEN"),
+            mobile,
+        )
+        val config = JsonParser.parseString(claudeIdeaMcpConfig(IdeaMcpEndpoint(64342, "/project"), servers)).asJsonObject.getAsJsonObject("mcpServers")
+        assertTrue("imux_code", config.getAsJsonObject("imux_code")["alwaysLoad"].asBoolean)
+        assertTrue("imux_session", config.getAsJsonObject("imux_session")["alwaysLoad"].asBoolean)
+        assertTrue("imux_mobile", config.getAsJsonObject("imux_mobile")["alwaysLoad"].asBoolean)
+        assertFalse("idea 不写 alwaysLoad", config.getAsJsonObject("idea").has("alwaysLoad"))
+    }
+
+    /** 用户关掉 IDEA MCP 时只剩 imux 自己的工具，始终加载不能跟着 idea 一起没了。 */
+    @Test fun `关闭 IDEA 注入后 Claude 配置里的 imux 工具仍始终加载`() {
+        val config = JsonParser.parseString(claudeIdeaMcpConfig(null, listOf(mobile))).asJsonObject.getAsJsonObject("mcpServers")
+        assertFalse(config.has("idea"))
+        assertTrue(config.getAsJsonObject("imux_mobile")["alwaysLoad"].asBoolean)
+    }
+
     @Test fun `关闭 IDEA 注入后 Claude 新建与恢复仍带手机工具`() {
         val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, null, additionalMcpServers = listOf(mobile)).last()
         val restored = launchCommand("/bin/zsh", AgentType.CLAUDE, "session", additionalMcpServers = listOf(mobile)).last()

@@ -269,7 +269,15 @@ internal fun claudeHookSettings(url: String, tokenEnvironment: String): String {
     }.toString()
 }
 
-/** 用 Gson 生成配置，避免 Windows 反斜杠、引号和控制字符破坏 JSON。 */
+/**
+ * 用 Gson 生成配置，避免 Windows 反斜杠、引号和控制字符破坏 JSON。
+ *
+ * imux 自带的几组工具（`imux_code`、`imux_session`、`imux_mobile`）都写 `alwaysLoad: true`：Claude Code 默认把
+ * 外接工具藏在工具搜索后面，模型得先搜到才能用。会话记录里，进度上报每次都要先搜一次，常被跳过，用户就看不到
+ * 进度；查代码工具藏起来时，模型直接用文字搜索、改完才查。这几组工具少、说明短，直接放进提示里。
+ * 副作用是 Claude 启动时会等这几个服务连上（有上限）；它们都在本机 IDE 里，几乎不耽误。
+ * IDEA MCP（`idea`）不写：它有五十多个工具，Claude 只能整组提前，每轮多带一万多 token，仍按需搜索。
+ */
 internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: List<TerminalMcpServer> = emptyList()): String {
     val server = endpoint?.let {
         JsonObject().apply {
@@ -293,6 +301,7 @@ internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: 
                             addProperty("type", "http")
                             addProperty("url", additional.url)
                             addProperty("timeout", additional.timeoutSeconds * 1000)
+                            addProperty("alwaysLoad", true)
                             add("headers", JsonObject().apply { addProperty("Authorization", "Bearer \${${additional.tokenEnvironment}}") })
                         })
                     }
