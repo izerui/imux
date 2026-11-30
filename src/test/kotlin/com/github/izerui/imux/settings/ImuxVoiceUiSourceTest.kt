@@ -1,6 +1,7 @@
 package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.SourceCode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,5 +32,20 @@ class ImuxVoiceUiSourceTest {
         cellComments.forEach { call ->
             assertTrue("控件说明没按页宽折行：$call", call.contains("maxLineLength = MAX_LINE_LENGTH_WORD_WRAP"))
         }
+    }
+
+    @Test
+    fun `没找到搜狗时显示安装指导而找到后隐藏`() {
+        assertTrue(source.contains("""browserLink(ImuxBundle.message("voice.settings.sogou.install.link"), sogouDownloadUrl())"""))
+        assertTrue(source.contains("voice.settings.sogou.install.hint"))
+        assertTrue("初始隐藏，检测完再决定", source.contains("}.visible(false)"))
+        assertTrue("找到搜狗后隐藏", source.contains("sogouInstallRow?.visible(false)"))
+        assertTrue("没找到时显示（Linux 除外）", source.contains("sogouInstallRow?.visible(!SystemInfo.isLinux)"))
+    }
+
+    @Test
+    fun `下载链接按平台分别指向搜狗输入法 Mac 版与 Windows 版`() {
+        assertEquals("https://pinyin.sogou.com/mac/", sogouDownloadUrl(windows = false))
+        assertEquals("https://pinyin.sogou.com/", sogouDownloadUrl(windows = true))
     }
 }

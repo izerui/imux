@@ -17,6 +17,7 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.MutableProperty
+import com.intellij.ui.dsl.builder.Row
 import com.intellij.ui.dsl.builder.bindIntText
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
@@ -45,6 +46,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
     private var sogouPath: JBLabel? = null
     private var nodeField: JTextComponent? = null
     private var sogouField: JTextComponent? = null
+    private var sogouInstallRow: Row? = null
 
     override fun createPanel(): DialogPanel {
         val settings = VoiceSettings.getInstance()
@@ -133,6 +135,15 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                     onDetect = ::checkSogou,
                     browse = true,
                 )
+                // 没找到搜狗时才出现：说明要装什么、去哪装、装完怎么让组件落地。
+                sogouInstallRow =
+                    row("") {
+                        browserLink(ImuxBundle.message("voice.settings.sogou.install.link"), sogouDownloadUrl())
+                            .comment(
+                                ImuxBundle.message("voice.settings.sogou.install.hint"),
+                                maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
+                            )
+                    }.visible(false)
             }
 
             row {
@@ -205,6 +216,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
         sogouPath = null
         nodeField = null
         sogouField = null
+        sogouInstallRow = null
         super.disposeUIResources()
     }
 
@@ -244,9 +256,12 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                         is DetectionResult.Found -> {
                             sogouStatus?.text = ImuxBundle.message("voice.settings.sogou.ready", result.install.version ?: "?")
                             sogouPath?.text = result.install.appRoot
+                            sogouInstallRow?.visible(false)
                         }
                         is DetectionResult.Missing -> {
                             sogouStatus?.text = result.reason
+                            // Linux 上搜狗没有识别引擎，装了也没用，不引导下载。
+                            sogouInstallRow?.visible(!SystemInfo.isLinux)
                         }
                     }
                 },
@@ -255,3 +270,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
         }
     }
 }
+
+/** 搜狗输入法官方下载页：语音助手是输入法的语音组件，不单独提供下载。 */
+internal fun sogouDownloadUrl(windows: Boolean = SystemInfo.isWindows): String =
+    if (windows) "https://pinyin.sogou.com/" else "https://pinyin.sogou.com/mac/"
