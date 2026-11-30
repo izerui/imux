@@ -159,7 +159,6 @@ class TerminalNoticeOverlayTest {
             assertEquals(com.github.izerui.imux.ImuxBundle.message("progress.running") +
                 " 65% · 核对手机连接", views.single().text)
             assertEquals(1, bar.componentCount)
-            org.junit.Assert.assertFalse(views.single().component.isOpaque)
             for (width in listOf(280, 800)) {
                 row.setSize(width, 36)
                 row.doLayout()
@@ -303,14 +302,15 @@ class TerminalNoticeOverlayTest {
             image.createGraphics().let { g -> try { row.paint(g) } finally { g.dispose() } }
             org.junit.Assert.assertNotEquals("原生通知不能盖住底部进度线",
                 image.getRGB(2, row.height - 1), image.getRGB(width - 2, row.height - 1))
-            val expectedBlue = if (theme == "dark") 0x548AF7 else 0x3574F0
-            val expectedBackground = if (theme == "dark") 0x2B2D30 else 0xF7F8FA
+            // 与「已连接手机」同一种绿色提示条：底色取平台 Success 横幅，进度线与手机提示条倒数线同色
+            val expectedLine = BannerColors.ONLINE.rgb and 0xFFFFFF
+            val expectedBackground = com.intellij.util.ui.JBUI.CurrentTheme.Banner.SUCCESS_BACKGROUND.rgb and 0xFFFFFF
             val progressEnd = (width * 0.65).toInt()
-            assertEquals("完整提示条中的蓝线颜色", expectedBlue,
+            assertEquals("完整提示条中的绿线颜色", expectedLine,
                 image.getRGB(progressEnd - 1, row.height - 1) and 0xFFFFFF)
             assertEquals("65%之后不画进度线", expectedBackground,
                 image.getRGB(progressEnd, row.height - 1) and 0xFFFFFF)
-            assertEquals("蓝线不覆盖文字背景", expectedBackground,
+            assertEquals("绿线不覆盖文字背景", expectedBackground,
                 image.getRGB(2, row.height - com.intellij.util.ui.JBUI.scale(2) - 1) and 0xFFFFFF)
             assertEquals("文字区域保持统一背景",
                 image.getRGB(2, row.height / 2), image.getRGB(width - 2, row.height / 2))

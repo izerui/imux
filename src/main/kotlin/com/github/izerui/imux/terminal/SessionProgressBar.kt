@@ -1,30 +1,26 @@
 package com.github.izerui.imux.terminal
 
-import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Graphics
 import javax.swing.JProgressBar
 
-// ProgressBar.PROGRESS defaults to gray; use a named blue with light/dark variants.
-private val progressLineColor =
-    JBColor.namedColor("Imux.SessionProgress.lineColor", JBColor(0x3574F0, 0x548AF7))
-
-/** Keep the progress line at the banner's bottom without tinting the text background.
+/** 进度提示条的外壳：底色、边框、图标都交给里面那条平台通知条（与「已连接手机」同一种绿色提示条），
+ * 这里只在最上层、底部画一条进度细线，颜色与手机提示条的倒数线相同。
  * The native progress painter does not support a content-bearing banner with this layout.
- * Unknown progress stays neutral; the notice's separate spinner indicates activity.
+ * 未知进度不画线，活动状态由提示条自己的转圈图标表示。
  */
 internal fun sessionProgressBar(): JProgressBar = object : JProgressBar(0, 100) {
     override fun getPreferredSize(): Dimension = layout?.preferredLayoutSize(this) ?: super.getPreferredSize()
 
-    override fun paintComponent(g: Graphics) {
-        g.color = UIUtil.getPanelBackground()
-        g.fillRect(0, 0, width, height)
+    override fun paintComponent(g: Graphics) = Unit
+
+    override fun paintChildren(g: Graphics) {
+        super.paintChildren(g)
         if (isIndeterminate) return
         val thickness = JBUI.scale(2).coerceAtMost(height)
-        g.color = progressLineColor
+        g.color = BannerColors.ONLINE
         g.fillRect(0, height - thickness, (width * percentComplete).toInt(), thickness)
     }
 }.apply {

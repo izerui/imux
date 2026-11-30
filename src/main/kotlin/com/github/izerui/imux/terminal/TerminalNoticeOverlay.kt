@@ -219,7 +219,6 @@ internal class TerminalNoticeOverlay(
             if (progressBar == null) {
                 add(view.component, BorderLayout.CENTER)
             } else {
-                view.component.isOpaque = false
                 progressBar.add(view.component, BorderLayout.CENTER)
                 add(progressBar, BorderLayout.CENTER)
             }
