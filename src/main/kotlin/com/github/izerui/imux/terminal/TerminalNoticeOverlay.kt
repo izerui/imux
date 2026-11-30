@@ -3,6 +3,7 @@ package com.github.izerui.imux.terminal
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
+import com.intellij.ui.ColorUtil
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.components.JBLabel
@@ -298,16 +299,21 @@ internal class TerminalNoticeOverlay(
 
         override fun paintChildren(g: Graphics) {
             super.paintChildren(g)
-            // 一次性提示的自动收起倒数，与常驻提示自带的倒计时（如听写放入前的等待）画同一条线
+            // 一次性提示的自动收起倒数：醒目一些，提醒这条马上要收起。
+            // 常驻提示自带的倒计时（如听写放入前的等待）用户一直盯着文字看，线只作辅助：更细、半透明。
             if (!flash && countdown == null) return
-            g.color = BannerColors.ONLINE
-            val thickness = JBUI.scale(2)
+            val subtle = !flash
+            g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE
+            val thickness = JBUI.scale(if (subtle) 1 else 2)
             g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)
         }
     }
 
     private companion object {
         const val TICK_MILLIS = 200
+
+        /** 常驻提示倒数线的不透明度：看得出在走，但不抢文字的注意力。 */
+        const val SUBTLE_COUNTDOWN_ALPHA = 0.45
 
         fun defaultIcon(tone: NoticeTone): Icon =
             when (tone) {

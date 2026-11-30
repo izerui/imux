@@ -135,11 +135,15 @@ class VoiceWiringSourceTest {
     }
 
     @Test
-    fun `常驻提示带倒计时时与一次性提示画同一条倒数线`() {
+    fun `常驻提示带倒计时时画更淡的倒数线且一次性提示不变`() {
         val o = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalNoticeOverlay.kt").normalized
         assertTrue(o.contains("remaining = countdown ?: notice.remainingFraction"))
         assertTrue(o.contains("if (!flash && countdown == null) return"))
         assertTrue(o.contains("g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)"))
+        // 听写倒数线是辅助：比一次性提示的倒数线更细、半透明；一次性提示的仍是 2 像素实色
+        assertTrue(o.contains("val subtle = !flash"))
+        assertTrue(o.contains("g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE"))
+        assertTrue(o.contains("val thickness = JBUI.scale(if (subtle) 1 else 2)"))
     }
 
     @Test
