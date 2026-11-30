@@ -1,6 +1,7 @@
 package com.github.izerui.imux.voice
 
 import com.github.izerui.imux.SourceCode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,5 +43,39 @@ class VoiceWiringSourceTest {
     fun `听写动作挂在全局动作组且不依赖某个终端标签存在`() {
         // 注册在 <actions> 下即可全局快捷键唤起；不依赖某个终端标签存在
         assertTrue(xml.contains("imux.VoiceDictation"))
+    }
+
+    @Test
+    fun `开始录音锁定当前会话且离开会话自动停止`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        // 开始时锁定；没有会话不开始
+        assertTrue(c.contains("val current = sink.currentTarget()"))
+        assertTrue(c.contains("voice.error.no.session"))
+        assertTrue(c.contains("lockTarget(current)"))
+        // 投递一律走锁定的会话
+        assertTrue(c.contains("sink.deliver(target, text, execute)"))
+        // 离开的三种来源：切换标签、工程关闭、切出 IDE
+        assertTrue(c.contains("FileEditorManagerListener.FILE_EDITOR_MANAGER"))
+        assertTrue(c.contains("if (target === next && !sink.isSelected(next)) leave(VoiceLeaveReason.TAB_SWITCHED)"))
+        assertTrue(c.contains("Disposer.newDisposable(next.project"))
+        assertTrue(c.contains("ApplicationActivationListener.TOPIC"))
+        assertTrue(c.contains("leave(VoiceLeaveReason.IDE_DEACTIVATED)"))
+        // 离开后：先把攒着的放进去（不回车），只停不启，并告知用户
+        assertTrue(c.contains("leftTarget = true pendingSend.flush()"))
+        assertTrue(c.contains("service.stop()"))
+        assertTrue(c.contains("voice.notice.left.session"))
+        assertEquals(
+            "service.toggle() 只能出现在开始录音那一处；停止走 toggle 时，会话恰好已结束会重新开始录音",
+            1,
+            Regex(Regex.escape("service.toggle()")).findAll(c).count(),
+        )
+    }
+
+    @Test
+    fun `语音提示条只在锁定的会话上显示`() {
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("controller.isTarget(file)"))
+        assertTrue(n.contains("notices.persistent(if (isShowingTarget()) currentNotice() else null)"))
+        assertTrue(n.contains("if (!isShowingTarget()) return@onEdt"))
     }
 }

@@ -129,6 +129,11 @@ class VoiceDictationService @JvmOverloads constructor(
         return start(token)
     }
 
+    /** 只停不启：本轮还在进行就停止（保留最后一句），已经结束则什么也不做。 */
+    fun stop() {
+        synchronized(lock) { if (state.inSession) stopLocked() }
+    }
+
     /** 丢弃本轮最终结果的停止。 */
     fun cancel() {
         synchronized(lock) {

@@ -25,8 +25,8 @@ import com.intellij.openapi.util.Disposer
 /**
  * 一个会话标签底部的语音提示条：录音状态、临时识别文字、待放入文字的倒计时、错误与重试。
  *
- * 听写是全局的、只作用于当前选中的终端，所以只在本标签被选中时显示；
- * 切换标签时重新渲染，录音中切走的旧标签会收起提示，新标签立刻接上。
+ * 一轮听写锁定开始录音时选中的会话，所以只在本标签是锁定会话、且被选中时显示；
+ * 切走标签录音会自动停止（见 [VoiceDictationController]），提示随之收起，别的会话不会接上。
  * 所有渲染都在 EDT 上进行，[render] 只读本类在 EDT 上维护的字段。
  */
 internal class VoiceTerminalNotice(
@@ -91,7 +91,7 @@ internal class VoiceTerminalNotice(
 
     override fun onError(message: String) =
         onEdt {
-            if (!isSelected()) return@onEdt
+            if (!isShowingTarget()) return@onEdt
             notices.flash(
                 Notice(
                     key = "voice:error",
@@ -105,7 +105,7 @@ internal class VoiceTerminalNotice(
 
     private fun render() {
         if (project.isDisposed) return
-        notices.persistent(if (isSelected()) currentNotice() else null)
+        notices.persistent(if (isShowingTarget()) currentNotice() else null)
     }
 
     private fun currentNotice(): Notice? {
@@ -136,8 +136,10 @@ internal class VoiceTerminalNotice(
         closable = false,
     )
 
-    private fun isSelected(): Boolean =
-        !project.isDisposed && FileEditorManager.getInstance(project).selectedFiles.any { it === file }
+    private fun isShowingTarget(): Boolean =
+        !project.isDisposed &&
+            controller.isTarget(file) &&
+            FileEditorManager.getInstance(project).selectedFiles.any { it === file }
 
     private fun onEdt(action: () -> Unit) {
         ApplicationManager.getApplication().invokeLater({ if (!project.isDisposed) action() }, ModalityState.any())
