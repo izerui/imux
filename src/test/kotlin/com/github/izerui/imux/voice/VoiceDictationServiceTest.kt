@@ -162,6 +162,21 @@ class VoiceDictationServiceTest {
     }
 
     @Test
+    fun `已在启动或录音中再次开始不会把本轮取消`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        service.start()
+        bridge.emit(VoiceEvent.Ready)
+        service.start()
+        assertEquals("启动中再按开始仍在启动", VoiceState.STARTING, service.state)
+        bridge.emit(VoiceEvent.Started)
+        service.start()
+        assertEquals("录音中再按开始仍在录音", VoiceState.RECORDING, service.state)
+        assertTrue("没有发出停止或取消", bridge.commands.none { it == VoiceCommand.STOP || it == VoiceCommand.CANCEL })
+        assertEquals("桥只拉起一次", 1, bridge.startedConfigs.size)
+    }
+
+    @Test
     fun `停止并收到完成后回到空闲`() {
         val bridge = FakeBridge()
         val service = newService(bridge)

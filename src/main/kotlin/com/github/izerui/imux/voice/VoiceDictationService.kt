@@ -129,6 +129,21 @@ class VoiceDictationService @JvmOverloads constructor(
         return start(token)
     }
 
+    /**
+     * 只启不停：已在启动、录音或收尾中就什么也不做。界面上的「开始」走这里而不是 [toggle]：
+     * 点击到真正进入启动中之间有个空档，快速连点时第二下若走 toggle，会把第一下刚开始的一轮取消掉。
+     */
+    fun start(): VoiceToggleResult {
+        val token =
+            synchronized(lock) {
+                if (state.inSession) return VoiceToggleResult.NowIn(state)
+                attempt += 1
+                setState(VoiceState.STARTING)
+                attempt
+            }
+        return start(token)
+    }
+
     /** 只停不启：本轮还在进行就停止（保留最后一句），已经结束则什么也不做。 */
     fun stop() {
         synchronized(lock) { if (state.inSession) stopLocked() }
