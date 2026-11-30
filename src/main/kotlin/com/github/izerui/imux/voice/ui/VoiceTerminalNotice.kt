@@ -50,7 +50,7 @@ internal class VoiceTerminalNotice(
 
     init {
         service.addSink(this)
-        controller.addPendingListener(this)
+        controller.addPendingListener(file, this)
         project.messageBus.connect(parent).subscribe(
             FileEditorManagerListener.FILE_EDITOR_MANAGER,
             object : FileEditorManagerListener {
@@ -112,7 +112,6 @@ internal class VoiceTerminalNotice(
                     tone = NoticeTone.WARNING,
                     text = message,
                     icon = AllIcons.General.Warning,
-                    actions = listOf(NoticeAction(ImuxBundle.message("voice.notice.retry")) { controller.toggle() }),
                 ),
             )
         }

@@ -49,6 +49,28 @@ class VoiceBridgeFilesTest {
     }
 
     @Test
+    fun `每个必需文件被删掉后再次释放都会补回`() {
+        val files = VoiceBridgeFiles(tmp.root, readerFor { "$it-v1".toByteArray() })
+        files.ensure().getOrThrow()
+        for (path in resourceFiles) {
+            val target = File(tmp.root, "bridge/$path")
+            assertTrue(target.delete())
+            files.ensure().getOrThrow()
+            assertTrue("$path 应被补回", target.isFile)
+            assertEquals("$path-v1", target.readText())
+        }
+    }
+
+    @Test
+    fun `node_modules 整个目录被删掉后再次释放会补回`() {
+        val files = VoiceBridgeFiles(tmp.root, readerFor { "$it-v1".toByteArray() })
+        files.ensure().getOrThrow()
+        assertTrue(File(tmp.root, "bridge/node_modules").deleteRecursively())
+        files.ensure().getOrThrow()
+        assertTrue(File(tmp.root, "bridge/node_modules/node-gyp-build/node-gyp-build.js").isFile)
+    }
+
+    @Test
     fun `资源内容变化后重新释放覆盖旧文件`() {
         var suffix = "v1"
         val files = VoiceBridgeFiles(tmp.root, readerFor { "$it-$suffix".toByteArray() })

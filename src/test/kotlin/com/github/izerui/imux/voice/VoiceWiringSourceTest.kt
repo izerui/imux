@@ -54,7 +54,7 @@ class VoiceWiringSourceTest {
         assertFalse(c.contains("ApplicationActivationListener"))
         assertFalse(c.contains("FileEditorManagerListener"))
         // 在别的会话开启：原会话攒着的先放回原会话，再转过去
-        assertTrue(c.contains("state.inSession -> { pendingSend.flush() manualSend.reset() target = session emitPending() SessionDecorations.changed() }"))
+        assertTrue(c.contains("state.inSession -> { switchingTarget = true try { pendingSend.flush() } finally { switchingTarget = false } manualSend.reset() target = session emitPending() SessionDecorations.changed() }"))
         // 会话关闭后话没处去，录音跟着停
         assertTrue(c.contains("if (service.state.inSession) stop()"))
         // 界面只用只启不停 / 只停不启，不用切换：连点或会话恰好已结束时，切换会把录音反着开关
@@ -124,6 +124,42 @@ class VoiceWiringSourceTest {
     }
 
     @Test
+    fun `设置里关掉功能时攒着的文字丢弃而不是放进输入框发送`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        // 服务先把状态打回 IDLE：IDLE 这一支按此刻设置判断，关掉了就丢弃
+        assertTrue(c.contains("VoiceState.IDLE -> if (settings.state.enabled) flushPending() else discardPending()"))
+        assertFalse(c.contains("VoiceState.IDLE -> flushPending()"))
+        // 本类自己的设置监听同样丢弃
+        assertTrue(c.contains("if (!state.enabled) { discardPending() }"))
+    }
+
+    @Test
+    fun `换会话时原会话攒着的话照常发出且不触发发送后停止`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        // 换会话那一支：发出原会话攒着的话时打上标记，发完复位
+        assertTrue(c.contains("state.inSession -> { switchingTarget = true try { pendingSend.flush() } finally { switchingTarget = false }"))
+        // 自动发出后的停止判断：换会话期间不停
+        assertTrue(c.contains("if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop()"))
+        // 手动回车那条路不受影响
+        assertTrue(c.contains("if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()"))
+    }
+
+    @Test
+    fun `倒计时逐帧只通知开着语音的会话而状态变化通知全部会话`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        // 逐帧刷新：只给目标会话
+        assertTrue(c.contains("while (isActive && pendingSend.isWaiting) { delay(COUNTDOWN_FRAME_MILLIS) emitPending(targetOnly = true) }"))
+        // 分派：targetOnly 时按会话筛，否则全部
+        assertTrue(c.contains("pendingListeners.forEach { (listener, file) -> if (!targetOnly || isTarget(file)) listener.onPending(preview) }"))
+        // 其他调用点（放入、丢弃、换会话）仍通知全部会话
+        assertFalse(c.contains("emitPending(targetOnly = false)"))
+        assertTrue(c.contains("target = session emitPending()"))
+        // 每个听写条登记时带上自己的会话
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("controller.addPendingListener(file, this)"))
+    }
+
+    @Test
     fun `顶部提示条与底部语音听写条都用同一个 32 的最小行高`() {
         val e = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt").normalized
         // 顶部
@@ -156,7 +192,7 @@ class VoiceWiringSourceTest {
     fun `自动发出与手动回车发出都按设置停止录音`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         assertTrue(c.contains("VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)"))
-        assertTrue(c.contains("if (executed) { manualSend.reset() if (shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
+        assertTrue(c.contains("if (executed) { manualSend.reset() if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
         assertTrue(c.contains("if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()"))
         val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
         assertTrue(n.contains("view.keyEventsFlow.collect { if (isPlainEnterPress(it.awtEvent)) controller.userPressedEnter(file) }"))

@@ -3,6 +3,7 @@ package com.github.izerui.imux.voice
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.voice.engine.BridgeConfig
 import com.github.izerui.imux.voice.engine.DetectionResult
+import com.github.izerui.imux.voice.engine.NodeExecutable
 import com.github.izerui.imux.voice.engine.NodeRuntimeDetector
 import com.github.izerui.imux.voice.engine.RealVoiceBridge
 import com.github.izerui.imux.voice.engine.VoiceBridge
@@ -34,7 +35,7 @@ enum class VoiceState {
     /** 已请求停止，等引擎把最后一句吐完。 */
     STOPPING,
 
-    /** 识别或进程出错；桥已关闭，再按一次重新开始。 */
+    /** 识别或进程出错；桥已关闭，再按一次重新开始。开启阶段出错会告诉用户原因，录音中途出错只安静结束。 */
     ERROR,
     ;
 
@@ -93,7 +94,13 @@ class VoiceDictationService @JvmOverloads constructor(
     private var bridge: VoiceBridge? = null
     private var attempt = 0L
     private var currentVersion: String? = null
-    private var discardFinals = false
+
+    /**
+     * 上次找到的 node，连同当时设置里的 node 路径。设置不变就直接用，不再每次开始都跑一遍 `node -v`（最长 5 秒）。
+     * 代价：node 被卸载或升级后，要等一次开启失败才发现；开启阶段任何失败都会清掉它，下一次重新探测。
+     */
+    @Volatile
+    private var cachedNode: Pair<String, NodeExecutable>? = null
     private val settingsListener: (VoiceSettingsState) -> Unit = { if (!it.enabled) shutdown() }
 
     init {
@@ -149,17 +156,6 @@ class VoiceDictationService @JvmOverloads constructor(
         synchronized(lock) { if (state.inSession) stopLocked() }
     }
 
-    /** 丢弃本轮最终结果的停止。 */
-    fun cancel() {
-        synchronized(lock) {
-            if (!state.inSession) return
-            discardFinals = true
-            val b = bridge
-            if (b == null || !b.send(VoiceCommand.CANCEL)) resetLocked(VoiceState.IDLE)
-            else setState(VoiceState.STOPPING)
-        }
-    }
-
     /** 立即结束：关进程、丢弃迟到结果、回到空闲。 */
     fun shutdown() {
         synchronized(lock) { resetLocked(VoiceState.IDLE) }
@@ -195,7 +191,6 @@ class VoiceDictationService @JvmOverloads constructor(
                 }
             if (prepared.versionNotice != null) notice(prepared.versionNotice)
             currentVersion = prepared.version
-            discardFinals = false
             val b = bridgeFactory()
             bridge = b
             try {
@@ -221,7 +216,10 @@ class VoiceDictationService @JvmOverloads constructor(
 
     /** 锁外执行的前置条件探测；只读，不改状态。 */
     private fun prepare(options: VoiceSettingsState): Prepared {
-        val node = nodeDetector.detect(options.nodePath) ?: return Prepared.Failed(ImuxBundle.message("voice.error.node.missing"))
+        val node =
+            cachedNode?.takeIf { it.first == options.nodePath }?.second
+                ?: nodeDetector.detect(options.nodePath)?.also { cachedNode = options.nodePath to it }
+                ?: return Prepared.Failed(ImuxBundle.message("voice.error.node.missing"))
         val install =
             when (val r = installationSource.detect(options.sogouAppPath)) {
                 is DetectionResult.Found -> r.install
@@ -258,9 +256,8 @@ class VoiceDictationService @JvmOverloads constructor(
                 if (bridge?.send(VoiceCommand.START) != true) failLocked(ImuxBundle.message("voice.error.bridge.exited", "-"))
             VoiceEvent.Started -> if (state == VoiceState.STARTING) setState(VoiceState.RECORDING)
             VoiceEvent.Complete -> resetLocked(VoiceState.IDLE)
-            is VoiceEvent.Temp -> if (!discardFinals) sinks.forEach { it.onTemp(event.text) }
+            is VoiceEvent.Temp -> sinks.forEach { it.onTemp(event.text) }
             is VoiceEvent.Final -> {
-                if (discardFinals) return
                 sinks.forEach { it.onFinal(event.text) }
                 // 只在版本真的变了时写设置：每句都写会让设置监听者每句触发一次。
                 val version = currentVersion
@@ -285,13 +282,20 @@ class VoiceDictationService @JvmOverloads constructor(
             ImuxBundle.message("voice.error.engine", listOfNotNull(event.code, event.message.ifBlank { null }).joinToString(": "))
         }
 
-    /** 出错：关闭当前桥（不再复用一个状态未知的进程），进入 ERROR，等用户重试。 */
+    /**
+     * 出错：关闭当前桥（不再复用一个状态未知的进程），进入 ERROR。
+     * 只有开启阶段（还没开始录音）的错误告诉用户原因；录音中途出错只安静结束，不弹提示、不给重试，
+     * 用户再按开始时若开不起来，届时再报错。
+     */
     private fun failLocked(message: String) {
+        val starting = state == VoiceState.STARTING
+        if (starting) cachedNode = null
         resetLocked(VoiceState.ERROR)
-        error(message)
+        if (starting) error(message) else LOG.info("voice dictation ended by error: $message")
     }
 
     private fun unavailableLocked(reason: String): VoiceToggleResult {
+        cachedNode = null
         resetLocked(VoiceState.UNAVAILABLE)
         error(reason)
         return VoiceToggleResult.Unavailable(reason)
@@ -303,8 +307,7 @@ class VoiceDictationService @JvmOverloads constructor(
         val previous = bridge
         bridge = null
         previous?.stopProcess()
-        // 桥已摘掉，它迟到的事件会被 `bridge === b` 挡掉，不必再靠 discardFinals。
-        discardFinals = false
+        // 桥已摘掉，它迟到的事件会被 `bridge === b` 挡掉。
         if (state != next) setState(next)
     }
 

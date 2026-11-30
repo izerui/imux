@@ -17,7 +17,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 把听写服务和「文字去哪」接起来，是语音功能唯一的全局接线点：
@@ -38,7 +37,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     private val sink = VoiceTerminalSink(ActiveTerminalPutter)
     private val edt = Dispatchers.EDT + ModalityState.any().asContextElement()
 
-    private val pendingListeners = CopyOnWriteArrayList<VoicePendingListener>()
+    /** 各会话标签的听写条，连同它所属的会话：倒计时每帧只通知开着语音的那个会话。 */
+    private val pendingListeners = java.util.concurrent.ConcurrentHashMap<VoicePendingListener, AgentTerminalVirtualFile>()
 
     /** 用户按了听写条上的 ×：本轮剩下的识别结果一律丢掉，直到下一轮开始。 */
     private var cancelled = false
@@ -49,6 +49,9 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
     /** 开着语音的会话；保留到下一轮开始，停止后引擎吐出的最后一句仍投到这里。 */
     private var target: VoiceTarget? = null
+
+    /** 正在把语音换到别的会话：这期间发出原会话攒着的话，不触发「发送后停止听写」。只在 EDT 读写。 */
+    private var switchingTarget = false
 
     private val pendingSend =
         VoicePendingSend(
@@ -81,7 +84,9 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
                     }
                     when (state) {
                         // 停止后引擎可能还吐出一句；回到 IDLE 说明本轮的句子都到齐了，立即放进去。
-                        VoiceState.IDLE -> flushPending()
+                        // 例外：在设置里关掉功能时，服务的设置监听先注册、先收到通知，会先把状态打回 IDLE，
+                        // 这条排在本类设置监听的「丢弃」前面；这里按此刻的设置判断，关掉了就丢弃，不放进、不发送。
+                        VoiceState.IDLE -> if (settings.state.enabled) flushPending() else discardPending()
                         VoiceState.ERROR, VoiceState.UNAVAILABLE -> discardPending()
                         else -> Unit
                     }
@@ -162,7 +167,13 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             // 原会话正在收尾最后一句，此时转走会把它的最后一句抢过来；等收尾完再开。
             state == VoiceState.STOPPING -> Unit
             state.inSession -> {
-                pendingSend.flush()
+                // 换会话不是「发完就停」：原会话攒着的话照常发出，录音不停，接着在新会话听写。
+                switchingTarget = true
+                try {
+                    pendingSend.flush()
+                } finally {
+                    switchingTarget = false
+                }
                 // 原会话输入框里没发出的文字留在原会话，在新会话按回车与它无关
                 manualSend.reset()
                 target = session
@@ -221,8 +232,11 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         emitPending()
     }
 
-    fun addPendingListener(listener: VoicePendingListener) {
-        pendingListeners.add(listener)
+    fun addPendingListener(
+        file: AgentTerminalVirtualFile,
+        listener: VoicePendingListener,
+    ) {
+        pendingListeners[listener] = file
         listener.onPending(currentPreview())
     }
 
@@ -251,7 +265,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     private fun afterDelivered(executed: Boolean) {
         if (executed) {
             manualSend.reset()
-            if (shouldStopAfterSend(settings.state, service.state)) stop()
+            if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop()
         } else {
             manualSend.delivered()
         }
@@ -292,14 +306,16 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             scope.launch(edt) {
                 while (isActive && pendingSend.isWaiting) {
                     delay(COUNTDOWN_FRAME_MILLIS)
-                    emitPending()
+                    // 每帧只刷开着语音的那个会话；其他会话不显示倒计时，不必每秒被通知十次
+                    emitPending(targetOnly = true)
                 }
             }
     }
 
-    private fun emitPending() {
+    /** 开始、放入、丢弃、换会话时通知全部会话（换走的会话要收起提示条）；倒计时逐帧刷新只通知 [target]。 */
+    private fun emitPending(targetOnly: Boolean = false) {
         val preview = currentPreview()
-        pendingListeners.forEach { it.onPending(preview) }
+        pendingListeners.forEach { (listener, file) -> if (!targetOnly || isTarget(file)) listener.onPending(preview) }
     }
 
     private fun currentPreview(): VoicePendingPreview? {

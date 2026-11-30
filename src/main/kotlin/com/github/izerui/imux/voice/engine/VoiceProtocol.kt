@@ -22,7 +22,6 @@ sealed interface VoiceEvent {
 enum class VoiceCommand(private val type: String) {
     START("start"),
     STOP("stop"),
-    CANCEL("cancel"),
     SHUTDOWN("shutdown"),
     ;
 

@@ -24,7 +24,7 @@ import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.util.ui.JBUI
-import java.awt.Font
+import com.intellij.util.ui.UIUtil
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JCheckBox
 import javax.swing.text.JTextComponent
@@ -212,8 +212,9 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
         }
         row("") {
             val path = JBLabel("")
-            path.font = Font(Font.MONOSPACED, Font.PLAIN, JBUI.scale(12))
-            path.foreground = com.intellij.ui.JBColor.GRAY
+            // 平台的辅助说明文字：小号字跟随 IDE 字号设置，颜色跟随明暗主题
+            path.font = JBUI.Fonts.smallFont()
+            path.foreground = UIUtil.getContextHelpForeground()
             pathRef(path)
             cell(path).align(AlignX.FILL)
         }

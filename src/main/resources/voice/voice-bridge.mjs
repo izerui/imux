@@ -10,7 +10,7 @@
  *     --language=zh-cmn-Hans-CN
  *
  * 输入（stdin，每行一个 JSON）：
- *   {"type":"start"} {"type":"stop"} {"type":"cancel"} {"type":"shutdown"}
+ *   {"type":"start"} {"type":"stop"} {"type":"shutdown"}
  * 输出（stdout，每行一个 JSON）：
  *   ready | started | temp | final | error | complete
  * 日志写 stderr；stdout 只输出协议行。
@@ -80,7 +80,6 @@ const S_STOPPING = 'stopping';
 let state = S_IDLE;
 let engine = null;
 let recorder = null;
-let discardFinals = false;
 
 function cleanup() {
   try {
@@ -104,7 +103,6 @@ function fail(code, message) {
 async function start() {
   if (state !== S_IDLE) return;
   state = S_STARTING;
-  discardFinals = false;
 
   const backend = audioPkg.getDefaultBackend();
   if (!audioPkg.hasMicrophonePermission(backend)) {
@@ -136,9 +134,7 @@ async function start() {
     const temp = r?.tempResult ?? '';
     const stable = r?.stableResult ?? '';
     if (temp) emit({ type: 'temp', text: temp });
-    if (stable) {
-      if (!discardFinals) emit({ type: 'final', text: stable });
-    }
+    if (stable) emit({ type: 'final', text: stable });
   });
   engine.setErrorCallback((code, msg) => fail('ENGINE_ERROR', `${code}: ${msg}`));
   engine.setCompleteCallback(() => {
@@ -199,9 +195,8 @@ async function start() {
   emit({ type: 'started' });
 }
 
-function stop(discard) {
+function stop() {
   if (state !== S_RECORDING && state !== S_STARTING) return;
-  discardFinals = discard === true;
   state = S_STOPPING;
   try {
     recorder?.stop();
@@ -236,10 +231,7 @@ rl.on('line', (line) => {
       start();
       break;
     case 'stop':
-      stop(false);
-      break;
-    case 'cancel':
-      stop(true);
+      stop();
       break;
     case 'shutdown':
       try {

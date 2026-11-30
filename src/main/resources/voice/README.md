@@ -17,7 +17,7 @@ node --force-node-api-uncaught-exceptions-policy=true voice-bridge.mjs \
 
 ## 协议
 
-stdin（每行一个 JSON）：`start` / `stop` / `cancel` / `shutdown`，
+stdin（每行一个 JSON）：`start` / `stop` / `shutdown`，
 另预留 `{"type":"audio","pcm":"<base64>"}`（IDE 端采集 PCM 的兜底，本期不启用）。
 
 stdout（每行一个 JSON）：

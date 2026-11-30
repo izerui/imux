@@ -40,7 +40,8 @@ class VoiceBridgeFiles(
             val hash = hashOf(contents)
 
             val hashFile = File(bridgeDir, HASH_FILE)
-            val upToDate = hashFile.isFile && hashFile.readText() == hash && File(bridgeDir, SCRIPT).isFile
+            // 每个必需文件都要在：清理工具或用户删掉其中一部分（如 node_modules）时整套重新释放，不能只看 hash 与脚本。
+            val upToDate = hashFile.isFile && hashFile.readText() == hash && REQUIRED_FILES.all { File(bridgeDir, it).isFile }
             if (!upToDate) {
                 bridgeDir.mkdirs()
                 for ((path, bytes) in contents) {

@@ -129,6 +129,81 @@ class VoiceDictationServiceTest {
 
     private fun VoiceDictationService.recordWith(sink: RecordingSink) = addSink(sink)
 
+    /** 数 `node -v` 跑了几次的服务；[nodeOk] 为假时 node 探测不到。 */
+    private fun countingService(
+        bridges: () -> FakeBridge,
+        settings: VoiceSettings = VoiceSettings(),
+        nodeOk: () -> Boolean = { true },
+    ): Pair<VoiceDictationService, () -> Int> {
+        var probes = 0
+        val nodePath = "/usr/local/bin/node"
+        val nodeDetector =
+            NodeRuntimeDetector(
+                pathEnv = "/usr/local/bin",
+                home = tmp.root.absolutePath,
+                isExecutable = { nodeOk() && it == nodePath },
+                windows = false,
+                runVersion = { probes++; "v22.22.0" },
+            )
+        val service =
+            VoiceDictationService(
+                nodeDetector = nodeDetector,
+                installationSource = VoiceInstallationSource { DetectionResult.Found(SogouInstallation("/Applications/sogou.app", "1.0.12")) },
+                bridgeFiles = VoiceBridgeFiles(tmp.root, object : VoiceResourceReader {
+                    override fun read(relativePath: String): ByteArray = ByteArray(1)
+                }),
+                settings = settings,
+                bridgeFactory = bridges,
+                productId = "macos_trunk",
+            )
+        return service to { probes }
+    }
+
+    @Test
+    fun `设置不变时第二次开始不再重新探测 node`() {
+        val (service, probes) = countingService({ FakeBridge() })
+        service.start()
+        service.shutdown()
+        service.start()
+        assertEquals(1, probes())
+    }
+
+    @Test
+    fun `改了 node 路径后重新探测 node`() {
+        val settings = VoiceSettings()
+        val (service, probes) = countingService({ FakeBridge() }, settings)
+        service.start()
+        service.shutdown()
+        settings.update { it.copy(enabled = true, nodePath = "/usr/local/bin/node") }
+        service.start()
+        assertEquals(2, probes())
+    }
+
+    @Test
+    fun `开启阶段失败后下一次开始重新探测 node`() {
+        var bridge = FakeBridge()
+        val (service, probes) = countingService({ bridge })
+        service.start()
+        bridge.die(3)
+        assertEquals(VoiceState.ERROR, service.state)
+        bridge = FakeBridge()
+        service.start()
+        assertEquals(2, probes())
+    }
+
+    @Test
+    fun `录音中途出错不清掉记住的 node`() {
+        var bridge = FakeBridge()
+        val (service, probes) = countingService({ bridge })
+        service.start()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.emit(VoiceEvent.Started)
+        bridge.die(1)
+        bridge = FakeBridge()
+        service.start()
+        assertEquals(1, probes())
+    }
+
     @Test
     fun `就绪并开始后进入录音状态并把临时结果转给监听者`() {
         val bridge = FakeBridge()
@@ -172,7 +247,7 @@ class VoiceDictationServiceTest {
         bridge.emit(VoiceEvent.Started)
         service.start()
         assertEquals("录音中再按开始仍在录音", VoiceState.RECORDING, service.state)
-        assertTrue("没有发出停止或取消", bridge.commands.none { it == VoiceCommand.STOP || it == VoiceCommand.CANCEL })
+        assertTrue("没有发出停止", bridge.commands.none { it == VoiceCommand.STOP })
         assertEquals("桥只拉起一次", 1, bridge.startedConfigs.size)
     }
 
@@ -192,25 +267,7 @@ class VoiceDictationServiceTest {
     }
 
     @Test
-    fun `取消后本轮最终结果不投递给监听者`() {
-        val bridge = FakeBridge()
-        val service = newService(bridge)
-        val sink = RecordingSink().also { service.addSink(it) }
-        service.toggle()
-        bridge.emit(VoiceEvent.Ready)
-        bridge.emit(VoiceEvent.Started)
-
-        service.cancel()
-        bridge.emit(VoiceEvent.Final("不该出现的字"))
-        bridge.emit(VoiceEvent.Complete)
-
-        assertTrue(sink.finals.isEmpty())
-        assertTrue(bridge.commands.contains(VoiceCommand.CANCEL))
-        assertEquals(VoiceState.IDLE, service.state)
-    }
-
-    @Test
-    fun `进程中途退出时进入错误状态并允许再次开始`() {
+    fun `录音中途进程退出时安静结束不报错并允许再次开始`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink().also { service.addSink(it) }
@@ -220,7 +277,7 @@ class VoiceDictationServiceTest {
         bridge.die(1)
 
         assertEquals(VoiceState.ERROR, service.state)
-        assertTrue(sink.errors.isNotEmpty())
+        assertTrue("录音中途出错不提示", sink.errors.isEmpty())
 
         // 再开始：新的一轮能重新启动
         service.toggle()
@@ -392,7 +449,7 @@ class VoiceDictationServiceTest {
 
     /** 真实缺陷：识别出错后旧 node 进程不关，每重试一次漏一个进程。 */
     @Test
-    fun `识别出错时关闭本轮桥进程并进入可重试的错误状态`() {
+    fun `录音中途识别出错时关闭本轮桥进程并安静进入错误状态`() {
         val bridge = FakeBridge()
         val service = newService(bridge)
         val sink = RecordingSink().also { service.addSink(it) }
@@ -404,7 +461,20 @@ class VoiceDictationServiceTest {
 
         assertTrue("出错的桥必须被关闭", bridge.exited)
         assertEquals(VoiceState.ERROR, service.state)
-        assertTrue(sink.errors.single().contains("network"))
+        assertTrue("录音中途出错不提示", sink.errors.isEmpty())
+    }
+
+    @Test
+    fun `开启阶段进程退出时报错告诉用户`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val sink = RecordingSink().also { service.addSink(it) }
+        service.toggle()
+        bridge.emit(VoiceEvent.Ready)
+        bridge.die(3)
+
+        assertEquals(VoiceState.ERROR, service.state)
+        assertEquals(1, sink.errors.size)
     }
 
     @Test

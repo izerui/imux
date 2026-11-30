@@ -59,7 +59,6 @@ class VoiceProtocolTest {
     fun `命令序列化为桥脚本能识别的 JSON 行`() {
         assertEquals("""{"type":"start"}""", VoiceCommand.START.toLine())
         assertEquals("""{"type":"stop"}""", VoiceCommand.STOP.toLine())
-        assertEquals("""{"type":"cancel"}""", VoiceCommand.CANCEL.toLine())
         assertEquals("""{"type":"shutdown"}""", VoiceCommand.SHUTDOWN.toLine())
     }
 
