@@ -123,11 +123,8 @@ class AgentTerminalFileEditor(
 
     /** 终端顶部叠放的提示条：审查进度与结果、断线、轨迹失败等，平时不占行。 */
     private val noticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
-    // 底部语音听写条单独一层，行高比顶部提示条宽松
-    private val voiceNoticeOverlay =
-        TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() }) { tone ->
-            platformNoticeView(tone, minHeight = VOICE_NOTICE_HEIGHT)
-        }
+    // 底部语音听写条单独一层，行高与顶部提示条相同
+    private val voiceNoticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
     private val pairNotices = noticeOverlay.sink(NoticeSource.PAIR)
 
     /** 点到轨迹卡片之外（终端正文、滚动条、叠加控件、提示条）就收起面板。 */

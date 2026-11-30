@@ -46,17 +46,16 @@ internal interface NoticeView {
     fun setCloseAction(run: () -> Unit)
 }
 
-/** [minHeight] 是未缩放的最小行高；普通提示条 28，语音听写条更高一些，见 [VOICE_NOTICE_HEIGHT]。 */
+/** 顶部提示条与底部语音听写条共用同一个最小行高 [NOTICE_HEIGHT]。 */
 private class CompactNoticePanel(
     status: EditorNotificationPanel.Status,
-    private val minHeight: Int = DEFAULT_NOTICE_HEIGHT,
 ) : EditorNotificationPanel(status) {
     init {
         border = JBUI.Borders.empty(2, 12)
     }
 
     override fun getPreferredSize(): java.awt.Dimension =
-        super.getPreferredSize().apply { height = maxOf(height, JBUI.scale(minHeight)) }
+        super.getPreferredSize().apply { height = maxOf(height, JBUI.scale(NOTICE_HEIGHT)) }
 
     private var fullText = ""
     private var keepEnd = false
@@ -95,16 +94,10 @@ private class CompactNoticePanel(
 /** 从前面省略的文字在右侧留出的空白（未缩放）。 */
 private const val KEEP_END_GAP = 24
 
-/** 普通提示条的最小行高（未缩放）。 */
-internal const val DEFAULT_NOTICE_HEIGHT = 28
+/** 提示条的最小行高（未缩放）：顶部各类提示与底部语音听写条统一为同一高度。 */
+internal const val NOTICE_HEIGHT = 32
 
-/** 底部语音听写条的最小行高（未缩放）：听写文字是用户要盯着看的内容，比普通提示条宽松一些。 */
-internal const val VOICE_NOTICE_HEIGHT = 36
-
-internal fun platformNoticeView(
-    tone: NoticeTone,
-    minHeight: Int = DEFAULT_NOTICE_HEIGHT,
-): NoticeView =
+internal fun platformNoticeView(tone: NoticeTone): NoticeView =
     object : NoticeView {
         private val panel =
             CompactNoticePanel(
@@ -113,7 +106,6 @@ internal fun platformNoticeView(
                     NoticeTone.INFO -> EditorNotificationPanel.Status.Info
                     NoticeTone.SUCCESS -> EditorNotificationPanel.Status.Success
                 },
-                minHeight,
             )
         override val component: JComponent get() = panel
 
@@ -299,18 +291,21 @@ internal class TerminalNoticeOverlay(
 
         override fun paintChildren(g: Graphics) {
             super.paintChildren(g)
-            // 一次性提示的自动收起倒数：醒目一些，提醒这条马上要收起。
-            // 常驻提示自带的倒计时（如听写放入前的等待）用户一直盯着文字看，线只作辅助：更细、半透明。
+            // 倒数线一律 2 像素，与上报进度的进度线（SessionProgressBar）同样粗细。
+            // 一次性提示的自动收起倒数用实色；常驻提示自带的倒计时（如听写放入前的等待）用户一直盯着文字看，再调成半透明。
             if (!flash && countdown == null) return
             val subtle = !flash
             g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE
-            val thickness = JBUI.scale(if (subtle) 1 else 2)
+            val thickness = JBUI.scale(COUNTDOWN_THICKNESS)
             g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)
         }
     }
 
     private companion object {
         const val TICK_MILLIS = 200
+
+        /** 倒数线粗细（未缩放），与进度线相同。 */
+        const val COUNTDOWN_THICKNESS = 2
 
         /** 常驻提示倒数线的不透明度：看得出在走，但不抢文字的注意力。 */
         const val SUBTLE_COUNTDOWN_ALPHA = 0.45

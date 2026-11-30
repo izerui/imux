@@ -124,26 +124,32 @@ class VoiceWiringSourceTest {
     }
 
     @Test
-    fun `语音听写条单独加高且普通提示条不变`() {
+    fun `顶部提示条与底部语音听写条都用同一个 32 的最小行高`() {
         val e = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt").normalized
-        assertTrue(e.contains("platformNoticeView(tone, minHeight = VOICE_NOTICE_HEIGHT)"))
+        // 顶部
         assertTrue(e.contains("private val noticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })"))
+        // 底部：不再传自己的高度，走默认的提示条
+        assertTrue(e.contains("private val voiceNoticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })"))
+        assertFalse(e.contains("minHeight"))
         val o = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalNoticeOverlay.kt").normalized
-        assertTrue(o.contains("internal const val DEFAULT_NOTICE_HEIGHT = 28"))
-        assertTrue(o.contains("internal const val VOICE_NOTICE_HEIGHT = 36"))
-        assertTrue(o.contains("height = maxOf(height, JBUI.scale(minHeight))"))
+        assertTrue(o.contains("internal const val NOTICE_HEIGHT = 32"))
+        assertTrue(o.contains("height = maxOf(height, JBUI.scale(NOTICE_HEIGHT))"))
     }
 
     @Test
-    fun `常驻提示带倒计时时画更淡的倒数线且一次性提示不变`() {
+    fun `倒数线一律 2 像素且常驻提示另调半透明`() {
         val o = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalNoticeOverlay.kt").normalized
         assertTrue(o.contains("remaining = countdown ?: notice.remainingFraction"))
         assertTrue(o.contains("if (!flash && countdown == null) return"))
         assertTrue(o.contains("g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)"))
-        // 听写倒数线是辅助：比一次性提示的倒数线更细、半透明；一次性提示的仍是 2 像素实色
+        // 一次性提示与常驻提示的倒数线都画 2 像素（同一行粗细、不分支）；常驻提示另外半透明、一次性提示实色
         assertTrue(o.contains("val subtle = !flash"))
         assertTrue(o.contains("g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE"))
-        assertTrue(o.contains("val thickness = JBUI.scale(if (subtle) 1 else 2)"))
+        assertTrue(o.contains("val thickness = JBUI.scale(COUNTDOWN_THICKNESS)"))
+        assertTrue(o.contains("const val COUNTDOWN_THICKNESS = 2"))
+        // 上报进度的线同为 2 像素
+        val progress = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionProgressBar.kt").normalized
+        assertTrue(progress.contains("val thickness = JBUI.scale(2).coerceAtMost(height)"))
     }
 
     @Test

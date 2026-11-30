@@ -158,7 +158,7 @@ class NoticeStack(private val ttlMillis: Long = DEFAULT_TTL_MILLIS) {
     }
 
     companion object {
-        const val DEFAULT_TTL_MILLIS = 8_000L
+        const val DEFAULT_TTL_MILLIS = 3_000L
     }
 }
 

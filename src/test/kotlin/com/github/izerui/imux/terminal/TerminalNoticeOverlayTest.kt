@@ -198,9 +198,9 @@ class TerminalNoticeOverlayTest {
                 source to single.component.preferredSize.height
             }
             heights.forEach { (source, height) ->
-                assertEquals("$source 提示不应被原生上下留白撑高，实际高度：$heights", com.intellij.util.ui.JBUI.scale(28), height)
+                assertEquals("$source 提示不应被原生上下留白撑高，实际高度：$heights", com.intellij.util.ui.JBUI.scale(NOTICE_HEIGHT), height)
             }
-            assertEquals(4 * com.intellij.util.ui.JBUI.scale(28), overlay.component.preferredSize.height)
+            assertEquals(4 * com.intellij.util.ui.JBUI.scale(NOTICE_HEIGHT), overlay.component.preferredSize.height)
             for (width in listOf(280, 800)) {
                 val component = overlay.component
                 component.setSize(width, component.preferredSize.height)
@@ -217,7 +217,7 @@ class TerminalNoticeOverlayTest {
                 layoutTree(component)
                 component.components.forEach { row ->
                     assertEquals("叠放后每行宽度与终端一致", width, row.width)
-                    assertEquals("叠放后每行仍为紧凑高度", com.intellij.util.ui.JBUI.scale(28), row.height)
+                    assertEquals("叠放后每行仍为紧凑高度", com.intellij.util.ui.JBUI.scale(NOTICE_HEIGHT), row.height)
                 }
                 val image = java.awt.image.BufferedImage(width, component.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
                 image.createGraphics().let { g -> try { component.paint(g) } finally { g.dispose() } }
@@ -228,7 +228,7 @@ class TerminalNoticeOverlayTest {
             overlay.sink(NoticeSource.PROGRESS).persistent(sessionProgressNotice("session",
                 com.github.izerui.imux.progress.ProgressSnapshot(active = true), running = true))
             assertEquals("未知进度动画不应改变提示行高度",
-                4 * com.intellij.util.ui.JBUI.scale(28), overlay.component.preferredSize.height)
+                4 * com.intellij.util.ui.JBUI.scale(NOTICE_HEIGHT), overlay.component.preferredSize.height)
         }
     }
 

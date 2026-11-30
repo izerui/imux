@@ -135,7 +135,7 @@ class OneShotResultTraceTest {
             assertNotNull(outcome)
             assertEquals(PeerOutcomeKind.PASSED, outcome!!.kind)
 
-            // 2. 结果提示条显示满 8 秒后收起
+            // 2. 结果提示条显示满 3 秒后收起
             val stack = NoticeStack()
             stack.flash(NoticeSource.PAIR, Notice("pair:passed", NoticeTone.SUCCESS, "Codex 已审查，没有新的反馈"))
             stack.tick(NoticeStack.DEFAULT_TTL_MILLIS)
