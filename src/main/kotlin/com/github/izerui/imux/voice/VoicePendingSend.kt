@@ -8,9 +8,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 等待放进输入框时的倒计时视图数据；[text] 是这段时间攒下的整段文字。 */
+/**
+ * 等待放进输入框时的视图数据：[remaining] 是剩余等待占整段等待的比例（1 → 0），提示条画成底部缩短的线；
+ * [text] 是这段时间攒下的整段文字。
+ */
 data class VoicePendingPreview(
-    val remainingSeconds: Int,
+    val remaining: Float,
     val text: String,
 )
 
@@ -97,11 +100,11 @@ internal class VoicePendingSend(
         text.clear()
     }
 
-    /** 等待中则返回距放进输入框的整秒数（向下取整到秒，最小 1）；否则返回 0。 */
-    fun remainingSeconds(): Int {
-        if (!waiting) return 0
-        val left = deadlineMillis - nowMillis()
-        return ((left + 999L) / 1000L).toInt().coerceAtLeast(0)
+    /** 等待中则返回剩余等待占整段等待的比例（1 刚开始 → 0 到点）；没在等待返回 0。 */
+    fun remainingFraction(): Float {
+        if (!waiting) return 0f
+        val total = delayMillis().coerceAtLeast(1L)
+        return ((deadlineMillis - nowMillis()).toFloat() / total).coerceIn(0f, 1f)
     }
 
     /** 正在等待放进输入框的整段文字，供提示条预览。 */
@@ -110,22 +113,9 @@ internal class VoicePendingSend(
     val isWaiting: Boolean get() = waiting
 
     private fun appendJoined(next: String) {
-        if (text.isEmpty()) {
-            text.append(next)
-            return
-        }
-        // 中文按句号自然衔接，不留空格；两侧都是拉丁字母或数字时才补一个空格。
-        val left = text.last()
-        val right = next.firstOrNull()
-        val needSpace =
-            right != null &&
-                !left.isWhitespace() &&
-                left.code < 128 &&
-                right.code < 128 &&
-                left.isLetterOrDigit() &&
-                right.isLetterOrDigit()
-        if (needSpace) text.append(' ')
-        text.append(next)
+        val joined = joinDictationText(text.toString(), next)
+        text.setLength(0)
+        text.append(joined)
     }
 
     private fun reschedule() {
@@ -146,4 +136,25 @@ internal class VoicePendingSend(
         text.clear()
         if (content.isNotEmpty()) onCommit(content)
     }
+}
+
+/**
+ * 把新识别出的一段接到已有文字后面：中文按句号自然衔接，不留空格；
+ * 两侧都是拉丁字母或数字时才补一个空格。放进输入框与提示条预览用同一条规则。
+ */
+internal fun joinDictationText(
+    left: String,
+    right: String,
+): String {
+    if (left.isEmpty()) return right
+    val l = left.last()
+    val r = right.firstOrNull()
+    val needSpace =
+        r != null &&
+            !l.isWhitespace() &&
+            l.code < 128 &&
+            r.code < 128 &&
+            l.isLetterOrDigit() &&
+            r.isLetterOrDigit()
+    return if (needSpace) "$left $right" else left + right
 }

@@ -91,18 +91,30 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                                 maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                             )
                 }
-                row(ImuxBundle.message("voice.settings.autosubmit.delay")) {
-                    intTextField(1..10)
-                        .bindIntText(
-                            MutableProperty(
-                                { settings.state.autoSubmitDelaySeconds },
-                                { v -> settings.update { it.copy(autoSubmitDelaySeconds = v) } },
-                            ),
-                        ).comment(
-                            ImuxBundle.message("voice.settings.autosubmit.delay.comment"),
+                // 停顿时长只在自动发送时起作用：关掉自动发送就整行藏起，缩进表明从属于上一项
+                indent {
+                    row(ImuxBundle.message("voice.settings.autosubmit.delay")) {
+                        intTextField(1..10)
+                            .bindIntText(
+                                MutableProperty(
+                                    { settings.state.autoSubmitDelaySeconds },
+                                    { v -> settings.update { it.copy(autoSubmitDelaySeconds = v) } },
+                                ),
+                            ).comment(
+                                ImuxBundle.message("voice.settings.autosubmit.delay.comment"),
+                                maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
+                            )
+                    }.visibleIf(autoSubmitToggle.selected)
+                }
+                // 与「说完自动发送」平级：自动发出或自己按回车发出，都按这一项决定是否停止录音
+                row {
+                    checkBox(ImuxBundle.message("voice.settings.stop.after.send"))
+                        .bindSelected({ settings.state.stopAfterSend }, { v -> settings.update { it.copy(stopAfterSend = v) } })
+                        .comment(
+                            ImuxBundle.message("voice.settings.stop.after.send.comment"),
                             maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                         )
-                }.enabledIf(autoSubmitToggle.selected)
+                }
                 row(ImuxBundle.message("voice.settings.shortcut.label")) {
                     link(ImuxBundle.message("voice.settings.shortcut.configure")) {
                         ShowSettingsUtil.getInstance().showSettingsDialog(null, "preferences.keymap")

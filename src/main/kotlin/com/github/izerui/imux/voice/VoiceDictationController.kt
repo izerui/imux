@@ -39,6 +39,12 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     private val edt = Dispatchers.EDT + ModalityState.any().asContextElement()
 
     private val pendingListeners = CopyOnWriteArrayList<VoicePendingListener>()
+
+    /** 用户按了听写条上的 ×：本轮剩下的识别结果一律丢掉，直到下一轮开始。 */
+    private var cancelled = false
+
+    /** 听写的文字已填进输入框、等用户自己按回车发出。 */
+    private val manualSend = VoiceManualSend()
     private var countdownJob: Job? = null
 
     /** 开着语音的会话；保留到下一轮开始，停止后引擎吐出的最后一句仍投到这里。 */
@@ -54,7 +60,12 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     private val settingsListener: (VoiceSettingsState) -> Unit = { state ->
         onEdt {
             // 关闭功能时用户明确不要这轮听写了，攒下的文字直接丢弃。
-            if (!state.enabled) discardPending()
+            if (!state.enabled) {
+                discardPending()
+            } else if (!state.autoSubmit && pendingSend.isWaiting) {
+                // 倒计时中关掉自动发送：不再需要倒计时，攒下的文字立即放进输入框（不回车）。
+                flushPending()
+            }
             SessionDecorations.changed()
         }
     }
@@ -63,6 +74,11 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         object : VoiceEventSink {
             override fun onState(state: VoiceState) =
                 onEdt {
+                    // 新一轮开始：上一轮留在输入框里的文字与这一轮无关
+                    if (state == VoiceState.STARTING) {
+                        manualSend.reset()
+                        cancelled = false
+                    }
                     when (state) {
                         // 停止后引擎可能还吐出一句；回到 IDLE 说明本轮的句子都到齐了，立即放进去。
                         VoiceState.IDLE -> flushPending()
@@ -86,6 +102,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             override fun onFinal(text: String) {
                 val options = settings.state
                 onEdt {
+                    // 已按 × 关闭：停止过程中吐出的最后一句不再放进去
+                    if (cancelled) return@onEdt
                     if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) {
                         pendingSend.append(text)
                         restartCountdown()
@@ -145,6 +163,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             state == VoiceState.STOPPING -> Unit
             state.inSession -> {
                 pendingSend.flush()
+                // 原会话输入框里没发出的文字留在原会话，在新会话按回车与它无关
+                manualSend.reset()
                 target = session
                 emitPending()
                 SessionDecorations.changed()
@@ -159,6 +179,17 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
     private fun stop() {
         scope.launch(Dispatchers.IO) { service.stop() }
+    }
+
+    /**
+     * 听写条上的 ×：直接关闭听写。与麦克风按钮、快捷键的「停止」不同，攒着的文字整段丢掉，
+     * 不放进输入框、不发送；停止过程中引擎吐出的最后一句也丢掉，直到下一轮开始。
+     */
+    fun cancel() {
+        cancelled = true
+        discardPending()
+        manualSend.reset()
+        if (service.state.inSession) stop()
     }
 
     /**
@@ -178,8 +209,14 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         return t.file === file || t.file.sessionKey == file.sessionKey
     }
 
-    /** 提示条上的「立即发送」：不等满等待窗口，把攒下的整段马上放进输入框。 */
-    fun flushPending() {
+    /**
+     * 提示条上的「重新说」：攒着还没放进输入框的文字整段丢掉、倒计时收起，录音不停，接着说就是新的一段。
+     * 只清插件里攒着的；已经放进输入框的文字不动。
+     */
+    fun startOver() = discardPending()
+
+    /** 录音结束时不等满等待窗口，把攒下的整段马上放进输入框。 */
+    private fun flushPending() {
         pendingSend.flush()
         emitPending()
     }
@@ -207,12 +244,34 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         deliver(text, execute = settings.state.autoSubmit)
     }
 
+    /**
+     * 文字已进输入框。自动发送（[executed]）时就是「发送了」；没有回车时等用户自己在这个会话里按回车，
+     * 那一下才算发送，见 [userPressedEnter]。勾了「发送后停止听写」时，两种发送之后都停止录音。
+     */
+    private fun afterDelivered(executed: Boolean) {
+        if (executed) {
+            manualSend.reset()
+            if (shouldStopAfterSend(settings.state, service.state)) stop()
+        } else {
+            manualSend.delivered()
+        }
+    }
+
+    /**
+     * 终端里按下了不带修饰键的回车。听写填进输入框、还没发出的文字被这一下发出去时，按设置停止录音；
+     * 输入框里没有听写的文字（用户自己打字回车）不算，不会把听写关掉。
+     */
+    fun userPressedEnter(file: AgentTerminalVirtualFile) {
+        if (!isTarget(file)) return
+        if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()
+    }
+
     private fun deliver(
         text: String,
         execute: Boolean,
     ) {
         when (sink.deliver(target, text, execute)) {
-            VoiceDeliveryResult.SentToTerminal -> Unit
+            VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)
             VoiceDeliveryResult.NoTerminal -> {
                 notify(ImuxBundle.message("voice.delivery.no.terminal", text), NotificationType.WARNING)
                 // 开着语音的会话已关闭或 CLI 已退出：话没处去了，录音跟着停，不再一句一句弹提示。
@@ -222,14 +281,17 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         }
     }
 
-    /** 每秒刷新一次提示条上的剩余秒数；真正的放入由 [pendingSend] 自己的计时决定。 */
+    /**
+     * 等待期间每 [COUNTDOWN_FRAME_MILLIS] 刷新一次提示条底部的倒数线，让它平滑缩短；
+     * 真正的放入由 [pendingSend] 自己的计时决定，这里只管显示。只在等待时跑，放入或丢弃后即停。
+     */
     private fun restartCountdown() {
         countdownJob?.cancel()
         emitPending()
         countdownJob =
             scope.launch(edt) {
                 while (isActive && pendingSend.isWaiting) {
-                    delay(1000)
+                    delay(COUNTDOWN_FRAME_MILLIS)
                     emitPending()
                 }
             }
@@ -242,8 +304,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
     private fun currentPreview(): VoicePendingPreview? {
         if (!pendingSend.isWaiting) return null
-        val seconds = pendingSend.remainingSeconds().takeIf { it > 0 } ?: return null
-        return VoicePendingPreview(seconds, pendingSend.preview())
+        return VoicePendingPreview(pendingSend.remainingFraction(), pendingSend.preview())
     }
 
     private fun onEdt(action: () -> Unit) {
@@ -262,6 +323,9 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     }
 
     companion object {
+        /** 倒数线的刷新间隔：足够平滑，又不至于频繁重绘。 */
+        private const val COUNTDOWN_FRAME_MILLIS = 100L
+
         fun getInstance(): VoiceDictationController =
             ApplicationManager.getApplication().getService(VoiceDictationController::class.java)
     }

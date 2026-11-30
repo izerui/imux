@@ -30,7 +30,36 @@ data class Notice(
     val actions: List<NoticeAction> = emptyList(),
     val closable: Boolean = true,
     val progress: NoticeProgress? = null,
+    /** 底部倒数线剩余的比例（1 满格 → 0 走完）；null 表示不画。一次性提示的倒数线由提示层自己算，不用这一项。 */
+    val countdown: Float? = null,
+    /** 一行放不下时从**前面**省略、保住末尾（例如听写时最新说的话）；默认从后面省略。 */
+    val keepEnd: Boolean = false,
+    /**
+     * 按 × 时除了收起这条提示还要做的事（例如关闭听写）；null 表示只收起。
+     * 只在 [closable] 为 true 时有 ×。
+     */
+    val onClose: (() -> Unit)? = null,
 )
+
+/**
+ * 一行放不下时从前面省略：保留能放下的最长末尾，前面补「…」。[fits] 判断一段文字能否放进当前宽度。
+ * 整段放得下就原样返回。
+ */
+internal fun fitTail(
+    text: String,
+    fits: (String) -> Boolean,
+): String {
+    if (fits(text)) return text
+    var low = 0
+    var high = text.length
+    while (low < high) {
+        val mid = (low + high + 1) / 2
+        if (fits(ELLIPSIS + text.takeLast(mid))) low = mid else high = mid - 1
+    }
+    return ELLIPSIS + text.takeLast(low)
+}
+
+private const val ELLIPSIS = "…"
 
 /** 某个来源往顶部发提示的入口。只在 EDT 上调用。 */
 interface NoticeSink {

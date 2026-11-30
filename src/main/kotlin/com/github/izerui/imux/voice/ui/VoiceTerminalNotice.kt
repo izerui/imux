@@ -12,15 +12,21 @@ import com.github.izerui.imux.voice.VoiceEventSink
 import com.github.izerui.imux.voice.VoicePendingListener
 import com.github.izerui.imux.voice.VoicePendingPreview
 import com.github.izerui.imux.voice.VoiceState
+import com.github.izerui.imux.voice.isPlainEnterPress
+import com.github.izerui.imux.voice.joinDictationText
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * 一个会话标签底部的语音提示条：录音状态、临时识别文字、待放入文字的倒计时、错误与重试。
@@ -53,7 +59,14 @@ internal class VoiceTerminalNotice(
                 }
             },
         )
+        // 「发送后停止听写」的手动发送：听写文字填进输入框后，在这个会话里按回车就是发出去了
+        val view = file.terminalView
+        val enterJob =
+            view.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                view.keyEventsFlow.collect { if (isPlainEnterPress(it.awtEvent)) controller.userPressedEnter(file) }
+            }
         Disposer.register(parent) {
+            enterJob.cancel()
             service.removeSink(this)
             controller.removePendingListener(this)
             controller.sessionClosed(file)
@@ -112,9 +125,13 @@ internal class VoiceTerminalNotice(
     private fun currentNotice(): Notice? {
         val preview = pendingPreview
         if (preview != null) {
+            val speaking = tempText.isNotBlank()
             return notice(
-                countdownNoticeText(preview.text, ImuxBundle.message("voice.notice.countdown", preview.remainingSeconds)),
-                actions = listOf(NoticeAction(ImuxBundle.message("voice.notice.send.now")) { controller.flushPending() }),
+                pendingNoticeText(preview, tempText),
+                // 又开口时放入时间随说话往后推，倒数线没有意义，不画
+                countdown = if (speaking) null else preview.remaining,
+                // 攒着的文字说乱了：清空重说，录音不停
+                actions = listOf(NoticeAction(ImuxBundle.message("voice.notice.start.over")) { controller.startOver() }),
             )
         }
         return when (state) {
@@ -127,6 +144,7 @@ internal class VoiceTerminalNotice(
 
     private fun notice(
         text: String,
+        countdown: Float? = null,
         actions: List<NoticeAction> = emptyList(),
     ) = Notice(
         key = NOTICE_KEY,
@@ -134,7 +152,12 @@ internal class VoiceTerminalNotice(
         text = text,
         icon = AllIcons.CodeWithMe.CwmMicOn,
         actions = actions,
-        closable = false,
+        // × 是「关闭听写」：停止录音并丢掉攒着的文字，不放进输入框、不发送
+        closable = true,
+        onClose = { controller.cancel() },
+        countdown = countdown,
+        // 听写文字越说越长：一行放不下时保住末尾最新说的话，前面省略
+        keepEnd = true,
     )
 
     private fun isShowingTarget(): Boolean =
@@ -152,15 +175,13 @@ internal class VoiceTerminalNotice(
 }
 
 /**
- * 待放入文字时的提示条文案：先显示待放入的文字预览，末尾接括号倒计时，例如「补充一句。（3 秒后发送）」。
- * 提示条只有一行，预览只留最近 [tailChars] 个字符、前面补省略号，避免长文字把末尾的倒计时挤出去；
- * 完整文字留在插件里，放进输入框时一字不少。
+ * 待放入期间提示条上的文字。又开口时（[speaking] 是正在识别、还没成句的文字）回到正常听写的样子：
+ * 已攒下的文字接上正在说的内容；没在说话时就是攒下的整段。倒计时不写进文字，画成提示条底部缩短的线。
+ * 一行放不下时由提示条按实际宽度从前面省略，不在这里按字数截。
+ * 不提供「立即发送」：是否自动发送由设置决定，不想等可以停止录音，停止时立即放进。
+ * 提示条上只有「重新说」，丢掉攒着的整段从头说。
  */
-internal fun countdownNoticeText(
-    text: String,
-    countdown: String,
-    tailChars: Int = 30,
-): String {
-    val body = if (text.length > tailChars) "…" + text.takeLast(tailChars) else text
-    return body + countdown
-}
+internal fun pendingNoticeText(
+    preview: VoicePendingPreview,
+    speaking: String,
+): String = if (speaking.isNotBlank()) joinDictationText(preview.text, speaking) else preview.text

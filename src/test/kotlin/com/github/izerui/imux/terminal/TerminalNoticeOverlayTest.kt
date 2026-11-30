@@ -142,7 +142,7 @@ class TerminalNoticeOverlayTest {
             overlay.start()
             val sink = overlay.sink(NoticeSource.PROGRESS)
             sink.persistent(sessionProgressNotice("session",
-                com.github.izerui.imux.progress.ProgressSnapshot(active = true)))
+                com.github.izerui.imux.progress.ProgressSnapshot(active = true), running = true))
             val row = overlay.component.getComponent(0) as javax.swing.JPanel
             val bar = row.components.filterIsInstance<javax.swing.JProgressBar>().single()
             assertTrue(bar.isIndeterminate)
@@ -150,7 +150,7 @@ class TerminalNoticeOverlayTest {
 
             sink.persistent(sessionProgressNotice("session",
                 com.github.izerui.imux.progress.ProgressSnapshot(active = true,
-                    progress = com.github.izerui.imux.progress.TurnProgress(65, "核对手机连接"))))
+                    progress = com.github.izerui.imux.progress.TurnProgress(65, "核对手机连接")), running = true))
             assertSame(row, overlay.component.getComponent(0))
             assertSame(bar, row.components.filterIsInstance<javax.swing.JProgressBar>().single())
             assertEquals(1, views.size)
@@ -187,7 +187,7 @@ class TerminalNoticeOverlayTest {
                     actions = listOf(NoticeAction("查看") {})),
                 NoticeSource.PROGRESS to checkNotNull(sessionProgressNotice("session",
                     com.github.izerui.imux.progress.ProgressSnapshot(active = true,
-                        progress = com.github.izerui.imux.progress.TurnProgress(65, "检查修改")))),
+                        progress = com.github.izerui.imux.progress.TurnProgress(65, "检查修改")), running = true)),
             )
             val heights = fixtures.associate { (source, notice) ->
                 overlay.sink(source).persistent(notice)
@@ -226,7 +226,7 @@ class TerminalNoticeOverlayTest {
                 javax.imageio.ImageIO.write(image, "png", file)
             }
             overlay.sink(NoticeSource.PROGRESS).persistent(sessionProgressNotice("session",
-                com.github.izerui.imux.progress.ProgressSnapshot(active = true)))
+                com.github.izerui.imux.progress.ProgressSnapshot(active = true), running = true))
             assertEquals("未知进度动画不应改变提示行高度",
                 4 * com.intellij.util.ui.JBUI.scale(28), overlay.component.preferredSize.height)
         }
@@ -289,7 +289,7 @@ class TerminalNoticeOverlayTest {
         overlay.start()
         overlay.sink(NoticeSource.PROGRESS).persistent(sessionProgressNotice("session",
             com.github.izerui.imux.progress.ProgressSnapshot(active = true,
-                progress = com.github.izerui.imux.progress.TurnProgress(65, "核对手机连接与审查结果"))))
+                progress = com.github.izerui.imux.progress.TurnProgress(65, "核对手机连接与审查结果")), running = true))
         val row = overlay.component.getComponent(0) as javax.swing.JPanel
         fun layoutTree(root: java.awt.Container) {
             root.doLayout()
@@ -343,13 +343,13 @@ class TerminalNoticeOverlayTest {
             overlay.start()
             val sink = overlay.sink(NoticeSource.PROGRESS)
             sink.persistent(sessionProgressNotice("session",
-                com.github.izerui.imux.progress.ProgressSnapshot(active = true)))
+                com.github.izerui.imux.progress.ProgressSnapshot(active = true), running = true))
 
             terminal.add(search)
             org.junit.Assert.assertFalse(layer.isVisible)
             sink.persistent(sessionProgressNotice("session",
                 com.github.izerui.imux.progress.ProgressSnapshot(active = true,
-                    progress = com.github.izerui.imux.progress.TurnProgress(65, "核对结果"))))
+                    progress = com.github.izerui.imux.progress.TurnProgress(65, "核对结果")), running = true))
             org.junit.Assert.assertFalse("状态更新不能越过搜索浮层开关", layer.isVisible)
             terminal.remove(search)
             assertTrue(layer.isVisible)
@@ -407,6 +407,29 @@ class TerminalNoticeOverlayTest {
         assertEquals("重试后同样的错误重新提示", 1, editor.overlay.component.componentCount)
     }
 
+    @Test
+    fun `带关闭动作的提示按 × 时收起并执行关闭动作`() {
+        val editor = FakeEditor(parent) { false }
+        val voice = editor.overlay.sink(NoticeSource.VOICE)
+        var closed = 0
+        voice.persistent(Notice("voice", NoticeTone.INFO, "正在听", onClose = { closed++ }))
+        findClose(editor.overlay.component).doClick()
+        assertEquals("收起", 0, editor.overlay.component.componentCount)
+        assertEquals("执行了关闭动作", 1, closed)
+    }
+
+    @Test
+    fun `× 执行的是按下那一刻提示上的关闭动作`() {
+        val editor = FakeEditor(parent) { false }
+        val voice = editor.overlay.sink(NoticeSource.VOICE)
+        val calls = mutableListOf<String>()
+        voice.persistent(Notice("voice", NoticeTone.INFO, "正在听", onClose = { calls += "旧" }))
+        // 同一行更新了文字与动作（行被复用）
+        voice.persistent(Notice("voice", NoticeTone.INFO, "第一句", onClose = { calls += "新" }))
+        findClose(editor.overlay.component).doClick()
+        assertEquals(listOf("新"), calls)
+    }
+
     private fun findClose(root: java.awt.Container): javax.swing.JButton =
         root.components.firstNotNullOfOrNull { child ->
             when (child) {
@@ -454,7 +477,7 @@ private class FakeNoticeView(tone: NoticeTone) : NoticeView {
         component.add(label)
     }
 
-    override fun setText(text: String) {
+    override fun setText(text: String, keepEnd: Boolean) {
         label.text = text
     }
 

@@ -72,19 +72,19 @@ class VoicePendingSendTest {
     }
 
     @Test
-    fun `等待期间可以读出剩余秒数供倒计时显示`() {
+    fun `等待期间可以读出剩余比例供倒数线从满格缩到零`() {
         val f = Fixture()
         f.pending.append("倒计时")
-        assertEquals(3, f.pending.remainingSeconds())
+        assertEquals(1f, f.pending.remainingFraction(), 0.001f)
 
-        f.clock.now = 1000
-        assertEquals(2, f.pending.remainingSeconds())
-
-        f.clock.now = 2500
-        assertEquals(1, f.pending.remainingSeconds())
+        f.clock.now = 1500
+        assertEquals(0.5f, f.pending.remainingFraction(), 0.001f)
 
         f.clock.now = 3000
-        assertEquals(0, f.pending.remainingSeconds())
+        assertEquals(0f, f.pending.remainingFraction(), 0.001f)
+
+        f.clock.now = 4000
+        assertEquals("到点后不会变成负数", 0f, f.pending.remainingFraction(), 0.001f)
     }
 
     @Test
@@ -94,7 +94,7 @@ class VoicePendingSendTest {
         f.clock.now = 2000
         f.pending.postpone()
 
-        assertEquals("重新从三秒开始", 3, f.pending.remainingSeconds())
+        assertEquals("倒数线重新回到满格", 1f, f.pending.remainingFraction(), 0.001f)
         f.scheduler.fire()
         assertEquals(listOf("一句话"), f.commits)
     }
@@ -105,7 +105,7 @@ class VoicePendingSendTest {
         f.pending.postpone()
 
         assertFalse(f.pending.isWaiting)
-        assertEquals(0, f.pending.remainingSeconds())
+        assertEquals(0f, f.pending.remainingFraction(), 0.001f)
         assertEquals(0, f.scheduler.scheduledCount)
     }
 
@@ -131,5 +131,18 @@ class VoicePendingSendTest {
         assertTrue(f.commits.isEmpty())
         assertFalse(f.pending.isWaiting)
         assertEquals("", f.pending.preview())
+    }
+
+    @Test
+    fun `重新说之后只放进新说的那段`() {
+        val f = Fixture()
+        f.pending.append("说乱了的话。")
+        f.pending.drop()
+        assertFalse(f.pending.isWaiting)
+
+        f.pending.append("重新说的话。")
+        assertEquals("重新说的话。", f.pending.preview())
+        f.scheduler.fire()
+        assertEquals(listOf("重新说的话。"), f.commits)
     }
 }

@@ -54,7 +54,7 @@ class VoiceWiringSourceTest {
         assertFalse(c.contains("ApplicationActivationListener"))
         assertFalse(c.contains("FileEditorManagerListener"))
         // 在别的会话开启：原会话攒着的先放回原会话，再转过去
-        assertTrue(c.contains("state.inSession -> { pendingSend.flush() target = session emitPending() SessionDecorations.changed() }"))
+        assertTrue(c.contains("state.inSession -> { pendingSend.flush() manualSend.reset() target = session emitPending() SessionDecorations.changed() }"))
         // 会话关闭后话没处去，录音跟着停
         assertTrue(c.contains("if (service.state.inSession) stop()"))
         // 界面只用只启不停 / 只停不启，不用切换：连点或会话恰好已结束时，切换会把录音反着开关
@@ -87,5 +87,80 @@ class VoiceWiringSourceTest {
             "只在语音开在这个会话、且会话确实不在时才停（拖动标签重建不停）",
             c.contains("if (isTarget(file) && service.state.inSession && !sink.isOpen(target)) stop()"),
         )
+    }
+
+    @Test
+    fun `待放入期间提示条按是否正在说话决定显示倒计时还是正在说的内容且不设发送按钮`() {
+        val src = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt")
+        val n = src.normalized
+        assertTrue(n.contains("pendingNoticeText(preview, tempText),"))
+        // 又开口时不画倒数线；没在说话时按剩余比例画
+        assertTrue(n.contains("countdown = if (speaking) null else preview.remaining,"))
+        // 听写文字放不下时保住末尾最新的话
+        assertTrue(n.contains("keepEnd = true,"))
+        assertFalse(n.contains("send.now"))
+        assertFalse(n.contains("flushPending"))
+        // 放进输入框与预览用同一条拼接规则
+        val p = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoicePendingSend.kt").normalized
+        assertTrue(p.contains("val joined = joinDictationText(text.toString(), next)"))
+    }
+
+    @Test
+    fun `待放入时提示条提供重新说且只丢掉攒着的文字`() {
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("NoticeAction(ImuxBundle.message(\"voice.notice.start.over\")) { controller.startOver() }"))
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        // 与关闭功能、出错时同一条丢弃路径：清掉攒着的整段、收起倒计时，不停录音
+        assertTrue(c.contains("fun startOver() = discardPending()"))
+        assertTrue(c.contains("private fun discardPending() { pendingSend.drop() countdownJob?.cancel() emitPending() }"))
+    }
+
+    @Test
+    fun `倒计时中关掉自动发送立即放进输入框不再倒计时`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        assertTrue(c.contains("} else if (!state.autoSubmit && pendingSend.isWaiting) { flushPending() }"))
+        // 只有开着自动发送才进倒计时
+        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(text) restartCountdown() } else { deliver(text, execute = options.autoSubmit) }"))
+    }
+
+    @Test
+    fun `语音听写条单独加高且普通提示条不变`() {
+        val e = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt").normalized
+        assertTrue(e.contains("platformNoticeView(tone, minHeight = VOICE_NOTICE_HEIGHT)"))
+        assertTrue(e.contains("private val noticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })"))
+        val o = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalNoticeOverlay.kt").normalized
+        assertTrue(o.contains("internal const val DEFAULT_NOTICE_HEIGHT = 28"))
+        assertTrue(o.contains("internal const val VOICE_NOTICE_HEIGHT = 36"))
+        assertTrue(o.contains("height = maxOf(height, JBUI.scale(minHeight))"))
+    }
+
+    @Test
+    fun `常驻提示带倒计时时与一次性提示画同一条倒数线`() {
+        val o = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalNoticeOverlay.kt").normalized
+        assertTrue(o.contains("remaining = countdown ?: notice.remainingFraction"))
+        assertTrue(o.contains("if (!flash && countdown == null) return"))
+        assertTrue(o.contains("g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)"))
+    }
+
+    @Test
+    fun `自动发出与手动回车发出都按设置停止录音`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        assertTrue(c.contains("VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)"))
+        assertTrue(c.contains("if (executed) { manualSend.reset() if (shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
+        assertTrue(c.contains("if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()"))
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("view.keyEventsFlow.collect { if (isPlainEnterPress(it.awtEvent)) controller.userPressedEnter(file) }"))
+        assertTrue("标签释放时停止监听按键", n.contains("enterJob.cancel()"))
+    }
+
+    @Test
+    fun `听写条上的叉号关闭听写且丢掉攒着的文字`() {
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("closable = true, onClose = { controller.cancel() },"))
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        assertTrue(c.contains("fun cancel() { cancelled = true discardPending() manualSend.reset() if (service.state.inSession) stop() }"))
+        // 停止过程中吐出的最后一句不再放进去，下一轮开始才恢复
+        assertTrue(c.contains("if (cancelled) return@onEdt"))
+        assertTrue(c.contains("if (state == VoiceState.STARTING) { manualSend.reset() cancelled = false }"))
     }
 }

@@ -2,6 +2,7 @@ package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.SourceCode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,7 +23,16 @@ class ImuxVoiceUiSourceTest {
         assertTrue(source.contains("voice.settings.autosubmit.delay"))
         assertTrue(source.contains("bindIntText"))
         assertTrue(source.contains("autoSubmitDelaySeconds"))
-        assertTrue("等待时间只在自动发送开启时可调", source.contains(".enabledIf(autoSubmitToggle.selected)"))
+        assertTrue("停顿时长只在开着自动发送时出现，关掉就藏起", source.contains(".visibleIf(autoSubmitToggle.selected)"))
+        assertFalse(source.contains(".enabledIf(autoSubmitToggle.selected)"))
+        assertTrue(source.contains("checkBox(ImuxBundle.message(\"voice.settings.stop.after.send\"))"))
+        assertTrue(
+            "发送后停止听写与自动发送平级，不随自动发送隐藏",
+            source.contains("{ v -> settings.update { it.copy(stopAfterSend = v) } }) .comment( ImuxBundle.message(\"voice.settings.stop.after.send.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }"),
+        )
+        assertFalse(
+            source.contains("ImuxBundle.message(\"voice.settings.stop.after.send.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }.visibleIf"),
+        )
     }
 
     @Test

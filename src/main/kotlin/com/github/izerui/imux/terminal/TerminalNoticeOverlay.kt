@@ -34,7 +34,8 @@ import javax.swing.Timer
 internal interface NoticeView {
     val component: JComponent
 
-    fun setText(text: String)
+    /** [keepEnd] 为 true 时放不下就从前面省略，见 [Notice.keepEnd]。 */
+    fun setText(text: String, keepEnd: Boolean = false)
 
     fun setIcon(icon: Icon)
 
@@ -43,22 +44,65 @@ internal interface NoticeView {
     fun setCloseAction(run: () -> Unit)
 }
 
-private class CompactNoticePanel(status: EditorNotificationPanel.Status) : EditorNotificationPanel(status) {
+/** [minHeight] 是未缩放的最小行高；普通提示条 28，语音听写条更高一些，见 [VOICE_NOTICE_HEIGHT]。 */
+private class CompactNoticePanel(
+    status: EditorNotificationPanel.Status,
+    private val minHeight: Int = DEFAULT_NOTICE_HEIGHT,
+) : EditorNotificationPanel(status) {
     init {
         border = JBUI.Borders.empty(2, 12)
     }
 
     override fun getPreferredSize(): java.awt.Dimension =
-        super.getPreferredSize().apply { height = maxOf(height, JBUI.scale(28)) }
+        super.getPreferredSize().apply { height = maxOf(height, JBUI.scale(minHeight)) }
 
-    fun updateText(value: String) {
-        if (text != value) text(value)
+    private var fullText = ""
+    private var keepEnd = false
+
+    fun updateText(value: String, keepEnd: Boolean) {
+        fullText = value
+        this.keepEnd = keepEnd
         // The native copyable label owns the mouse events, not its outer panel.
         myTextLabel.toolTipText = value
+        showFitted()
+    }
+
+    /** 文字标签在平台通知条里占 BorderLayout 的中间，宽度就是剩下能用的全部宽度；每次排版后按它重算。 */
+    override fun doLayout() {
+        super.doLayout()
+        showFitted()
+    }
+
+    private fun showFitted() {
+        val shown =
+            if (!keepEnd || myTextLabel.width <= 0) {
+                fullText
+            } else {
+                val metrics = myTextLabel.getFontMetrics(myTextLabel.font)
+                val insets = myTextLabel.insets
+                val iconWidth = myTextLabel.icon?.let { it.iconWidth + myTextLabel.iconTextGap } ?: 0
+                // 右侧留一点空：文字不贴着链接与 ×，看得出后面还会接着出字
+                val available = myTextLabel.width - insets.left - insets.right - iconWidth - JBUI.scale(KEEP_END_GAP)
+                fitTail(fullText) { metrics.stringWidth(it) <= available }
+            }
+        // 只在变了时设：设文字会触发重新排版，相同的值不再设，排版不会来回循环。
+        if (text != shown) text(shown)
     }
 }
 
-internal fun platformNoticeView(tone: NoticeTone): NoticeView =
+/** 从前面省略的文字在右侧留出的空白（未缩放）。 */
+private const val KEEP_END_GAP = 24
+
+/** 普通提示条的最小行高（未缩放）。 */
+internal const val DEFAULT_NOTICE_HEIGHT = 28
+
+/** 底部语音听写条的最小行高（未缩放）：听写文字是用户要盯着看的内容，比普通提示条宽松一些。 */
+internal const val VOICE_NOTICE_HEIGHT = 36
+
+internal fun platformNoticeView(
+    tone: NoticeTone,
+    minHeight: Int = DEFAULT_NOTICE_HEIGHT,
+): NoticeView =
     object : NoticeView {
         private val panel =
             CompactNoticePanel(
@@ -67,11 +111,12 @@ internal fun platformNoticeView(tone: NoticeTone): NoticeView =
                     NoticeTone.INFO -> EditorNotificationPanel.Status.Info
                     NoticeTone.SUCCESS -> EditorNotificationPanel.Status.Success
                 },
+                minHeight,
             )
         override val component: JComponent get() = panel
 
-        override fun setText(text: String) {
-            panel.updateText(text)
+        override fun setText(text: String, keepEnd: Boolean) {
+            panel.updateText(text, keepEnd)
         }
 
         override fun setIcon(icon: Icon) {
@@ -197,8 +242,10 @@ internal class TerminalNoticeOverlay(
         private val actionTexts = first.notice.actions.map { it.text }
         private val closable = first.notice.closable
         private var actions = first.notice.actions
+        private var onClose = first.notice.onClose
         private var remaining = 1f
         private var flash = first.flash
+        private var countdown: Float? = null
         private val progressBar = first.notice.progress?.let { sessionProgressBar() }
         private val view =
             viewFactory(if (progressBar != null) NoticeTone.SUCCESS else first.notice.tone).apply {
@@ -208,8 +255,11 @@ internal class TerminalNoticeOverlay(
                 }
                 if (first.notice.closable) {
                     setCloseAction {
+                        // 先读出来：收起后提示行可能被换掉，读的仍是按下 × 那一刻这条提示的动作
+                        val close = onClose
                         stack.dismiss(source)
                         render()
+                        close?.invoke()
                     }
                 }
             }
@@ -230,10 +280,12 @@ internal class TerminalNoticeOverlay(
 
         fun update(notice: ShownNotice) {
             actions = notice.notice.actions
-            view.setText(notice.notice.text)
+            onClose = notice.notice.onClose
+            view.setText(notice.notice.text, notice.notice.keepEnd)
             view.setIcon(notice.notice.icon ?: defaultIcon(notice.notice.tone))
             flash = notice.flash
-            remaining = notice.remainingFraction
+            countdown = notice.notice.countdown
+            remaining = countdown ?: notice.remainingFraction
             progressBar?.apply {
                 isIndeterminate = notice.notice.progress?.percent == null
                 value = notice.notice.progress?.percent ?: 0
@@ -243,7 +295,8 @@ internal class TerminalNoticeOverlay(
 
         override fun paintChildren(g: Graphics) {
             super.paintChildren(g)
-            if (!flash) return
+            // 一次性提示的自动收起倒数，与常驻提示自带的倒计时（如听写放入前的等待）画同一条线
+            if (!flash && countdown == null) return
             g.color = BannerColors.ONLINE
             val thickness = JBUI.scale(2)
             g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)

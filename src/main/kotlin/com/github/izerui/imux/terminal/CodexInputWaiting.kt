@@ -9,6 +9,8 @@ import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.plugins.terminal.view.TerminalContentChangeEvent
 import org.jetbrains.plugins.terminal.view.TerminalOutputModelListener
@@ -41,6 +43,8 @@ internal class CodexInputWaiting(
     init {
         val store = TurnProgressStore.getInstance(project)
         val refresh = Channel<Unit>(Channel.CONFLATED)
+        // 换 key 后改订新 key 的进度；进度一变（如新一轮开始清掉等待）就重扫屏幕
+        val sessionKey = MutableStateFlow(file.sessionKey)
         val view = file.terminalView
         val job = view.coroutineScope.launch(Dispatchers.EDT) {
             coroutineScope {
@@ -49,6 +53,9 @@ internal class CodexInputWaiting(
                         refresh.trySend(Unit)
                     }
                 })
+                launch {
+                    sessionKey.collectLatest { key -> store.state(key).collect { refresh.trySend(Unit) } }
+                }
                 launch {
                     view.outputModels.active.collect {
                         binding.activeModelChanged(it)
@@ -79,8 +86,10 @@ internal class CodexInputWaiting(
                 }
             }
         }
-        store.listen(parent) { refresh.trySend(Unit) }
-        TerminalHost.getInstance(project).addSessionKeyMigratedListener(parent) { _, _ -> refresh.trySend(Unit) }
+        TerminalHost.getInstance(project).addSessionKeyMigratedListener(parent) { _, _ ->
+            sessionKey.value = file.sessionKey
+            refresh.trySend(Unit)
+        }
         Disposer.register(parent, Disposable { job.cancel() })
     }
 }

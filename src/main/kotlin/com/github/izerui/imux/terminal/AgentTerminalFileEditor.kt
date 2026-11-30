@@ -71,6 +71,13 @@ import javax.swing.JLabel
 import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.Timer
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 
 /**
  * 把终端 view 的组件挂到 editor tab 上，并在标签页关闭时结束会话。
@@ -116,7 +123,11 @@ class AgentTerminalFileEditor(
 
     /** 终端顶部叠放的提示条：审查进度与结果、断线、轨迹失败等，平时不占行。 */
     private val noticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
-    private val voiceNoticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
+    // 底部语音听写条单独一层，行高比顶部提示条宽松
+    private val voiceNoticeOverlay =
+        TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() }) { tone ->
+            platformNoticeView(tone, minHeight = VOICE_NOTICE_HEIGHT)
+        }
     private val pairNotices = noticeOverlay.sink(NoticeSource.PAIR)
 
     /** 点到轨迹卡片之外（终端正文、滚动条、叠加控件、提示条）就收起面板。 */
@@ -171,6 +182,7 @@ class AgentTerminalFileEditor(
         }
     private var activeModelJob: Job? = null
     private var keyEventsJob: Job? = null
+    private var progressJob: Job? = null
     private var followBottomOnActivation = false
     private var disposed = false
     private val peerBusyIcon = AnimatedIcon.Default()
@@ -475,20 +487,28 @@ class AgentTerminalFileEditor(
                 }
             }
         this.terminalLayer = terminalLayer
-        var lastProgressNotice: Notice? = null
-        fun updateProgress() {
-            if (disposed || project.isDisposed) return
-            val key = virtualFile.sessionKey
-            val next = sessionProgressNotice(key, progressStore.snapshot(key))
-            if (lastProgressNotice == next) return
-            lastProgressNotice = next
-            progressNotices.persistent(next)
+        // 进度条由三个状态流合成：当前会话的进度记录、标签图标所依据的运行态、界面语言。
+        // 状态流只保存最新值，中途漏看几次也不会停在旧值；会话换 key 时 collectLatest 改订新 key 的进度。
+        val progressKey = MutableStateFlow(virtualFile.sessionKey)
+        val languageVersion = MutableStateFlow(0)
+        TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { _, _ ->
+            progressKey.value = virtualFile.sessionKey
         }
-        progressStore.listen(this, ::updateProgress)
+        ImuxSettings.getInstance().addLanguageListener(this) { languageVersion.update { it + 1 } }
+        // 只改提示条、不写模型：开着模态对话框时也照常刷新。
+        progressJob = virtualFile.terminalView.coroutineScope.launch(
+            Dispatchers.EDT + ModalityState.any().asContextElement()
+        ) {
+            val running = SessionMonitor.getInstance(project).runningFlow
+            progressKey.collectLatest { key ->
+                combine(progressStore.state(key), running, languageVersion) { snapshot, runningIds, _ ->
+                    sessionProgressNotice(key, snapshot, running = key in runningIds)
+                }
+                    .distinctUntilChanged()
+                    .collect { notice -> if (!disposed && !project.isDisposed) progressNotices.persistent(notice) }
+            }
+        }
         if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)
-        TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { _, _ -> updateProgress() }
-        ImuxSettings.getInstance().addLanguageListener(this) { updateProgress() }
-        updateProgress()
         terminalLayer.addHierarchyListener { event ->
             val showingChanged = event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L
             if (showingChanged && terminalLayer.isShowing && !disposed) refreshPeer()
@@ -881,6 +901,8 @@ class AgentTerminalFileEditor(
         activeModelJob = null
         keyEventsJob?.cancel()
         keyEventsJob = null
+        progressJob?.cancel()
+        progressJob = null
         if (observedEditor?.isDisposed == false) {
             observedEditor?.scrollingModel?.removeVisibleAreaListener(visibleAreaListener)
             observedEditor?.removeEditorMouseListener(editorMouseListener)

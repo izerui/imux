@@ -57,6 +57,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
 import java.time.Instant
 import java.util.EventListener
@@ -226,10 +229,17 @@ class SessionMonitor(
     var runtime: Map<String, ClaudeRuntimeSession> = emptyMap()
         private set
 
-    /** 此刻正在执行的会话 id，见 [RunningSessions]。 */
-    @Volatile
-    var runningIds: Set<String> = emptySet()
-        private set
+    private val runningState = MutableStateFlow<Set<String>>(emptySet())
+
+    /** 此刻正在执行的会话 id，见 [RunningSessions]。标签图标转圈依据的就是它。 */
+    var runningIds: Set<String>
+        get() = runningState.value
+        private set(value) {
+            runningState.value = value
+        }
+
+    /** [runningIds] 的状态流：值变了才发出，供提示条等界面跟随标签图标的运行态。 */
+    val runningFlow: StateFlow<Set<String>> = runningState.asStateFlow()
 
     /** 前台轮次状态，仅在 EDT 更新；后台任务的持续运行不应掩盖新一轮开始。 */
     private var workingIds: Set<String> = emptySet()

@@ -12,6 +12,14 @@ class VoiceSettingsTest {
         assertTrue(s.enabled)
         assertTrue(s.autoSubmit)
         assertEquals(3, s.autoSubmitDelaySeconds)
+        assertFalse("默认发送后继续聆听", s.stopAfterSend)
+    }
+
+    @Test
+    fun `发送后停止听写的设置能保存`() {
+        val store = VoiceSettings()
+        store.update { it.copy(stopAfterSend = true) }
+        assertTrue(store.state.stopAfterSend)
     }
 
     @Test
