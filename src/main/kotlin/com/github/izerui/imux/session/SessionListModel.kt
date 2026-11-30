@@ -37,6 +37,8 @@ sealed interface ListEntry {
  *    在另一个标签里 `/new`、或在 IDE 外开会话时都会认错，认错后也不会再有无主会话触发纠正
  * 3. 一个 pending 一旦绑定就不再参与后续绑定
  * 4. 超过 PENDING_TTL 仍未绑定的 pending 在 refresh 时被清除
+ * 5. 绑定的会话一出现在扫描结果里，pending 就完成使命、从占位列表退役（绑定关系保留）。
+ *    否则它只是被隐藏：会话之后被删掉，占位「新会话（等待第一条消息）」会重新冒出来，且永不过期
  */
 class SessionListModel(
     private val scan: () -> List<AgentSession>,
@@ -176,6 +178,7 @@ class SessionListModel(
 
         sessions = scanned
         val scannedIds = scanned.mapTo(mutableSetOf()) { it.id }
+        retireFulfilledPendings(scannedIds)
         removed += knownIds - scannedIds
         knownIds = scannedIds
 
@@ -231,6 +234,11 @@ class SessionListModel(
             bindings[candidate.key] = session.id
             newBindings.add(candidate.key to session.id)
         }
+    }
+
+    /** 见类说明的绑定规则 5。只移除已隐藏的占位，不改变可见条目，因此不影响 [applyScan] 的变化判断。 */
+    private fun retireFulfilledPendings(scannedIds: Set<String>) {
+        pendings.removeAll { pending -> bindings[pending.key]?.let { it in scannedIds } == true }
     }
 
     private fun expirePendings() {

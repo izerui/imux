@@ -253,6 +253,44 @@ class SessionListModelTest {
         assertEquals(listOf("X"), model.entries(AgentType.CODEX).map { (it as ListEntry.Existing).session.id })
     }
 
+    /**
+     * 会话转移（或新建）的 claude 会话落盘后被删掉：原先占位只是被隐藏，会话一消失
+     * 「新会话（等待第一条消息）」就重新冒出来，而且已绑定的占位永不过期。
+     */
+    @Test
+    fun `预知 id 的会话落盘后被删除，占位不会重新出现`() {
+        val clock = FakeClock(base)
+        val model = model(clock)
+        val pending = model.registerPending(AgentType.CLAUDE, sessionId = "转移id")
+        clock.now = base.plusSeconds(30)
+        scanResult = listOf(session("转移id", AgentType.CLAUDE, base.plusSeconds(20)))
+        model.refresh()
+
+        model.cancelPending("转移id")
+        scanResult = emptyList()
+        model.refresh()
+
+        assertEquals(emptyList<ListEntry>(), model.entries(AgentType.CLAUDE))
+        assertEquals("转移id", model.boundIdFor(pending.key))
+    }
+
+    @Test
+    fun `进程探测认领的会话被删除，占位不会重新出现`() {
+        val clock = FakeClock(base)
+        val model = model(clock)
+        val pending = model.registerPending(AgentType.CODEX)
+        clock.now = base.plusSeconds(30)
+        scanResult = listOf(session("X", AgentType.CODEX, base.plusSeconds(20)))
+        model.refresh()
+        model.claimPending(pending.key, "X")
+        model.refresh()
+
+        scanResult = emptyList()
+        model.refresh()
+
+        assertEquals(emptyList<ListEntry>(), model.entries(AgentType.CODEX))
+    }
+
     @Test
     fun `认领不存在或已认领的 pending 时什么也不做`() {
         val clock = FakeClock(base)
