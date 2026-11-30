@@ -24,7 +24,8 @@ import javax.swing.Timer
 /**
  * 终端顶部叠放的提示条。放在终端上方的图层里，只盖住终端顶部几行，不改变终端尺寸，TUI 不会重新排版。
  *
- * 规则在 [NoticeStack]；这里负责画出来、按真实时间倒数：标签页看不见时不倒数，鼠标停在任意一条上时全部暂停。
+ * 规则在 [NoticeStack]；这里负责画出来、按真实时间倒数：标签页看不见时不倒数。
+ * 鼠标停在提示条上不影响倒数（纯通知看过就走），只有停在带链接的那条一次性提示上时它自己暂停，免得要点时消失。
  * `onChanged` 在提示增减后调用，编辑器据此重新布局并刷新结果 chip。
  *
  * 各来源在编辑器构造期间就会发第一批提示（例如重建编辑器时轨迹已经是失败状态），那时编辑器的字段还没初始化完，
@@ -220,15 +221,16 @@ internal class TerminalNoticeOverlay(
             timer.stop()
             return
         }
-        if (isHovered()) return
-        stack.tick(elapsed)
+        stack.tick(elapsed, held = heldSource())
         render()
     }
 
-    private fun isHovered(): Boolean {
-        val point = MouseInfo.getPointerInfo()?.location ?: return false
+    /** 鼠标停着的那一行，若是带链接的一次性提示就返回它的来源；纯通知不因悬停而停住。 */
+    private fun heldSource(): NoticeSource? {
+        val point = MouseInfo.getPointerInfo()?.location ?: return null
         SwingUtilities.convertPointFromScreen(point, component)
-        return component.contains(point)
+        if (!component.contains(point)) return null
+        return rows.firstOrNull { it.isVisible && it.bounds.contains(point) }?.takeIf { it.holdsOnHover }?.source
     }
 
     override fun dispose() {
@@ -238,7 +240,8 @@ internal class TerminalNoticeOverlay(
     /** 一行提示：平台的编辑器通知条（颜色、图标、链接、× 都是原生的），一次性提示底部画倒数线。 */
     private inner class NoticeRow(first: ShownNotice) : JPanel(BorderLayout()) {
         val id = first.id
-        private val source = first.source
+        val source = first.source
+        val holdsOnHover get() = flash && actions.isNotEmpty()
         private val actionTexts = first.notice.actions.map { it.text }
         private val closable = first.notice.closable
         private var actions = first.notice.actions

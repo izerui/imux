@@ -97,6 +97,16 @@ class NoticeStackTest {
     }
 
     @Test
+    fun `鼠标停住的那条暂停倒数，旁边的手机连上提示照常倒数收起`() {
+        val stack = NoticeStack(ttlMillis = 1_000)
+        stack.flash(NoticeSource.PAIR, notice("pair:result", NoticeTone.SUCCESS))
+        stack.flash(NoticeSource.PHONE, notice("phone:online", NoticeTone.SUCCESS))
+        assertTrue(stack.tick(1_000, held = NoticeSource.PAIR))
+        assertEquals("被停住的那条还在，手机提示已收起", listOf("pair:result"), stack.visible().map { it.notice.key })
+        assertEquals("被停住的那条没有被扣时间", 1f, stack.visible().single().remainingFraction, 0.001f)
+    }
+
+    @Test
     fun `被常驻提示挡住的结果提示不倒数`() {
         val stack = NoticeStack(ttlMillis = 1_000)
         stack.flash(NoticeSource.PAIR, notice("passed", NoticeTone.SUCCESS))

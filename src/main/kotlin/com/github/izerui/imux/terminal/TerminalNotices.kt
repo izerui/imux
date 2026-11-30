@@ -66,7 +66,7 @@ interface NoticeSink {
     /** 由状态推出来的常驻提示，状态不变就一直在；传 null 表示没有。 */
     fun persistent(notice: Notice?)
 
-    /** 一次性的结果提示：显示满 8 秒后收起，只在看得见时倒数，鼠标停在提示条上时暂停。 */
+    /** 一次性的结果提示：显示满 8 秒后收起，只在看得见时倒数；只有带链接的那条在鼠标停在它上面时暂停，方便去点。 */
     fun flash(notice: Notice)
 }
 
@@ -127,11 +127,14 @@ class NoticeStack(private val ttlMillis: Long = DEFAULT_TTL_MILLIS) {
             .mapNotNull(::shown)
             .sortedWith(compareByDescending<ShownNotice> { it.notice.tone.rank }.thenBy { it.source.ordinal })
 
-    /** 正在显示的一次性提示倒数 [elapsedMillis]；有提示到期收起时返回 true。 */
-    fun tick(elapsedMillis: Long): Boolean {
+    /**
+     * 正在显示的一次性提示倒数 [elapsedMillis]；有提示到期收起时返回 true。
+     * [held] 是鼠标正停着、要等用户去点链接的那一条，它这一轮不倒数；其它照常倒数。
+     */
+    fun tick(elapsedMillis: Long, held: NoticeSource? = null): Boolean {
         var expired = false
         for (shown in visible()) {
-            if (!shown.flash) continue
+            if (!shown.flash || shown.source == held) continue
             val flash = flashes[shown.source] ?: continue
             flash.remaining -= elapsedMillis
             if (flash.remaining <= 0) {
