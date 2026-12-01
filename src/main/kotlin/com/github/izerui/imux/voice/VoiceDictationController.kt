@@ -68,6 +68,10 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             } else if (!state.autoSubmit && pendingSend.isWaiting) {
                 // 倒计时中关掉自动发送：不再需要倒计时，攒下的文字立即放进输入框（不回车）。
                 flushPending()
+            } else if (state.autoSubmit && state.autoSubmitDelaySeconds <= 0 && pendingSend.isWaiting) {
+                // 倒计时中把停顿改成 0 秒：不再等，攒下的整段立即放进并回车；
+                // 否则下一句会直接发出，跑到还在等的前文前面。
+                flushPending()
             }
             SessionDecorations.changed()
         }

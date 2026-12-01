@@ -94,7 +94,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                 // 停顿时长只在自动发送时起作用：关掉自动发送就整行藏起，缩进表明从属于上一项
                 indent {
                     row(ImuxBundle.message("voice.settings.autosubmit.delay")) {
-                        intTextField(1..10)
+                        intTextField(0..10)
                             .bindIntText(
                                 MutableProperty(
                                     { settings.state.autoSubmitDelaySeconds },

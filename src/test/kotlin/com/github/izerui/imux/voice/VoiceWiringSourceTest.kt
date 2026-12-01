@@ -124,6 +124,18 @@ class VoiceWiringSourceTest {
     }
 
     @Test
+    fun `倒计时中把停顿改成0秒立即放进并回车不让下一句插到前面`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        assertTrue(
+            c.contains(
+                "} else if (state.autoSubmit && state.autoSubmitDelaySeconds <= 0 && pendingSend.isWaiting) { flushPending() }",
+            ),
+        )
+        // 0 秒时 onFinal 不进倒计时，每句直接带回车投递
+        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(text) restartCountdown() } else { deliver(text, execute = options.autoSubmit) }"))
+    }
+
+    @Test
     fun `设置里关掉功能时攒着的文字丢弃而不是放进输入框发送`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         // 服务先把状态打回 IDLE：IDLE 这一支按此刻设置判断，关掉了就丢弃

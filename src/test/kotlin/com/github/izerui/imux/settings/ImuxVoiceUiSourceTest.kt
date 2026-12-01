@@ -23,6 +23,7 @@ class ImuxVoiceUiSourceTest {
         assertTrue(source.contains("voice.settings.autosubmit.delay"))
         assertTrue(source.contains("bindIntText"))
         assertTrue(source.contains("autoSubmitDelaySeconds"))
+        assertTrue("停顿可设 0 秒（不等待，一句一发）到 10 秒", source.contains("intTextField(0..10)"))
         assertTrue("停顿时长只在开着自动发送时出现，关掉就藏起", source.contains(".visibleIf(autoSubmitToggle.selected)"))
         assertFalse(source.contains(".enabledIf(autoSubmitToggle.selected)"))
         assertTrue(source.contains("checkBox(ImuxBundle.message(\"voice.settings.stop.after.send\"))"))
