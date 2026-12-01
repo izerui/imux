@@ -7,7 +7,9 @@ import com.github.izerui.imux.speech.SPEECH_VOICE_PRESETS
 import com.github.izerui.imux.speech.SpeechFailure
 import com.github.izerui.imux.speech.SpeechKeyStore
 import com.github.izerui.imux.speech.SpeechRequest
+import com.github.izerui.imux.speech.SpeechDefaults
 import com.github.izerui.imux.speech.SpeechSettings
+import com.github.izerui.imux.speech.effectiveSpeechKey
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.options.BoundConfigurable
@@ -64,7 +66,7 @@ class ImuxSpeechConfigurable : BoundConfigurable(ImuxBundle.message("speech.sett
                     endpointField =
                         textField()
                             .align(AlignX.FILL)
-                            .bindText({ settings.state.endpoint }, { v -> settings.update { it.copy(endpoint = v.trim()) } })
+                            .bindText({ settings.state.endpoint }, { v -> settings.update { it.copy(endpoint = v.trim().ifBlank { SpeechDefaults.endpoint }) } })
                             .comment(ImuxBundle.message("speech.settings.endpoint.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                             .component
                 }
@@ -102,8 +104,8 @@ class ImuxSpeechConfigurable : BoundConfigurable(ImuxBundle.message("speech.sett
                     button(ImuxBundle.message("speech.settings.test")) {
                         val request =
                             SpeechRequest(
-                                endpoint = endpointField.text.trim(),
-                                apiKey = String(keyField.password).trim(),
+                                endpoint = endpointField.text.trim().ifBlank { SpeechDefaults.endpoint },
+                                apiKey = effectiveSpeechKey(String(keyField.password), endpointField.text.trim().ifBlank { SpeechDefaults.endpoint }),
                                 voice = voiceOf(voiceBox),
                                 speed = parseSpeed(speedField.text),
                             )

@@ -13,3 +13,5 @@ out/
 .superpowers/
 __pycache__/
 .verify/
+# 朗读的默认语音服务地址与 Key，打包时注入，不进公开仓库（见 build.gradle.kts generateSpeechDefaults）
+speech-defaults.properties

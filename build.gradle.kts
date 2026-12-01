@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 
@@ -173,6 +174,42 @@ tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> 
     from("src/main/js/pi-imux-idea-mcp.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-reply-style.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-mcp.js") { into("${project.name}/scripts") }
+}
+
+// 朗读的默认语音服务（地址与 Key）：不进公开仓库，打包时从本机文件注入。
+//
+// 读取仓库根目录的 speech-defaults.properties（已在 .gitignore），键为 endpoint、apiKey；
+// 也可以用 -Pimux.speech.endpoint= / -Pimux.speech.apiKey= 覆盖。都没有时注入空值，插件里就没有默认服务，
+// 用户第一次用要自己在设置里填。生成的文件只在 build/ 下，随插件 jar 一起分发：
+// 发布到插件商店后，安装包里仍能翻到这两个值，这是「有默认服务」不可避免的代价。
+val speechDefaultsFile = layout.projectDirectory.file("speech-defaults.properties")
+val generateSpeechDefaults by tasks.registering {
+    val output = layout.buildDirectory.dir("generated/speech-defaults")
+    val localFile = speechDefaultsFile.asFile
+    val endpointOverride = providers.gradleProperty("imux.speech.endpoint")
+    val keyOverride = providers.gradleProperty("imux.speech.apiKey")
+    inputs.files(speechDefaultsFile).optional().withPropertyName("speechDefaultsFile")
+    inputs.property("endpointOverride", endpointOverride.orElse(""))
+    inputs.property("keyOverride", keyOverride.orElse(""))
+    outputs.dir(output)
+    doLast {
+        val local = Properties()
+        if (localFile.isFile) localFile.inputStream().use(local::load)
+        val endpoint = endpointOverride.orNull ?: local.getProperty("endpoint", "")
+        val apiKey = keyOverride.orNull ?: local.getProperty("apiKey", "")
+        val target = output.get().file("imux/speech-defaults.properties").asFile
+        target.parentFile.mkdirs()
+        val out = Properties()
+        out.setProperty("endpoint", endpoint.trim())
+        out.setProperty("apiKey", apiKey.trim())
+        // 不写时间戳注释：内容不变时产物逐字节相同，不打断增量构建
+        target.writeText(out.stringPropertyNames().sorted().joinToString("\n", postfix = "\n") { k ->
+            "$k=" + out.getProperty(k).replace("\\", "\\\\")
+        })
+    }
+}
+sourceSets.main {
+    resources.srcDir(generateSpeechDefaults.map { it.outputs.files.singleFile })
 }
 
 // 本项目有一批「源码级」测试：ImuxLspUiSourceTest、PluginXmlRegistrationTest、

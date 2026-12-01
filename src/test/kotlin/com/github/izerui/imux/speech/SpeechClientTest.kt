@@ -32,13 +32,26 @@ class SpeechClientTest {
     }
 
     @Test
-    fun `插件不内置任何语音服务地址和Key`() {
-        val state = SpeechSettingsState()
-        assertEquals("默认服务地址必须为空，由用户自己填", "", state.endpoint)
+    fun `默认服务地址与Key不写在源码和仓库里，只在打包时从本机忽略的文件注入`() {
         val sources =
-            java.io.File("src/main/kotlin/com/github/izerui/imux/speech").walkTopDown().filter { it.extension == "kt" }
-                .map { it.readText() }.toList()
-        assertTrue("源码里不能写死 sk- 开头的 Key", sources.none { Regex("\"sk-[A-Za-z0-9]{8,}").containsMatchIn(it) })
+            java.io.File("src").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "xml", "properties") }
+                .map { it.path to it.readText() }.toList()
+        val keyLike = Regex("sk-[A-Za-z0-9]{20,}")
+        assertTrue("源码与资源里不能出现 Key：" + sources.filter { keyLike.containsMatchIn(it.second) }.map { it.first }, sources.none { keyLike.containsMatchIn(it.second) })
+        assertEquals("设置的默认地址取自打包注入的值，不在源码里写死", SpeechDefaults.endpoint, SpeechSettingsState().endpoint)
+        val ignore = java.io.File(".gitignore").readLines().map(String::trim)
+        assertTrue("本机默认值文件必须被 Git 忽略", "speech-defaults.properties" in ignore)
+        val build = java.io.File("build.gradle.kts").readText()
+        assertTrue("注入产物写在 build/ 下，不落进 src", build.contains("layout.buildDirectory.dir(\"generated/speech-defaults\")"))
+    }
+
+    @Test
+    fun `自己存的Key优先，没存时默认Key只发给默认服务`() {
+        val default = "https://tts.example.com/v1"
+        assertEquals("sk-mine", effectiveSpeechKey(" sk-mine ", "https://api.openai.com/v1", default, "sk-default"))
+        assertEquals("同一个服务的不同写法都算默认服务", "sk-default", effectiveSpeechKey("", "https://tts.example.com/", default, "sk-default"))
+        assertEquals("别家服务不带默认 Key", "", effectiveSpeechKey("", "https://api.openai.com/v1", default, "sk-default"))
+        assertEquals("没有注入默认服务时什么都不带", "", effectiveSpeechKey("", "", "", ""))
     }
 
     @Test

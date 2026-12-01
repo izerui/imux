@@ -99,7 +99,7 @@ class SpeechService(
             scope,
             OpenAiSpeechSynthesizer({
                 val state = settings.state
-                SpeechRequest(state.endpoint, SpeechKeyStore.saved(), state.voice, state.speed)
+                SpeechRequest(state.endpoint, SpeechKeyStore.effective(state.endpoint), state.voice, state.speed)
             }),
             Mp3AudioOut(),
             object : SpeechPlayerListener {
