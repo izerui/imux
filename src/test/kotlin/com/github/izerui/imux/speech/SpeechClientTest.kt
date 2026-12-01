@@ -67,4 +67,17 @@ class SpeechClientTest {
         val bytes = toLittleEndian(shortArrayOf(0x1234, -2), 2)
         assertEquals(listOf(0x34, 0x12, 0xFE, 0xFF), bytes.map { it.toInt() and 0xFF })
     }
+
+    @Test
+    fun `服务回的不是MP3时如实报解码失败而不是悄悄没声音`() {
+        val html = "<html><body>gateway</body></html>".toByteArray()
+        val failure =
+            runCatching { Mp3AudioOut().play(html) { false } }.exceptionOrNull()
+        org.junit.Assert.assertTrue("应抛 SpeechFailure，实际：$failure", failure is SpeechFailure)
+    }
+
+    @Test
+    fun `空内容在已停止时不报错`() {
+        Mp3AudioOut().play(ByteArray(0)) { true }
+    }
 }

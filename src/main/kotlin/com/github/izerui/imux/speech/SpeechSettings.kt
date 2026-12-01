@@ -42,7 +42,7 @@ class SpeechSettings : SerializablePersistentStateComponent<SpeechSettingsState>
 /**
  * @param enabled 功能总开关：关掉后会话右上角不显示喇叭按钮，正在念的也停下。
  * @param endpoint OpenAI 兼容语音服务的地址，`https://host/v1` 或 `https://host` 均可。默认是打包时注入的
- *   [SpeechDefaults.endpoint]（源码里不写死）；没有注入时为空，开启朗读会如实提示「没有设置语音服务地址」。
+ *   [SpeechDefaults.endpoint]（源码里不写死）；没有注入时为空，开启朗读后第一次要念时如实提示「没有设置语音服务地址」。
  * @param voice 音色；open-tts 认微软音色名（如 zh-CN-XiaoxiaoNeural）与 OpenAI 别名（alloy、nova……）。
  * @param speed 语速 0.5–2.0。
  * @param finalOnly 只念每一轮的最终回复；默认关闭，AI 写下一段就念一段。

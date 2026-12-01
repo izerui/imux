@@ -44,6 +44,9 @@ class Mp3AudioOut : SpeechAudioOut {
                 val bytes = toLittleEndian(samples.buffer, samples.bufferLength)
                 output.write(bytes, 0, bytes.size)
             }
+            // 一帧也没解出来：服务回的不是 MP3（填错地址、网关回了网页仍是 200）。如实报错，
+            // 否则只是没声音，试听还会显示「播放成功」
+            if (line == null && !stopped()) throw SpeechFailure(ImuxBundle.message("speech.error.decode", "not MP3 data"))
             line?.let { if (stopped()) it.flush() else it.drain() }
         } catch (e: JavaLayerException) {
             throw SpeechFailure(ImuxBundle.message("speech.error.decode", e.message ?: ""), e)
