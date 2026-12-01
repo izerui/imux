@@ -544,7 +544,7 @@ class AgentCommandTest {
         assertEquals(
             listOf(
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                "claude --resume 'abc-123'",
+                "claude --resume 'abc-123' #",
             ),
             launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = "abc-123"),
         )
@@ -560,7 +560,7 @@ class AgentCommandTest {
         assertEquals(
             listOf(
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                "claude '--' 'it''s'",
+                "claude '--' 'it''s' #",
             ),
             launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, initialPrompt = "it's"),
         )
@@ -623,7 +623,7 @@ class AgentCommandTest {
                 "-ExecutionPolicy",
                 "Bypass",
                 "-Command",
-                "\$PID | Set-Content -LiteralPath 'C:\\t\\x.pid' -Encoding ascii; claude",
+                "\$PID | Set-Content -LiteralPath 'C:\\t\\x.pid' -Encoding ascii; claude #",
             ),
             launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, pidFile = "C:\\t\\x.pid"),
         )
@@ -655,7 +655,7 @@ class AgentCommandTest {
         assertEquals(
             listOf(
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                "claude",
+                "claude #",
             ),
             launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, pidFile = null),
         )
@@ -672,7 +672,7 @@ class AgentCommandTest {
                 "Bypass",
                 "-Command",
                 "\$PID | Set-Content -LiteralPath 'C:\\t\\x.pid' -Encoding ascii; " +
-                    "claude --resume 'abc-123' '--' 'say hi'",
+                    "claude --resume 'abc-123' '--' 'say hi' #",
             ),
             launchCommand(
                 "pwsh.exe",
@@ -821,7 +821,7 @@ class AgentCommandTest {
     fun `codex 的 pid 自报与初始 prompt 共存`() {
         assertEquals(
             "\$PID | Set-Content -LiteralPath 'C:\\t\\x.pid' -Encoding ascii; " +
-                "$CODEX_WINDOWS resume 'abc-123' '--' 'say hi'",
+                "$CODEX_WINDOWS resume 'abc-123' '--' 'say hi' #",
             launchCommand(
                 "pwsh.exe",
                 AgentType.CODEX,
@@ -829,6 +829,36 @@ class AgentCommandTest {
                 initialPrompt = "say hi",
                 pidFile = "C:\\t\\x.pid",
             ).last(),
+        )
+    }
+}
+
+/**
+ * 262 的 Terminal 插件认出 PowerShell 后，会在我们给的参数**之后**追加
+ * `-NoExit -ExecutionPolicy Bypass -File <集成脚本>`（`LocalShellIntegrationInjector`）。
+ * `-Command` 把之后的参数全接进脚本，脚本末尾不是注释的话，它们就成了 CLI 的参数：
+ * 用户看到的是 Windows 上 Claude 标签一打开就报 `error: unknown option '-NoExit'`。
+ */
+class PowerShellTerminalInjectionGuardTest {
+    @Test
+    fun `三个 CLI 与启用语言服务的 PowerShell 脚本都以行尾注释结束`() {
+        AgentType.entries.forEach { agent ->
+            val script = launchCommand("powershell.exe", agent, resumeId = "abc-123", initialPrompt = "say hi").last()
+            assertTrue("$agent 的脚本末尾没有屏蔽 IDE 追加的参数：$script", script.endsWith(" #"))
+        }
+        val remedy = com.github.izerui.imux.lsp.runCommandLine("powershell.exe", "npm install -g pyright").last()
+        assertTrue("启用语言服务的脚本末尾没有屏蔽 IDE 追加的参数：$remedy", remedy.endsWith(" #"))
+    }
+
+    @Test
+    fun `POSIX 三个 CLI 与启用语言服务的脚本都不加注释`() {
+        AgentType.entries.forEach { agent ->
+            val script = launchCommand("/bin/zsh", agent, resumeId = "abc-123", initialPrompt = "say hi").last()
+            assertFalse("$agent 的 POSIX 脚本被改动：$script", script.endsWith("#"))
+        }
+        assertEquals(
+            listOf("/bin/bash", "-l", "-i", "-c", "brew install llvm"),
+            com.github.izerui.imux.lsp.runCommandLine("/bin/bash", "brew install llvm"),
         )
     }
 }

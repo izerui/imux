@@ -54,7 +54,7 @@ class WindowsLaunchTransportTest(private val launcher: String, private val agent
             piExtensions = listOf(extension), ideaMcp = endpoint, ideaMcpGuidance = guidance,
             initialPrompt = prompt, pidFile = pidFile.path, additionalMcpServers = listOf(server),
             claudeSettings = settings, newSession = newSession,
-        )
+        ).let { if (dialectOf(shell) == ShellDialect.POWERSHELL) it + ideTerminalPowerShellTail(report.toPath()) else it }
         File(report, "command.json").writeText(com.google.gson.Gson().toJson(command))
         val log = File(report, "process.log")
         val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log)

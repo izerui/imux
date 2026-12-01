@@ -95,6 +95,8 @@ class PowerShellLaunchArgumentsTest(
                 claudeSettings = settings, newSession = newSession,
             ).toMutableList()
             command[command.lastIndex] = "\$PSNativeCommandArgumentPassing = '$mode'; $wrapper; ${command.last()}"
+            // 与 IDE 终端一致：LocalShellIntegrationInjector 在 PowerShell 参数之后追加这几项
+            command += ideTerminalPowerShellTail(directory)
             val log = directory.resolve("process.log").toFile()
             val process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start()
             try {

@@ -131,7 +131,9 @@ internal fun launchCommand(
             ?.let { pidFileRecordCommand(dialect, it) }
             ?.let { "$it; $command" }
             ?: command
-    return listOf(shell) + shellArgs(dialect) + prefixed
+    // 经 terminalShellCommand 拼：PowerShell 下 IDE 终端会在脚本后追加 -NoExit 等参数，
+    // 不屏蔽就被接到 CLI 命令末尾（Claude 报 unknown option '-NoExit'），见其 KDoc。
+    return terminalShellCommand(shell, prefixed)
 }
 
 private fun quoteCliValue(dialect: ShellDialect, value: String, cli: String): String =

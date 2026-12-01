@@ -87,6 +87,38 @@ internal fun shellArgs(dialect: ShellDialect): List<String> =
     }
 
 /**
+ * 交给 IDE 终端标签（`shellCommand`）的完整命令行：shell + [shellArgs] + [script]。
+ *
+ * **PowerShell 的脚本末尾必须带一个 ` #`，否则 Windows 上每个会话都起不来。**
+ * 262 的 Terminal 插件（`LocalShellIntegrationInjector`）只要认出 shell 是 PowerShell，
+ * 就在我们给的参数**之后**追加 `-NoExit -ExecutionPolicy Bypass -File <powershell-integration.ps1>`。
+ * 而 `-Command` 会把它之后的所有参数用空格接成脚本正文，于是这几个词被接到最后一条命令
+ * （也就是 CLI）的末尾：Claude 报 `error: unknown option '-NoExit'`，Codex、Pi 同样拒绝。
+ * 行尾注释让追加的部分整段失效，路径里带空格、括号、`$` 都无妨；`-NoExit` 因此也不生效，
+ * CLI 退出后 shell 照常结束、标签照常关闭。终端没有追加（集成关闭、脚本找不到）时它是空注释。
+ *
+ * POSIX 不受影响：bash 的注入是在**前面**插 `--rcfile`，zsh 走 `ZDOTDIR` 环境变量，
+ * 都不碰 `-c` 之后的脚本，所以 POSIX 分支原样返回，与改动前逐字节相同。
+ *
+ * 只用于终端标签。`ProcessBuilder` 直接起的进程（探测脚本）没有这层注入，不需要它。
+ */
+internal fun terminalShellCommand(
+    shell: String,
+    script: String,
+): List<String> {
+    val dialect = dialectOf(shell)
+    val body =
+        when (dialect) {
+            ShellDialect.POSIX -> script
+            ShellDialect.POWERSHELL -> "$script $POWERSHELL_TRAILING_ARGUMENTS_GUARD"
+        }
+    return listOf(shell) + shellArgs(dialect) + body
+}
+
+/** 见 [terminalShellCommand]：吞掉 IDE 终端追加在 `-Command` 脚本之后的参数。 */
+internal const val POWERSHELL_TRAILING_ARGUMENTS_GUARD = "#"
+
+/**
  * 把一串命令拼成「**哪一步失败就停在哪**」的一行，按方言选写法。
  *
  * **POSIX 分支必须与改动前的 `commands.joinToString(" && ")` 逐字节相同**——那是

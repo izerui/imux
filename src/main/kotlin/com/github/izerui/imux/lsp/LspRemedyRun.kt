@@ -3,6 +3,7 @@ package com.github.izerui.imux.lsp
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.terminal.dialectOf
 import com.github.izerui.imux.terminal.shellArgs
+import com.github.izerui.imux.terminal.terminalShellCommand
 
 // Pure policy for deciding whether an LSP remedy is executable and which command chain it needs.
 // Platform state and binary availability are injected so every branch remains testable without IntelliJ classes.
@@ -262,11 +263,14 @@ internal fun runRowKey(
  * 只有装到正式 IDE 上才暴露。
  *
  * PowerShell 反而要 `-NoProfile`，详见 [shellArgs] 的 KDoc。
+ *
+ * 经 [terminalShellCommand] 拼：PowerShell 下 IDE 终端会在脚本后追加 `-NoExit -File …`，
+ * 不屏蔽就被接到安装命令末尾，见其 KDoc。
  */
 internal fun runCommandLine(
     shell: String,
     command: String,
-): List<String> = listOf(shell) + shellArgs(dialectOf(shell)) + command
+): List<String> = terminalShellCommand(shell, command)
 
 /**
  * 从命令里认出「这一标签在装什么」，用作终端标签名。

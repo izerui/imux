@@ -696,7 +696,8 @@ class LspRemedyRunTest {
         assertEquals(
             listOf(
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                "npm install -g pyright",
+                // 行尾 ` #` 吞掉 IDE 终端追加在 -Command 之后的 -NoExit 等参数，见 terminalShellCommand
+                "npm install -g pyright #",
             ),
             runCommandLine("pwsh.exe", "npm install -g pyright"),
         )
