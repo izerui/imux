@@ -76,6 +76,13 @@ class SpeechService(
     override val featureEnabled: Boolean get() = settings.state.enabled
 
     private var reader: Job? = null
+
+    /**
+     * 读取代次：每次开始、停止读取都加一。读取协程是协作式取消，停止的一刻它可能正处在一次读取中途，
+     * 带着自己的代次去入队、改状态，过期的就作废，免得关掉之后还念出一段、换会话时先念出原会话的话。
+     */
+    @Volatile
+    private var readerToken = 0L
     private var readerDisposable: Disposable? = null
     private var failedText: String? = null
     private val turnCompleted = AtomicBoolean(false)
@@ -196,7 +203,7 @@ class SpeechService(
         val text = failedText ?: return
         failedText = null
         publish(snapshot.copy(error = null))
-        player.enqueue(listOf(text))
+        player.enqueue(listOf(text)) { !dictating }
     }
 
     /** 会话标签的界面被释放：会话真的关了才关朗读（拖动标签会先拆后建，那时会话还在）。 */
@@ -232,10 +239,13 @@ class SpeechService(
         val enabledAt = Instant.now()
         readingSessionId = null
         turnCompleted.set(false)
-        reader = scope.launch(Dispatchers.IO) { read(target, enabledAt) }
+        val token = ++readerToken
+        reader = scope.launch(Dispatchers.IO) { read(target, enabledAt, token) }
     }
 
     private fun stopReading() {
+        // 先作废代次，再清队列：还在读的旧协程之后的入队都会被 enqueue 的锁内检查挡掉
+        readerToken++
         reader?.cancel()
         reader = null
         readerDisposable?.let {
@@ -250,6 +260,7 @@ class SpeechService(
     private suspend fun read(
         target: SpeechTarget,
         enabledAt: Instant,
+        token: Long,
     ) = kotlinx.coroutines.coroutineScope {
         val feed = SpeechFeed { settings.state.finalOnly }
         val transcripts = ApplicationManager.getApplication().getService(SpeechTranscripts::class.java)
@@ -283,14 +294,14 @@ class SpeechService(
                             feed.reset()
                             tail = next
                             sessionId = key
-                            readingSessionId = key
+                            if (token == readerToken) readingSessionId = key
                             sawSession = true
                         }
                     }
                     tail?.let { current ->
                         val commands = feed.accept(current.poll()).toMutableList()
                         if (turnCompleted.getAndSet(false)) feed.turnCompleted()?.let { commands += it }
-                        commands.forEach(::run)
+                        commands.forEach { run(it, token) }
                     }
                     true
                 }.getOrElse { e ->
@@ -303,13 +314,17 @@ class SpeechService(
         }
     }
 
-    private fun run(command: SpeechCommand) {
+    private fun run(
+        command: SpeechCommand,
+        token: Long,
+    ) {
+        if (token != readerToken) return
         when (command) {
             SpeechCommand.Clear -> player.clear()
             is SpeechCommand.Speak -> {
-                if (dictating) return
                 val clean = SpeechTextCleaner.clean(command.text, placeholders())
-                player.enqueue(SpeechChunker.split(clean))
+                // 代次与听写都在队列锁里再核对一次，见 SpeechPlayer.enqueue
+                player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !dictating }
             }
         }
     }
@@ -334,10 +349,10 @@ class SpeechService(
     }
 
     override fun dispose() {
-        VoiceDictationService.getInstance().removeSink(voiceSink)
+        // 关闭阶段不再创建听写服务；读取的订阅（挂在工程消息总线上）一并释放，插件卸载时不留监听
+        ApplicationManager.getApplication().serviceIfCreated<VoiceDictationService>()?.removeSink(voiceSink)
         settings.removeListener(settingsListener)
-        reader?.cancel()
-        player.clear()
+        stopReading()
     }
 
     companion object {

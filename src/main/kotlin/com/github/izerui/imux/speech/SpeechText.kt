@@ -130,9 +130,11 @@ object SpeechChunker {
     private fun sentences(text: String): List<String> {
         val out = mutableListOf<String>()
         val current = StringBuilder()
-        for (ch in text) {
+        for ((i, ch) in text.withIndex()) {
             current.append(ch)
-            if (ch in SENTENCE_END) {
+            // 英文句号只在后面是空白或结尾时算句末，`v1.2`、`a.b` 这类不断开
+            val englishStop = ch == '.' && (i == text.lastIndex || text[i + 1].isWhitespace())
+            if (ch in SENTENCE_END || englishStop) {
                 out += current.toString()
                 current.setLength(0)
             }

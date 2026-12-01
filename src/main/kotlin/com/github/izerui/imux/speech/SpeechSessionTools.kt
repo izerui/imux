@@ -18,12 +18,11 @@ interface SpeechControl {
 
 /**
  * 一个终端会话通过 `imux_session` 调用的朗读开关，只作用于调用方自己这个会话（[target] 由插件按凭证给出）。
- * 须在 EDT 上调用。[onSwitched] 在真的开、关之后调用，给用户留一条看得见的记录。
+ * 须在 EDT 上调用。开、关不另弹通知：喇叭按钮的红色与红框就是看得见的结果。
  */
 internal class SpeechSessionTools(
     private val target: () -> SpeechTarget?,
     private val control: SpeechControl,
-    private val onSwitched: (enabled: Boolean) -> Unit = {},
 ) {
     fun run(action: SpeechToolAction): PeerToolResult {
         val self = target() ?: return failed("session_closed")
@@ -54,14 +53,12 @@ internal class SpeechSessionTools(
         if (!control.featureEnabled) return failed("feature_disabled")
         val switched = control.snapshot.target != null
         if (!control.enable(self)) return failed("feature_disabled")
-        onSwitched(true)
         return outcome(if (switched) "switched_from_other_session" else "enabled")
     }
 
     private fun disable(self: SpeechTarget): PeerToolResult {
         if (!control.isTarget(self)) return outcome("already_disabled")
         control.disable()
-        onSwitched(false)
         return outcome("disabled")
     }
 

@@ -90,8 +90,6 @@ internal class SessionTrailOverlay(
     private var availableWidth = 0
     private var availableHeight = 0
 
-    /** 上次刷新时是否在生成，用来判断“刚生成完”。初值 null 表示还没刷新过，打开标签页时不发提示。 */
-
     /**
      * 浮动图标组里的会话轨迹按钮：生成中轨迹图标自己动起来并显示「生成中」，失败图标与短字都是黄色；过期提示只在面板内显示。
      */
@@ -290,7 +288,7 @@ internal class SessionTrailOverlay(
 
         if (expanded) store.generateIfNeeded(key, virtualFile.tabId)
         val state = store.state(key)
-        updateNotices(state, expanded)
+        updateNotices(state)
         if (expanded) render(state) else loadingTimer.stop()
         // 状态没变时 render 不重建内容：收起再展开也要补写一次，报告文件被删了能补回来（内容没变不重写、页面不重载）
         if (shouldRewriteOnExpand(wasExpanded, expanded, state)) currentReport(state)?.let { showReport(it) }
@@ -498,7 +496,7 @@ internal class SessionTrailOverlay(
     }
 
     /** 失败是常驻提示（带「重试」）；生成完成不提示，面板里直接看得到结果。 */
-    private fun updateNotices(state: TrailState, expanded: Boolean) {
+    private fun updateNotices(state: TrailState) {
         notices.persistent(
             (state as? TrailState.Failed)?.let {
                 Notice(

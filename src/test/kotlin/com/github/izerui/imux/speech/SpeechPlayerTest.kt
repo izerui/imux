@@ -164,6 +164,39 @@ class SpeechPlayerTest {
     }
 
     @Test
+    fun `入队时锁内检查不通过就整批丢掉，通过才念`() {
+        val played = Collections.synchronizedList(mutableListOf<String>())
+        val player = SpeechPlayer(scope, { it.toByteArray() }, { mp3, _ -> played += String(mp3) }, listener)
+        player.enqueue(listOf("已关掉后才到的")) { false }
+        Thread.sleep(150)
+        assertEquals(emptyList<String>(), played)
+        assertFalse(player.busy)
+        player.enqueue(listOf("正常的")) { true }
+        assertTrue(idle.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("正常的"), played)
+    }
+
+    @Test
+    fun `没有正在跑的批次时清空也报一次没在出声，状态不会卡在正在念`() {
+        val reported = Collections.synchronizedList(mutableListOf<Pair<Boolean, Long>>())
+        val player =
+            SpeechPlayer(
+                scope, { it.toByteArray() }, { _, _ -> },
+                object : SpeechPlayerListener {
+                    override fun speaking(active: Boolean, generation: Long) {
+                        reported += active to generation
+                    }
+
+                    override fun failed(text: String, failure: SpeechFailure, generation: Long) {}
+                },
+            )
+        player.clear()
+        assertEquals(1, reported.size)
+        assertFalse(reported.single().first)
+        assertTrue("这条是当前代次的，不会被当成过期丢掉", player.isCurrent(reported.single().second))
+    }
+
+    @Test
     fun `播放失败（没有音频设备）同样如实报告`() {
         val player =
             SpeechPlayer(

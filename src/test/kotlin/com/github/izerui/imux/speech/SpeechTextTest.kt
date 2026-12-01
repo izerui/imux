@@ -64,6 +64,12 @@ class SpeechTextTest {
     }
 
     @Test
+    fun `英文按句号断句，版本号和路径里的点不断开`() {
+        val chunks = SpeechChunker.split("Done. Updated v1.2 in a.b and ran tests. All green.", first = 10, max = 40)
+        assertEquals(listOf("Done.", "Updated v1.2 in a.b and ran tests.", "All green."), chunks)
+    }
+
+    @Test
     fun `空白文字不产生任何段`() {
         assertEquals(emptyList<String>(), SpeechChunker.split("  \n\n "))
     }

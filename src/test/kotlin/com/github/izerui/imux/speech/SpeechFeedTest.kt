@@ -58,6 +58,29 @@ class SpeechFeedTest {
     }
 
     @Test
+    fun `只念最终回复时，完成信号先到、正文晚到的那段在宽限内直接念，过了宽限照旧攒着`() {
+        var clock = 1_000L
+        val feed = SpeechFeed(now = { clock }) { true }
+        assertNull("这时正文还没读到", feed.turnCompleted())
+        clock += SpeechFeed.LATE_REPLY_MS - 1
+        assertEquals("宽限内晚到的结论直接念", listOf(speak("结论")), feed.accept(listOf(SpokenEvent.Text("结论"))))
+        assertEquals("宽限只用一次", emptyList<SpeechCommand>(), feed.accept(listOf(SpokenEvent.Text("下一段"))))
+
+        val late = SpeechFeed(now = { clock }) { true }
+        late.turnCompleted()
+        clock += SpeechFeed.LATE_REPLY_MS + 1
+        assertEquals("过了宽限不直接念", emptyList<SpeechCommand>(), late.accept(listOf(SpokenEvent.Text("很晚的"))))
+    }
+
+    @Test
+    fun `新一轮开始会取消宽限`() {
+        val feed = SpeechFeed(now = { 0L }) { true }
+        feed.turnCompleted()
+        feed.accept(listOf(SpokenEvent.NewTurn))
+        assertEquals(emptyList<SpeechCommand>(), feed.accept(listOf(SpokenEvent.Text("新一轮的过程说明"))))
+    }
+
+    @Test
     fun `默认模式下本轮完成不会重复念`() {
         val feed = SpeechFeed { false }
         feed.accept(listOf(SpokenEvent.Text("一段")))

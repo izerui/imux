@@ -40,22 +40,19 @@ class SpeechSessionToolsTest {
 
     private fun tools(
         control: FakeControl,
-        switched: MutableList<Boolean> = mutableListOf(),
         target: SpeechTarget? = self,
-    ) = SpeechSessionTools({ target }, control, switched::add)
+    ) = SpeechSessionTools({ target }, control)
 
     @Test
     fun `开、关都只作用于调用方自己这个会话`() {
         val control = FakeControl()
-        val switched = mutableListOf<Boolean>()
-        val tools = tools(control, switched)
+        val tools = tools(control)
         assertEquals("enabled", tools.run(SpeechToolAction.ENABLE).value["outcome"].asString)
         assertEquals(self, control.target)
         assertEquals("already_enabled", tools.run(SpeechToolAction.ENABLE).value["outcome"].asString)
         assertEquals("disabled", tools.run(SpeechToolAction.DISABLE).value["outcome"].asString)
         assertEquals(null, control.target)
         assertEquals("already_disabled", tools.run(SpeechToolAction.DISABLE).value["outcome"].asString)
-        assertEquals("只有真的开、关时才留记录", listOf(true, false), switched)
     }
 
     @Test

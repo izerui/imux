@@ -139,6 +139,9 @@ class ImuxSpeechConfigurable : BoundConfigurable(ImuxBundle.message("speech.sett
                     ImuxBundle.message("speech.settings.test.ok")
                 } catch (e: SpeechFailure) {
                     ImuxBundle.message("speech.notice.failed", e.message ?: "")
+                } catch (e: Exception) {
+                    // 服务回了不是 MP3 的内容时解码器会抛运行时异常：同样如实显示，不能停在「正在合成」
+                    ImuxBundle.message("speech.notice.failed", e.message ?: e.javaClass.simpleName)
                 }
             ApplicationManager.getApplication().invokeLater({
                 if (generation == testGeneration.get()) status.text = result

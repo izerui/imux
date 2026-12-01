@@ -72,8 +72,17 @@ class ToolIconStyleTest {
             setOf("VoiceSessionTool.kt", "SpeechDecorator.kt", "TerminalNoticeOverlay.kt", "AgentIcons.kt"),
             tools,
         )
-        val icons = SourceCode("src/main/kotlin/com/github/izerui/imux/icons/AgentIcons.kt").normalized
-        val redUsers = Regex("IconUtil\\.colorize\\(([^,]+), ACTIVE_RED\\)").findAll(icons).map { it.groupValues[1].trim() }.toSet()
-        assertTrue("用到红色的只有麦克风、喇叭及其声波帧：$redUsers", redUsers.all { it.contains("Mic") || it.contains("speaker") })
+        // 图标文件里每一行用到红色的，都必须是麦克风、喇叭（含两帧声波）、红色本身的定义或红框的配色
+        val redLines =
+            java.io.File("src/main/kotlin/com/github/izerui/imux/icons/AgentIcons.kt").readLines()
+                .map(String::trim).filter { it.contains("ACTIVE_RED") }
+        val allowed =
+            listOf("val micActive", "val speakerActive", "speaker_wave0.svg", "speaker_wave1.svg", "private val ACTIVE_RED", "NoticeTone.LIVE -> ACTIVE_RED")
+        for (line in redLines) {
+            assertTrue("不该用红色：$line", allowed.any { line.contains(it) })
+        }
+        for (owner in allowed) {
+            assertTrue("$owner 应当用红色（防止断言落空）", redLines.any { it.contains(owner) })
+        }
     }
 }

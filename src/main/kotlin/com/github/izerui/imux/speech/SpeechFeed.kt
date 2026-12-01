@@ -61,9 +61,16 @@ sealed interface SpeechCommand {
  *   本轮结束以记录里的结束标记为准；Claude 的收尾不一定带标记，另由 IDE 的「本轮完成」调用 [turnCompleted] 兜底。
  */
 class SpeechFeed(
+    private val now: () -> Long = System::currentTimeMillis,
     private val finalOnly: () -> Boolean,
 ) {
     private var pending: String? = null
+
+    /**
+     * IDE 的「本轮完成」先到、最后那段正文还没写进记录时，在这个时刻之前到达的正文直接念：
+     * 否则它会被攒着，等下一轮开始时被清掉，这一轮的结论就漏念了（手机桥接为同一时序也留了宽限）。
+     */
+    private var lateReplyUntil = 0L
 
     fun accept(events: List<SpokenEvent>): List<SpeechCommand> {
         val out = mutableListOf<SpeechCommand>()
@@ -71,32 +78,48 @@ class SpeechFeed(
             when (event) {
                 SpokenEvent.NewTurn -> {
                     pending = null
+                    lateReplyUntil = 0L
                     out += SpeechCommand.Clear
                 }
                 is SpokenEvent.Text ->
-                    if (finalOnly()) {
-                        pending = pending?.let { it + "\n\n" + event.text } ?: event.text
-                    } else {
-                        out += SpeechCommand.Speak(event.text)
+                    when {
+                        !finalOnly() -> out += SpeechCommand.Speak(event.text)
+                        now() < lateReplyUntil -> {
+                            lateReplyUntil = 0L
+                            out += SpeechCommand.Speak(event.text)
+                        }
+                        else -> pending = pending?.let { it + "\n\n" + event.text } ?: event.text
                     }
                 is SpokenEvent.Note -> if (!finalOnly()) out += SpeechCommand.Speak(event.text)
                 SpokenEvent.ToolCall -> pending = null
-                SpokenEvent.TurnEnd -> takePending()?.let { out += it }
+                SpokenEvent.TurnEnd -> {
+                    lateReplyUntil = 0L
+                    takePending()?.let { out += it }
+                }
             }
         }
         return out
     }
 
-    /** IDE 报告本轮完成：只念最终回复时交出攒着的正文。 */
-    fun turnCompleted(): SpeechCommand? = takePending()
+    /** IDE 报告本轮完成：只念最终回复时交出攒着的正文；还没读到时留 [LATE_REPLY_MS] 等它。 */
+    fun turnCompleted(): SpeechCommand? {
+        val taken = takePending()
+        if (taken == null && finalOnly()) lateReplyUntil = now() + LATE_REPLY_MS
+        return taken
+    }
 
     fun reset() {
         pending = null
+        lateReplyUntil = 0L
     }
 
     private fun takePending(): SpeechCommand? {
         val text = pending ?: return null
         pending = null
         return if (finalOnly()) SpeechCommand.Speak(text) else null
+    }
+
+    companion object {
+        const val LATE_REPLY_MS = 5_000L
     }
 }

@@ -50,9 +50,18 @@ class SpeechPlayer(
     @Volatile
     private var generation = 0L
 
-    fun enqueue(chunks: List<String>) {
+    /**
+     * 排入一批要念的段。[accept] 在队列锁里求值，返回 false 就整批丢掉：调用方在锁外做的检查
+     * （读取是否已被关掉、听写是否开始）与「关掉 / 清空」之间有空档，放进锁里才不会漏过——
+     * 关掉的一方先改标记再 [clear]，所以要么这批先进队被清掉，要么进锁时已看到新标记。
+     */
+    fun enqueue(
+        chunks: List<String>,
+        accept: () -> Boolean = { true },
+    ) {
         if (chunks.isEmpty()) return
         synchronized(lock) {
+            if (!accept()) return
             queue.addAll(chunks)
             if (job?.isActive != true) {
                 val gen = generation
@@ -69,7 +78,9 @@ class SpeechPlayer(
                 (job.also { job = null }) to generation
             }
         cancelled?.cancel()
-        if (cancelled != null) listener.speaking(false, gen)
+        // 不管有没有正在跑的批次都报一次「没在出声」：上一批刚念完、它的「没在出声」还在去 EDT 的路上时清空，
+        // 那条回调会因代次过期被丢掉，不在这里补一次，按钮就会一直显示正在念（publish 自己会去重）
+        listener.speaking(false, gen)
     }
 
     /** [gen] 这一批是否还有效（之后没有被清空过）。 */
