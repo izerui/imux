@@ -63,7 +63,7 @@ class SpeechDecorator : SessionDecorator {
     }
 }
 
-/** 右上角的喇叭。按下状态表示正在朗读这个会话；再点一次就关。 */
+/** 右上角的喇叭。开着时与录音中的麦克风一样染成红色，再点一次就关。 */
 internal class SpeechSessionTool(
     private val snapshot: () -> SpeechSnapshot,
     private val isTarget: () -> Boolean,
@@ -87,11 +87,22 @@ internal class SpeechSessionTool(
                 else -> "speech.state.listening"
             }
         return ToolState(
-            icon = AgentIcons.speaker,
+            // 开着时喇叭染红（与录音中的麦克风一致，不换成停止方块，否则两者长得一样）；正在出声时红色声波跳动
+            icon =
+                when {
+                    !on -> AgentIcons.speaker
+                    current.speaking && current.error == null -> AgentIcons.speakerSpeaking
+                    else -> AgentIcons.speakerActive
+                },
             title = text(key),
             description = text(if (on) "speech.action.stop" else "speech.action.start.description"),
-            tone = if (on && current.error != null) NoticeTone.WARNING else null,
-            selected = on,
+            // 开着加红框（与结对等按钮「开着就有框」一致）；失败换成黄框
+            tone =
+                when {
+                    !on -> null
+                    current.error != null -> NoticeTone.WARNING
+                    else -> NoticeTone.LIVE
+                },
             enabled = on || enabled(),
         )
     }
@@ -102,8 +113,9 @@ internal class SpeechSessionTool(
 }
 
 /**
- * 一个会话标签顶部的朗读提示条：只在朗读开在本会话上时出现。
- * 正在念时常驻一条，可以跳过这一段或关闭朗读；没念出来时显示原因，可以重试或关闭；开、关各闪一条结果。
+ * 一个会话标签顶部的朗读提示条：只在朗读开在本会话上、且没念出来时出现，显示原因，可以重试或关闭朗读。
+ * 其余状态（开、关、正在念、听写时暂停）都不弹提示，只体现在喇叭按钮的按下状态与悬停说明上；
+ * 失败要提示，否则出错时只是没声音，用户不知道为什么。
  */
 internal class SpeechTerminalNotice(
     private val project: Project,
@@ -112,52 +124,23 @@ internal class SpeechTerminalNotice(
     private val service: () -> SpeechService = { SpeechService.getInstance() },
     private val text: (String, Array<out Any>) -> String = { key, args -> ImuxBundle.message(key, *args) },
 ) {
-    private var wasTarget: Boolean? = null
-
     fun render(snapshot: SpeechSnapshot) {
         val target = snapshot.target?.let { it.project == project && it.tabId == tabId } == true
-        val previous = wasTarget
-        wasTarget = target
-        if (previous != null && previous != target) {
-            notices.flash(
-                Notice(
-                    key = if (target) "speech.on" else "speech.off",
-                    tone = NoticeTone.INFO,
-                    text = text(if (target) "speech.notice.enabled" else "speech.notice.disabled", emptyArray()),
-                    icon = AgentIcons.speaker,
-                ),
-            )
-        }
-        notices.persistent(if (target) persistentNotice(snapshot) else null)
+        notices.persistent(if (target) failureNotice(snapshot) else null)
     }
 
-    private fun persistentNotice(snapshot: SpeechSnapshot): Notice? {
-        val off = NoticeAction(text("speech.action.stop", emptyArray())) { service().disable() }
-        snapshot.error?.let { error ->
-            return Notice(
-                key = "speech.failed:$error",
-                tone = NoticeTone.WARNING,
-                text = text("speech.notice.failed", arrayOf(error)),
-                icon = AllIcons.General.Warning,
-                actions = listOf(NoticeAction(text("speech.action.retry", emptyArray())) { service().retry() }, off),
-            )
-        }
-        if (snapshot.paused) {
-            return Notice(
-                key = "speech.paused",
-                tone = NoticeTone.INFO,
-                text = text("speech.state.paused", emptyArray()),
-                icon = AgentIcons.speaker,
-                actions = listOf(off),
-            )
-        }
-        if (!snapshot.speaking) return null
+    private fun failureNotice(snapshot: SpeechSnapshot): Notice? {
+        val error = snapshot.error ?: return null
         return Notice(
-            key = "speech.speaking",
-            tone = NoticeTone.INFO,
-            text = text("speech.state.speaking", emptyArray()),
-            icon = AgentIcons.speaker,
-            actions = listOf(NoticeAction(text("speech.action.skip", emptyArray())) { service().skip() }, off),
+            key = "speech.failed:$error",
+            tone = NoticeTone.WARNING,
+            text = text("speech.notice.failed", arrayOf(error)),
+            icon = AllIcons.General.Warning,
+            actions =
+                listOf(
+                    NoticeAction(text("speech.action.retry", emptyArray())) { service().retry() },
+                    NoticeAction(text("speech.action.stop", emptyArray())) { service().disable() },
+                ),
         )
     }
 }

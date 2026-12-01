@@ -133,8 +133,19 @@ class SpeechService(
             }
         }
 
+    @Volatile
+    private var featureWasEnabled = SpeechSettings.getInstance().state.enabled
+
     private val settingsListener: (SpeechSettingsState) -> Unit = { state ->
-        if (!state.enabled) onEdt { disable() }
+        if (state.enabled != featureWasEnabled) {
+            featureWasEnabled = state.enabled
+            onEdt {
+                if (!state.enabled) disable()
+                // 总开关决定喇叭显不显示：没在朗读时 disable() 什么都不发布，这里要主动让所有会话的图标组刷新，
+                // 否则取消勾选后喇叭还留着、重新勾选后也不出现，要等下一次别的刷新
+                SessionDecorations.changed()
+            }
+        }
     }
 
     init {
@@ -178,11 +189,6 @@ class SpeechService(
         stopReading()
         publish(SpeechSnapshot(null, speaking = false, error = null))
         return true
-    }
-
-    /** 只停当前在念的这些，朗读保持开着，后面的新话照常念。 */
-    fun skip() {
-        player.clear()
     }
 
     /** 提示条上的「重试」：重新念没念出来的那一段。 */

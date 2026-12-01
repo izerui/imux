@@ -34,17 +34,36 @@ class SpeechUiTest {
     ) = SpeechSessionTool({ snapshot }, { snapshot.target == self }, { enabled }, onToggle, { it })
 
     @Test
-    fun `喇叭在本会话开着时是按下状态，点它调用同一个开关`() {
+    fun `喇叭在本会话开着时染成红色且没有按下背景，点它调用同一个开关`() {
         var toggles = 0
         val on = tool(SpeechSnapshot(self, speaking = false, error = null)) { toggles++ }
-        assertTrue(on.state().selected)
+        assertEquals(com.github.izerui.imux.icons.AgentIcons.speakerActive, on.state().icon)
+        assertFalse("与麦克风一致，不用按下背景", on.state().selected)
         assertEquals("speech.state.listening", on.state().title)
         assertEquals("speech.action.stop", on.state().description)
         on.perform(JPanel())
         assertEquals(1, toggles)
         val off = tool(SpeechSnapshot(other, speaking = true, error = null))
-        assertFalse("开在别的会话上，这里不是按下状态", off.state().selected)
+        assertEquals("开在别的会话上，这里仍是喇叭", com.github.izerui.imux.icons.AgentIcons.speaker, off.state().icon)
         assertEquals("speech.action.start", off.state().title)
+    }
+
+    @Test
+    fun `开着时加红框，失败换黄框，没开没有框`() {
+        assertEquals("没开：没有框", null, tool(SpeechSnapshot(other, false, null)).state().tone)
+        assertEquals("开着等新回复：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, false, null)).state().tone)
+        assertEquals("听写时暂停：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, false, null, paused = true)).state().tone)
+        assertEquals("正在出声：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, true, null)).state().tone)
+        assertEquals("失败：黄框", NoticeTone.WARNING, tool(SpeechSnapshot(self, false, "HTTP 500")).state().tone)
+    }
+
+    @Test
+    fun `正在念时红色声波跳动，开着没出声或失败时是静止的红喇叭`() {
+        val icons = com.github.izerui.imux.icons.AgentIcons
+        assertEquals("正在出声：声波跳动", icons.speakerSpeaking, tool(SpeechSnapshot(self, speaking = true, error = null)).state().icon)
+        assertEquals("开着等新回复：静止红喇叭", icons.speakerActive, tool(SpeechSnapshot(self, speaking = false, error = null)).state().icon)
+        assertEquals("失败：静止红喇叭", icons.speakerActive, tool(SpeechSnapshot(self, speaking = false, error = "HTTP 500")).state().icon)
+        assertEquals("没开：灰喇叭", icons.speaker, tool(SpeechSnapshot(other, speaking = true, error = null)).state().icon)
     }
 
     @Test
@@ -56,12 +75,8 @@ class SpeechUiTest {
     }
 
     @Test
-    fun `听写录音时暂停朗读看得到：按钮和提示条都说明，且能直接关掉`() {
+    fun `听写录音时暂停朗读体现在按钮的悬停说明上`() {
         assertEquals("speech.state.paused", tool(SpeechSnapshot(self, false, null, paused = true)).state().title)
-        val sink = Sink()
-        notice(sink).render(SpeechSnapshot(self, speaking = false, error = null, paused = true))
-        assertEquals("speech.state.paused", sink.persistent!!.text)
-        assertEquals(listOf("speech.action.stop"), sink.persistent!!.actions.map { it.text })
     }
 
     @Test
@@ -88,31 +103,32 @@ class SpeechUiTest {
     private fun notice(sink: Sink) = SpeechTerminalNotice(project, "tab-1", sink, text = { key, args -> (listOf(key) + args.map { it.toString() }).joinToString(":") })
 
     @Test
-    fun `开、关各闪一条结果；首次渲染不闪`() {
+    fun `开、关、正在念、听写暂停都不弹提示`() {
         val sink = Sink()
         val notice = notice(sink)
-        notice.render(SpeechSnapshot(null, false, null))
-        assertTrue(sink.flashes.isEmpty())
-        notice.render(SpeechSnapshot(self, false, null))
-        assertEquals("speech.notice.enabled", sink.flashes.last().text)
-        notice.render(SpeechSnapshot(other, false, null))
-        assertEquals("转到别的会话也算本会话关闭", "speech.notice.disabled", sink.flashes.last().text)
-        assertEquals(2, sink.flashes.size)
+        for (snapshot in listOf(
+            SpeechSnapshot(null, false, null),
+            SpeechSnapshot(self, speaking = false, error = null),
+            SpeechSnapshot(self, speaking = true, error = null),
+            SpeechSnapshot(self, speaking = false, error = null, paused = true),
+            SpeechSnapshot(other, speaking = true, error = null),
+            SpeechSnapshot(null, false, null),
+        )) {
+            notice.render(snapshot)
+            assertNull("$snapshot 不应占提示条", sink.persistent)
+        }
+        assertTrue("任何开关都不闪提示", sink.flashes.isEmpty())
     }
 
     @Test
-    fun `正在念时常驻一条可跳过可关闭，失败时显示原因可重试可关闭，别的会话不显示`() {
+    fun `只有失败时提示原因，可重试可关闭；别的会话失败不在这里显示`() {
         val sink = Sink()
         val notice = notice(sink)
-        notice.render(SpeechSnapshot(self, speaking = true, error = null))
-        assertEquals(listOf("speech.action.skip", "speech.action.stop"), sink.persistent!!.actions.map { it.text })
         notice.render(SpeechSnapshot(self, speaking = false, error = "HTTP 500"))
         assertEquals("speech.notice.failed:HTTP 500", sink.persistent!!.text)
         assertEquals(NoticeTone.WARNING, sink.persistent!!.tone)
         assertEquals(listOf("speech.action.retry", "speech.action.stop"), sink.persistent!!.actions.map { it.text })
-        notice.render(SpeechSnapshot(self, speaking = false, error = null))
-        assertNull("开着但没在念时不占提示条", sink.persistent)
-        notice.render(SpeechSnapshot(other, speaking = true, error = null))
+        notice.render(SpeechSnapshot(other, speaking = false, error = "HTTP 500"))
         assertNull(sink.persistent)
     }
 }

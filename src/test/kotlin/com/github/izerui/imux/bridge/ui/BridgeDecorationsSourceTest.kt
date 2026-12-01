@@ -44,7 +44,7 @@ class BridgeDecorationsSourceTest {
         assertTrue(refresh.contains("RobotManager.getInstance().reconnect(current.model.robotId)"))
         assertTrue("提示上的换绑直接弹出机器人列表", source.compact(refresh).contains("showRebindMenu(anchor)"))
         assertTrue("连接中的提示不能收起", refresh.contains("closable = false"))
-        assertTrue(refresh.contains("phoneJustConnected(noticeState, current)"))
+        assertFalse("连上时不再闪提示，手机按钮变绿就说明了", refresh.contains("notices.flash("))
     }
 
     @Test

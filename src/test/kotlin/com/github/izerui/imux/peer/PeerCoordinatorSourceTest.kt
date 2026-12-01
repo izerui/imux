@@ -70,9 +70,9 @@ class PeerCoordinatorSourceTest {
         assertTrue("空闲只是图标，但附上一轮结果", pairTool.contains("ToolState(AgentIcons.pair, title, withResult(message(\"action.peer.segment.hint\", emptyList())))"))
         assertTrue("结对中显示伙伴名", pairTool.contains("label = name, tone = NoticeTone.SUCCESS"))
         val refreshFun = editor.substringAfter("private fun refreshPeer()").substringBefore("private fun failedText")
-        assertTrue("审查中复用缓存的旋转图标", refreshFun.contains("peerBusyIcon,"))
-        assertTrue("旋转图标应缓存为字段", editor.contains("private val peerBusyIcon = AnimatedIcon.Default()"))
-        assertFalse("refreshPeer 不应新建 AnimatedIcon", refreshFun.contains("AnimatedIcon.Default()"))
+        assertTrue("审查中复用缓存的动画图标", refreshFun.contains("peerBusyIcon,"))
+        assertTrue("审查中用结对图标自己的动画，且缓存为字段", editor.contains("private val peerBusyIcon = AgentIcons.pairBusy"))
+        assertFalse("refreshPeer 不应新建动画图标", refreshFun.contains("AnimatedIcon"))
         assertTrue("伙伴名最后才收", editor.contains("ToolPill(pairTool, pinned = true)"))
     }
 
@@ -80,7 +80,8 @@ class PeerCoordinatorSourceTest {
     fun `新的审查结果提示一次，之后留在结果 chip，不以仍在结对为前提`() {
         val refreshFun = editor.substringAfter("private fun refreshPeer()").substringBefore("private fun failedText")
         assertTrue("按完成时间认新结果", refreshFun.contains("it.finishedAtMillis != announcedOutcomeAt"))
-        assertTrue(refreshFun.contains("fresh != null -> pairNotices.flash(resultNotice(fresh))"))
+        assertTrue(refreshFun.contains("if (fresh != null) pairNotices.flash(resultNotice(fresh))"))
+        assertFalse("结对就绪不再闪提示，按钮变绿并显示伙伴名就说明了", refreshFun.contains("action.peer.notice.ready"))
         val chip = editor.substringAfter("private fun refreshResultChip()").substringBefore("private fun refreshTalk()")
         assertTrue("结果提示还在顶部时不重复显示", chip.contains("!noticeOverlay.isShowing(NoticeSource.PAIR)"))
         assertTrue(chip.contains(".lastOutcome(virtualFile.sessionKey)"))

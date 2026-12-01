@@ -42,12 +42,6 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 else com.github.izerui.imux.speech.SpeechTarget(project, tabId, agentType)
             },
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
-            onSwitched = { enabled ->
-                notify(
-                    project,
-                    ImuxBundle.message(if (enabled) "speech.mcp.enabled" else "speech.mcp.disabled", titleOf(project, tabId)),
-                )
-            },
         )
         return protocols.register(PeerMcpProtocol(object : PeerToolsBackend {
             override suspend fun lifecycle(event: String, sessionId: String) {

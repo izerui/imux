@@ -55,12 +55,28 @@ class IconResourceTest {
     }
 
     @Test
-    fun `朗读喇叭图标有深色变体，且两份只差颜色`() {
-        val light = icon("speaker.svg")
-        val dark = icon("speaker_dark.svg")
-        assertTrue(light.contains(lightColor))
-        assertTrue(dark.contains(darkColor) && !dark.contains(lightColor))
-        assertEquals(light.replace(lightColor, "COLOR"), dark.replace(darkColor, "COLOR"))
+    fun `结对、轨迹、手机的每一帧动画图标都有深色变体，且每份只差颜色、尺寸相同`() {
+        val frames = listOf("pair_busy0", "pair_busy1", "trail_busy0", "trail_busy1", "trail_busy2", "phone_busy0", "phone_busy1", "phone_busy2")
+        for (name in frames) {
+            val light = icon("$name.svg")
+            val dark = icon("${name}_dark.svg")
+            assertTrue(name, light.contains(lightColor))
+            assertTrue(name, dark.contains(darkColor) && !dark.contains(lightColor))
+            assertEquals(name, light.replace(lightColor, "COLOR"), dark.replace(darkColor, "COLOR"))
+            assertTrue("$name 必须是 16×16，动画各帧尺寸一致", light.contains("width=\"16\" height=\"16\""))
+        }
+    }
+
+    @Test
+    fun `朗读喇叭的三帧声波图标都有深色变体，且每份只差颜色、尺寸相同`() {
+        for (name in listOf("speaker", "speaker_wave0", "speaker_wave1")) {
+            val light = icon("$name.svg")
+            val dark = icon("${name}_dark.svg")
+            assertTrue(name, light.contains(lightColor))
+            assertTrue(name, dark.contains(darkColor) && !dark.contains(lightColor))
+            assertEquals(name, light.replace(lightColor, "COLOR"), dark.replace(darkColor, "COLOR"))
+            assertTrue("$name 必须是 16×16，动画各帧尺寸一致", light.contains("width=\"16\" height=\"16\""))
+        }
     }
 
     @Test

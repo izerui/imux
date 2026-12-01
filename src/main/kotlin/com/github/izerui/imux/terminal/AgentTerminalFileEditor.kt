@@ -51,7 +51,6 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.openapi.wm.IdeFrame
-import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.GotItTooltip
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLayeredPane
@@ -182,7 +181,8 @@ class AgentTerminalFileEditor(
     private var progressJob: Job? = null
     private var followBottomOnActivation = false
     private var disposed = false
-    private val peerBusyIcon = AnimatedIcon.Default()
+    // 审查中用结对图标自己的动画（伙伴终端一闪一现），不用通用转圈：几个功能同时在忙也认得出是谁
+    private val peerBusyIcon = AgentIcons.pairBusy
     private var peerSegment = PeerSegmentModel(PeerSegmentKind.IDLE)
     private var peerRefreshed = false
     /** 已经发过一次性提示的审查结果，按完成时间认；打开标签页时已有的结果不再提示。 */
@@ -203,7 +203,7 @@ class AgentTerminalFileEditor(
             override fun state(): ToolState {
                 val open = discussing == true
                 return ToolState(
-                    icon = AgentIcons.talk,
+                    icon = if (open) AgentIcons.tinted(AgentIcons.talk, NoticeTone.SUCCESS) else AgentIcons.talk,
                     title = ImuxBundle.message("clarify.action.text"),
                     description = ImuxBundle.message(if (open) "clarify.status.open" else "clarify.action.description"),
                     label = if (open) ImuxBundle.message("clarify.tool.open") else null,
@@ -542,7 +542,6 @@ class AgentTerminalFileEditor(
         val status = coordinator.status(key)
         val outcome = coordinator.lastOutcome(key)
         val model = peerSegmentModel(status, System.currentTimeMillis(), coordinator.scheduledReview(key))
-        val previousKind = peerSegment.kind
         peerSegment = model
         val name = model.agentName.orEmpty()
         val progress = status?.progress
@@ -582,11 +581,8 @@ class AgentTerminalFileEditor(
         )
         if (peerRefreshed) {
             val fresh = outcome?.takeIf { it.kind != PeerOutcomeKind.FAILED && it.finishedAtMillis != announcedOutcomeAt }
-            when {
-                fresh != null -> pairNotices.flash(resultNotice(fresh))
-                (previousKind == PeerSegmentKind.IDLE || previousKind == PeerSegmentKind.SCHEDULED) && model.kind == PeerSegmentKind.READY ->
-                    pairNotices.flash(Notice("pair:ready", NoticeTone.SUCCESS, ImuxBundle.message("action.peer.notice.ready", name)))
-            }
+            // 结对就绪不再闪提示：结对按钮变绿并显示伙伴名就说明了
+            if (fresh != null) pairNotices.flash(resultNotice(fresh))
         }
         announcedOutcomeAt = outcome?.finishedAtMillis
         peerRefreshed = true

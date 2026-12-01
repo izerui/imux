@@ -34,7 +34,6 @@ import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
@@ -92,10 +91,9 @@ internal class SessionTrailOverlay(
     private var availableHeight = 0
 
     /** 上次刷新时是否在生成，用来判断“刚生成完”。初值 null 表示还没刷新过，打开标签页时不发提示。 */
-    private var wasLoading: Boolean? = null
 
     /**
-     * 浮动图标组里的会话轨迹按钮：生成中转圈并显示「生成中」，失败显示黄色短字；过期提示只在面板内显示。
+     * 浮动图标组里的会话轨迹按钮：生成中轨迹图标自己动起来并显示「生成中」，失败图标与短字都是黄色；过期提示只在面板内显示。
      */
     val tool: SessionTool =
         object : SessionTool {
@@ -107,11 +105,12 @@ internal class SessionTrailOverlay(
                         ToolState(AgentIcons.trail, title, ImuxBundle.message("action.overview.pending"), enabled = false)
                     state is TrailState.Loading -> {
                         val text = ImuxBundle.message("action.overview.status.loading")
-                        ToolState(AnimatedIcon.Default.INSTANCE, title, text, label = text, tone = NoticeTone.INFO, selected = virtualFile.trailExpanded)
+                        // 轨迹图标自己的动画（时间线上的点依次亮起），不换成通用转圈
+                        ToolState(AgentIcons.trailBusy, title, text, label = text, tone = NoticeTone.INFO, selected = virtualFile.trailExpanded)
                     }
                     state is TrailState.Failed -> {
                         val text = ImuxBundle.message("action.overview.status.failed")
-                        ToolState(AgentIcons.trail, title, text, label = text, tone = NoticeTone.WARNING, selected = virtualFile.trailExpanded)
+                        ToolState(AgentIcons.tinted(AgentIcons.trail, NoticeTone.WARNING), title, text, label = text, tone = NoticeTone.WARNING, selected = virtualFile.trailExpanded)
                     }
                     else ->
                         ToolState(AgentIcons.trail, title, ImuxBundle.message("action.overview.toggle.description"), selected = virtualFile.trailExpanded)
@@ -498,9 +497,8 @@ internal class SessionTrailOverlay(
         row.update(state.progress ?: ImuxBundle.message("action.overview.loading"), seconds)
     }
 
-    /** 失败是常驻提示（带「重试」）；从生成中变为就绪且卡片收着时，提示一次已更新。 */
+    /** 失败是常驻提示（带「重试」）；生成完成不提示，面板里直接看得到结果。 */
     private fun updateNotices(state: TrailState, expanded: Boolean) {
-        val loading = state is TrailState.Loading
         notices.persistent(
             (state as? TrailState.Failed)?.let {
                 Notice(
@@ -511,17 +509,6 @@ internal class SessionTrailOverlay(
                 )
             },
         )
-        if (wasLoading == true && state is TrailState.Ready && !expanded) {
-            notices.flash(
-                Notice(
-                    key = "trail:ready",
-                    tone = NoticeTone.SUCCESS,
-                    text = ImuxBundle.message("action.overview.notice.ready", state.result.nodes.size),
-                    actions = listOf(NoticeAction(ImuxBundle.message("action.overview.notice.show")) { setExpanded(true) }),
-                ),
-            )
-        }
-        wasLoading = loading
     }
 
     /** 收起时若焦点在卡片里（比如刚选中了节点文字），交还终端，免得键盘输入落空。 */

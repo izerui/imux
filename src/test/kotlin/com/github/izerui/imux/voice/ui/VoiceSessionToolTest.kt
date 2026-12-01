@@ -35,13 +35,18 @@ class VoiceSessionToolTest {
     }
 
     @Test
-    fun `语音各状态只显示图标且没有常驻背景`() {
+    fun `语音各状态只显示图标不展开文字，录音中加红框，其余没有框`() {
         for (state in VoiceState.entries) {
             val tool = VoiceSessionTool({ state }, { true }, {}, { it })
             val presentation = tool.state()
             org.junit.Assert.assertNull("$state 不应展开文字", presentation.label)
-            org.junit.Assert.assertNull("$state 不应使用提示条底色", presentation.tone)
             assertFalse("$state 不应常驻按下背景", presentation.selected)
+            val recording = state == VoiceState.STARTING || state == VoiceState.RECORDING
+            assertEquals(
+                "$state：" + if (recording) "录音中红框" else "没有框",
+                if (recording) com.github.izerui.imux.terminal.NoticeTone.LIVE else null,
+                presentation.tone,
+            )
         }
     }
 

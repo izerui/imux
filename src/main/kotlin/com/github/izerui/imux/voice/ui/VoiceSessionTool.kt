@@ -1,6 +1,8 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.terminal.NoticeTone
 import com.github.izerui.imux.terminal.SessionTool
 import com.github.izerui.imux.terminal.ToolState
 import com.github.izerui.imux.terminal.ToolVisibility
@@ -28,7 +30,10 @@ internal class VoiceSessionTool(
             else -> "voice.action.start"
         }
         return ToolState(
-            icon = if (active) AllIcons.Actions.Suspend else AllIcons.CodeWithMe.CwmMicOn,
+            // 录音中把麦克风染红，不换成停止方块：朗读的喇叭开着时也是同样的红，两个并排也认得出
+            icon = if (active) AgentIcons.micActive else AllIcons.CodeWithMe.CwmMicOn,
+            // 录音中加红框，与结对等按钮「开着就有框」一致
+            tone = if (active) NoticeTone.LIVE else null,
             title = text(key),
             description = text(if (active) "voice.action.stop" else "voice.action.start.description"),
             // 状态文字放在底部与悬停说明中；按钮始终只占一个图标位置。

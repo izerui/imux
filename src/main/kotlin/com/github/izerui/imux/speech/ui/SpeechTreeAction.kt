@@ -29,7 +29,7 @@ fun speechToggleAction(
     return object : DumbAwareAction(
         ImuxBundle.message(if (on) "speech.action.stop" else "speech.action.start"),
         ImuxBundle.message(if (on) "speech.action.stop" else "speech.action.start.description"),
-        AgentIcons.speaker,
+        if (on) AgentIcons.speakerActive else AgentIcons.speaker,
     ) {
         override fun actionPerformed(e: AnActionEvent) {
             service.toggle(SpeechTarget(project, tabId, agentType))

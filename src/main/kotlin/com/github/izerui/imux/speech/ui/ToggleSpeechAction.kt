@@ -27,7 +27,7 @@ class ToggleSpeechAction : DumbAwareAction() {
         val project = event.project
         val file = project?.let { fileOf(event, it) }
         val on = if (file != null) service.isTarget(project, file.tabId) else service.snapshot.target != null
-        event.presentation.icon = AgentIcons.speaker
+        event.presentation.icon = if (on) AgentIcons.speakerActive else AgentIcons.speaker
         event.presentation.text = ImuxBundle.message(if (on) "speech.action.stop" else "speech.action.start")
         event.presentation.description = ImuxBundle.message(if (on) "speech.action.stop" else "speech.action.start.description")
         event.presentation.isEnabledAndVisible = on || (file != null && SpeechSettings.getInstance().state.enabled)

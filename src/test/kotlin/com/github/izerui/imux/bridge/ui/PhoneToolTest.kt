@@ -74,24 +74,6 @@ class PhoneToolTest {
     }
 
     @Test
-    fun `刚连上、重连成功、换了机器人时提示一次`() {
-        val online = PhoneNoticeState.Online(model()!!)
-        assertTrue("刚连上", phoneJustConnected(PhoneNoticeState.None, online))
-        assertTrue("重连成功", phoneJustConnected(PhoneNoticeState.Connecting(model(status = ConnectionStatus.Connecting)!!), online))
-        assertTrue("断线后恢复", phoneJustConnected(PhoneNoticeState.Problem(model(status = ConnectionStatus.Kicked)!!, "S:Kicked"), online))
-        val other = PhoneNoticeState.Online(model(robot = robot.copy(id = RobotId("r2")))!!)
-        assertTrue("换了机器人", phoneJustConnected(online, other))
-    }
-
-    @Test
-    fun `打开标签页时已在线、一直在线、未连上时不提示`() {
-        val online = PhoneNoticeState.Online(model()!!)
-        assertFalse("打开标签页时已在线", phoneJustConnected(null, online))
-        assertFalse("一直在线", phoneJustConnected(online, online))
-        assertFalse("未连上", phoneJustConnected(PhoneNoticeState.None, PhoneNoticeState.None))
-    }
-
-    @Test
     fun `开关关闭时手机段仍显示为未连接，不会消失`() {
         assertEquals(PhoneSegmentState.Unbound(bridgeEnabled = false), phoneSegmentState(false, null))
         // 即使残留了绑定模型，开关关着也不当作已连接

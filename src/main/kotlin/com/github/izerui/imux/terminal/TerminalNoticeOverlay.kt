@@ -105,6 +105,7 @@ internal fun platformNoticeView(tone: NoticeTone): NoticeView =
                     NoticeTone.WARNING -> EditorNotificationPanel.Status.Warning
                     NoticeTone.INFO -> EditorNotificationPanel.Status.Info
                     NoticeTone.SUCCESS -> EditorNotificationPanel.Status.Success
+                    NoticeTone.LIVE -> EditorNotificationPanel.Status.Error
                 },
             )
         override val component: JComponent get() = panel
@@ -315,6 +316,7 @@ internal class TerminalNoticeOverlay(
                 NoticeTone.WARNING -> AllIcons.General.Warning
                 NoticeTone.INFO -> AllIcons.General.Information
                 NoticeTone.SUCCESS -> AllIcons.Status.Success
+                NoticeTone.LIVE -> AllIcons.General.Error
             }
     }
 }
@@ -503,6 +505,8 @@ internal class ToolPill(
                     NoticeTone.SUCCESS -> JBUI.CurrentTheme.Banner.SUCCESS_BACKGROUND to JBUI.CurrentTheme.Banner.SUCCESS_BORDER_COLOR
                     NoticeTone.INFO -> JBUI.CurrentTheme.Banner.INFO_BACKGROUND to JBUI.CurrentTheme.Banner.INFO_BORDER_COLOR
                     NoticeTone.WARNING -> JBUI.CurrentTheme.Banner.WARNING_BACKGROUND to JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR
+                    // 红框：麦克风录音中、喇叭开着，与结对的绿框同一种「开着就有框」
+                    NoticeTone.LIVE -> JBUI.CurrentTheme.Banner.ERROR_BACKGROUND to JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR
                 }
             return (if (pressed || hovered) line else fill) to line
         }

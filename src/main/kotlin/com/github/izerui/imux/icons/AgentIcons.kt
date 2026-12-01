@@ -1,5 +1,7 @@
 package com.github.izerui.imux.icons
 
+import com.intellij.util.IconUtil
+import com.intellij.ui.JBColor
 import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.util.IconLoader
@@ -66,6 +68,54 @@ internal object AgentIcons {
      * 播放三角会被误认成「运行」，所以自绘，线宽与配色沿用本目录其它图标。
      */
     val speaker: Icon = IconLoader.getIcon("/icons/speaker.svg", javaClass)
+
+    /**
+     * 开着时的样子：同一个图标整个染成红色（录音、出声中）。麦克风与喇叭都用这一种表示，
+     * 两个同时开着也各自认得出来；不用停止方块，否则两者长得一样。
+     * 用平台的 [IconUtil.colorize] 上色，红色随明暗主题切换，不另画 SVG。
+     */
+    val micActive: Icon by lazy { IconUtil.colorize(AllIcons.CodeWithMe.CwmMicOn, ACTIVE_RED) }
+    val speakerActive: Icon by lazy { IconUtil.colorize(speaker, ACTIVE_RED) }
+
+    /**
+     * 正在出声：红色喇叭的声波一格一格跳（无波 → 一道 → 两道）。开着但没出声时用静止的 [speakerActive]，
+     * 一眼分清「开着在等」和「正在念」。三帧同为 16×16，满足 [AnimatedIcon] 各帧同尺寸的要求。
+     */
+    val speakerSpeaking: Icon by lazy {
+        AnimatedIcon(
+            SPEAK_FRAME_MS,
+            IconUtil.colorize(IconLoader.getIcon("/icons/speaker_wave0.svg", javaClass), ACTIVE_RED),
+            IconUtil.colorize(IconLoader.getIcon("/icons/speaker_wave1.svg", javaClass), ACTIVE_RED),
+            speakerActive,
+        )
+    }
+
+    /**
+     * 右上角图标组的统一颜色语言：图标本身按状态上色，与按钮底色同源——
+     * 绿 = 开着，蓝 = 进行中，黄 = 有问题；红只留给正在录音、出声的麦克风与喇叭。
+     * 同一个图标、同一种颜色只建一次：图标组每次刷新都会来取，每次新建会让悬停、动画抖动。
+     */
+    fun tinted(
+        base: Icon,
+        tone: com.github.izerui.imux.terminal.NoticeTone,
+    ): Icon = tintedCache.computeIfAbsent(base to tone) { (icon, t) -> IconUtil.colorize(icon, toneColor(t)) }
+
+    private val tintedCache = ConcurrentHashMap<Pair<Icon, com.github.izerui.imux.terminal.NoticeTone>, Icon>()
+
+    /**
+     * 进行中不再换成通用的转圈，而是让各自的图标动起来（蓝色），几个功能同时在忙也认得出是谁：
+     * 结对审查中伙伴的终端一闪一现，轨迹生成中时间线上的点依次亮起，手机连接中信号一格一格跳。
+     */
+    val pairBusy: Icon by lazy { busy("pair_busy0", "pair_busy1") }
+    val trailBusy: Icon by lazy { busy("trail_busy0", "trail_busy1", "trail_busy2") }
+    val phoneBusy: Icon by lazy { busy("phone_busy0", "phone_busy1", "phone_busy2") }
+
+    private fun busy(vararg frames: String): Icon =
+        AnimatedIcon(
+            BUSY_FRAME_MS,
+            *frames.map { IconUtil.colorize(IconLoader.getIcon("/icons/$it.svg", javaClass), toneColor(com.github.izerui.imux.terminal.NoticeTone.INFO)) }
+                .toTypedArray(),
+        )
 
     // 动画帧只建一次：标签页会反复来取图标，每次新建不只是浪费，
     // 还会让动画每次都从第一帧重来，看着像卡住。
@@ -186,3 +236,21 @@ internal object AgentIcons {
         override fun getIconHeight(): Int = base.iconHeight
     }
 }
+
+/** 开着时的红色：新 UI 的错误红，浅色 / 深色主题各一份。 */
+private val ACTIVE_RED = JBColor(0xDB3B4B, 0xDB5C5C)
+
+/** 声波跳动一帧的时长：约每秒三格，像说话的节奏，不晃眼。 */
+private const val SPEAK_FRAME_MS = 320
+
+/** 进行中动画一帧的时长：与朗读声波同一节奏。 */
+private const val BUSY_FRAME_MS = 320
+
+/** 新 UI 的绿、蓝、黄，浅色 / 深色主题各一份；与按钮底色（Banner 配色）同一色系。 */
+private fun toneColor(tone: com.github.izerui.imux.terminal.NoticeTone): JBColor =
+    when (tone) {
+        com.github.izerui.imux.terminal.NoticeTone.SUCCESS -> JBColor(0x208A3C, 0x57965C)
+        com.github.izerui.imux.terminal.NoticeTone.INFO -> JBColor(0x3574F0, 0x548AF7)
+        com.github.izerui.imux.terminal.NoticeTone.WARNING -> JBColor(0xC27D04, 0xD6AE58)
+        com.github.izerui.imux.terminal.NoticeTone.LIVE -> ACTIVE_RED
+    }

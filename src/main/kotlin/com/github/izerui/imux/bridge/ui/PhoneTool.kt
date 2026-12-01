@@ -28,7 +28,6 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import java.awt.Point
@@ -106,20 +105,11 @@ fun phoneNoticeState(state: PhoneSegmentState): PhoneNoticeState {
     }
 }
 
-/** 从 [previous] 变到在线是否值得提示一次：刚连上、重连成功、换了机器人。打开标签页时已在线不提示。 */
-fun phoneJustConnected(
-    previous: PhoneNoticeState?,
-    current: PhoneNoticeState,
-): Boolean =
-    current is PhoneNoticeState.Online &&
-            previous != null &&
-            (previous !is PhoneNoticeState.Online || previous.model.robotId != current.model.robotId)
-
 /**
  * 终端右上角浮动图标组里的手机按钮：在线时显示机器人名（绿），连接中转圈显示「连接中」（蓝），出问题显示「连接异常」（黄），
  * 说明、换绑、重连、断开都在点开的菜单里。未连接时点开就是可选的机器人；通讯桥接开关关着时，菜单引导去设置里开启。
  *
- * 断线这类要处理的事在终端顶部发常驻提示（带「重连」「换绑」），连上时发一次性提示。
+ * 断线这类要处理的事在终端顶部发常驻提示（带「重连」「换绑」）；连上时不提示，手机按钮变绿并显示机器人名就说明了。
  */
 class PhoneTool(
     private val project: Project,
@@ -127,7 +117,6 @@ class PhoneTool(
     parent: Disposable,
     private val notices: NoticeSink,
 ) : SessionTool {
-    private var noticeState: PhoneNoticeState? = null
 
     init {
         val listener =
@@ -153,7 +142,8 @@ class PhoneTool(
             PhoneNoticeState.None -> ToolState(AgentIcons.phone, title, ImuxBundle.message("bridge.tool.unbound") + " · " + mediaHint)
             is PhoneNoticeState.Connecting ->
                 ToolState(
-                    AnimatedIcon.Default.INSTANCE, title,
+                    // 手机图标自己的动画（信号一格一格跳），不换成通用转圈
+                    AgentIcons.phoneBusy, title,
                     ImuxBundle.message("bridge.notice.connecting", robotLabel(notice.model)),
                     label = ImuxBundle.message("bridge.tool.connecting"),
                     tone = NoticeTone.INFO,
@@ -161,7 +151,7 @@ class PhoneTool(
 
             is PhoneNoticeState.Problem ->
                 ToolState(
-                    AgentIcons.phone, title,
+                    AgentIcons.tinted(AgentIcons.phone, NoticeTone.WARNING), title,
                     robotLabel(notice.model) + " · " + notice.problem,
                     label = ImuxBundle.message("bridge.tool.problem"),
                     tone = NoticeTone.WARNING,
@@ -169,7 +159,7 @@ class PhoneTool(
 
             is PhoneNoticeState.Online ->
                 ToolState(
-                    AgentIcons.phone, title,
+                    AgentIcons.tinted(AgentIcons.phone, NoticeTone.SUCCESS), title,
                     ImuxBundle.message("bridge.banner.connected", notice.model.channel, notice.model.robotName) + " · " + mediaHint,
                     label = "${notice.model.channel} · ${notice.model.robotName}",
                     tone = NoticeTone.SUCCESS,
@@ -207,7 +197,7 @@ class PhoneTool(
                         key = "phone:connecting",
                         tone = NoticeTone.INFO,
                         text = ImuxBundle.message("bridge.notice.connecting", robotLabel(current.model)),
-                        icon = AnimatedIcon.Default.INSTANCE,
+                        icon = AgentIcons.phoneBusy,
                         closable = false,
                     )
 
@@ -232,19 +222,6 @@ class PhoneTool(
                 else -> null
             },
         )
-        if (current is PhoneNoticeState.Online && phoneJustConnected(noticeState, current)) {
-            notices.flash(
-                Notice(
-                    key = "phone:online",
-                    tone = NoticeTone.SUCCESS,
-                    text = ImuxBundle.message(
-                        "bridge.notice.online",
-                        ImuxBundle.message("bridge.banner.connected", current.model.channel, current.model.robotName)
-                    ),
-                ),
-            )
-        }
-        noticeState = current
     }
 
     private fun robotLabel(model: PhoneBannerModel): String =

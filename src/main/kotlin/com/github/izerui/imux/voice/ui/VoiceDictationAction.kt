@@ -32,7 +32,7 @@ class VoiceDictationAction :
         e.presentation.isEnabled = inSession || VoiceSettings.getInstance().state.enabled
         e.presentation.icon =
             when {
-                inSession -> AllIcons.Actions.Suspend
+                inSession -> com.github.izerui.imux.icons.AgentIcons.micActive
                 state == VoiceState.UNAVAILABLE -> AllIcons.CodeWithMe.CwmMicOff
                 else -> AllIcons.CodeWithMe.CwmMicOn
             }

@@ -39,6 +39,7 @@ internal fun lastResultLine(
 
 /**
  * 结对按钮此刻的样子。开着显示伙伴名（绿），审查中显示秒数（蓝），已预约显示「已预约」（蓝），失败显示黄色短字；
+ * 图标本身随之上同一种颜色，审查中是结对图标自己的动画（[busyIcon]），不换成通用转圈；
  * 未开启（包括单次审查跑完自动解绑之后）只是图标，但悬停说明照样附上保留的上一轮结果。
  */
 internal fun pairToolState(
@@ -61,19 +62,19 @@ internal fun pairToolState(
                 tone = NoticeTone.INFO,
             )
         failed != null && failedText != null ->
-            ToolState(AgentIcons.pair, title, failedText, message("action.peer.tool.failed", emptyList()), NoticeTone.WARNING)
+            ToolState(AgentIcons.tinted(AgentIcons.pair, NoticeTone.WARNING), title, failedText, message("action.peer.tool.failed", emptyList()), NoticeTone.WARNING)
         model.kind == PeerSegmentKind.IDLE ->
             ToolState(AgentIcons.pair, title, withResult(message("action.peer.segment.hint", emptyList())))
         model.kind == PeerSegmentKind.SCHEDULED ->
             ToolState(
-                AgentIcons.pair, title,
+                AgentIcons.tinted(AgentIcons.pair, NoticeTone.INFO), title,
                 withResult(message("action.peer.scheduled.notice", listOf(name))),
                 label = message("action.peer.tool.scheduled", emptyList()),
                 tone = NoticeTone.INFO,
             )
         else ->
             ToolState(
-                AgentIcons.pair, title,
+                AgentIcons.tinted(AgentIcons.pair, NoticeTone.SUCCESS), title,
                 withResult(message("action.peer.status.ready", listOf(name))),
                 label = name,
                 tone = NoticeTone.SUCCESS,
