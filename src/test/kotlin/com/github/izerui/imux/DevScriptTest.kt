@@ -41,8 +41,25 @@ class DevScriptTest {
         assertFalse("不应保留独立测试 action", script.contains("\"test\" \"package\""))
         assertFalse("不应保留独立测试分支", script.contains("\n  test)\n"))
         assertTrue("打包插件仍应先运行测试", script.contains("./gradlew test buildPlugin"))
-        assertTrue("三个菜单项应上移七行重绘", script.contains("printf '\\033[7A'"))
-        assertFalse("不应保留四个菜单项的上移行数", script.contains("printf '\\033[8A'"))
+        assertTrue(
+            "重绘上移行数应随菜单项数计算，增删菜单项不会错行",
+            script.contains("printf '\\033[%dA' \"${'$'}((${'$'}{#labels[@]} + 4))\""),
+        )
+        assertFalse("不应写死上移行数", script.contains("printf '\\033[7A'"))
+    }
+
+    @Test
+    fun `跳过测试的打包只去掉测试，修改日志的生成与复核照常`() {
+        val script = File("dev.sh").readText()
+        val branch = script.substringAfter("  package|package-skip-tests)\n").substringBefore("\n    ;;")
+
+        assertTrue("菜单应提供跳过测试的打包项", script.contains("\"打包插件（跳过测试）\""))
+        assertTrue("菜单项应对应独立 action", script.contains("\"package\" \"package-skip-tests\""))
+        assertTrue("默认打包仍先跑测试", branch.contains("gradle_tasks=(test buildPlugin)"))
+        assertTrue("跳过测试时只执行 buildPlugin", branch.contains("gradle_tasks=(buildPlugin)"))
+        assertTrue("跳过测试要明确提示", branch.contains("已跳过测试"))
+        assertTrue("跳过测试仍生成修改日志", branch.contains("generate_change_notes"))
+        assertTrue("跳过测试仍复核 ZIP 里的修改日志", branch.contains("verify_packaged_change_notes"))
     }
 
     @Test

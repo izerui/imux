@@ -126,8 +126,8 @@ generate_change_notes() {
   echo "▶ 正在让 pi 根据最近一次发布以来的 Git 变化生成 ${version} 修改日志…"
   if ! generated=$(
     PI_SKIP_VERSION_CHECK=1 pi \
-      --provider openai \
-      --model gpt-6-astra \
+      --provider anthropic \
+      --model claude-opus-5-5 \
       --print \
       --no-session \
       --no-tools \
@@ -228,14 +228,16 @@ choose_interactive_action() {
   local -a labels=(
     "启动沙箱 IDEA"
     "打包插件"
+    "打包插件（跳过测试）"
     "退出"
   )
   local -a commands=(
     "./gradlew runIde"
     "./gradlew test buildPlugin"
+    "./gradlew buildPlugin"
     ""
   )
-  local -a actions=("ide" "package" "exit")
+  local -a actions=("ide" "package" "package-skip-tests" "exit")
   local selected=0
   local rendered=0
   local key
@@ -247,7 +249,8 @@ choose_interactive_action() {
 
   while true; do
     if [[ "$rendered" -eq 1 ]]; then
-      printf '\033[7A'
+      # 重绘时上移：标题、空行、各菜单项、空行、按键提示
+      printf '\033[%dA' "$((${#labels[@]} + 4))"
     fi
 
     printf '\033[2K\r请选择要执行的操作：\n'
@@ -324,13 +327,20 @@ case "$action" in
     exec ./gradlew runIde
     ;;
 
-  package)
+  package|package-skip-tests)
     # 先生成并校验发布日志；失败时不能继续打出一个缺日志或沿用旧日志的 ZIP。
     CHANGE_NOTES_FILE=""
     generate_change_notes
-    # 先跑测试再打包：装到正式 IDE 上的东西不该没过测试
-    print_command ./gradlew test buildPlugin "-PchangeNotesFile=$CHANGE_NOTES_FILE"
-    ./gradlew test buildPlugin "-PchangeNotesFile=$CHANGE_NOTES_FILE"
+    # 默认先跑测试再打包：装到正式 IDE 上的东西不该没过测试。
+    # 「跳过测试」只给临时自测用，修改日志的生成与复核照常进行。
+    if [[ "$action" == "package" ]]; then
+      gradle_tasks=(test buildPlugin)
+    else
+      echo "⚠ 已跳过测试，这个包没经过测试验证。"
+      gradle_tasks=(buildPlugin)
+    fi
+    print_command ./gradlew "${gradle_tasks[@]}" "-PchangeNotesFile=$CHANGE_NOTES_FILE"
+    ./gradlew "${gradle_tasks[@]}" "-PchangeNotesFile=$CHANGE_NOTES_FILE"
     zip="build/distributions/$(basename "$PWD")-$(plugin_version).zip"
     verify_packaged_change_notes "$zip" build/generated/change-notes.txt
     echo
