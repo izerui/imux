@@ -145,6 +145,17 @@ class PiPluginMcpBehaviorTest {
         assertTrue("上一轮的提醒不能带进下一轮的第一句话", result["out"].isJsonNull)
     }
 
+    @Test fun `同批有工具出错时作废已拿到的提醒`() {
+        val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "read", isError: false}, {});
+            globalThis.fetch = async () => ({ok: true, json: async () => ({})});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "bash", isError: true}, {});
+            const out = await on("context")[0]({messages: []}, {});
+            console.log(JSON.stringify({out: out ?? null}));
+        """)
+        assertTrue("AI 正要处理失败结果时不能被催", result["out"].isJsonNull)
+    }
+
     @Test fun `出错的工具以出错事件上报`() {
         val result = nudgeScenario("{}", """
             for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "bash", isError: true}, {});

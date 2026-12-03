@@ -62,6 +62,8 @@ export default function (pi) {
 function registerProgressNudge(pi, state) {
   pi.on("tool_execution_end", (event) => {
     if (event?.parentToolCallId || typeof event?.toolName !== "string") return;
+    // 同一批里有工具出错：AI 接下来要处理失败结果，之前拿到但还没送出的提醒作废，不在这时催它。
+    if (event.isError) state.pendingNudge = undefined;
     const { url, token } = state.imux_session;
     return Promise.resolve()
       .then(() => fetch(`${url}?progress-hook`, {
