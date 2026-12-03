@@ -46,6 +46,68 @@ class ProgressTurnBoundariesTest {
     }
 
     @Test
+    fun `宽限期收起后运行态持续忙碌不会重新打开空进度`() {
+        val record = ProgressRecord { now }
+        record.start()
+        record.requestFinish()
+        now += 6_000
+        record.observe(true, sessionRunning = true)
+        assertFalse(record.snapshot().active)
+
+        now += 3_000
+        record.observe(true, sessionRunning = true)
+        assertFalse("同一段忙碌的下一拍不能把进度条重新打开成「尚未上报」", record.snapshot().active)
+
+        now += 3_000
+        record.observe(true, waiting = true, sessionRunning = true)
+        assertTrue("真有确认框等用户时仍要显示等待", record.snapshot().waiting)
+    }
+
+    @Test
+    fun `停止钩子后等后台任务时保留本轮最后一次上报`() {
+        val record = ProgressRecord { now }
+        record.start()
+        now += 100
+        record.report(70, "第9步交给助手")
+        record.requestFinish()
+        repeat(4) {
+            now += 3_000
+            record.observe(true, sessionRunning = true)
+            assertTrue("后台任务仍在跑，进度条第${it + 1}拍不能收起", record.snapshot().active)
+            assertEquals("第${it + 1}拍进度不能被清成尚未上报", TurnProgress(70, "第9步交给助手"), record.snapshot().progress)
+        }
+        now += 3_000
+        record.observe(false, sessionRunning = false)
+        assertFalse("运行态回到空闲后照常收起", record.snapshot().active)
+    }
+
+    @Test
+    fun `宽限期收起后再次上报或回到空闲后的新忙碌都能重新显示`() {
+        val record = ProgressRecord { now }
+        record.start()
+        record.requestFinish()
+        now += 6_000
+        record.observe(true, sessionRunning = true)
+        now += 100
+        record.report(80, "后台结果到了")
+        now += 3_000
+        record.observe(true, sessionRunning = true)
+        assertEquals("再次上报后要显示上报内容", TurnProgress(80, "后台结果到了"), record.snapshot().progress)
+        assertTrue(record.snapshot().active)
+
+        val other = ProgressRecord { now }
+        other.start()
+        other.requestFinish()
+        now += 6_000
+        other.observe(true, sessionRunning = true)
+        now += 3_000
+        other.observe(false, sessionRunning = false)
+        now += 3_000
+        other.observe(true, sessionRunning = true)
+        assertTrue("运行态回到空闲后的新忙碌属于新一段，要重新显示", other.snapshot().active)
+    }
+
+    @Test
     fun `宽限期过后开始的新一轮不会被上一轮的停止钩子收起`() {
         val record = ProgressRecord { now }
         record.start()

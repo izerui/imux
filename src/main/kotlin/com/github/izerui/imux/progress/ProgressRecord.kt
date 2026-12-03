@@ -22,6 +22,12 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     private var finishRequestedAt: Long? = null
     private var endedAt: Long? = null
     private var externalSequence = 0L
+    /**
+     * 停止钩子宽限期到了、运行态仍忙（典型是 Claude 在等后台 agent / 后台命令）而收起的进度。
+     * 此后同一段持续忙碌的采样不能再把进度条重新打开——否则每次轮询都会变成空的「执行中 · 尚未上报进度」。
+     * 新一轮开始、运行态回到空闲、或再次直接上报时清除。
+     */
+    private var closedWhileBusy = false
 
     @Synchronized
     fun acceptExternalSequence(sequence: Long?): Boolean {
@@ -43,6 +49,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         }
         startedAt = at
         finishRequestedAt = null
+        closedWhileBusy = false
     }
 
     /** A Stop hook precedes other hooks; wait for an idle sample before concluding the turn. */
@@ -92,6 +99,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
                 if (waitingChangedAt?.let { it <= at } != false) externalWaiting = false
                 runtimeSeenActive = true
                 finishRequestedAt = null
+                closedWhileBusy = false
             } else {
                 finish(
                     if (transition.event == TurnEvent.ABORTED) ProgressEndReason.INTERRUPTED
@@ -109,10 +117,16 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             // 停止钩子已经确认本轮结束，运行态却迟迟不回到空闲（后台命令、状态文件滞后）：
             // 不能再无限期挂着「执行中」。新一轮的 UserPromptSubmit 会清掉 finishRequestedAt，
             // 真要继续跑的那一轮因此不受影响。
-            if (finishRequestedAt?.let { sampledAt - it >= FINISH_GRACE_MILLIS } == true) {
+            // 本轮已经直接上报过进度（例如 Claude 回答完、正等后台 agent）：运行态忙就照实显示最后一次上报，
+            // 不按宽限期收起——收起后下一拍又会被忙碌采样打开，进度被清成「尚未上报」。
+            if (finishRequestedAt?.let { sampledAt - it >= FINISH_GRACE_MILLIS } == true && value.progress == null) {
                 finish(endReason ?: ProgressEndReason.NORMAL, sampledAt)
+                closedWhileBusy = true
                 return
             }
+            // 宽限期收起后运行态一直没回空闲：仍是同一段忙碌，不重新打开；真有确认框等用户时照常显示等待。
+            if (closedWhileBusy && waiting != true) return
+            closedWhileBusy = false
             if (!value.active) value = ProgressSnapshot(active = true)
             value = value.copy(active = true, waiting = waiting ?: externalWaiting, endReason = null)
             runtimeSeenActive = true
@@ -120,6 +134,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         }
         // Reuse the tab's running state when a start/report never received a matching end.
         // Waiting is deliberately excluded: a paused tab is not a finished turn.
+        closedWhileBusy = false
         val idleFallback = sessionRunning == false && !(waiting ?: externalWaiting)
         if (runtimeSeenActive || endReason != null || finishRequestedAt != null || idleFallback && value.active) {
             finish(endReason ?: ProgressEndReason.NORMAL, sampledAt)
@@ -149,6 +164,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     fun report(percent: Int, message: String): Boolean {
         val progress = TurnProgress(percent, message)
         if (!value.active) value = ProgressSnapshot(active = true, waiting = externalWaiting)
+        closedWhileBusy = false
         value = value.copy(
             reportedAt = clock(),
             progress = progress,
