@@ -31,36 +31,19 @@ class ProgressTurnBoundariesTest {
     }
 
     @Test
-    fun `停止钩子后运行态迟迟不空闲也必须在宽限期后收起`() {
+    fun `停止钩子后运行态仍忙就保持执行中，空闲后才收起`() {
         val record = ProgressRecord { now }
         record.start()
         record.requestFinish()
-        now += 1_000
-        record.observe(true, sessionRunning = true)
-        assertTrue("停止钩子后先给运行态一点收尾时间", record.snapshot().active)
-
-        now += 5_000
-        record.observe(true, sessionRunning = true)
-        assertFalse("运行态一直停在忙碌，进度条不能永久显示执行中", record.snapshot().active)
+        repeat(4) {
+            now += 3_000
+            record.observe(true, sessionRunning = true)
+            assertTrue("运行态还忙（等后台 agent），第${it + 1}拍要与图标一致显示执行中", record.snapshot().active)
+        }
+        now += 3_000
+        record.observe(false, sessionRunning = false)
+        assertFalse("运行态回到空闲后收起", record.snapshot().active)
         assertEquals(ProgressEndReason.NORMAL, record.snapshot().endReason)
-    }
-
-    @Test
-    fun `宽限期收起后运行态持续忙碌不会重新打开空进度`() {
-        val record = ProgressRecord { now }
-        record.start()
-        record.requestFinish()
-        now += 6_000
-        record.observe(true, sessionRunning = true)
-        assertFalse(record.snapshot().active)
-
-        now += 3_000
-        record.observe(true, sessionRunning = true)
-        assertFalse("同一段忙碌的下一拍不能把进度条重新打开成「尚未上报」", record.snapshot().active)
-
-        now += 3_000
-        record.observe(true, waiting = true, sessionRunning = true)
-        assertTrue("真有确认框等用户时仍要显示等待", record.snapshot().waiting)
     }
 
     @Test
@@ -82,40 +65,14 @@ class ProgressTurnBoundariesTest {
     }
 
     @Test
-    fun `宽限期收起后再次上报或回到空闲后的新忙碌都能重新显示`() {
-        val record = ProgressRecord { now }
-        record.start()
-        record.requestFinish()
-        now += 6_000
-        record.observe(true, sessionRunning = true)
-        now += 100
-        record.report(80, "后台结果到了")
-        now += 3_000
-        record.observe(true, sessionRunning = true)
-        assertEquals("再次上报后要显示上报内容", TurnProgress(80, "后台结果到了"), record.snapshot().progress)
-        assertTrue(record.snapshot().active)
-
-        val other = ProgressRecord { now }
-        other.start()
-        other.requestFinish()
-        now += 6_000
-        other.observe(true, sessionRunning = true)
-        now += 3_000
-        other.observe(false, sessionRunning = false)
-        now += 3_000
-        other.observe(true, sessionRunning = true)
-        assertTrue("运行态回到空闲后的新忙碌属于新一段，要重新显示", other.snapshot().active)
-    }
-
-    @Test
-    fun `宽限期过后开始的新一轮不会被上一轮的停止钩子收起`() {
+    fun `停止钩子后开始的新一轮清掉上一轮的停止请求`() {
         val record = ProgressRecord { now }
         record.start()
         record.requestFinish()
         now += 10_000
         record.start()
         record.observe(true, sessionRunning = true)
-        assertTrue("新一轮的 UserPromptSubmit 已经清掉停止请求", record.snapshot().active)
+        assertTrue("新一轮的 UserPromptSubmit 已清掉停止请求", record.snapshot().active)
     }
 
     @Test
