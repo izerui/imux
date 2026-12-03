@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class TurnProgressStore : Disposable {
     private val entries = mutableMapOf<String, ProgressRecord>()
     private val states = mutableMapOf<String, MutableStateFlow<ProgressSnapshot>>()
+    private val nudges = mutableMapOf<String, ProgressNudgePolicy>()
 
     @Synchronized
     fun snapshot(sessionId: String): ProgressSnapshot =
@@ -45,7 +46,12 @@ internal class TurnProgressStore : Disposable {
     ) = update(sessionId) { it.observe(active, waiting, endReason, transitions, sampledAt, sessionRunning) }
 
     fun start(sessionId: String, at: Long = System.currentTimeMillis(), sequence: Long? = null) =
-        update(sessionId) { if (it.acceptExternalSequence(sequence)) it.start(at) }
+        update(sessionId) {
+            if (it.acceptExternalSequence(sequence)) {
+                it.start(at)
+                nudge(sessionId).turnStarted(at)
+            }
+        }
 
     fun requestFinish(sessionId: String) = update(sessionId) { it.requestFinish() }
 
@@ -54,16 +60,42 @@ internal class TurnProgressStore : Disposable {
 
     fun report(sessionId: String, percent: Int, message: String): Boolean {
         var accepted = false
-        update(sessionId) { accepted = it.report(percent, message) }
+        update(sessionId) {
+            accepted = it.report(percent, message)
+            if (accepted) nudge(sessionId).reported(it.snapshot().reportedAt ?: System.currentTimeMillis())
+        }
         return accepted
     }
+
+    /**
+     * 主会话一次工具调用完成：记下刚才的动作给进度条，并返回此刻是否该提醒 AI 上报（null 为不提醒）。
+     * 是否真的送出提醒由调用方按设置开关决定；这里只负责计数与判断。
+     */
+    fun toolCompleted(sessionId: String, tool: String, failed: Boolean, action: String, at: Long = System.currentTimeMillis()): NudgeReason? {
+        var reason: NudgeReason? = null
+        update(sessionId) {
+            it.toolActivity(action, at)
+            reason = nudge(sessionId).toolCompleted(tool, failed, at)
+        }
+        return reason
+    }
+
+    /** 后台任务或子任务返回了结果（Claude 的 SubagentStop）。 */
+    @Synchronized
+    fun backgroundReturned(sessionId: String) = nudge(sessionId).backgroundReturned()
+
+    private fun nudge(sessionId: String) = nudges.getOrPut(sessionId) { ProgressNudgePolicy() }
 
     /** 改记录与写状态流在同一把锁里完成，并发的两次变化不会以相反顺序落到流上。 */
     @Synchronized
     private fun update(sessionId: String, action: (ProgressRecord) -> Unit) {
         val record = entries.getOrPut(sessionId) { ProgressRecord() }
+        val wasActive = record.snapshot().active
         action(record)
-        states[sessionId]?.value = record.snapshot()
+        val snapshot = record.snapshot()
+        // 轮次结束（执行中 → 未运行）时清空提醒计数，下一轮从头算。
+        if (wasActive && !snapshot.active) nudges[sessionId]?.turnEnded()
+        states[sessionId]?.value = snapshot
     }
 
     /**
@@ -73,6 +105,7 @@ internal class TurnProgressStore : Disposable {
     @Synchronized
     fun forget(sessionId: String) {
         entries.remove(sessionId)
+        nudges.remove(sessionId)
         states.remove(sessionId)?.value = ProgressSnapshot()
     }
 
@@ -80,6 +113,7 @@ internal class TurnProgressStore : Disposable {
     override fun dispose() {
         entries.clear()
         states.clear()
+        nudges.clear()
     }
 
     companion object {

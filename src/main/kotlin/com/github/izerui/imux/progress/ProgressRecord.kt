@@ -10,6 +10,8 @@ internal data class ProgressSnapshot(
     val active: Boolean = false,
     val waiting: Boolean = false,
     val endReason: ProgressEndReason? = null,
+    /** 久未上报时 AI 刚才在做的事（工具名或说明），供进度条「刚才：…」；AI 再上报时清空。 */
+    val recentAction: String? = null,
 )
 
 /** 上报直接归到调用它的会话；运行态只负责开始、等待和结束。 */
@@ -131,6 +133,14 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     }
 
 
+    /** 距上次上报（未报过则距本轮开始）满 [RECENT_ACTION_AFTER_MILLIS] 后的工具动作才显示，避免刚报完就被动作文字顶掉。 */
+    @Synchronized
+    fun toolActivity(action: String, at: Long = clock()) {
+        if (!value.active) return
+        val since = value.reportedAt ?: startedAt ?: return
+        if (at - since >= RECENT_ACTION_AFTER_MILLIS) value = value.copy(recentAction = action)
+    }
+
     @Synchronized
     fun report(percent: Int, message: String): Boolean {
         val progress = TurnProgress(percent, message)
@@ -140,7 +150,12 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             progress = progress,
             active = true,
             endReason = null,
+            recentAction = null,
         )
         return true
+    }
+
+    companion object {
+        const val RECENT_ACTION_AFTER_MILLIS = 45_000L
     }
 }
