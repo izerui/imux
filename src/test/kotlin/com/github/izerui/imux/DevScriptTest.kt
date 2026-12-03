@@ -109,10 +109,10 @@ class DevScriptTest {
     }
 
     @Test
-    fun `修改日志使用 Astra 支持的低思考级别`() {
+    fun `修改日志用 Claude Opus 生成且思考级别为低`() {
         val script = SourceCode("dev.sh").normalized
-        assertTrue(script.contains("--provider openai"))
-        assertTrue(script.contains("--model gpt-6-astra"))
+        assertTrue(script.contains("--provider anthropic"))
+        assertTrue(script.contains("--model claude-opus-5-5"))
         assertTrue(script.contains("--thinking low"))
         assertFalse(script.contains("--thinking off"))
     }
