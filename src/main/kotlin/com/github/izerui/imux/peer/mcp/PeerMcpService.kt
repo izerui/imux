@@ -66,10 +66,10 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                     val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext null
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
                     val action = com.github.izerui.imux.progress.progressActionLabel(tool, description)
-                    // 关闭开关时照常计数并更新「刚才：…」，只是不再送提醒；已打开的会话立即生效。
-                    store.toolCompleted(key, tool, failed, action) ?: return@withContext null
                     val settings = com.github.izerui.imux.settings.ImuxSettings.getInstance()
-                    if (!settings.state.progressNudgeEnabled) return@withContext null
+                    // 关闭开关时照常计数，但不提醒、不占额度；正在运行的会话打开开关后立即生效。
+                    store.toolCompleted(key, tool, failed, action, allowNudge = settings.state.progressNudgeEnabled)
+                        ?: return@withContext null
                     com.github.izerui.imux.progress.progressNudgeText(settings.language.isChinese())
                 }
 

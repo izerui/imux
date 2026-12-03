@@ -83,4 +83,20 @@ class ProgressNudgeStoreTest {
         store.toolCompleted("s", "shell", false, "shell", now + 46_000)
         assertEquals("shell", store.snapshot("s").recentAction)
     }
+
+    @Test fun `等待用户确认期间工具完成不提醒且不占额度`() {
+        store.start("s", now)
+        store.setWaiting("s", true, now + 500)
+        assertNull(tool(now + 1_000))
+        assertNull(tool(now + 2_000))
+        store.setWaiting("s", false, now + 2_500)
+        assertEquals(NudgeReason.START, tool(now + 3_000))
+    }
+
+    @Test fun `开关关闭期间不消耗提醒额度`() {
+        store.start("s", now)
+        assertNull(store.toolCompleted("s", "Read", false, "Read", now + 1_000, allowNudge = false))
+        assertNull(store.toolCompleted("s", "Read", false, "Read", now + 2_000, allowNudge = false))
+        assertEquals(NudgeReason.START, tool(now + 3_000))
+    }
 }
