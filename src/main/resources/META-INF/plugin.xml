@@ -244,6 +244,11 @@
         <sessionDecorator id="speech" order="after voice" implementation="com.github.izerui.imux.speech.ui.SpeechDecorator"/>
     </extensions>
 
+    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
+        <allowedActionsProvider
+                implementation="com.github.izerui.imux.voice.ui.VoiceTerminalAllowedActionsProvider"/>
+    </extensions>
+
     <actions>
         <group
                 id="imux.ProjectNewAgent"

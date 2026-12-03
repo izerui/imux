@@ -5,11 +5,22 @@ import com.github.izerui.imux.voice.engine.DetectionResult
 import com.github.izerui.imux.voice.engine.NodeRuntimeDetector
 import com.github.izerui.imux.voice.engine.VoiceInstallationDetector
 import com.github.izerui.imux.voice.VoiceSettings
+import com.intellij.icons.AllIcons
+import com.intellij.ide.DataManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionToolbar
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.keymap.impl.ui.KeymapPanel
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.ShowSettingsUtil
+import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.ui.components.JBLabel
@@ -25,6 +36,7 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import java.awt.Component
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JCheckBox
 import javax.swing.text.JTextComponent
@@ -117,7 +129,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                 }
                 row(ImuxBundle.message("voice.settings.shortcut.label")) {
                     link(ImuxBundle.message("voice.settings.shortcut.configure")) {
-                        ShowSettingsUtil.getInstance().showSettingsDialog(null, "preferences.keymap")
+                        openVoiceShortcutSettings(it.source as Component)
                     }.comment(
                         ImuxBundle.message("voice.settings.shortcut.comment"),
                         maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
@@ -287,3 +299,40 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
 /** 搜狗输入法官方下载页：语音助手是输入法的语音组件，不单独提供下载。 */
 internal fun sogouDownloadUrl(windows: Boolean = SystemInfo.isWindows): String =
     if (windows) "https://pinyin.sogou.com/" else "https://pinyin.sogou.com/mac/"
+
+private fun openVoiceShortcutSettings(source: Component) {
+    val context = DataManager.getInstance().getDataContext(source)
+    val settings = Settings.KEY.getData(context)
+    val keymap = settings?.find(KeymapPanel::class.java)
+    if (settings != null && keymap != null) {
+        // 复用当前设置窗口，保留尚未应用的修改；select 的回调不保证 UI 已初始化。
+        settings.select(keymap).doWhenDone {
+            settings.getConfigurableWithInitializedUiComponent("preferences.keymap", true)
+            clearVoiceKeymapFilters(keymap)
+            keymap.selectAction("imux.VoiceDictation")
+        }
+    } else {
+        ShowSettingsUtil.getInstance().showSettingsDialog(CommonDataKeys.PROJECT.getData(context), KeymapPanel::class.java) {
+            it.selectAction("imux.VoiceDictation")
+        }
+    }
+}
+
+private fun clearVoiceKeymapFilters(keymap: KeymapPanel) {
+    // showOption 只清文字与按键筛选。262 的 KeymapEdit 工具栏以警告图标表示系统
+    // 冲突筛选；复用它的原生 ToggleAction，不依赖内部文案类或私有字段。
+    // 每次跳转现查，不保存组件或监听器；动作组包含当前隐藏的冲突筛选按钮。
+    val context = DataManager.getInstance().getDataContext(keymap)
+    UIUtil.uiTraverser(keymap)
+        .filter(ActionToolbar::class.java)
+        .filter { it.place == "KeymapEdit" }
+        .mapNotNull { it.actionGroup as? DefaultActionGroup }
+        .flatMap { it.childActionsOrStubs.asIterable() }
+        .filterIsInstance<ToggleAction>()
+        .filter { it.templatePresentation.icon == AllIcons.General.ShowWarning }
+        .forEach { action ->
+            val event = AnActionEvent.createEvent(action, context, null, ActionPlaces.UNKNOWN, ActionUiKind.NONE, null)
+            if (action.isSelected(event)) action.setSelected(event, false)
+        }
+    keymap.showOption("")
+}
