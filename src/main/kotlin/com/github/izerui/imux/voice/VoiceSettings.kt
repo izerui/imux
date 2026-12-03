@@ -6,6 +6,7 @@ import com.intellij.openapi.components.SerializablePersistentStateComponent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
+import com.intellij.util.xmlb.annotations.OptionTag
 
 /**
  * 语音听写的应用级设置。与搜狗识别相关的路径、开关都在这里；
@@ -44,12 +45,13 @@ class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(V
  * @param lastWorkingVersion 上次成功识别所用的搜狗版本，用于检测其升级后提示。
  */
 data class VoiceSettingsState(
-    @JvmField val enabled: Boolean = true,
-    @JvmField val nodePath: String = "",
-    @JvmField val sogouAppPath: String = "",
-    @JvmField val autoSubmit: Boolean = true,
-    @JvmField val autoSubmitDelaySeconds: Int = 3,
-    @JvmField val stopAfterSend: Boolean = false,
-    @JvmField val language: String = "zh-cmn-Hans-CN",
-    @JvmField val lastWorkingVersion: String = "",
+    // XML 持久化会跳过未标注的 final 字段；保留不可变状态，并显式声明原有配置键。
+    @field:OptionTag @JvmField val enabled: Boolean = true,
+    @field:OptionTag @JvmField val nodePath: String = "",
+    @field:OptionTag @JvmField val sogouAppPath: String = "",
+    @field:OptionTag @JvmField val autoSubmit: Boolean = true,
+    @field:OptionTag @JvmField val autoSubmitDelaySeconds: Int = 3,
+    @field:OptionTag @JvmField val stopAfterSend: Boolean = false,
+    @field:OptionTag @JvmField val language: String = "zh-cmn-Hans-CN",
+    @field:OptionTag @JvmField val lastWorkingVersion: String = "",
 )

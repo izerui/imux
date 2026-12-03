@@ -24,7 +24,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Run path-related tests
+      - name: Run session and settings tests
         run: >
           ./gradlew.bat test --console=plain
           --tests "com.github.izerui.imux.session.AgentHomesTest"
@@ -35,6 +35,7 @@ jobs:
           --tests "com.github.izerui.imux.session.CodexRuntimeIndexTest"
           --tests "com.github.izerui.imux.session.ClaudeRuntimeIndexTest"
           --tests "com.github.izerui.imux.session.ProcessProbesTest"
+          --tests "com.github.izerui.imux.voice.VoiceSettingsTest"
           --tests "com.github.izerui.imux.watch.SessionStoreWatcherTest"
           --tests "com.github.izerui.imux.terminal.AgentCommandTest"
           --tests "com.github.izerui.imux.terminal.ShellDialectTest"
