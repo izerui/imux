@@ -43,7 +43,7 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
                 runCatching {
                     when (event) {
                         "UserPromptSubmit", "Stop", "StopFailure" -> {
-                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event!!, sessionId)
+                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event, sessionId)
                             JsonObject()
                         }
                         "PostToolUse", "PostToolUseFailure" -> {
