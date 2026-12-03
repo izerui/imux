@@ -24,6 +24,8 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     private var finishRequestedAt: Long? = null
     private var endedAt: Long? = null
     private var externalSequence = 0L
+    /** 当前这段「执行中」从何时开始（开始信号、会话记录判定开工或首次上报），供「刚才：…」在本轮未上报时计时。 */
+    private var activeSince: Long? = null
 
     @Synchronized
     fun acceptExternalSequence(sequence: Long?): Boolean {
@@ -37,7 +39,10 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     fun start(at: Long = clock()) {
         if (startedAt?.let { it > at } == true) return
         if (endedAt?.let { it > at } == true) return
-        if (value.reportedAt?.let { it > at } != true) value = ProgressSnapshot(active = true)
+        if (value.reportedAt?.let { it > at } != true) {
+            value = ProgressSnapshot(active = true)
+            activeSince = at
+        }
         runtimeSeenActive = false
         if (waitingChangedAt?.let { it < at } != false) {
             externalWaiting = false
@@ -90,6 +95,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
                 val firstUnstampedStart = transition.timestampMillis == null && !runtimeSeenActive && value.active
                 if (!firstUnstampedStart) {
                     value = ProgressSnapshot(active = true)
+                    activeSince = at
                 }
                 if (waitingChangedAt?.let { it <= at } != false) externalWaiting = false
                 runtimeSeenActive = true
@@ -111,7 +117,10 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             // 停止钩子之后运行态仍忙（等后台 agent、后台命令、其它停止钩子让 CLI 继续），就照实显示「执行中」。
             // 不另设宽限期强行收起：进度条与标签图标共用同一个运行态（见 sessionProgressNotice），
             // 图标停了它自然收起；自行收起只会让两者不一致，下一拍又被忙碌采样重开、把已上报的进度清空。
-            if (!value.active) value = ProgressSnapshot(active = true)
+            if (!value.active) {
+                value = ProgressSnapshot(active = true)
+                activeSince = sampledAt
+            }
             value = value.copy(active = true, waiting = waiting ?: externalWaiting, endReason = null)
             runtimeSeenActive = true
             return
@@ -137,7 +146,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     @Synchronized
     fun toolActivity(action: String, at: Long = clock()) {
         if (!value.active) return
-        val since = value.reportedAt ?: startedAt ?: return
+        val since = value.reportedAt ?: activeSince ?: return
         if (at - since >= RECENT_ACTION_AFTER_MILLIS) value = value.copy(recentAction = action)
     }
 

@@ -11,6 +11,8 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +58,10 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 }
             }
 
+            // 每次工具完成都会走这里，且 Claude 只等 1 秒：开着模态对话框（如设置页）也要立即执行，
+            // 否则回复超时作废、计数却在对话框关闭后照样累加，白白用掉本轮的提醒额度。
             override suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? =
-                withContext(Dispatchers.EDT) {
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (project.isDisposed) return@withContext null
                     val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext null
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
@@ -69,7 +73,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                     com.github.izerui.imux.progress.progressNudgeText(settings.language.isChinese())
                 }
 
-            override suspend fun backgroundReturned() = withContext(Dispatchers.EDT) {
+            override suspend fun backgroundReturned() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 if (project.isDisposed) return@withContext
                 val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
                 com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).backgroundReturned(key)

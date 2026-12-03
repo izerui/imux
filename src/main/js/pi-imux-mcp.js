@@ -55,13 +55,15 @@ export default function (pi) {
  * 进度提醒：主会话每完成一次工具调用，就问插件「现在要不要提醒 AI 上报进度」（与 Claude 钩子同一个入口、同样的请求体）。
  * 要提醒时，只在下一次请求模型的消息末尾临时附加一句：`context` 拿到的是副本，不写进会话历史和会话文件，
  * 界面上也不显示，所以手机桥接和会话报告都读不到，后续请求也不会带着旧提醒。
- * 不 await 插件、短超时、吞掉一切错误：插件慢或不可达时只是少一次提醒，不能拖慢或打断 Pi。
+ * 处理函数把这次询问的 Promise 交还给 Pi：Pi 会等扩展事件处理完再发下一次请求，提醒才能赶上紧接着的那次请求
+ * （不交还的话，询问几乎总是输给下一次请求，提醒晚一拍）。等待以 300 ms 为上限，并吞掉一切错误：
+ * 插件慢或不可达时只是少一次提醒，不能拖慢或打断 Pi。
  */
 function registerProgressNudge(pi, state) {
   pi.on("tool_execution_end", (event) => {
     if (event?.parentToolCallId || typeof event?.toolName !== "string") return;
     const { url, token } = state.imux_session;
-    Promise.resolve()
+    return Promise.resolve()
       .then(() => fetch(`${url}?progress-hook`, {
         method: "POST",
         headers: {
@@ -81,6 +83,10 @@ function registerProgressNudge(pi, state) {
         if (typeof text === "string" && text) state.pendingNudge = text;
       })
       .catch(() => {});
+  });
+  // 一轮结束时还没送出的提醒作废：不能附到用户下一轮第一句话后面。
+  pi.on("agent_end", () => {
+    state.pendingNudge = undefined;
   });
   pi.on("context", (event) => {
     const text = state.pendingNudge;

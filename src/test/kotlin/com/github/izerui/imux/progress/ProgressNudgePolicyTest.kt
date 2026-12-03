@@ -75,7 +75,7 @@ class ProgressNudgePolicyTest {
         policy.turnStarted(0)
         policy.reported(0)
         policy.backgroundReturned()
-        assertEquals(NudgeReason.BACKGROUND, policy.toolCompleted("Agent", false, 5 * sec))
+        assertEquals(NudgeReason.BACKGROUND, policy.toolCompleted("Read", false, 5 * sec))
     }
 
     @Test fun `上报清除待提醒的后台返回`() {
@@ -113,14 +113,33 @@ class ProgressNudgePolicyTest {
         assertEquals(NudgeReason.START, policy.toolCompleted("Read", false, 2 * sec))
     }
 
-    @Test fun `本轮结束后计数与次数全部清零`() {
+    @Test fun `本轮结束后开工提醒额度清零`() {
         policy.turnStarted(0)
         policy.toolCompleted("Read", false, 1 * sec)
         assertEquals(NudgeReason.START, policy.toolCompleted("Read", false, 2 * sec))
+        policy.turnEnded()
+        // 不发开始信号，靠第一次工具完成自启动，确认清零来自 turnEnded 而不是 turnStarted
+        assertNull(policy.toolCompleted("Read", false, 11 * sec))
+        assertEquals(NudgeReason.START, policy.toolCompleted("Read", false, 12 * sec))
+    }
+
+    @Test fun `本轮结束后待提醒的后台返回不带入下一轮`() {
+        policy.turnStarted(0)
+        policy.reported(0)
         policy.backgroundReturned()
         policy.turnEnded()
         policy.turnStarted(10 * sec)
+        policy.reported(10 * sec)
         assertNull(policy.toolCompleted("Read", false, 11 * sec))
-        assertEquals(NudgeReason.START, policy.toolCompleted("Read", false, 12 * sec))
+    }
+
+    @Test fun `子任务工具自身的完成不算处理过结果`() {
+        policy.turnStarted(0)
+        policy.reported(0)
+        policy.backgroundReturned()
+        assertNull(policy.toolCompleted("Agent", false, 5 * sec))
+        assertEquals(NudgeReason.BACKGROUND, policy.toolCompleted("Read", false, 6 * sec))
+        val task = ProgressNudgePolicy().apply { turnStarted(0); reported(0); backgroundReturned() }
+        assertNull(task.toolCompleted("Task", false, 5 * sec))
     }
 }

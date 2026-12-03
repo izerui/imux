@@ -116,8 +116,8 @@ class PiPluginMcpBehaviorTest {
 
     @Test fun `主会话工具结束后下一次请求临时附加提醒且只附加一次`() {
         val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
-            for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "read", isError: false}, {});
-            await settle();
+            // 不额外等待：Pi 会 await 扩展处理函数，下一次请求前提醒必须已经就位
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "read", isError: false}, {});
             const messages = [{role: "user", content: [{type: "text", text: "hi"}]}];
             const first = await on("context")[0]({messages}, {});
             const second = await on("context")[0]({messages}, {});
@@ -133,6 +133,16 @@ class PiPluginMcpBehaviorTest {
         assertEquals("N", appended[1].asJsonObject.getAsJsonArray("content")[0].asJsonObject["text"].asString)
         assertTrue("第二次请求不再带旧提醒", result["second"].isJsonNull)
         assertEquals("原消息列表不被改动", 1, result["original"].asInt)
+    }
+
+    @Test fun `一轮结束时丢掉还没送出的提醒`() {
+        val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "read", isError: false}, {});
+            for (const h of on("agent_end")) await h({}, {});
+            const out = await on("context")[0]({messages: []}, {});
+            console.log(JSON.stringify({out: out ?? null}));
+        """)
+        assertTrue("上一轮的提醒不能带进下一轮的第一句话", result["out"].isJsonNull)
     }
 
     @Test fun `出错的工具以出错事件上报`() {

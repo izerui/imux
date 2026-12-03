@@ -57,7 +57,8 @@ internal class ProgressNudgePolicy {
         if (!started) turnStarted(at)
         toolsSinceReport++
         toolsSinceNudge++
-        if (backgroundPending) toolsSinceBackground++
+        // Claude 前台子任务先发 SubagentStop、紧接着才是子任务工具自身的完成；那一次只是把结果交回来，不算 AI 已处理过结果。
+        if (backgroundPending && tool !in SUBAGENT_TOOLS) toolsSinceBackground++
         if (failed || tool in WAIT_FOR_USER_TOOLS) return null
         if (nudges >= MAX_PER_TURN) return null
         val last = lastNudgeAt
@@ -103,6 +104,7 @@ internal class ProgressNudgePolicy {
         const val MAX_STALE = 2
         const val MAX_PER_TURN = 3
         val WAIT_FOR_USER_TOOLS = setOf("AskUserQuestion", "ExitPlanMode")
+        val SUBAGENT_TOOLS = setOf("Agent", "Task")
         private const val REPORT_PROGRESS = "report_progress"
     }
 }

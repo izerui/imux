@@ -73,4 +73,14 @@ class ProgressNudgeStoreTest {
         assertEquals("Read", progressActionLabel("Read", "  "))
         assertEquals(80, progressActionLabel("Bash", "说".repeat(201)).length)
     }
+
+    @Test fun `只由会话记录判定开工的一轮在未上报时也显示刚才的动作`() {
+        val transition = com.github.izerui.imux.turn.TurnTransition(
+            com.github.izerui.imux.turn.TurnState.IDLE, com.github.izerui.imux.turn.TurnState.WORKING,
+            com.github.izerui.imux.turn.TurnEvent.NONE, now,
+        )
+        store.observe("s", active = true, waiting = false, transitions = listOf(transition), sampledAt = now)
+        store.toolCompleted("s", "shell", false, "shell", now + 46_000)
+        assertEquals("shell", store.snapshot("s").recentAction)
+    }
 }
