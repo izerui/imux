@@ -95,7 +95,7 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
 
         /**
          * 是否在该上报进度的时刻（刚开工、子任务返回、久未上报）悄悄提醒 AI 一句「上报一下当前工作进度」。
-         * 关闭后钩子仍在、照常计数与显示「刚才：…」，只是不再返回提醒，正在运行的会话立即生效。Codex 不做提醒。
+         * 关闭后钩子仍在、照常计数，只是不再返回提醒、也不占提醒额度，正在运行的会话立即生效。Codex 不做提醒。
          */
         var progressNudgeEnabled: Boolean by property(true)
 

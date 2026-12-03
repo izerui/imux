@@ -60,15 +60,14 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
 
             // 每次工具完成都会走这里，且 Claude 只等 1 秒：开着模态对话框（如设置页）也要立即执行，
             // 否则回复超时作废、计数却在对话框关闭后照样累加，白白用掉本轮的提醒额度。
-            override suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? =
+            override suspend fun toolCompleted(tool: String, failed: Boolean): String? =
                 withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (project.isDisposed) return@withContext null
                     val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext null
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
-                    val action = com.github.izerui.imux.progress.progressActionLabel(tool, description)
                     val settings = com.github.izerui.imux.settings.ImuxSettings.getInstance()
                     // 关闭开关时照常计数，但不提醒、不占额度；正在运行的会话打开开关后立即生效。
-                    store.toolCompleted(key, tool, failed, action, allowNudge = settings.state.progressNudgeEnabled)
+                    store.toolCompleted(key, tool, failed, allowNudge = settings.state.progressNudgeEnabled)
                         ?: return@withContext null
                     com.github.izerui.imux.progress.progressNudgeText(settings.language.isChinese())
                 }

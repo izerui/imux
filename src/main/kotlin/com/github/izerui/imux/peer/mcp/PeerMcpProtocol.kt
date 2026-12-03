@@ -21,7 +21,7 @@ interface PeerToolsBackend {
     suspend fun progress(args: JsonObject): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
     suspend fun lifecycle(event: String, sessionId: String) = Unit
     /** 主会话一次工具调用完成；返回要悄悄送给 AI 的进度提醒，null 为不提醒。 */
-    suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? = null
+    suspend fun toolCompleted(tool: String, failed: Boolean): String? = null
     /** 子任务（或后台任务）返回了结果。 */
     suspend fun backgroundReturned() = Unit
     suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
@@ -50,7 +50,7 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
                             val tool = root.text("tool_name")
                             if (!main || tool.isNullOrBlank()) return@runCatching JsonObject()
                             val failed = event == "PostToolUseFailure"
-                            val nudge = backend.toolCompleted(tool, failed, root.text("tool_description"))
+                            val nudge = backend.toolCompleted(tool, failed)
                             // 出错时 AI 正在查错，不插话：只计数，一律不回提醒。
                             if (nudge.isNullOrBlank() || failed) JsonObject() else nudgeReply(nudge)
                         }

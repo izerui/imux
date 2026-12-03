@@ -27,8 +27,6 @@ data class TurnTransition(
 data class TurnParseResult(
     val state: TurnState,
     val transitions: List<TurnTransition>,
-    /** 仅 Codex：本批记录里最后一次工具调用的名字，供进度条「刚才：…」；Claude、Pi 由钩子／扩展直接给出，这里不产出。 */
-    val lastTool: String? = null,
 ) {
     val event: TurnEvent
         get() = transitions.lastOrNull { it.event != TurnEvent.NONE }?.event ?: TurnEvent.NONE
@@ -43,18 +41,15 @@ data class TurnParseResult(
  * 进度提醒（该报时刻悄悄提醒 AI 上报进度，见 progress/ProgressNudgePolicy）三端结论：
  * - Claude Code：`--settings` 注入的 http 钩子（PostToolUse 等）回 `additionalContext`，不需用户确认。
  * - Pi：插件扩展在工具结束时询问插件，经 `context` 事件只给下一次请求临时附加，不写会话文件。
- * - Codex：**不做提醒**——它的外部钩子首次需要用户信任，违反「不弹确认」；只从这里解析的 [TurnParseResult.lastTool]
- *   得到进度条「刚才：…」，以及进度线平滑等界面改进。
+ * - Codex：**不做提醒**——它的外部钩子首次需要用户信任，违反「不弹确认」；只享有进度线平滑等界面改进。
  */
 object TurnSignalParser {
 
     fun parse(agentType: AgentType, previous: TurnState, lines: List<String>): TurnParseResult {
         var state = previous
         val transitions = mutableListOf<TurnTransition>()
-        var lastTool: String? = null
 
         for (line in lines) {
-            if (agentType == AgentType.CODEX) codexTool(line)?.let { lastTool = it }
             val signal = when (agentType) {
                 AgentType.CLAUDE -> claudeSignal(line)
                 AgentType.CODEX -> codexSignal(line)
@@ -74,15 +69,7 @@ object TurnSignalParser {
             state = signal.state
         }
 
-        return TurnParseResult(state, transitions, lastTool)
-    }
-
-    /** Codex 的工具调用记录：`response_item` 且 `payload.type` 以 `_call` 结尾；有 name 用 name，否则用类型名去掉 `_call`。只认顶层字段。 */
-    private fun codexTool(line: String): String? {
-        if (JsonLineScanner.topLevelStringValue(line, "type") != "response_item") return null
-        val type = JsonLineScanner.objectStringValue(line, "payload", "type") ?: return null
-        if (!type.endsWith("_call")) return null
-        return JsonLineScanner.objectStringValue(line, "payload", "name") ?: type.removeSuffix("_call")
+        return TurnParseResult(state, transitions)
     }
 
     private class Signal(val state: TurnState, val eventOnIdle: TurnEvent)

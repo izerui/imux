@@ -127,7 +127,7 @@ AI 常常忘了报，尤其是在等后台任务的时候，用户只好在对�
 
 上述阈值（开工 2 次 / 久未上报 15 次 + 3 分钟 / 间隔 6 次 + 90 秒 / 每轮 3 次）是按实测分布定的初值：80% 分位的最长空档是 19 次、约 5 分钟，久未上报只抓这类真正的长空档。阈值集中放在策略类的常量里，上线后按复测结果调整。
 
-**取舍**：比起更频繁的告知，长任务中进度条仍可能有一段不动；这段时间由第 3 节的「刚才：<动作>」补上，界面不空。
+**取舍**：比起更频繁的告知，长任务中进度条仍可能有一段不动。
 
 ### 2. 各 CLI 怎么把告知送到 AI
 
@@ -222,3 +222,6 @@ python3 -I docs/superpowers/scripts/progress-stats.py [起始日期] [会话目�
 - **平滑动画不用 `JBAnimator`**：`com.intellij.util.animation.JBAnimator` / `Animation` 在 262 上标着 `@ApiStatus.Experimental`，直接引用会被插件验证器报出；改用 `javax.swing.Timer`，只在动画期间运行，组件移出界面即停。
 - **Pi 走同一个钩子入口**：扩展向 `SESSION_MCP_PATH?progress-hook` 发与 Claude 同形的请求体（`hook_event_name` + `tool_name`），没有另开 `?progress-nudge`。
 - **三端结论**写在 `TurnSignalParser` 的 KDoc（仓库里没有 `AgentCommand.kt`）。
+- **「刚才：<动作>」已删除**（用户试用后决定）：实际显示的是 `exec_command` 这类内部工具名，对人没有意义。第 3 节的动作文字一项作废，只保留进度线平滑；钩子也不再读 `tool_input.description`。
+- **等用户确认时不提醒**：除了按工具名排除，进度记录处于「等待确认」时（Claude 运行态、Pi `ui_prompt_start`、Codex 屏幕控件）工具完成只计数、不提醒、不占额度。
+- **开关关闭期间不占提醒额度**：关闭时只计数；同一轮里再打开，额度仍在。

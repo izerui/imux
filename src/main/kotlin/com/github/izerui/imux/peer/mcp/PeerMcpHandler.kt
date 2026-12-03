@@ -36,9 +36,8 @@ internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use
                 require(value.length <= 256)
                 result.addProperty(name, value)
             }
-            // 进度提醒与「刚才：…」只要工具名和 Bash 的说明；字段异常时只丢这一项，不能让整个钩子失败。
+            // 进度提醒只要工具名；字段异常时只丢这一项，不能让整个钩子失败。
             "tool_name" -> optionalString(reader)?.takeIf { it.length <= 256 }?.let { result.addProperty(name, it) }
-            "tool_input" -> toolDescription(reader)?.let { result.addProperty("tool_description", it) }
             else -> reader.skipValue()
         }
     }
@@ -48,20 +47,5 @@ internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use
     result
 }
 
-private const val MAX_TOOL_DESCRIPTION = 80
-
 private fun optionalString(reader: JsonReader): String? =
     if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
-
-/** 只取 `tool_input.description`（截到 80 字），其余参数一概跳过，不建 JSON 树。 */
-private fun toolDescription(reader: JsonReader): String? {
-    if (reader.peek() != JsonToken.BEGIN_OBJECT) return null.also { reader.skipValue() }
-    var description: String? = null
-    reader.beginObject()
-    while (reader.hasNext()) {
-        if (reader.nextName() == "description") description = optionalString(reader)?.take(MAX_TOOL_DESCRIPTION)
-        else reader.skipValue()
-    }
-    reader.endObject()
-    return description
-}

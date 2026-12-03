@@ -68,20 +68,18 @@ internal class TurnProgressStore : Disposable {
     }
 
     /**
-     * 主会话一次工具调用完成：记下刚才的动作给进度条，并返回此刻是否该提醒 AI 上报（null 为不提醒）。
+     * 主会话一次工具调用完成：返回此刻是否该提醒 AI 上报（null 为不提醒）。
      * 是否真的送出提醒由调用方按设置开关决定；这里只负责计数与判断。
      */
     fun toolCompleted(
         sessionId: String,
         tool: String,
         failed: Boolean,
-        action: String,
         at: Long = System.currentTimeMillis(),
         allowNudge: Boolean = true,
     ): NudgeReason? {
         var reason: NudgeReason? = null
         update(sessionId) {
-            it.toolActivity(action, at)
             // 等用户确认时、或设置里关了提醒时：只计数，不提醒，也不占本轮的提醒额度。
             val quiet = !allowNudge || it.snapshot().waiting
             reason = nudge(sessionId).toolCompleted(tool, failed || quiet, at)

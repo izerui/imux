@@ -69,10 +69,6 @@ class TurnWatcher(
     /** All boundaries in the last poll, including aborts and a finish followed by another start. */
     fun progressTransitions(sessionId: String): List<TurnTransition> = progressTransitions[sessionId].orEmpty()
 
-    /** Codex 最近一次工具调用名（见 [TurnParseResult.lastTool]）；取走即清除，同一条只交给进度条一次。 */
-    private val progressTools = ConcurrentHashMap<String, String>()
-    fun takeProgressTool(sessionId: String): String? = progressTools.remove(sessionId)
-
     /** 仅返回本次 poll 确认收口的失败消息，调用方必须匹配当前源记录。 */
     fun settledFailureMessageId(sessionId: String): String? = settledFailures[sessionId]
 
@@ -135,7 +131,6 @@ class TurnWatcher(
         piSettled.remove(sessionId)
         settledFailures.remove(sessionId)
         progressTransitions.remove(sessionId)
-        progressTools.remove(sessionId)
     }
 
     /**
@@ -184,7 +179,6 @@ class TurnWatcher(
     fun poll(): List<String> {
         settledFailures.clear()
         progressTransitions.clear()
-        progressTools.clear()
         val completed = mutableListOf<String>()
         for ((sessionId, entry) in entries) {
             val fileEvent = advance(sessionId, entry)
@@ -237,7 +231,6 @@ class TurnWatcher(
             val lines = appended.lines()
             val result = TurnSignalParser.parse(entry.agentType, entry.state, lines)
             progressTransitions[sessionId] = result.transitions
-            result.lastTool?.let { progressTools[sessionId] = it }
             if (entry.agentType == AgentType.PI) {
                 lastPiMessageId(lines)?.let { entry.lastPiMessageId = it }
             }
