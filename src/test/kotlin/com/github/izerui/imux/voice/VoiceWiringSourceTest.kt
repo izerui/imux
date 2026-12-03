@@ -112,7 +112,7 @@ class VoiceWiringSourceTest {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         // 与关闭功能、出错时同一条丢弃路径：清掉攒着的整段、收起倒计时，不停录音
         assertTrue(c.contains("fun startOver() = discardPending()"))
-        assertTrue(c.contains("private fun discardPending() { pendingSend.drop() countdownJob?.cancel() emitPending() }"))
+        assertTrue(c.contains("private fun discardPending() { speech()?.userSent() pendingSend.drop() countdownJob?.cancel() emitPending() }"))
     }
 
     @Test
@@ -120,7 +120,7 @@ class VoiceWiringSourceTest {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         assertTrue(c.contains("} else if (!state.autoSubmit && pendingSend.isWaiting) { flushPending() }"))
         // 只有开着自动发送才进倒计时
-        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(text) restartCountdown() } else { deliver(text, execute = options.autoSubmit) }"))
+        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(heard) restartCountdown() } else { deliver(heard, execute = options.autoSubmit) }"))
     }
 
     @Test
@@ -132,7 +132,7 @@ class VoiceWiringSourceTest {
             ),
         )
         // 0 秒时 onFinal 不进倒计时，每句直接带回车投递
-        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(text) restartCountdown() } else { deliver(text, execute = options.autoSubmit) }"))
+        assertTrue(c.contains("if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) { pendingSend.append(heard) restartCountdown() } else { deliver(heard, execute = options.autoSubmit) }"))
     }
 
     @Test
@@ -153,7 +153,7 @@ class VoiceWiringSourceTest {
         // 自动发出后的停止判断：换会话期间不停
         assertTrue(c.contains("if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop()"))
         // 手动回车那条路不受影响
-        assertTrue(c.contains("if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()"))
+        assertTrue(c.contains("if (!manualSend.enterPressed()) return speech()?.userSent() if (shouldStopAfterSend(settings.state, service.state)) stop()"))
     }
 
     @Test
@@ -204,8 +204,8 @@ class VoiceWiringSourceTest {
     fun `自动发出与手动回车发出都按设置停止录音`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         assertTrue(c.contains("VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)"))
-        assertTrue(c.contains("if (executed) { manualSend.reset() if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
-        assertTrue(c.contains("if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()"))
+        assertTrue(c.contains("if (executed) { speech()?.userSent() manualSend.reset() if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
+        assertTrue(c.contains("if (!manualSend.enterPressed()) return speech()?.userSent() if (shouldStopAfterSend(settings.state, service.state)) stop()"))
         val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
         assertTrue(n.contains("view.keyEventsFlow.collect { if (isPlainEnterPress(it.awtEvent)) controller.userPressedEnter(file) }"))
         assertTrue("标签释放时停止监听按键", n.contains("enterJob.cancel()"))
@@ -219,6 +219,46 @@ class VoiceWiringSourceTest {
         assertTrue(c.contains("fun cancel() { cancelled = true discardPending() manualSend.reset() if (service.state.inSession) stop() }"))
         // 停止过程中吐出的最后一句不再放进去，下一轮开始才恢复
         assertTrue(c.contains("if (cancelled) return@onEdt"))
-        assertTrue(c.contains("if (state == VoiceState.STARTING) { manualSend.reset() cancelled = false }"))
+        assertTrue(c.contains("if (state == VoiceState.STARTING) { readingCut.sentenceEnded() manualSend.reset() cancelled = false }"))
+    }
+
+    @Test
+    fun `朗读时只听口令：没喊停的字不显示不投递，喊停后停声且只要口令之后的，话发出去再念新的回复`() {
+        val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
+        val part = c.substringAfter("private fun userPart(text: String): String {").substringBefore("private fun rememberPreview(")
+        assertTrue(part.contains("if (speech != null && speech.isReadingAloud()) { val stop = VoiceStopWords.find(text, speech.spokenText())"))
+        assertTrue(part.contains("if (stop < 0) { readingCut.skip(VoiceStopWords.countChars(text)) return \"\" } speech.stopForUser() readingCut.skip(stop) }"))
+        // 临时结果与整句都走它；只剩朗读的字时不推迟发送、不投递
+        val temp = c.substringAfter("override fun onTemp(text: String) {").substringBefore("override fun onFinal(")
+        assertTrue(temp.contains("val shown = userPart(text) rememberPreview(text, shown) if (shown.isBlank()) return"))
+        val fin = c.substringAfter("override fun onFinal(text: String) {").substringBefore("override fun onError(")
+        assertTrue(fin.contains("val heard = userPart(text) readingCut.sentenceEnded() if (heard.isBlank()) return"))
+        assertTrue(fin.contains("pendingSend.append(heard)"))
+        assertTrue(fin.contains("deliver(heard, execute = options.autoSubmit)"))
+        // 新一轮录音从头记
+        assertTrue(c.contains("if (state == VoiceState.STARTING) { readingCut.sentenceEnded() manualSend.reset() cancelled = false }"))
+        // 话发出去、不发了：朗读接着念新的回复
+        assertTrue(c.contains("if (executed) { speech()?.userSent() manualSend.reset()"))
+        assertTrue(c.contains("if (!manualSend.enterPressed()) return speech()?.userSent()"))
+        assertTrue(c.contains("private fun discardPending() { speech()?.userSent() pendingSend.drop()"))
+        // 喊停后自己关了麦克风或出错停了：不再等
+        assertTrue(c.contains("if (!state.inSession) speech()?.userSent()"))
+        // 朗读一侧：喊停先置位再清队列，喊停期间写下的在锁里挡掉，新一轮开始不再等
+        val sp = SourceCode("src/main/kotlin/com/github/izerui/imux/speech/SpeechService.kt").normalized
+        assertFalse(sp.contains("dictating"))
+        val stop = sp.substringAfter("fun stopForUser() {").substringBefore("fun userSent()")
+        assertTrue(stop.indexOf("heldForUser = true") in 0 until stop.indexOf("player.clear()"))
+        assertTrue(sp.contains("player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !heldForUser }"))
+        assertTrue(sp.contains("SpeechCommand.Clear -> { player.clear() userSent() }"))
+        assertTrue(sp.contains("fun isReadingAloud(): Boolean = !heldForUser && player.echoReference() != null"))
+        // 朗读关掉或换会话：不再算朗读时段
+        val stopReading = sp.substringAfter("private fun stopReading() {").substringBefore("private suspend fun read(")
+        assertTrue(stopReading.contains("player.clear(forget = true)"))
+        // 听写条：显示的由控制器算好；朗读时提示口令，喊停后提示说新的要求
+        val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized
+        assertTrue(n.contains("val shown = controller.previewOf(text) onEdt { tempText = shown render() }"))
+        assertTrue(n.contains("controller.isStoppedForUser() -> \"voice.notice.listening.stopped\""))
+        assertTrue(n.contains("controller.isSpeaking() -> \"voice.notice.listening.speaking\""))
     }
 }
+

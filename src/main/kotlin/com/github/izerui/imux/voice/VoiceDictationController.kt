@@ -1,6 +1,7 @@
 package com.github.izerui.imux.voice
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.speech.SpeechService
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.SessionDecorations
 import com.intellij.notification.NotificationGroupManager
@@ -11,6 +12,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.serviceIfCreated
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +29,8 @@ import kotlinx.coroutines.launch
  *   没有新内容，才把整段一次性放进输入框并回车。停顿后补充的话会合并，不会半句先发出去。
  * - 状态变化、开关切换时刷新所有终端右上角的麦克风按钮（只在这里刷一次，不按标签重复刷）。
  * - 错误：开着语音的会话正被选中时由它的提示条显示（带重试）；看不到时才弹气泡，避免同一错误出现多次。
+ * - 朗读同时开着：念的时候归朗读，听写只听停止口令（[VoiceStopWords]），识别的字不显示、不投递、不推迟发送；
+ *   听到口令立刻停声，口令之后说的照常投递。用户的话发出去，朗读接着念新的回复。
  *
  * 所有方法与回调都在 EDT 上执行。
  */
@@ -39,6 +43,16 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
     /** 各会话标签的听写条，连同它所属的会话：倒计时每帧只通知开着语音的那个会话。 */
     private val pendingListeners = java.util.concurrent.ConcurrentHashMap<VoicePendingListener, AgentTerminalVirtualFile>()
+
+    /** 一句识别结果里朗读期间、喊停之前的字不归用户，见 [VoiceReadingCut]。 */
+    private val readingCut = VoiceReadingCut()
+
+    /** 最近一条临时结果与听写条上该显示的样子，见 [previewOf]。 */
+    @Volatile
+    private var previewSource: String? = null
+
+    @Volatile
+    private var preview = ""
 
     /** 用户按了听写条上的 ×：本轮剩下的识别结果一律丢掉，直到下一轮开始。 */
     private var cancelled = false
@@ -83,6 +97,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
                 onEdt {
                     // 新一轮开始：上一轮留在输入框里的文字与这一轮无关
                     if (state == VoiceState.STARTING) {
+                        readingCut.sentenceEnded()
                         manualSend.reset()
                         cancelled = false
                     }
@@ -94,12 +109,18 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
                         VoiceState.ERROR, VoiceState.UNAVAILABLE -> discardPending()
                         else -> Unit
                     }
+                    // 喊停后用户自己关了麦克风（或出错停了）：不会再说新的要求了，朗读不用再等，之后的回复照常念
+                    if (!state.inSession) speech()?.userSent()
                     SessionDecorations.changed()
                 }
 
             // 等待期间又开口（哪怕还没出整句）：倒计时整体往后推，一句话拆成几段说时不会先发出去半句。
             override fun onTemp(text: String) {
                 if (text.isBlank()) return
+                // 朗读期间只听停止口令，听到了立刻停声，不等这句说完
+                val shown = userPart(text)
+                rememberPreview(text, shown)
+                if (shown.isBlank()) return
                 onEdt {
                     if (pendingSend.isWaiting) {
                         pendingSend.postpone()
@@ -110,14 +131,18 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
             override fun onFinal(text: String) {
                 val options = settings.state
+                // 朗读期间没喊停的整句（喇叭声）、只说了口令的整句：没有要发的
+                val heard = userPart(text)
+                readingCut.sentenceEnded()
+                if (heard.isBlank()) return
                 onEdt {
                     // 已按 × 关闭：停止过程中吐出的最后一句不再放进去
                     if (cancelled) return@onEdt
                     if (options.autoSubmit && options.autoSubmitDelaySeconds > 0) {
-                        pendingSend.append(text)
+                        pendingSend.append(heard)
                         restartCountdown()
                     } else {
-                        deliver(text, execute = options.autoSubmit)
+                        deliver(heard, execute = options.autoSubmit)
                     }
                 }
             }
@@ -230,6 +255,48 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
      */
     fun startOver() = discardPending()
 
+    /** 朗读服务还没创建就肯定没在念；不为分辨回声去创建它。 */
+    private fun speech(): SpeechService? = ApplicationManager.getApplication().serviceIfCreated<SpeechService>()
+
+    /**
+     * 这一句（从开头累加的识别结果）里归用户的部分。朗读期间（[SpeechService.isReadingAloud]）只听停止口令：
+     * 没有口令，整句都不要；有口令就停下朗读，只要口令之后的。朗读停下以后，这一句里先前不要的字仍然切掉。
+     * 显示在听写条上的与发出去的都走这里。
+     */
+    private fun userPart(text: String): String {
+        val speech = speech()
+        if (speech != null && speech.isReadingAloud()) {
+            val stop = VoiceStopWords.find(text, speech.spokenText())
+            if (stop < 0) {
+                readingCut.skip(VoiceStopWords.countChars(text))
+                return ""
+            }
+            speech.stopForUser()
+            readingCut.skip(stop)
+        }
+        return readingCut.apply(text)
+    }
+
+    private fun rememberPreview(
+        source: String,
+        shown: String,
+    ) {
+        previewSource = source
+        preview = shown
+    }
+
+    /**
+     * 听写条上该显示的文字：朗读期间一个字也不显示，喊停后只显示口令之后用户说的。
+     * 由本类先收到同一条临时结果并算好，听写条随后来取；不是同一条时按已记下的切口现切（不再判断口令）。
+     */
+    fun previewOf(text: String): String = if (text == previewSource) preview else readingCut.apply(text)
+
+    /** 朗读正在出声：听写条提示说哪些口令可以打断。按出声与否而不按回声余量，余量结束时没有事件来刷新听写条。 */
+    fun isSpeaking(): Boolean = speech()?.snapshot?.speaking == true
+
+    /** 用户喊停了、还没发出新的要求：听写条提示「已停下，请说新的要求」。 */
+    fun isStoppedForUser(): Boolean = speech()?.snapshot?.heldForUser == true
+
     /** 录音结束时不等满等待窗口，把攒下的整段马上放进输入框。 */
     private fun flushPending() {
         pendingSend.flush()
@@ -251,6 +318,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     val state: VoiceState get() = service.state
 
     private fun discardPending() {
+        // 攒着的话不发了（取消、重新说、关掉功能）：朗读不用再等
+        speech()?.userSent()
         pendingSend.drop()
         countdownJob?.cancel()
         emitPending()
@@ -268,6 +337,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
      */
     private fun afterDelivered(executed: Boolean) {
         if (executed) {
+            // 话发出去了：朗读接着念 AI 之后的回复
+            speech()?.userSent()
             manualSend.reset()
             if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop()
         } else {
@@ -281,7 +352,9 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
      */
     fun userPressedEnter(file: AgentTerminalVirtualFile) {
         if (!isTarget(file)) return
-        if (manualSend.enterPressed() && shouldStopAfterSend(settings.state, service.state)) stop()
+        if (!manualSend.enterPressed()) return
+        speech()?.userSent()
+        if (shouldStopAfterSend(settings.state, service.state)) stop()
     }
 
     private fun deliver(

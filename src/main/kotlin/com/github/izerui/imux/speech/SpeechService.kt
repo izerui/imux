@@ -6,9 +6,6 @@ import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.terminal.SessionDecorations
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.turn.TurnEventsListener
-import com.github.izerui.imux.voice.VoiceDictationService
-import com.github.izerui.imux.voice.VoiceEventSink
-import com.github.izerui.imux.voice.VoiceState
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -40,8 +37,8 @@ data class SpeechSnapshot(
     val speaking: Boolean,
     /** 最近一次没念出来的原因；用户重试、关掉朗读或下一段念成功后清除。 */
     val error: String?,
-    /** 语音听写正在录音：朗读暂停，这期间写下的话不念（喇叭声会被麦克风收进去）。 */
-    val paused: Boolean = false,
+    /** 用户说了停止口令：这一轮后面的话都不念，等用户的话发出去（或新一轮开始）再念新的回复。 */
+    val heldForUser: Boolean = false,
 )
 
 /** 朗读状态变化。在 EDT 上回调。 */
@@ -58,7 +55,9 @@ fun interface SpeechStateListener {
  * 有进就有出：
  * - 开：会话右上角喇叭、终端右键菜单、会话面板右键、MCP 工具；同一个入口再按一次就关。
  * - 关：上述入口；会话标签关闭、工程关闭、设置里关掉总开关时自动关闭。
- * - 语音听写开始录音时立刻停声，录音期间的新话不念（喇叭的声音会被麦克风当成用户在说话）。
+ * - 和语音听写同时开：念的时候归朗读（[isReadingAloud]），听写只听停止口令（「暂停」「停下」……），识别的字不显示、不发送；
+ *   用户说了口令就停声（[stopForUser]），这一轮后面的都不念，接下来是用户说话的时间；
+ *   用户的话发出去（[userSent]）或新一轮开始后，才念新的回复。
  * - 失败：如实显示原因，提示条上可以重试这一段或关闭朗读。
  */
 @Service(Service.Level.APP)
@@ -90,9 +89,6 @@ class SpeechService(
     /** 正在读的会话 id，供「本轮完成」信号比对；只由读取协程写。 */
     @Volatile
     private var readingSessionId: String? = null
-
-    @Volatile
-    private var dictating = false
 
     private val player =
         SpeechPlayer(
@@ -128,17 +124,43 @@ class SpeechService(
 
     private fun playerIsCurrent(generation: Long): Boolean = player.isCurrent(generation)
 
-    private val voiceSink =
-        object : VoiceEventSink {
-            override fun onState(state: VoiceState) {
-                val recording = state.inSession
-                if (recording == dictating) return
-                dictating = recording
-                if (recording) player.clear()
-                // 暂停要看得到：按钮和提示条说明「听写中，暂停朗读」
-                onEdt { if (snapshot.target != null) publish(snapshot.copy(paused = recording)) }
-            }
-        }
+    /**
+     * 朗读这一阵是否还在「归朗读」的时段：正在念，或刚念完 [SpeechPlayer.ECHO_TAIL_MS] 内（识别比出声慢，
+     * 这时收到的多半还是喇叭声）。这段时间里语音听写只听停止口令，识别出的文字一律不显示、不发送。
+     * 用户已经喊停（[heldForUser]）后不算：接下来是用户说话的时间。可在任意线程调用。
+     */
+    fun isReadingAloud(): Boolean = !heldForUser && player.echoReference() != null
+
+    /** 正在念、刚念过的原文：喇叭里本来就有的词不能当成用户的停止口令。 */
+    fun spokenText(): List<String> = player.echoReference().orEmpty()
+
+    /**
+     * 用户说了停止口令：立刻停声，这一轮后面的都不念，等用户的话发出去（[userSent]）或新一轮开始再念新的回复。
+     * 可在任意线程调用。
+     */
+    fun stopForUser() {
+        // 先置位再清：清空后读取协程再入队的，会在锁里看到这个标记而被丢掉
+        heldForUser = true
+        player.clear()
+        onEdt { if (snapshot.target != null) publish(snapshot.copy(heldForUser = true)) }
+    }
+
+    /**
+     * 用户的话发出去了，或者不发了（取消、什么也没说）：不再等，之后 AI 写下的照常念。
+     * 喊停期间 AI 写下的已经丢掉，不补念。可在任意线程调用。
+     */
+    fun userSent() {
+        if (!heldForUser) return
+        heldForUser = false
+        onEdt { if (snapshot.target != null) publish(snapshot.copy(heldForUser = false)) }
+    }
+
+    /**
+     * 用户喊停了，还没把话发出去：AI 这期间写下的都不念。入队在播放器的锁里核对它，
+     * 与 [stopForUser] 先置位再清队列配合，不会漏过一段。
+     */
+    @Volatile
+    private var heldForUser = false
 
     @Volatile
     private var featureWasEnabled = SpeechSettings.getInstance().state.enabled
@@ -156,7 +178,6 @@ class SpeechService(
     }
 
     init {
-        VoiceDictationService.getInstance().addSink(voiceSink)
         settings.addListener(settingsListener)
     }
 
@@ -186,7 +207,7 @@ class SpeechService(
         if (!settings.state.enabled) return false
         stopReading()
         startReading(target)
-        publish(SpeechSnapshot(target, speaking = false, error = null, paused = dictating))
+        publish(SpeechSnapshot(target, speaking = false, error = null))
         return true
     }
 
@@ -203,7 +224,7 @@ class SpeechService(
         val text = failedText ?: return
         failedText = null
         publish(snapshot.copy(error = null))
-        player.enqueue(listOf(text)) { !dictating }
+        player.enqueue(listOf(text))
     }
 
     /** 会话标签的界面被释放：会话真的关了才关朗读（拖动标签会先拆后建，那时会话还在）。 */
@@ -246,6 +267,7 @@ class SpeechService(
     private fun stopReading() {
         // 先作废代次，再清队列：还在读的旧协程之后的入队都会被 enqueue 的锁内检查挡掉
         readerToken++
+        heldForUser = false
         reader?.cancel()
         reader = null
         readerDisposable?.let {
@@ -254,7 +276,8 @@ class SpeechService(
             Disposer.dispose(it)
         }
         failedText = null
-        player.clear()
+        // 朗读关掉或换会话：不再算朗读时段，用户马上说的话照常听写
+        player.clear(forget = true)
     }
 
     private suspend fun read(
@@ -320,11 +343,16 @@ class SpeechService(
     ) {
         if (token != readerToken) return
         when (command) {
-            SpeechCommand.Clear -> player.clear()
+            SpeechCommand.Clear -> {
+                player.clear()
+                // 新的一轮开始（多半就是用户刚发出的话）：不再等
+                userSent()
+            }
+
             is SpeechCommand.Speak -> {
                 val clean = SpeechTextCleaner.clean(command.text, placeholders())
-                // 代次与听写都在队列锁里再核对一次，见 SpeechPlayer.enqueue
-                player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !dictating }
+                // 代次与「等用户说完」都在队列锁里再核对一次，见 SpeechPlayer.enqueue
+                player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !heldForUser }
             }
         }
     }
@@ -349,8 +377,7 @@ class SpeechService(
     }
 
     override fun dispose() {
-        // 关闭阶段不再创建听写服务；读取的订阅（挂在工程消息总线上）一并释放，插件卸载时不留监听
-        ApplicationManager.getApplication().serviceIfCreated<VoiceDictationService>()?.removeSink(voiceSink)
+        // 读取的订阅（挂在工程消息总线上）一并释放，插件卸载时不留监听
         settings.removeListener(settingsListener)
         stopReading()
     }

@@ -210,4 +210,83 @@ class SpeechPlayerTest {
         Thread.sleep(100)
         assertTrue(events.toString(), events.contains("failed:一句:no device"))
     }
+
+    @Test
+    fun `正在念与刚念完的一会儿内能拿到原文，过了这段时间就算没在念`() {
+        var clock = 0L
+        val playing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val player =
+            SpeechPlayer(
+                scope,
+                { it.toByteArray() },
+                { _, _ ->
+                    playing.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                },
+                listener,
+                now = { clock },
+            )
+        assertEquals("没念过", null, player.echoReference())
+        player.enqueue(listOf("正在念的这句"))
+        assertTrue(playing.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("正在念的这句"), player.echoReference())
+        release.countDown()
+        assertTrue(idle.await(5, TimeUnit.SECONDS))
+        clock += SpeechPlayer.ECHO_TAIL_MS
+        assertEquals("刚念完：识别比出声慢，仍要比对", listOf("正在念的这句"), player.echoReference())
+        clock += 1
+        assertEquals("过了余量：不再当成回声", null, player.echoReference())
+    }
+
+    @Test
+    fun `连着念的好几段都留着比对，停下超过余量才整批清掉`() {
+        var clock = 0L
+        val player = SpeechPlayer(scope, { it.toByteArray() }, { _, _ -> clock += 10_000 }, listener, now = { clock })
+        player.enqueue(listOf("第一段", "第二段", "第三段"))
+        assertTrue(idle.await(5, TimeUnit.SECONDS))
+        // 第一段结束已过去 20 秒，但这一阵是连着念的：识别引擎可能把三段合成一句才给出
+        assertEquals(listOf("第一段", "第二段", "第三段"), player.echoReference())
+        clock += SpeechPlayer.ECHO_TAIL_MS + 1
+        assertEquals(null, player.echoReference())
+    }
+
+    @Test
+    fun `朗读整个关掉时连刚念过的也忘掉，用户马上说的话不再按朗读时段处理`() {
+        val playing = CountDownLatch(1)
+        val player =
+            SpeechPlayer(
+                scope,
+                { it.toByteArray() },
+                { _, stopped ->
+                    playing.countDown()
+                    while (!stopped()) Thread.sleep(5)
+                },
+                listener,
+            )
+        player.enqueue(listOf("念到一半"))
+        assertTrue(playing.await(5, TimeUnit.SECONDS))
+        player.clear(forget = true)
+        assertEquals(null, player.echoReference())
+    }
+
+    @Test
+    fun `被打断的那一段已经出了声，清空后仍算刚念过`() {
+        val playing = CountDownLatch(1)
+        val player =
+            SpeechPlayer(
+                scope,
+                { it.toByteArray() },
+                { _, stopped ->
+                    playing.countDown()
+                    while (!stopped()) Thread.sleep(5)
+                },
+                listener,
+            )
+        player.enqueue(listOf("念到一半"))
+        assertTrue(playing.await(5, TimeUnit.SECONDS))
+        player.clear()
+        assertEquals(listOf("念到一半"), player.echoReference())
+    }
 }
+

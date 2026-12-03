@@ -20,16 +20,16 @@ class SpeechSettingsRefreshSourceTest {
 
     /**
      * 读取协程是协作式取消：停止的一刻它可能还在读，之后它的入队必须作废，否则关掉后还念一段、换会话时先念原会话。
-     * 关掉的一方先作废代次再清队列，入队在队列锁里核对代次与听写。
+     * 关掉的一方先作废代次再清队列，入队在队列锁里核对代次。
      */
     @Test
-    fun `停止读取先作废代次再清队列，入队在锁里核对代次与听写`() {
+    fun `停止读取先作废代次再清队列，入队在锁里核对代次`() {
         val code = SourceCode("src/main/kotlin/com/github/izerui/imux/speech/SpeechService.kt").normalized
         val stop = code.substringAfter("private fun stopReading()").substringBefore("private suspend fun read(")
-        assertTrue("先作废代次", stop.indexOf("readerToken++") in 0 until stop.indexOf("player.clear()"))
+        assertTrue("先作废代次", stop.indexOf("readerToken++") in 0 until stop.indexOf("player.clear(forget = true)"))
         val run = code.substringAfter("private fun run(").substringBefore("private fun placeholders()")
         assertTrue("过期的读取不执行任何命令", run.contains("if (token != readerToken) return"))
-        assertTrue("入队在锁里再核对", run.contains("player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !dictating }"))
+        assertTrue("入队在锁里再核对", run.contains("player.enqueue(SpeechChunker.split(clean)) { token == readerToken && !heldForUser }"))
         val dispose = code.substringAfter("override fun dispose()").substringBefore("companion object")
         assertTrue("释放时停掉读取并释放订阅", dispose.contains("stopReading()"))
     }

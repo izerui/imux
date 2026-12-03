@@ -52,7 +52,6 @@ class SpeechUiTest {
     fun `开着时加红框，失败换黄框，没开没有框`() {
         assertEquals("没开：没有框", null, tool(SpeechSnapshot(other, false, null)).state().tone)
         assertEquals("开着等新回复：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, false, null)).state().tone)
-        assertEquals("听写时暂停：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, false, null, paused = true)).state().tone)
         assertEquals("正在出声：红框", NoticeTone.LIVE, tool(SpeechSnapshot(self, true, null)).state().tone)
         assertEquals("失败：黄框", NoticeTone.WARNING, tool(SpeechSnapshot(self, false, "HTTP 500")).state().tone)
     }
@@ -69,14 +68,14 @@ class SpeechUiTest {
     @Test
     fun `正在念与失败各有不同的样子`() {
         assertEquals("speech.state.speaking", tool(SpeechSnapshot(self, speaking = true, error = null)).state().title)
+        assertEquals(
+            "用户开口打断后说明在等用户说完",
+            "speech.state.held",
+            tool(SpeechSnapshot(self, speaking = false, error = null, heldForUser = true)).state().title,
+        )
         val failed = tool(SpeechSnapshot(self, speaking = false, error = "HTTP 500")).state()
         assertEquals("speech.state.failed", failed.title)
         assertEquals(NoticeTone.WARNING, failed.tone)
-    }
-
-    @Test
-    fun `听写录音时暂停朗读体现在按钮的悬停说明上`() {
-        assertEquals("speech.state.paused", tool(SpeechSnapshot(self, false, null, paused = true)).state().title)
     }
 
     @Test
@@ -103,14 +102,13 @@ class SpeechUiTest {
     private fun notice(sink: Sink) = SpeechTerminalNotice(project, "tab-1", sink, text = { key, args -> (listOf(key) + args.map { it.toString() }).joinToString(":") })
 
     @Test
-    fun `开、关、正在念、听写暂停都不弹提示`() {
+    fun `开、关、正在念都不弹提示`() {
         val sink = Sink()
         val notice = notice(sink)
         for (snapshot in listOf(
             SpeechSnapshot(null, false, null),
             SpeechSnapshot(self, speaking = false, error = null),
             SpeechSnapshot(self, speaking = true, error = null),
-            SpeechSnapshot(self, speaking = false, error = null, paused = true),
             SpeechSnapshot(other, speaking = true, error = null),
             SpeechSnapshot(null, false, null),
         )) {

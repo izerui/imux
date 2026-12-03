@@ -42,10 +42,20 @@ class SpeechPlayer(
     private val audio: SpeechAudioOut,
     private val listener: SpeechPlayerListener,
     private val prefetch: Int = 2,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
     private val queue = ArrayDeque<String>()
     private var job: Job? = null
+
+    /** 正在从喇叭出声的那一段；用来分辨麦克风听到的是不是喇叭声，见 [echoReference]。 */
+    private var playing: String? = null
+
+    /**
+     * 这一阵连着念过的各段与结束时刻。搜狗会把连着念的好几段合成一整句、念完才给出，
+     * 所以要留着整阵念过的话来比，不能只留最近几秒；停下超过 [ECHO_TAIL_MS] 才整批清掉。
+     */
+    private val recent = ArrayDeque<Pair<String, Long>>()
 
     @Volatile
     private var generation = 0L
@@ -70,17 +80,44 @@ class SpeechPlayer(
         }
     }
 
-    fun clear() {
+    /**
+     * 立刻停声、丢掉排着的。[forget] 为 true 时连「刚念过」也忘掉：朗读整个关掉时用，
+     * 之后麦克风听到的不再按朗读时段处理（喇叭声收进来的那一句已在听写一侧按切口切掉）。
+     */
+    fun clear(forget: Boolean = false) {
         val (cancelled, gen) =
             synchronized(lock) {
                 generation++
                 queue.clear()
+                // 被打断的那一段已经出了一部分声，仍算刚念过
+                finishPlayingLocked()
+                if (forget) recent.clear()
                 (job.also { job = null }) to generation
             }
         cancelled?.cancel()
         // 不管有没有正在跑的批次都报一次「没在出声」：上一批刚念完、它的「没在出声」还在去 EDT 的路上时清空，
         // 那条回调会因代次过期被丢掉，不在这里补一次，按钮就会一直显示正在念（publish 自己会去重）
         listener.speaking(false, gen)
+    }
+
+    /**
+     * 正在念、刚念过的原文；没在念且最后一段结束超过 [ECHO_TAIL_MS] 时为 null（麦克风听到的不可能是喇叭声）。
+     */
+    fun echoReference(): List<String>? =
+        synchronized(lock) {
+            val t = now()
+            val current = playing
+            // 停下超过余量：这一阵念完了，之后听到的不会是它的回声
+            if (current == null && recent.isNotEmpty() && t - recent.last().second > ECHO_TAIL_MS) recent.clear()
+            if (current == null && recent.isEmpty()) return null
+            recent.map { it.first } + listOfNotNull(current)
+        }
+
+    private fun finishPlayingLocked() {
+        val text = playing ?: return
+        playing = null
+        recent.addLast(text to now())
+        while (recent.size > RECENT_LIMIT) recent.removeFirst()
     }
 
     /** [gen] 这一批是否还有效（之后没有被清空过）。 */
@@ -129,12 +166,15 @@ class SpeechPlayer(
                         listener.speaking(true, gen)
                     }
                     try {
+                        synchronized(lock) { if (gen == generation) playing = text }
                         runInterruptible { audio.play(mp3) { gen != generation } }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         fail(gen, text, e, ahead)
                         return@coroutineScope
+                    } finally {
+                        synchronized(lock) { if (gen == generation) finishPlayingLocked() }
                     }
                 }
             }
@@ -161,5 +201,13 @@ class SpeechPlayer(
             val failure = error as? SpeechFailure ?: SpeechFailure(error.message ?: error.javaClass.simpleName, error)
             listener.failed(text, failure, gen)
         }
+    }
+
+    companion object {
+        /** 识别比出声慢：念完之后这么久内听到的话仍要和刚念的比一比，免得把回声当成用户说的。 */
+        const val ECHO_TAIL_MS = 3_000L
+
+        /** 一直念个不停时最多留这么多段，够覆盖识别引擎合成的一整句。 */
+        private const val RECENT_LIMIT = 40
     }
 }

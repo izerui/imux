@@ -1,6 +1,7 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.speech.SpeechService
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.Notice
 import com.github.izerui.imux.terminal.NoticeAction
@@ -65,6 +66,8 @@ internal class VoiceTerminalNotice(
             view.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 view.keyEventsFlow.collect { if (isPlainEnterPress(it.awtEvent)) controller.userPressedEnter(file) }
             }
+        // 朗读开始、停止出声、喊停时换提示文字，随标签释放
+        SpeechService.getInstance().addListener(parent) { onEdt { render() } }
         Disposer.register(parent) {
             enterJob.cancel()
             service.removeSink(this)
@@ -84,11 +87,14 @@ internal class VoiceTerminalNotice(
             render()
         }
 
-    override fun onTemp(text: String) =
+    override fun onTemp(text: String) {
+        // 朗读时一个字也不显示（只听口令）；喊停后只显示口令之后用户说的，与发出去的一致
+        val shown = controller.previewOf(text)
         onEdt {
-            tempText = text
+            tempText = shown
             render()
         }
+    }
 
     // 连续识别：出了一句后继续聆听，临时文字清空，条仍在。
     override fun onFinal(text: String) =
@@ -135,7 +141,19 @@ internal class VoiceTerminalNotice(
         }
         return when (state) {
             VoiceState.STARTING -> notice(ImuxBundle.message("voice.notice.starting"))
-            VoiceState.RECORDING -> notice(tempText.ifEmpty { ImuxBundle.message("voice.notice.listening") })
+            VoiceState.RECORDING ->
+                notice(
+                    tempText.ifEmpty {
+                        // 朗读时说明说哪些口令能打断；喊停后提示接着说新的要求
+                        ImuxBundle.message(
+                            when {
+                                controller.isStoppedForUser() -> "voice.notice.listening.stopped"
+                                controller.isSpeaking() -> "voice.notice.listening.speaking"
+                                else -> "voice.notice.listening"
+                            },
+                        )
+                    },
+                )
             VoiceState.STOPPING -> notice(ImuxBundle.message("voice.notice.recognizing"))
             VoiceState.IDLE, VoiceState.UNAVAILABLE, VoiceState.ERROR -> null
         }

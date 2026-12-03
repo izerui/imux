@@ -82,7 +82,7 @@ internal class SpeechSessionTool(
             when {
                 !on -> "speech.action.start"
                 current.error != null -> "speech.state.failed"
-                current.paused -> "speech.state.paused"
+                current.heldForUser -> "speech.state.held"
                 current.speaking -> "speech.state.speaking"
                 else -> "speech.state.listening"
             }

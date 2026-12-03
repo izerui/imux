@@ -43,6 +43,8 @@ internal class SpeechSessionTools(
                 addProperty("feature_enabled", control.featureEnabled)
                 // 开在别的会话上：说明一下，免得模型以为没开
                 addProperty("reading_other_session", !on && snapshot.target != null)
+                // 用户说了停止口令、还没说完新的要求：这一轮剩下的不念
+                addProperty("stopped_for_user", on && snapshot.heldForUser)
                 if (on) snapshot.error?.let { addProperty("last_error", it) }
             },
         )

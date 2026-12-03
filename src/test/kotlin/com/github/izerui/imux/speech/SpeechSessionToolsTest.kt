@@ -24,8 +24,9 @@ class SpeechSessionToolsTest {
     private class FakeControl(
         var target: SpeechTarget? = null,
         override var featureEnabled: Boolean = true,
+        var held: Boolean = false,
     ) : SpeechControl {
-        override val snapshot get() = SpeechSnapshot(target, speaking = target != null, error = null)
+        override val snapshot get() = SpeechSnapshot(target, speaking = target != null && !held, error = null, heldForUser = held)
 
         override fun isTarget(target: SpeechTarget) = this.target == target
 
@@ -87,5 +88,14 @@ class SpeechSessionToolsTest {
         assertTrue(status["speaking"].asBoolean)
         assertTrue(status["feature_enabled"].asBoolean)
         assertFalse(status["reading_other_session"].asBoolean)
+        assertFalse(status["stopped_for_user"].asBoolean)
+    }
+
+    @Test
+    fun `用户说了停止口令时状态报告已为用户停下`() {
+        val status = tools(FakeControl(target = self, held = true)).run(SpeechToolAction.STATUS).value
+        assertTrue(status["enabled"].asBoolean)
+        assertFalse(status["speaking"].asBoolean)
+        assertTrue(status["stopped_for_user"].asBoolean)
     }
 }
