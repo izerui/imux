@@ -4,6 +4,7 @@ import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.util.ExecUtil
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.SystemInfo
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 
 /**
@@ -49,8 +50,46 @@ internal fun rolloutPathsFromLsof(output: String): List<String> =
         // 必须先 trim：行首多一个空格就会切出一个空段，后面所有列整体右移一位
         .mapNotNull { line ->
             line.trim().split(WHITESPACE, limit = LSOF_NAME_COLUMN).getOrNull(LSOF_NAME_COLUMN - 1)
-        }.filter { threadIdOfRollout(it) != null }
+        }.map(::decodeLsofPath)
+        .filter { threadIdOfRollout(it) != null }
         .toList()
+
+/**
+ * lsof 即使使用 -F0 也会转义路径：C locale 下中文按 UTF-8 字节写成 \xNN，
+ * 反斜杠和空白则写成 \\、\t 等。只解码一遍，避免把文件名里的字面 \xNN 再解释。
+ */
+private fun decodeLsofPath(path: String): String {
+    val input = path.toByteArray(Charsets.UTF_8)
+    val output = ByteArrayOutputStream(input.size)
+    var index = 0
+    while (index < input.size) {
+        if (input[index] == '\\'.code.toByte() && index + 1 < input.size) {
+            val escape = input[index + 1].toInt().toChar()
+            val decoded = when (escape) {
+                '\\' -> '\\'.code
+                'b' -> '\b'.code
+                'f' -> 12
+                'n' -> '\n'.code
+                'r' -> '\r'.code
+                't' -> '\t'.code
+                'x' -> if (index + 3 < input.size) {
+                    val high = input[index + 2].toInt().toChar().digitToIntOrNull(16)
+                    val low = input[index + 3].toInt().toChar().digitToIntOrNull(16)
+                    if (high != null && low != null) high * 16 + low else null
+                } else null
+                else -> null
+            }
+            if (decoded != null) {
+                output.write(decoded)
+                index += if (escape == 'x') 4 else 2
+                continue
+            }
+        }
+        output.write(input[index].toInt())
+        index++
+    }
+    return output.toString(Charsets.UTF_8)
+}
 
 /**
  * 读一个进程的 [IMUX_TAB_ENV]；读不到（进程已退出、权限不足）返回 null。

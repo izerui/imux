@@ -28,7 +28,9 @@ imux 解决这个问题：
 - **JetBrains IDE 2026.2 或更新版本**（最低 Platform build 262，不设上限；后续版本如有 API 不兼容将通过新版修复）
 - **`claude` / `codex` / `pi` 至少装好一个**，且在你的终端里直接敲命令能跑通
 
-imux 不负责安装这些 CLI，也不管它们的登录和配置。你在系统终端里能用，在 imux 里就能用——它是用你的登录 shell（`$SHELL`，取不到则用 `/bin/zsh`）启动它们的，所以你的 PATH、alias、环境变量都在。
+imux 不负责安装这些 CLI，也不管它们的登录和配置。macOS / Linux 使用你的登录 shell（`$SHELL`，取不到则用 `/bin/zsh`）启动，并加载交互配置以保留 PATH、alias 和环境变量。
+
+Windows 默认使用 PowerShell，并读取 IDE 的 Settings → Tools → Terminal → Shell path：配置了 PowerShell 或 Git Bash 等受支持的 shell 时沿用其可执行文件，未配置或配置为 cmd、WSL 等不支持的 shell 时回退到 `powershell.exe`。PowerShell 使用系统 PATH，不加载个人 profile，因此只定义在 profile 中的函数、别名不会生效。建议 Windows 使用 PowerShell；手动选择 Git Bash / MSYS2 时，Claude、Codex 切换会话后的自动跟随有限制，见文末说明。
 
 **用 Claude 的请留意 `--settings`**：imux 启动 Claude 时会用 `--settings` 为这次会话注入 hook（用于在手机上确认，见「手机桥接」），不改任何配置文件，与 `settings.json` 里的设置照常合并。但命令行上的多个 `--settings` 不合并，后一个整体覆盖前一个：如果你的 alias 里自带 `--settings`，那一份在 imux 启动的会话里不生效，需要的设置请挪到 `settings.json`。
 
@@ -44,7 +46,7 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 
 1. 打开左侧边栏的 **AI Agents** 面板。
 2. 点面板右上角 **+**，选 Claude Code、Codex 或 Pi，新建一个会话。
-   不想切到面板的话，在 IDE 任何地方（包括正在跑的会话里）**快速连按两下 ⌘**（Windows / Linux 为连按两下 **Alt**），窗口正中会弹出同样的选择菜单。想换成别的键，在 Keymap 里搜「新建 AI 会话」修改。
+   不想切到面板的话，在 IDE 任何地方（包括正在跑的会话里）**快速连按两下 ⌘**（Windows 为连按两下 **Ctrl**，Linux 为连按两下 **Alt**），窗口正中会弹出同样的选择菜单。想换成别的键，在 Keymap 里搜「新建 AI 会话」修改。
 3. 会话在编辑器标签页里跑起来，和你的代码文件并排——可以拖到编辑器另一侧，也可以拖到另一个窗口。同一个会话只开一个标签，不能分屏。
 
 想接着之前的聊？**双击**列表里的任意会话，imux 会用 `claude --resume` / `codex resume` / `pi --session-id` 把它捞回来。
@@ -212,7 +214,7 @@ Codex · 耗时 2 分 13 秒
 
 点气泡上的 **打开会话**，直接跳到那个标签页并滚到最新输出。
 
-**IDE 窗口不在前台时**，额外补发一条系统通知（macOS 通知中心 / Windows 通知）。点它会把对应的项目窗口提到最前面并打开会话——切出去干别的活时不会漏掉。
+**IDE 窗口不在前台时**，额外补发一条系统通知（macOS 通知中心 / Windows 通知，需系统和 IDE 允许通知）。macOS 上点击通知会唤起对应项目并打开会话；Windows 上点击只唤起最近使用的 IDE 窗口，不会自动打开通知对应的会话，请在会话面板按未读标记进入。
 
 ## 窗口标题里的状态
 
@@ -518,6 +520,8 @@ Claude Code 与 pi 的语言服务器配置体检。检查每门语言的服务�
 这两个命令会让 CLI 换一个新的会话 id，但进程不变——标签页不会关，imux 会自己把标签页认到新会话上：标题跟着变，完成提醒继续有效。一般在几秒内完成。
 
 三个 CLI 都支持，但 pi 的做法不同：Claude 与 Codex 由 imux 从进程信息推断，pi 通过 imux 自带的 `pi-imux-reporter.js` 扩展主动上报。
+
+**Windows 的 shell 限制**：上述 Claude / Codex 自动跟随需要使用 PowerShell。手动选择 Git Bash / MSYS2 时，插件目前无法把 CLI 进程可靠关联到原标签，`/clear`、`/new` 后标签及手机绑定可能仍指向旧会话。请在 Terminal 设置里改用 PowerShell，并重新打开会话。Pi 的扩展上报不受此项限制。
 
 ## 已知限制
 

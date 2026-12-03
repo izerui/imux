@@ -11,8 +11,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
-/** 解析 `ps eww` 与 `lsof` 的输出。命令本身不可测，解析必须可测。 */
+/** 覆盖平台分派与输出解析，并在 macOS 实跑 `lsof` 核对路径能否读回会话。 */
 class ProcessProbesTest {
 
     @get:Rule
@@ -110,6 +111,75 @@ class ProcessProbesTest {
             ),
             rolloutPathsFromLsof(output),
         )
+    }
+
+    @Test
+    fun `转义的中文路径经探测后能读取真实会话`() {
+        val directory = temp.newFolder("中文").toPath()
+        val rollout = directory.resolve("rollout-2026-08-06T13-59-47-019fd5a8-0890-73f3-abf8-891be422a5a6.jsonl")
+        Files.writeString(rollout, """{"type":"session_meta","payload":{"source":"cli"}}""")
+        val path = rollout.toString().replace('\\', '/')
+        val escaped = path.replace("中文", """\xe4\xb8\xad\xe6\x96\x87""")
+        val commands = mutableListOf<List<String>>()
+
+        val held = readHeldRollouts(
+            31694, isLinux = false, isWindows = false,
+            runCommand = {
+                commands += it
+                "codex 31694 me 30u REG 1,18 120847 372 $escaped\n"
+            },
+        )
+
+        assertEquals(listOf(listOf("lsof", "-p", "31694")), commands)
+        assertEquals(listOf(path), held)
+        assertTrue("解码后的路径必须能读到交互会话，不能只提取出文件名里的 id", isInteractiveCodexRollout(held.single()))
+    }
+
+    @Test
+    fun `反斜杠字面量不会被重复解码成十六进制字符`() {
+        val name = "rollout-2026-08-06T13-59-47-019fd5a8-0890-73f3-abf8-891be422a5a6.jsonl"
+        val output = """codex 1 u 30u REG 1,18 1 1 /Users/中文/\\xe4\\n/$name"""
+
+        assertEquals(listOf("/Users/中文/\\xe4\\n/$name"), rolloutPathsFromLsof(output))
+    }
+
+    @Test
+    fun `路径中的转义空白还原后仍保留在目录名中`() {
+        val name = "rollout-2026-08-06T13-59-47-019fd5a8-0890-73f3-abf8-891be422a5a6.jsonl"
+        val output = """codex 1 u 30u REG 1,18 1 1 /Users/a\tb\nc\rd\fe\bf/$name"""
+
+        assertEquals(listOf("/Users/a\tb\nc\rd\u000ce\bf/$name"), rolloutPathsFromLsof(output))
+    }
+
+    @Test
+    fun `真实 macOS 探测在 C 语言环境下读到中文目录的会话`() {
+        Assume.assumeTrue(SystemInfo.isMac)
+        val directory = temp.newFolder("中文 空格\\x41\t\n").toPath().toRealPath()
+        val rollout = directory.resolve("rollout-2026-08-06T13-59-47-019fd5a8-0890-73f3-abf8-891be422a5a6.jsonl")
+        Files.writeString(rollout, """{"type":"session_meta","payload":{"source":"cli"}}""")
+        val log = temp.newFile("lsof-output")
+
+        Files.newBufferedReader(rollout).use {
+            val held = readHeldRollouts(
+                ProcessHandle.current().pid(), isLinux = false, isWindows = false,
+                runCommand = { command ->
+                    val process = ProcessBuilder(command)
+                        .apply { environment()["LC_ALL"] = "C" }
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .redirectOutput(log)
+                        .start()
+                    try {
+                        assertTrue("lsof 没有按时结束", process.waitFor(10, TimeUnit.SECONDS))
+                        assertEquals(0, process.exitValue())
+                        log.readText()
+                    } finally {
+                        if (process.isAlive) process.destroyForcibly()
+                    }
+                },
+            )
+            assertTrue("真实 lsof 输出必须能定位已打开的会话文件：$held", rollout.toString() in held)
+            assertTrue(isInteractiveCodexRollout(held.single { path -> path == rollout.toString() }))
+        }
     }
 
     @Test

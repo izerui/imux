@@ -33,6 +33,8 @@ jobs:
           --tests "com.github.izerui.imux.session.SessionRepositoryTest"
           --tests "com.github.izerui.imux.session.SessionTitleRegeneratorTest"
           --tests "com.github.izerui.imux.session.CodexRuntimeIndexTest"
+          --tests "com.github.izerui.imux.session.ClaudeRuntimeIndexTest"
+          --tests "com.github.izerui.imux.session.ProcessProbesTest"
           --tests "com.github.izerui.imux.watch.SessionStoreWatcherTest"
           --tests "com.github.izerui.imux.terminal.AgentCommandTest"
           --tests "com.github.izerui.imux.terminal.ShellDialectTest"

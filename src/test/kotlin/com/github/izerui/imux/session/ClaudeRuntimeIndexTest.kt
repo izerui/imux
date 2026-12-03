@@ -8,6 +8,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 
 class ClaudeRuntimeIndexTest {
 
@@ -15,8 +18,10 @@ class ClaudeRuntimeIndexTest {
     val tmp = TemporaryFolder()
 
     /** 默认认为所有 pid 都活着；需要测残留时再单独指定。 */
-    private fun index(alive: (Long) -> Boolean = { true }) =
-        ClaudeRuntimeIndex(tmp.root.toPath(), alive)
+    private fun index(
+        alive: (Long) -> Boolean = { true },
+        startedAt: (Long) -> Instant? = { null },
+    ) = ClaudeRuntimeIndex(tmp.root.toPath(), alive, startedAt)
 
     private fun writeSession(
         pid: Long,
@@ -218,6 +223,108 @@ class ClaudeRuntimeIndexTest {
 
         assertEquals(setOf("活着"), loaded.keys)
         assertNull(loaded["死了"])
+    }
+
+    @Test
+    fun `存活 PID 的启动时间晚于残留文件时不认领旧会话`() {
+        val process = ProcessHandle.current()
+        val startedAt = process.info().startInstant().orElseThrow()
+        writeSession(process.pid(), "stale", kind = "bg", status = "busy")
+        Files.setLastModifiedTime(
+            tmp.root.toPath().resolve("sessions/${process.pid()}.json"),
+            FileTime.from(startedAt.minusSeconds(60)),
+        )
+
+        assertNull(ClaudeRuntimeIndex(tmp.root.toPath()).load()["stale"])
+    }
+
+    @Test
+    fun `默认进程探测保留启动后写出的会话`() {
+        val process = ProcessHandle.current()
+        writeSession(process.pid(), "current", status = "busy")
+
+        assertTrue(ClaudeRuntimeIndex(tmp.root.toPath()).load()["current"]!!.isBusy)
+    }
+
+    @Test
+    fun `启动时间超过文件精度余量时排除旧会话并保留有效会话`() {
+        val writtenAt = Instant.parse("2026-01-01T00:00:00Z")
+        writeSession(1001, "stale", kind = "bg", status = "busy")
+        writeSession(1002, "valid")
+        Files.setLastModifiedTime(
+            tmp.root.toPath().resolve("sessions/1001.json"),
+            FileTime.from(writtenAt),
+        )
+        Files.setLastModifiedTime(
+            tmp.root.toPath().resolve("sessions/1002.json"),
+            FileTime.from(writtenAt),
+        )
+
+        val loaded = index(startedAt = {
+            if (it == 1001L) writtenAt.plusMillis(2001) else writtenAt.minusSeconds(60)
+        }).load()
+
+        assertNull(loaded["stale"])
+        assertEquals(1002L, loaded["valid"]!!.pid)
+    }
+
+    @Test
+    fun `文件时间精度余量内不误删刚启动的会话`() {
+        writeSession(1001, "current")
+        val modifiedAt = Files.getLastModifiedTime(tmp.root.toPath().resolve("sessions/1001.json")).toInstant()
+
+        assertEquals(setOf("current"), index(startedAt = { modifiedAt.plusSeconds(2) }).load().keys)
+    }
+
+    @Test
+    fun `长期空闲会话不按文件年龄淘汰`() {
+        val writtenAt = Instant.parse("2020-01-01T00:00:00Z")
+        writeSession(1001, "idle")
+        Files.setLastModifiedTime(
+            tmp.root.toPath().resolve("sessions/1001.json"),
+            FileTime.from(writtenAt),
+        )
+
+        assertEquals(setOf("idle"), index(startedAt = { writtenAt.minusSeconds(60) }).load().keys)
+    }
+
+    @Test
+    fun `启动时间不可用时保留存活会话并排除死进程`() {
+        writeSession(1001, "alive")
+        writeSession(1002, "dead")
+
+        val loaded = index(alive = { it == 1001L }, startedAt = { null }).load()
+
+        assertEquals(1001L, loaded["alive"]!!.pid)
+        assertNull(loaded["dead"])
+    }
+
+    @Test
+    fun `启动时间探测异常不会丢失存活会话或其它记录`() {
+        writeSession(1001, "restricted")
+        writeSession(1002, "other")
+        val loaded = index(startedAt = {
+            if (it == 1001L) throw SecurityException("process information unavailable")
+            Instant.EPOCH
+        }).load()
+
+        assertEquals(1001L, loaded["restricted"]!!.pid)
+        assertEquals(1002L, loaded["other"]!!.pid)
+    }
+
+    @Test
+    fun `新版数字 PID 与进程时间字段仍接受文件时间校验`() {
+        val writtenAt = Instant.parse("2026-01-01T00:00:00Z")
+        val dir = File(tmp.root, "sessions").apply { mkdirs() }
+        val file = File(dir, "1001.json")
+        // 本机 CLI 的 startedAt/updatedAt 是毫秒，procStart 是平台相关字符串。
+        file.writeText(
+            """{"pid":1001,"sessionId":"numeric","kind":"interactive","entrypoint":"cli","startedAt":1767225600000,"updatedAt":1767225600000,"procStart":"Thu Jan  1 00:00:00 2026"}""",
+        )
+        Files.setLastModifiedTime(file.toPath(), FileTime.from(writtenAt))
+
+        assertEquals(1001L, index(startedAt = { writtenAt.minusSeconds(10) }).load()["numeric"]!!.pid)
+        assertNull(index(startedAt = { writtenAt.plusSeconds(60) }).load()["numeric"])
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.SystemInfo
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 
 /**
  * 一个正在运行的 Claude 进程所对应的会话。
@@ -77,14 +78,18 @@ internal fun ClaudeRuntimeSession?.blocksResume(): Boolean =
  * 1. `kind=bg` 且 `status!=idle` 时 resume 会被 CLI 拒绝
  *    （`Session ... is currently running as a background agent`），可提前拦住
  * 2. `status` 的 `busy -> idle` 跃迁就是「这一轮跑完了」，比从会话文件反推可靠
- * 3. 文件存在即进程存在，可据此显示运行中标记
+ * 3. 文件对应的进程仍存在，可据此显示运行中标记
  *
  * 只覆盖**活着的进程**（本机实测 13 个文件对应几百个历史会话），因此是补充而非替代。
- * 进程崩溃可能留下残留文件，故按 pid 校验存活。
+ * 进程崩溃可能留下残留文件，故校验 pid 存活，并排除启动时间晚于文件的复用 pid。
+ * 此索引只读取 Claude 运行态；Codex 与 Pi 的状态来源不经过这里。
  */
 class ClaudeRuntimeIndex(
     private val claudeHome: Path,
     private val isProcessAlive: (Long) -> Boolean = ::defaultIsProcessAlive,
+    private val processStartedAt: (Long) -> Instant? = { pid ->
+        ProcessHandle.of(pid).flatMap { it.info().startInstant() }.orElse(null)
+    },
 ) {
 
     /**
@@ -120,9 +125,16 @@ class ClaudeRuntimeIndex(
     }
 
     private fun readOne(file: Path): ClaudeRuntimeSession? = runCatching {
+        // 先取时间，避免读到旧内容后 CLI 刚好重写文件，新 mtime 掩盖旧记录。
+        val modifiedAt = runCatching { Files.getLastModifiedTime(file).toInstant() }.getOrNull()
         val record = JsonParser.parseString(Files.readString(file)).asJsonObject
         val sessionId = record.stringOf("sessionId")?.takeIf { it.isNotEmpty() } ?: return null
         val pid = record.longOf("pid") ?: return null
+        val startedAt = runCatching { processStartedAt(pid) }.getOrNull()
+        // 不匹配命令名：原生 claude 和 node/npm 都合法。macOS、Linux、Windows 统一
+        // 使用 JDK 启动时间，不解析 CLI 平台相关的 procStart；缺少信息时退回存活校验。
+        // 为低精度文件时间留 2 秒余量，只排除可证实的 PID 复用，不按文件年龄淘汰空闲会话。
+        if (modifiedAt != null && startedAt != null && startedAt.isAfter(modifiedAt.plusSeconds(2))) return null
 
         ClaudeRuntimeSession(
             sessionId = sessionId,
@@ -141,7 +153,7 @@ class ClaudeRuntimeIndex(
         return runCatching { element.asString.trim() }.getOrNull()
     }
 
-    /** pid 在该文件里是字符串，但不排除将来变成数字，两种都接受。 */
+    /** 新版 CLI 写数字 pid，旧记录可能是字符串，两种都接受。 */
     private fun JsonObject.longOf(key: String): Long? {
         val element = get(key) ?: return null
         if (!element.isJsonPrimitive) return null
