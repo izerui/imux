@@ -16,7 +16,7 @@ from typing import Any, Optional
 since = sys.argv[1] if len(sys.argv) > 1 else "2026-11-28"
 root = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser("~/.claude/projects/-Users-liuyuhua-github-imux")
 cut = datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.timezone.utc).timestamp()
-NUDGE_MARK = "imux 进度信息"
+NUDGE_MARKS = ("[imux] 上报一下当前工作进度", "[imux] Report your current work progress")
 
 
 def ts(text):
@@ -76,7 +76,7 @@ for path in files:
             if cur is None or e.get("type") != "assistant" or not isinstance(content, list):
                 continue
             for block in content:
-                if block.get("type") == "text" and NUDGE_MARK in block.get("text", ""):
+                if block.get("type") == "text" and any(m in block.get("text", "") for m in NUDGE_MARKS):
                     mentions += 1
                 if block.get("type") != "tool_use":
                     continue
@@ -106,4 +106,4 @@ print(f"最长连续未报：工具调用 中位/80%/95% = {quantile(steps, .5)}
 print(f"最长连续未报：分钟     中位/80%/95% = {quantile(minutes, .5)}/{quantile(minutes, .8)}/{quantile(minutes, .95)}")
 print(f"相邻上报涨幅 中位/80% = {quantile(jumps, .5)}/{quantile(jumps, .8)}；共 {len(jumps)} 次，其中 ≥40 的 {sum(1 for j in jumps if j >= 40)} 次")
 print(f"后台结果返回后又干了 ≥3 步仍未报：{bg_missed} 次")
-print(f"助手回复里提到「{NUDGE_MARK}」：{mentions} 次（应为 0）")
+print(f"助手回复里复述进度提醒：{mentions} 次（应为 0）")
