@@ -215,3 +215,10 @@ python3 -I docs/superpowers/scripts/progress-stats.py [起始日期] [会话目�
 - `<task-notification>` 的检测，复用插件现有的哪一路会话记录读取（桥接解码器或 `SessionMonitor`）。
 - Pi 的 `context` 能否做到不落盘，以实测为准。
 - 平滑动画用的具体平台 API。
+
+## 实现时补记（2026-12-03）
+
+- **Claude 的后台命令不算「后台返回」**：Claude 只在子任务（子代理）结束时触发 `SubagentStop`，后台命令（`run_in_background`）结束没有钩子。第一版「后台返回」只认 `SubagentStop`；后台命令造成的长空档由「久未上报」兜底。若以后要覆盖，可复用桥接解码器对 `<task-notification>` 的识别。
+- **平滑动画不用 `JBAnimator`**：`com.intellij.util.animation.JBAnimator` / `Animation` 在 262 上标着 `@ApiStatus.Experimental`，直接引用会被插件验证器报出；改用 `javax.swing.Timer`，只在动画期间运行，组件移出界面即停。
+- **Pi 走同一个钩子入口**：扩展向 `SESSION_MCP_PATH?progress-hook` 发与 Claude 同形的请求体（`hook_event_name` + `tool_name`），没有另开 `?progress-nudge`。
+- **三端结论**写在 `TurnSignalParser` 的 KDoc（仓库里没有 `AgentCommand.kt`）。
