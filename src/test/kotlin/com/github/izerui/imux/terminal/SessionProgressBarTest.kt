@@ -96,4 +96,18 @@ class SessionProgressBarTest {
             assertEquals(track, image.getRGB(80, 31))
         }
     }
+
+    @Test
+    fun `进度线在六百毫秒内从旧值过渡到新值`() {
+        assertEquals(0.05, progressLineFraction(0.05, 0.8, 0), 1e-9)
+        assertEquals(0.8, progressLineFraction(0.05, 0.8, 600), 1e-9)
+        val middle = progressLineFraction(0.05, 0.8, 300)
+        org.junit.Assert.assertTrue("先快后慢，中点应已越过线性中点：$middle", middle > (0.05 + 0.8) / 2 && middle < 0.8)
+    }
+
+    @Test
+    fun `超出时长或负时长时夹在两端`() {
+        assertEquals(0.05, progressLineFraction(0.05, 0.8, -5), 1e-9)
+        assertEquals(0.8, progressLineFraction(0.05, 0.8, 10_000), 1e-9)
+    }
 }
