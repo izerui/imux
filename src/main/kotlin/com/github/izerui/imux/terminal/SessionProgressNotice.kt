@@ -23,7 +23,11 @@ internal fun sessionProgressNotice(sessionKey: String, snapshot: ProgressSnapsho
     return Notice(
         key = "progress:$sessionKey",
         tone = NoticeTone.INFO,
-        text = listOfNotNull(stateWithPercent, progress?.message).joinToString(" · "),
+        text = listOfNotNull(
+            stateWithPercent,
+            progress?.message,
+            snapshot.recentAction?.let { ImuxBundle.message("progress.recent", it) },
+        ).joinToString(" · "),
         icon = if (snapshot.waiting) AllIcons.Actions.Pause else AnimatedIcon.Default.INSTANCE,
         closable = false,
         progress = NoticeProgress(progress?.percent),

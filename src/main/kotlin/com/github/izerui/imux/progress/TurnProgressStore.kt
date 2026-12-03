@@ -92,10 +92,9 @@ internal class TurnProgressStore : Disposable {
         val record = entries.getOrPut(sessionId) { ProgressRecord() }
         val wasActive = record.snapshot().active
         action(record)
-        val snapshot = record.snapshot()
         // 轮次结束（执行中 → 未运行）时清空提醒计数，下一轮从头算。
-        if (wasActive && !snapshot.active) nudges[sessionId]?.turnEnded()
-        states[sessionId]?.value = snapshot
+        if (wasActive && !record.snapshot().active) nudges[sessionId]?.turnEnded()
+        states[sessionId]?.value = record.snapshot()
     }
 
     /**

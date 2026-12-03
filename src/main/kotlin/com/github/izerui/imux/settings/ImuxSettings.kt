@@ -93,6 +93,12 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         /** 是否要求 imux 打开的会话用大白话写最终回复；与 IDEA MCP 无关，单独注入。 */
         var plainReplyEnabled: Boolean by property(true)
 
+        /**
+         * 是否在该上报进度的时刻（刚开工、子任务返回、久未上报）悄悄提醒 AI 一句「上报一下当前工作进度」。
+         * 关闭后钩子仍在、照常计数与显示「刚才：…」，只是不再返回提醒，正在运行的会话立即生效。Codex 不做提醒。
+         */
+        var progressNudgeEnabled: Boolean by property(true)
+
         /** Agent 开关使用显式字段持久化；枚举名不是配置文件契约。 */
         var claudeEnabled: Boolean by property(true)
         var codexEnabled: Boolean by property(true)

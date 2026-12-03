@@ -95,4 +95,21 @@ class SessionProgressNoticeTest {
         val notice = checkNotNull(sessionProgressNotice("session", waiting, running = false))
         assertEquals(ImuxBundle.message("progress.waiting") + " 40% · 检查调用链", notice.text)
     }
+
+    @Test
+    fun `久未上报时进度条在说明后追加刚才的动作`() {
+        val snapshot = ProgressSnapshot(active = true, progress = TurnProgress(35, "读代码"), recentAction = "运行测试")
+        val notice = checkNotNull(sessionProgressNotice("session", snapshot, running = true))
+        assertEquals(
+            ImuxBundle.message("progress.running") + " 35% · 读代码 · " + ImuxBundle.message("progress.recent", "运行测试"),
+            notice.text,
+        )
+    }
+
+    @Test
+    fun `没有刚才的动作时文字与原来一致`() {
+        val snapshot = ProgressSnapshot(active = true, progress = TurnProgress(35, "读代码"))
+        val notice = checkNotNull(sessionProgressNotice("session", snapshot, running = true))
+        assertEquals(ImuxBundle.message("progress.running") + " 35% · 读代码", notice.text)
+    }
 }
