@@ -843,6 +843,13 @@ class SessionMonitor(
                             sampledAt = sampledAt,
                             sessionRunning = sessionId in running,
                         )
+                        // Codex 没有可用的工具钩子（外部钩子需用户信任），「刚才：…」取自会话记录；只更新界面，不提醒 AI。
+                        watcher.takeProgressTool(sessionId)?.let { tool ->
+                            progress.toolCompleted(
+                                sessionId, tool, false,
+                                com.github.izerui.imux.progress.progressActionLabel(tool, null), sampledAt,
+                            )
+                        }
                     }
                 }
             } finally {

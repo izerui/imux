@@ -254,4 +254,26 @@ class TurnSignalParserTest {
         assertEquals(TurnState.WORKING, r.state)
         assertEquals(TurnEvent.NONE, r.event)
     }
+
+    @Test
+    fun `Codex 记录里最近一次函数调用名作为刚才的工具`() {
+        val result = codex(
+            TurnState.WORKING,
+            """{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}""",
+            """{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"x"}}""",
+        )
+        assertEquals("apply_patch", result.lastTool)
+    }
+
+    @Test
+    fun `Codex 无名调用用类型名`() {
+        val result = codex(TurnState.WORKING, """{"type":"response_item","payload":{"type":"web_search_call","status":"completed"}}""")
+        assertEquals("web_search", result.lastTool)
+    }
+
+    @Test
+    fun `Claude 与 Pi 的解析不产出工具名`() {
+        assertEquals(null, claude(TurnState.IDLE, assistant("tool_use")).lastTool)
+        assertEquals(null, pi(TurnState.IDLE, piAssistant("toolUse")).lastTool)
+    }
 }
