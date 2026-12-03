@@ -48,4 +48,44 @@ export default function (pi) {
       event.systemPromptOptions.sections.imux_idea_mcp = state.guidance;
     });
   }
+  if (state.imux_session && typeof pi.on === "function") registerProgressNudge(pi, state);
+}
+
+/**
+ * 进度提醒：主会话每完成一次工具调用，就问插件「现在要不要提醒 AI 上报进度」（与 Claude 钩子同一个入口、同样的请求体）。
+ * 要提醒时，只在下一次请求模型的消息末尾临时附加一句：`context` 拿到的是副本，不写进会话历史和会话文件，
+ * 界面上也不显示，所以手机桥接和会话报告都读不到，后续请求也不会带着旧提醒。
+ * 不 await 插件、短超时、吞掉一切错误：插件慢或不可达时只是少一次提醒，不能拖慢或打断 Pi。
+ */
+function registerProgressNudge(pi, state) {
+  pi.on("tool_execution_end", (event) => {
+    if (event?.parentToolCallId || typeof event?.toolName !== "string") return;
+    const { url, token } = state.imux_session;
+    Promise.resolve()
+      .then(() => fetch(`${url}?progress-hook`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          hook_event_name: event.isError ? "PostToolUseFailure" : "PostToolUse",
+          tool_name: event.toolName,
+        }),
+        signal: AbortSignal.timeout(300),
+      }))
+      .then((response) => (response.ok ? response.json() : null))
+      .then((reply) => {
+        const text = reply?.hookSpecificOutput?.additionalContext;
+        if (typeof text === "string" && text) state.pendingNudge = text;
+      })
+      .catch(() => {});
+  });
+  pi.on("context", (event) => {
+    const text = state.pendingNudge;
+    if (!text) return undefined;
+    state.pendingNudge = undefined;
+    return { messages: [...event.messages, { role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] };
+  });
 }

@@ -99,6 +99,81 @@ class PiPluginMcpBehaviorTest {
         assertEquals(0, result["hooks"].asInt)
     }
 
+    /** 带会话服务凭证、假 fetch 的进度提醒场景；[reply] 是假插件返回的 JSON（null 表示请求失败）。 */
+    private fun nudgeScenario(reply: String?, body: String) = run("""
+        process.env.IMUX_SESSION_URL = "http://127.0.0.1:63342/imux/session-mcp";
+        process.env.IMUX_SESSION_TOKEN = "session-token";
+        const requests = [];
+        globalThis.fetch = async (url, init) => {
+          requests.push({url, headers: init.headers, body: JSON.parse(init.body)});
+          ${if (reply == null) "throw new Error(\"unreachable\");" else "return {ok: true, json: async () => ($reply)};"}
+        };
+        extension(api);
+        const on = (name) => handlers.filter((h) => h.event === name).map((h) => h.handler);
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+        $body
+    """, mobile = false)
+
+    @Test fun `主会话工具结束后下一次请求临时附加提醒且只附加一次`() {
+        val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
+            for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "read", isError: false}, {});
+            await settle();
+            const messages = [{role: "user", content: [{type: "text", text: "hi"}]}];
+            const first = await on("context")[0]({messages}, {});
+            const second = await on("context")[0]({messages}, {});
+            console.log(JSON.stringify({requests, first, second: second ?? null, original: messages.length}));
+        """)
+        val request = result.getAsJsonArray("requests").single().asJsonObject
+        assertTrue(request["url"].asString.endsWith("/imux/session-mcp?progress-hook"))
+        assertEquals("Bearer session-token", request.getAsJsonObject("headers")["Authorization"].asString)
+        assertEquals("PostToolUse", request.getAsJsonObject("body")["hook_event_name"].asString)
+        assertEquals("read", request.getAsJsonObject("body")["tool_name"].asString)
+        val appended = result.getAsJsonObject("first").getAsJsonArray("messages")
+        assertEquals(2, appended.size())
+        assertEquals("N", appended[1].asJsonObject.getAsJsonArray("content")[0].asJsonObject["text"].asString)
+        assertTrue("第二次请求不再带旧提醒", result["second"].isJsonNull)
+        assertEquals("原消息列表不被改动", 1, result["original"].asInt)
+    }
+
+    @Test fun `出错的工具以出错事件上报`() {
+        val result = nudgeScenario("{}", """
+            for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "bash", isError: true}, {});
+            await settle();
+            console.log(JSON.stringify({requests}));
+        """)
+        val body = result.getAsJsonArray("requests").single().asJsonObject.getAsJsonObject("body")
+        assertEquals("PostToolUseFailure", body["hook_event_name"].asString)
+    }
+
+    @Test fun `嵌套工具调用不上报`() {
+        val result = nudgeScenario("{}", """
+            for (const h of on("tool_execution_end")) h({toolCallId: "2", toolName: "read", isError: false, parentToolCallId: "1"}, {});
+            await settle();
+            console.log(JSON.stringify({requests}));
+        """)
+        assertEquals(0, result.getAsJsonArray("requests").size())
+    }
+
+    @Test fun `插件不可达时不抛错也不附加`() {
+        val result = nudgeScenario(null, """
+            for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "read", isError: false}, {});
+            await settle();
+            const out = await on("context")[0]({messages: []}, {});
+            console.log(JSON.stringify({out: out ?? null}));
+        """)
+        assertTrue(result["out"].isJsonNull)
+    }
+
+    @Test fun `没有会话服务凭证时不注册进度钩子`() {
+        val result = run("""
+            extension(api);
+            console.log(JSON.stringify({events: handlers.map((h) => h.event)}));
+        """)
+        val events = result.getAsJsonArray("events").map { it.asString }
+        assertFalse(events.contains("tool_execution_end"))
+        assertFalse(events.contains("context"))
+    }
+
     private fun run(body: String, mobile: Boolean = true): com.google.gson.JsonObject {
         val module = Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("src/main/js/pi-imux-mcp.js")))
         val mobileEnv = if (mobile) {
