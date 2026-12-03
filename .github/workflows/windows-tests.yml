@@ -80,7 +80,10 @@ jobs:
 
       - name: Verify Legacy Standard and Windows argument modes
         shell: pwsh
-        run: ./gradlew.bat test --console=plain --tests "com.github.izerui.imux.terminal.PowerShellLaunchArgumentsTest"
+        run: >
+          ./gradlew.bat test --console=plain
+          --tests "com.github.izerui.imux.terminal.PowerShellLaunchArgumentsTest"
+          --tests "com.github.izerui.imux.terminal.CodexEmbeddedLaunchTest"
 
       - name: Require executed mode tests
         shell: pwsh
@@ -89,6 +92,10 @@ jobs:
           [xml]$report = Get-Content -Raw 'build/test-results/test/TEST-com.github.izerui.imux.terminal.PowerShellLaunchArgumentsTest.xml'
           if ([int]$report.testsuite.tests -ne 18 -or [int]$report.testsuite.skipped -ne 0 -or [int]$report.testsuite.failures -ne 0 -or [int]$report.testsuite.errors -ne 0) {
             throw 'Expected 18 executed and passing mode tests, with no skips.'
+          }
+          [xml]$compat = Get-Content -Raw 'build/test-results/test/TEST-com.github.izerui.imux.terminal.CodexEmbeddedLaunchTest.xml'
+          if ([int]$compat.testsuite.tests -ne 28 -or [int]$compat.testsuite.skipped -ne 0 -or [int]$compat.testsuite.failures -ne 0 -or [int]$compat.testsuite.errors -ne 0) {
+            throw 'Expected 28 executed and passing Codex compatibility tests, with no skips.'
           }
 
       - uses: actions/upload-artifact@v4

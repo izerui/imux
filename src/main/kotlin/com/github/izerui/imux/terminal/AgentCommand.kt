@@ -50,11 +50,6 @@ internal fun launchCommand(
     replyGuidance: String? = null,
 ): List<String> {
     val dialect = dialectOf(shell)
-    val cli = when (agentType) {
-        AgentType.CLAUDE -> agentType.cli
-        AgentType.CODEX -> cliWithDisplayOption(dialect, agentType.cli, "--no-alt-screen")
-        AgentType.PI -> cliWithDisplayOption(dialect, agentType.cli, "--tui-mode", "regular")
-    }
     // 这些参数内部都带双引号（JSON / TOML 的值），因此必须走
     // quoteEmbeddingDoubleQuotes 而不是 quote——理由见它的 KDoc，
     // 用 quote 会让 Windows 上每个 Claude/Codex 标签静默起不来。
@@ -65,6 +60,19 @@ internal fun launchCommand(
     // MCP 引导只在真的注入了 MCP 时才有意义；回复风格与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
     val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(mcpGuidance, replyGuidance))
+    val cli = when (agentType) {
+        AgentType.CLAUDE -> agentType.cli
+        AgentType.CODEX -> cliWithSupportedOptions(
+            dialect, agentType.cli,
+            listOfNotNull(
+                listOf("--no-alt-screen"),
+                // Codex 0.173 uses embedded mode for -c overrides. Select it explicitly to avoid
+                // the fallback warning, but only when advertised by this installed CLI.
+                listOf("--no-daemon").takeIf { ideaMcpArgument != null || guidanceArgument != null },
+            ),
+        )
+        AgentType.PI -> cliWithSupportedOptions(dialect, agentType.cli, listOf(listOf("--tui-mode", "regular")))
+    }
     // --settings 只给 Claude：Codex、Pi 不支持这个参数，一个字不加。
     // 值内部含双引号（JSON），走 quoteEmbeddingDoubleQuotes 保证 Windows 不丢引号。
     val settingsArgument = claudeSettings
@@ -143,14 +151,24 @@ private fun quoteCliValue(dialect: ShellDialect, value: String, cli: String): St
         quote(dialect, value)
     }
 
-private fun cliWithDisplayOption(dialect: ShellDialect, cli: String, option: String, vararg values: String): String {
-    val arguments = listOf(option, *values).map { quote(dialect, it) }
-    val pattern = "^[[:space:]]*$option([[:space:]]|$)"
+private fun cliWithSupportedOptions(dialect: ShellDialect, cli: String, options: List<List<String>>): String {
     val help = cliHelpCommand(dialect, cli)
     return when (dialect) {
-        ShellDialect.POSIX -> "$cli \$( $help | grep -E ${quote(dialect, pattern)} >/dev/null && printf '%s\\n' ${arguments.joinToString(" ")} )"
-        ShellDialect.POWERSHELL -> "\$imuxDisplayArgs = @(); if (($help) -match '^\\s*$option(\\s|$)') { " +
-            "\$imuxDisplayArgs = @(${arguments.joinToString(", ")}) }; $cli @imuxDisplayArgs"
+        ShellDialect.POSIX -> {
+            val checks = options.joinToString(" ") { arguments ->
+                val pattern = "^[[:space:]]*${arguments.first()}([[:space:]]|$)"
+                "if printf '%s\\n' \"\$imuxCliHelp\" | grep -E ${quote(dialect, pattern)} >/dev/null; then " +
+                    "printf '%s\\n' ${arguments.joinToString(" ") { quote(dialect, it) }}; fi;"
+            }
+            "$cli \$( imuxCliHelp=\$( $help ); $checks )"
+        }
+        ShellDialect.POWERSHELL -> {
+            val checks = options.joinToString(" ") { arguments ->
+                "if (\$imuxCliHelp -match '^\\s*${arguments.first()}(\\s|$)') { " +
+                    "\$imuxDisplayArgs += @(${arguments.joinToString(", ") { quote(dialect, it) }}) };"
+            }
+            "\$imuxCliHelp = @($help); \$imuxDisplayArgs = @(); $checks $cli @imuxDisplayArgs"
+        }
     }
 }
 

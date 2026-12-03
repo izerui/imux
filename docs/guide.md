@@ -80,6 +80,8 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 
 注入是会话级的，**不修改 `~/.claude.json`、`~/.codex/config.toml` 或 pi 的全局设置**。
 
+**Codex 的后台模式提示**：Codex 0.173.0 在接收 `-c` 会话配置时会改用内嵌模式，并提示 `Running without the shared background server`。imux 在确实传入工具配置或引导词时，会先读取当前 CLI 的帮助；支持 `--no-daemon` 才显式选择内嵌模式，避免这条自动切换警告。旧版未提供该参数或未能识别支持情况时不添加，继续按原方式启动；不靠版本号猜测，也不删除工具配置。新建与恢复会话使用同一规则，更新插件后重新打开终端生效。Claude Code、Pi 不添加此参数。
+
 注入 ≠ 可用。imux 只负责向 CLI 提供 MCP 连接配置——即使端口暂时不可达，配置仍会注入，工具能否实际调用取决于 MCP 服务器在会话期间是否可达。端口不可达时会弹出提示，但该提示按项目级探测状态去重：同一端口连续不可达只提示一次；恢复后再次不可达、或切换到其他端口再切回时，都会重新提示。项目已关闭时不提示。Pi 通过插件自带的扩展脚本（`pi-imux-idea-mcp.js`）注册原生 MCP 服务；如果脚本缺失或 Pi 不支持 `registerMcpServer`，直接跳过 IDEA MCP 及其引导词注入，不使用自定义桥接回退。支持时可在 Pi 的 `/mcp` 中查看服务。关闭"注入 IDEA MCP"设置后，会话不再注入 IDEA MCP 的配置和对应引导；imux 自带的服务（如下文的 `imux_code`）有各自的开关，不受影响。
 
 **工具一开始就交给模型。** Claude Code、Codex、Pi 默认把外接的 MCP 工具藏在「工具搜索」后面，模型要先搜到才能用，实际使用中常常不去搜：进度上报被跳过、改完不做检查、直接用文字搜索。imux 因此把 IDEA MCP（`idea`）和自带的 `imux_code`、`imux_session`、`imux_mobile` 都设成一开始就交给模型：Claude Code 写 `alwaysLoad: true`，Codex 写 `omit_tools_from = ["deferred"]`，Pi 注册为 `direct`。代价是 IDEA MCP 五十多个工具的说明每轮都要带上（约 1.5 万 token），并且 CLI 启动时会等这些服务连上（Claude Code 的等待有上限，Pi 首轮最多等 10 秒）。不认这些设置的旧版 CLI 仍要先搜索才能用，引导词会提示它按名字搜索。设置在启动时生效，更新插件后要新开会话。

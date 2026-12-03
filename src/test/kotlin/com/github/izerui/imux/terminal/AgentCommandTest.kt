@@ -15,9 +15,10 @@ import java.nio.file.Path
 class AgentCommandTest {
     private companion object {
         val IDEA_MCP = IdeaMcpEndpoint(port = 64342, projectPath = "/workspace")
-        val CODEX_POSIX = "codex \$( ${cliHelpCommand(ShellDialect.POSIX, "codex")} | grep -E '^[[:space:]]*--no-alt-screen([[:space:]]|$)' >/dev/null && printf '%s\\n' '--no-alt-screen' )"
-        val PI_POSIX = "pi \$( ${cliHelpCommand(ShellDialect.POSIX, "pi")} | grep -E '^[[:space:]]*--tui-mode([[:space:]]|$)' >/dev/null && printf '%s\\n' '--tui-mode' 'regular' )"
-        val CODEX_WINDOWS = "\$imuxDisplayArgs = @(); if ((${cliHelpCommand(ShellDialect.POWERSHELL, "codex")}) -match '^\\s*--no-alt-screen(\\s|$)') { \$imuxDisplayArgs = @('--no-alt-screen') }; codex @imuxDisplayArgs"
+        val CODEX_POSIX = "codex \$( imuxCliHelp=\$( ${cliHelpCommand(ShellDialect.POSIX, "codex")} ); if printf '%s\\n' \"\$imuxCliHelp\" | grep -E '^[[:space:]]*--no-alt-screen([[:space:]]|$)' >/dev/null; then printf '%s\\n' '--no-alt-screen'; fi; )"
+        val CODEX_EMBEDDED_POSIX = CODEX_POSIX.removeSuffix(" )") + " if printf '%s\\n' \"\$imuxCliHelp\" | grep -E '^[[:space:]]*--no-daemon([[:space:]]|$)' >/dev/null; then printf '%s\\n' '--no-daemon'; fi; )"
+        val PI_POSIX = "pi \$( imuxCliHelp=\$( ${cliHelpCommand(ShellDialect.POSIX, "pi")} ); if printf '%s\\n' \"\$imuxCliHelp\" | grep -E '^[[:space:]]*--tui-mode([[:space:]]|$)' >/dev/null; then printf '%s\\n' '--tui-mode' 'regular'; fi; )"
+        val CODEX_WINDOWS = "\$imuxCliHelp = @(${cliHelpCommand(ShellDialect.POWERSHELL, "codex")}); \$imuxDisplayArgs = @(); if (\$imuxCliHelp -match '^\\s*--no-alt-screen(\\s|$)') { \$imuxDisplayArgs += @('--no-alt-screen') }; codex @imuxDisplayArgs"
     }
 
     @Test
@@ -70,11 +71,11 @@ class AgentCommandTest {
                 """-c 'mcp_servers.idea.omit_tools_from=["deferred"]'"""
 
         assertEquals(
-            "$CODEX_POSIX $args",
+            "$CODEX_EMBEDDED_POSIX $args",
             launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IDEA_MCP).last(),
         )
         assertEquals(
-            "$CODEX_POSIX $args resume 'abc-123'",
+            "$CODEX_EMBEDDED_POSIX $args resume 'abc-123'",
             launchCommand("/bin/zsh", AgentType.CODEX, "abc-123", ideaMcp = IDEA_MCP).last(),
         )
     }
