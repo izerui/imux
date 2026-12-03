@@ -15,6 +15,14 @@ class PeerMcpProtocolTest {
         override suspend fun enable(agent: String?) = result("enable:$agent")
         override suspend fun reviewOnce(agent: String?, instruction: String?) = result("review:$agent:$instruction")
         override suspend fun speech(action: SpeechToolAction) = result("speech:$action")
+        var nudge: String? = null
+        var nudgeError = false
+        override suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? {
+            calls += "tool:$tool:$failed:$description"
+            if (nudgeError) error("boom")
+            return nudge
+        }
+        override suspend fun backgroundReturned() { calls += "background" }
         override suspend fun disable() = PeerToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = PeerToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -37,7 +45,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `进度钩子配置沿用会话凭证并保持短超时`() {
         val hooks = json(progressHookSettings("http://127.0.0.1:123/imux/session-mcp")).getAsJsonObject("hooks")
-        assertEquals(setOf("UserPromptSubmit", "Stop", "StopFailure"), hooks.keySet())
+        assertEquals(setOf("UserPromptSubmit", "Stop", "StopFailure", "PostToolUse", "PostToolUseFailure", "SubagentStop"), hooks.keySet())
         for (event in hooks.keySet()) {
             val hook = hooks.getAsJsonArray(event)[0].asJsonObject.getAsJsonArray("hooks")[0].asJsonObject
             assertEquals("http", hook["type"].asString)
@@ -155,5 +163,78 @@ class PeerMcpProtocolTest {
             assertEquals(-32602, reply.getAsJsonObject("error")["code"].asInt)
         }
         assertTrue(backend.calls.isEmpty())
+    }
+
+    private fun hook(text: String) = readProgressHook(text.reader())
+
+    @Test fun `主会话工具完成且后端要提醒时以附加上下文回复`() = runBlocking {
+        val backend = Backend().apply { nudge = "X" }
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read","tool_input":{"file_path":"/a"}}""")).body!!.await()
+        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"X"}}"""), reply)
+        assertEquals(listOf("tool:Read:false:null"), backend.calls)
+    }
+
+    @Test fun `后端不提醒时工具完成钩子回空对象`() = runBlocking {
+        val backend = Backend()
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Bash","tool_input":{"command":"ls","description":"列文件"}}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertEquals(listOf("tool:Bash:false:列文件"), backend.calls)
+    }
+
+    @Test fun `子代理的工具完成钩子不调用后端`() = runBlocking {
+        val backend = Backend().apply { nudge = "X" }
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","agent_id":"child","tool_name":"Read"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test fun `工具出错钩子以出错身份计数且回空对象`() = runBlocking {
+        val backend = Backend().apply { nudge = "X" }
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUseFailure","session_id":"main","tool_name":"Bash"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertEquals(listOf("tool:Bash:true:null"), backend.calls)
+    }
+
+    @Test fun `子任务结束钩子记为后台返回`() = runBlocking {
+        val backend = Backend()
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"SubagentStop","session_id":"main","agent_id":"a1"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertEquals(listOf("background"), backend.calls)
+    }
+
+    @Test fun `后端抛错时钩子回空对象`() = runBlocking {
+        val backend = Backend().apply { nudgeError = true }
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+    }
+
+    @Test fun `工具完成钩子只读出工具名与说明`() {
+        val input = JsonObject().apply {
+            addProperty("hook_event_name", "PostToolUse")
+            addProperty("session_id", "main")
+            addProperty("tool_name", "Write")
+            add("tool_input", JsonObject().apply {
+                addProperty("content", "x".repeat(200_000))
+                addProperty("description", "写" .repeat(100))
+            })
+            add("tool_response", JsonObject().apply { addProperty("content", "y".repeat(200_000)) })
+        }
+        val metadata = readProgressHook(input.toString().reader())
+        assertEquals(setOf("hook_event_name", "session_id", "tool_name", "tool_description"), metadata.keySet())
+        assertEquals("Write", metadata["tool_name"].asString)
+        assertEquals(80, metadata["tool_description"].asString.length)
+    }
+
+    @Test fun `说明不是字符串或工具名超长时只丢该字段`() {
+        val metadata = hook("""{"hook_event_name":"PostToolUse","tool_name":"${"t".repeat(300)}","tool_input":{"description":{"x":1}}}""")
+        assertEquals(setOf("hook_event_name"), metadata.keySet())
+        val notObject = hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":"raw"}""")
+        assertEquals(setOf("hook_event_name", "tool_name"), notObject.keySet())
     }
 }

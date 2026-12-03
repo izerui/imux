@@ -31,7 +31,8 @@ class PeerLaunchContributor : NamedLaunchContributor {
 
 internal fun progressHookSettings(url: String): String {
     val hooks = com.google.gson.JsonObject()
-    for (event in listOf("UserPromptSubmit", "Stop", "StopFailure")) {
+    // 开始／结束管进度条的轮次边界；工具完成与子任务结束用于在该报的时刻提醒 AI 上报（见 ProgressNudgePolicy）。
+    for (event in listOf("UserPromptSubmit", "Stop", "StopFailure", "PostToolUse", "PostToolUseFailure", "SubagentStop")) {
         val hook = com.google.gson.JsonObject().apply {
             addProperty("type", "http")
             addProperty("url", "$url?progress-hook")

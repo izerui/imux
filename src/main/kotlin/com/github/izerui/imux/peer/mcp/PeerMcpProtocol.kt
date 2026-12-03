@@ -20,6 +20,10 @@ interface PeerToolsBackend {
     suspend fun reviewOnce(agent: String?, instruction: String?): PeerToolResult
     suspend fun progress(args: JsonObject): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
     suspend fun lifecycle(event: String, sessionId: String) = Unit
+    /** 主会话一次工具调用完成；返回要悄悄送给 AI 的进度提醒，null 为不提醒。 */
+    suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? = null
+    /** 子任务（或后台任务）返回了结果。 */
+    suspend fun backgroundReturned() = Unit
     suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
 }
 
@@ -33,11 +37,28 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
         if (root.has("hook_event_name")) {
             val event = root.text("hook_event_name")
             val sessionId = root.text("session_id")
+            val main = root.text("agent_id").isNullOrBlank()
             return McpRpcReply(200, scope.async {
-                if (event in setOf("UserPromptSubmit", "Stop", "StopFailure") &&
-                    !sessionId.isNullOrBlank() && root.text("agent_id").isNullOrBlank()
-                ) backend.lifecycle(event!!, sessionId)
-                JsonObject()
+                // 钩子是被动的：后端任何异常都只当作「不提醒」，绝不能让 CLI 收到报错。
+                runCatching {
+                    when (event) {
+                        "UserPromptSubmit", "Stop", "StopFailure" -> {
+                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event!!, sessionId)
+                            JsonObject()
+                        }
+                        "PostToolUse", "PostToolUseFailure" -> {
+                            val tool = root.text("tool_name")
+                            if (!main || tool.isNullOrBlank()) return@runCatching JsonObject()
+                            val failed = event == "PostToolUseFailure"
+                            val nudge = backend.toolCompleted(tool, failed, root.text("tool_description"))
+                            // 出错时 AI 正在查错，不插话：只计数，一律不回提醒。
+                            if (nudge.isNullOrBlank() || failed) JsonObject() else nudgeReply(nudge)
+                        }
+                        // SubagentStop 本身总带子代理的 agent_id，不按 agent_id 过滤。
+                        "SubagentStop" -> JsonObject().also { backend.backgroundReturned() }
+                        else -> JsonObject()
+                    }
+                }.getOrElse { JsonObject() }
             })
         }
         return McpJsonRpc.receive(root, "imux_session", ::tools, call = ::call)
@@ -137,4 +158,12 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
             })
         }
     }
+}
+
+/** Claude Code 钩子约定：PostToolUse 的 additionalContext 作为系统信息进入模型上下文，对话里不显示。 */
+private fun nudgeReply(text: String) = JsonObject().apply {
+    add("hookSpecificOutput", JsonObject().apply {
+        addProperty("hookEventName", "PostToolUse")
+        addProperty("additionalContext", text)
+    })
 }

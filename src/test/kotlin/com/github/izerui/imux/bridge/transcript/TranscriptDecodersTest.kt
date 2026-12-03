@@ -370,4 +370,10 @@ class TranscriptDecodersTest {
     private fun claudeEvents(line: String) = ClaudeTranscriptDecoder.decode(line)
 
     private fun codexEvents(line: String) = CodexTranscriptDecoder.decode(line)
+
+    @Test
+    fun `钩子附加上下文记录不解成任何会话事件`() {
+        val line = """{"parentUuid":"p","isSidechain":false,"attachment":{"type":"hook_additional_context","content":["[imux] 上报一下当前工作进度（report_progress）。"],"hookName":"PostToolUse","toolUseID":"t1","hookEvent":"PostToolUse"},"type":"attachment","uuid":"u","timestamp":"2026-12-03T10:00:00.000Z"}"""
+        assertEquals(emptyList<SessionEvent>(), ClaudeTranscriptDecoder.decode(line))
+    }
 }

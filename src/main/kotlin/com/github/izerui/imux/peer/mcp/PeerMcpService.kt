@@ -4,6 +4,7 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.mcp.McpTokenRegistry
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
+import com.github.izerui.imux.settings.isChinese
 import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -53,6 +54,25 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
                     if (event == "UserPromptSubmit") store.start(key) else store.requestFinish(key)
                 }
+            }
+
+            override suspend fun toolCompleted(tool: String, failed: Boolean, description: String?): String? =
+                withContext(Dispatchers.EDT) {
+                    if (project.isDisposed) return@withContext null
+                    val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext null
+                    val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
+                    val action = com.github.izerui.imux.progress.progressActionLabel(tool, description)
+                    // 关闭开关时照常计数并更新「刚才：…」，只是不再送提醒；已打开的会话立即生效。
+                    store.toolCompleted(key, tool, failed, action) ?: return@withContext null
+                    val settings = com.github.izerui.imux.settings.ImuxSettings.getInstance()
+                    if (!settings.state.progressNudgeEnabled) return@withContext null
+                    com.github.izerui.imux.progress.progressNudgeText(settings.language.isChinese())
+                }
+
+            override suspend fun backgroundReturned() = withContext(Dispatchers.EDT) {
+                if (project.isDisposed) return@withContext
+                val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
+                com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).backgroundReturned(key)
             }
 
             override suspend fun progress(args: com.google.gson.JsonObject): PeerToolResult {
