@@ -15,11 +15,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * 以前用手写的监听名单加「已在排队」合并标记，标记没被清掉时整个工程的进度条全部停更，
  * 插件却照常回复上报已接受——这正是改成状态流的原因。
  */
+/** 最近这么久内上报过（或正在上报）就不再提醒。 */
+private const val RECENT_REPORT_MILLIS = 10_000L
+
 @Service(Service.Level.PROJECT)
 internal class TurnProgressStore : Disposable {
     private val entries = mutableMapOf<String, ProgressRecord>()
     private val states = mutableMapOf<String, MutableStateFlow<ProgressSnapshot>>()
     private val nudges = mutableMapOf<String, ProgressNudgePolicy>()
+    /** AI 开始调用上报工具的时刻（Claude 的 PreToolUse）；同一批并行工具先完成时，据此不再递提醒。 */
+    private val reportStarts = mutableMapOf<String, Long>()
 
     @Synchronized
     fun snapshot(sessionId: String): ProgressSnapshot =
@@ -80,11 +85,19 @@ internal class TurnProgressStore : Disposable {
     ): NudgeReason? {
         var reason: NudgeReason? = null
         update(sessionId) {
-            // 等用户确认时、或设置里关了提醒时：只计数，不提醒，也不占本轮的提醒额度。
-            val quiet = !allowNudge || it.snapshot().waiting
+            // 等用户确认时、设置里关了提醒时、或最近 10 秒内刚上报过（含正在上报）：只计数，不提醒，也不占本轮的提醒额度。
+            val lastReport = listOfNotNull(it.snapshot().reportedAt, reportStarts[sessionId]).maxOrNull()
+            val justReported = lastReport != null && at - lastReport < RECENT_REPORT_MILLIS
+            val quiet = !allowNudge || it.snapshot().waiting || justReported
             reason = nudge(sessionId).toolCompleted(tool, failed || quiet, at)
         }
         return reason
+    }
+
+    /** AI 开始调用上报工具（结果还没出来）；之后 10 秒内同一会话不再递提醒。 */
+    @Synchronized
+    fun reportStarting(sessionId: String, at: Long = System.currentTimeMillis()) {
+        reportStarts[sessionId] = at
     }
 
     /** 后台任务或子任务返回了结果（Claude 的 SubagentStop）。 */
@@ -112,6 +125,7 @@ internal class TurnProgressStore : Disposable {
     fun forget(sessionId: String) {
         entries.remove(sessionId)
         nudges.remove(sessionId)
+        reportStarts.remove(sessionId)
         states.remove(sessionId)?.value = ProgressSnapshot()
     }
 
@@ -120,6 +134,7 @@ internal class TurnProgressStore : Disposable {
         entries.clear()
         states.clear()
         nudges.clear()
+        reportStarts.clear()
     }
 
     companion object {

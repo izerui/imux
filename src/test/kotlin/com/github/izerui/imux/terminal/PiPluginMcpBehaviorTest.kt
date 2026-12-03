@@ -168,6 +168,16 @@ class PiPluginMcpBehaviorTest {
         assertTrue(result["out"].isJsonNull)
     }
 
+    @Test fun `同批里已经上报过进度时作废已拿到的提醒`() {
+        val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "read", isError: false}, {});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "imux_session_report_progress", isError: false}, {});
+            const out = await on("context")[0]({messages: []}, {});
+            console.log(JSON.stringify({out: out ?? null}));
+        """)
+        assertTrue("刚报过就不用再催", result["out"].isJsonNull)
+    }
+
     @Test fun `出错的工具以出错事件上报`() {
         val result = nudgeScenario("{}", """
             for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "bash", isError: true}, {});

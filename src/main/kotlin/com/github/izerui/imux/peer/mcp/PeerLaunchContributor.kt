@@ -29,10 +29,13 @@ class PeerLaunchContributor : NamedLaunchContributor {
     }
 }
 
+/** Claude 里上报工具的全名；`PreToolUse` 只为它注册，免得每次工具调用都多一次往返。 */
+internal const val REPORT_PROGRESS_TOOL = "mcp__imux_session__report_progress"
+
 internal fun progressHookSettings(url: String): String {
     val hooks = com.google.gson.JsonObject()
     // 开始／结束管进度条的轮次边界；工具完成与子任务结束用于在该报的时刻提醒 AI 上报（见 ProgressNudgePolicy）。
-    for (event in listOf("UserPromptSubmit", "Stop", "StopFailure", "PostToolUse", "PostToolUseFailure", "SubagentStop")) {
+    for (event in listOf("UserPromptSubmit", "Stop", "StopFailure", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop")) {
         val hook = com.google.gson.JsonObject().apply {
             addProperty("type", "http")
             addProperty("url", "$url?progress-hook")
@@ -45,6 +48,7 @@ internal fun progressHookSettings(url: String): String {
         }
         hooks.add(event, com.google.gson.JsonArray().apply {
             add(com.google.gson.JsonObject().apply {
+                if (event == "PreToolUse") addProperty("matcher", REPORT_PROGRESS_TOOL)
                 add("hooks", com.google.gson.JsonArray().apply { add(hook) })
             })
         })

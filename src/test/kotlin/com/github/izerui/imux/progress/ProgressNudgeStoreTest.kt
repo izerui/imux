@@ -58,4 +58,20 @@ class ProgressNudgeStoreTest {
         assertNull(store.toolCompleted("s", "Read", false, now + 2_000, allowNudge = false))
         assertEquals(NudgeReason.START, tool(now + 3_000))
     }
+
+    @Test fun `刚上报过十秒内不提醒且之后照常提醒`() {
+        store.start("s", now - 60_000)
+        store.report("s", 30, "读代码")
+        val reportedAt = store.snapshot("s").reportedAt!!
+        store.backgroundReturned("s")
+        assertNull(tool(reportedAt + 2_000))
+        assertEquals(NudgeReason.BACKGROUND, tool(reportedAt + 11_000))
+    }
+
+    @Test fun `正在上报时同批先完成的工具拿不到提醒`() {
+        store.start("s", now)
+        tool(now + 1_000)
+        store.reportStarting("s", now + 1_500)
+        assertNull(tool(now + 2_000))
+    }
 }

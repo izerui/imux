@@ -24,6 +24,8 @@ interface PeerToolsBackend {
     suspend fun toolCompleted(tool: String, failed: Boolean): String? = null
     /** 子任务（或后台任务）返回了结果。 */
     suspend fun backgroundReturned() = Unit
+    /** AI 开始调用上报工具（结果还没出来）。 */
+    suspend fun reportStarting() = Unit
     suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
 }
 
@@ -54,6 +56,9 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
                             // 出错时 AI 正在查错，不插话：只计数，一律不回提醒。
                             if (nudge.isNullOrBlank() || failed) JsonObject() else nudgeReply(nudge)
                         }
+                        // 只为上报工具注册（见 progressHookSettings 的 matcher）：同批里先完成的工具就不再拿到提醒。
+                        // 回空对象＝不做任何审批决定，照常执行。
+                        "PreToolUse" -> JsonObject().also { if (main) backend.reportStarting() }
                         // SubagentStop 本身总带子代理的 agent_id，不按 agent_id 过滤。
                         "SubagentStop" -> JsonObject().also { backend.backgroundReturned() }
                         else -> JsonObject()

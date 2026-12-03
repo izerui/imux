@@ -72,6 +72,12 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                     com.github.izerui.imux.progress.progressNudgeText(settings.language.isChinese())
                 }
 
+            override suspend fun reportStarting() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                if (project.isDisposed) return@withContext
+                val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
+                com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).reportStarting(key)
+            }
+
             override suspend fun backgroundReturned() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 if (project.isDisposed) return@withContext
                 val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext

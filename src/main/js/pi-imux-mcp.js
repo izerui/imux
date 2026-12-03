@@ -65,6 +65,8 @@ function registerProgressNudge(pi, state) {
     // 同一批里有工具出错：AI 接下来要处理失败结果，这次请求不附提醒。用标记而不是直接清空，
     // 因为并行工具的询问可能晚于出错才返回，又把提醒写回来。
     if (event.isError) state.nudgeBlocked = true;
+    // 同一批里 AI 自己已经上报了进度：已拿到但还没送出的提醒作废，不再告诉它。
+    if (event.toolName.includes("report_progress")) state.nudgeBlocked = true;
     const { url, token } = state.imux_session;
     return Promise.resolve()
       .then(() => fetch(`${url}?progress-hook`, {

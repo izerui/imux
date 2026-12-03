@@ -23,6 +23,7 @@ class PeerMcpProtocolTest {
             return nudge
         }
         override suspend fun backgroundReturned() { calls += "background" }
+        override suspend fun reportStarting() { calls += "reportStarting" }
         override suspend fun disable() = PeerToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = PeerToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -45,7 +46,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `进度钩子配置沿用会话凭证并保持短超时`() {
         val hooks = json(progressHookSettings("http://127.0.0.1:123/imux/session-mcp")).getAsJsonObject("hooks")
-        assertEquals(setOf("UserPromptSubmit", "Stop", "StopFailure", "PostToolUse", "PostToolUseFailure", "SubagentStop"), hooks.keySet())
+        assertEquals(setOf("UserPromptSubmit", "Stop", "StopFailure", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop"), hooks.keySet())
         for (event in hooks.keySet()) {
             val hook = hooks.getAsJsonArray(event)[0].asJsonObject.getAsJsonArray("hooks")[0].asJsonObject
             assertEquals("http", hook["type"].asString)
@@ -235,5 +236,23 @@ class PeerMcpProtocolTest {
         assertEquals(setOf("hook_event_name"), metadata.keySet())
         val notObject = hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":"raw"}""")
         assertEquals(setOf("hook_event_name", "tool_name"), notObject.keySet())
+    }
+
+    @Test fun `上报工具开始前的钩子只对上报工具注册`() {
+        val hooks = json(progressHookSettings("http://127.0.0.1:123/imux/session-mcp")).getAsJsonObject("hooks")
+        val group = hooks.getAsJsonArray("PreToolUse")[0].asJsonObject
+        assertEquals("mcp__imux_session__report_progress", group["matcher"].asString)
+        assertFalse("其余事件不加匹配条件", hooks.getAsJsonArray("PostToolUse")[0].asJsonObject.has("matcher"))
+    }
+
+    @Test fun `主会话开始上报时记下正在上报且不返回审批决定`() = runBlocking {
+        val backend = Backend()
+        val reply = PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PreToolUse","session_id":"main","tool_name":"mcp__imux_session__report_progress"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertEquals(listOf("reportStarting"), backend.calls)
+        PeerMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PreToolUse","session_id":"main","agent_id":"c","tool_name":"mcp__imux_session__report_progress"}""")).body!!.await()
+        assertEquals("子代理不算", 1, backend.calls.size)
     }
 }
