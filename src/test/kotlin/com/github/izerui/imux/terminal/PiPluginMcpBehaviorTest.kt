@@ -156,6 +156,18 @@ class PiPluginMcpBehaviorTest {
         assertTrue("AI 正要处理失败结果时不能被催", result["out"].isJsonNull)
     }
 
+    @Test fun `出错之后才返回的提醒同样作废`() {
+        val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
+            const late = on("tool_execution_end").map((h) => h({toolCallId: "1", toolName: "read", isError: false}, {}));
+            for (const h of on("tool_execution_end")) h({toolCallId: "2", toolName: "bash", isError: true}, {});
+            await Promise.all(late);
+            await settle();
+            const out = await on("context")[0]({messages: []}, {});
+            console.log(JSON.stringify({out: out ?? null}));
+        """)
+        assertTrue(result["out"].isJsonNull)
+    }
+
     @Test fun `出错的工具以出错事件上报`() {
         val result = nudgeScenario("{}", """
             for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "bash", isError: true}, {});

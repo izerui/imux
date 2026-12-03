@@ -62,8 +62,9 @@ export default function (pi) {
 function registerProgressNudge(pi, state) {
   pi.on("tool_execution_end", (event) => {
     if (event?.parentToolCallId || typeof event?.toolName !== "string") return;
-    // 同一批里有工具出错：AI 接下来要处理失败结果，之前拿到但还没送出的提醒作废，不在这时催它。
-    if (event.isError) state.pendingNudge = undefined;
+    // 同一批里有工具出错：AI 接下来要处理失败结果，这次请求不附提醒。用标记而不是直接清空，
+    // 因为并行工具的询问可能晚于出错才返回，又把提醒写回来。
+    if (event.isError) state.nudgeBlocked = true;
     const { url, token } = state.imux_session;
     return Promise.resolve()
       .then(() => fetch(`${url}?progress-hook`, {
@@ -89,11 +90,13 @@ function registerProgressNudge(pi, state) {
   // 一轮结束时还没送出的提醒作废：不能附到用户下一轮第一句话后面。
   pi.on("agent_end", () => {
     state.pendingNudge = undefined;
+    state.nudgeBlocked = false;
   });
   pi.on("context", (event) => {
-    const text = state.pendingNudge;
-    if (!text) return undefined;
+    const text = state.nudgeBlocked ? undefined : state.pendingNudge;
     state.pendingNudge = undefined;
+    state.nudgeBlocked = false;
+    if (!text) return undefined;
     return { messages: [...event.messages, { role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] };
   });
 }
