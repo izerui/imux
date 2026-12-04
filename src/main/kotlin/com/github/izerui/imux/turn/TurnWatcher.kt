@@ -175,16 +175,28 @@ class TurnWatcher(
             .keys
             .toSet()
 
+    private val aborted = mutableListOf<String>()
+
+    /**
+     * 上一次 [poll] 里被用户中断（Codex 的 turn_aborted、Pi 的 stopReason=aborted）而停下的 sessionId。
+     * 不提醒，所以不进 [poll] 的返回值；但这一轮确实结束了，副驾驶要据此认定「被打断的那一轮」已经过去。
+     * 中断后同一批又开始了新一轮（仍在执行中）的不算。
+     */
+    fun abortedInLastPoll(): List<String> = aborted.toList()
+
     /** 返回本轮刚完成、需要提醒的 sessionId。 */
     fun poll(): List<String> {
         settledFailures.clear()
         progressTransitions.clear()
+        aborted.clear()
         val completed = mutableListOf<String>()
         for ((sessionId, entry) in entries) {
             val fileEvent = advance(sessionId, entry)
             val settledEvent = applyPiSettled(sessionId, entry)
             if (fileEvent == TurnEvent.COMPLETED || settledEvent == TurnEvent.COMPLETED) {
                 completed += sessionId
+            } else if (fileEvent == TurnEvent.ABORTED && entry.state == TurnState.IDLE) {
+                aborted += sessionId
             }
         }
         return completed

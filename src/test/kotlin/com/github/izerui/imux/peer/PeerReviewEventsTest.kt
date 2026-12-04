@@ -318,6 +318,57 @@ class PeerReviewEventsTest {
         }
     }
 
+    /** Codex、Pi 按 Esc 停下报的是中断不是完成；主会话已经停了，重新审查要立即开审，下一条消息也要清掉提示。 */
+    @Test
+    fun `被打断的那一轮按 Esc 中断后：不启动审查，下一次任务开始清掉提示`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val cli = blockingCli(entered, release)
+        using(coordinator(runCli = { a, b, d, e, f, g, h, i -> calls.incrementAndGet(); cli(a, b, d, e, f, g, h, i) })) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+
+            c.onTurnAborted("s1")
+            assertEquals("中断本身不清提示", PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
+            assertEquals("中断不启动审查", 1, calls.get())
+
+            c.onTurnStarted("s1")
+            assertEquals("中断之后的新任务清掉提示", null, c.lastOutcome("s1"))
+        }
+    }
+
+    @Test
+    fun `被打断的那一轮按 Esc 中断后点重新审查：立即开审而不是预约`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        using(coordinator(runCli = blockingCli(entered, release))) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+
+            c.onTurnAborted("s1")
+            c.retryInterrupted("s1")
+            assertEquals(null, c.scheduledReview("s1"))
+            Thread.sleep(200)
+            assertEquals(PeerOutcomeKind.PASSED, c.lastOutcome("s1")?.kind)
+        }
+    }
+
+    @Test
+    fun `处理审查意见的那一轮按 Esc 中断后可以再预约审查`() =
+        using(coordinator(runCli = output("请修复第 3 行"))) { c ->
+            awaitIdle(c) { c.reviewOnce("s1", AgentType.CODEX, null) }
+            assertEquals(PeerScheduleResult.FEEDBACK_TURN, c.scheduleReviewOnce("s1", AgentType.CODEX, null))
+            c.onTurnAborted("s1")
+            assertEquals(PeerScheduleResult.SCHEDULED, c.scheduleReviewOnce("s1", AgentType.CODEX, null))
+        }
+
     /** 持续结对下这一轮结束还会再审，打断不算中止，不留提示，免得每发一条消息就弹一次。 */
     @Test
     fun `持续结对审查中开了新一轮不留已中止`() {

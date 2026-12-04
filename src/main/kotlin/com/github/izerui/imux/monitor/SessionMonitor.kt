@@ -182,6 +182,18 @@ internal fun dispatchCompletedPeerReview(
 }
 
 /**
+ * Codex、Pi 被用户中断（Esc）的轮次不提醒、不进完成列表，但要告诉副驾驶这一轮已经结束。
+ * Claude Code 中断后运行态同样转空闲，已按完成上报，不经过这里。仍在执行中的（中断后又开了新一轮）不算。
+ */
+internal fun dispatchAbortedPeerTurns(
+    aborted: List<String>,
+    working: Set<String>,
+    onTurnAborted: (String) -> Unit,
+) {
+    aborted.filter { it !in working }.forEach(onTurnAborted)
+}
+
+/**
  * 会话状态的唯一持有者：扫描会话库、跟踪运行态、发完成提醒、记未读。
  *
  * **为什么不放在工具窗口里**：工具窗口的内容是懒加载的——平台把 factory 存进
@@ -749,6 +761,7 @@ class SessionMonitor(
                 // 必须先 poll 再读 workingIds：状态由 poll 推进，顺序反了拿到的是上一轮的
                 val outcome = statusTracker.completedSince(snapshot)
                 val completed = (outcome.completed + watcher.poll()).distinct()
+                val aborted = watcher.abortedInLastPoll()
                 // 取全部而不点名某个 agent：凡是靠会话文件推断的都该算进来
                 val inferredWorking = watcher.workingIds()
                 val running = RunningSessions.of(snapshot, inferredWorking)
@@ -774,6 +787,7 @@ class SessionMonitor(
                     (working - previousWorking).forEach { sessionId ->
                         peerCoordinator.onTurnStarted(sessionId)
                     }
+                    dispatchAbortedPeerTurns(aborted, working, peerCoordinator::onTurnAborted)
                     notifyListeners()
 
                     completed.forEach { sessionId ->

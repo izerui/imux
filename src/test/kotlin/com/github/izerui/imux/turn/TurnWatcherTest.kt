@@ -107,6 +107,42 @@ class TurnWatcherTest {
     }
 
     @Test
+    fun `codex 与 pi 的中断都单独报出，不进提醒列表`() {
+        val codex = newFile("abort-codex.jsonl")
+        val pi = newFile("abort-pi.jsonl")
+        val watcher = TurnWatcher()
+        watcher.watch("c1", AgentType.CODEX, codex.toPath())
+        watcher.watch("p1", AgentType.PI, pi.toPath())
+
+        codex.append(started)
+        pi.append(piUser)
+        watcher.poll()
+        assertTrue(watcher.abortedInLastPoll().isEmpty())
+
+        codex.append(aborted)
+        pi.append(piAborted)
+        assertTrue(watcher.poll().isEmpty())
+        assertEquals(setOf("c1", "p1"), watcher.abortedInLastPoll().toSet())
+
+        watcher.poll()
+        assertTrue("只报一次", watcher.abortedInLastPoll().isEmpty())
+    }
+
+    @Test
+    fun `中断后同一批又开了新一轮的不算中断停下`() {
+        val file = newFile("abort-restart.jsonl")
+        val watcher = TurnWatcher()
+        watcher.watch("c1", AgentType.CODEX, file.toPath())
+        file.append(started)
+        watcher.poll()
+
+        file.append(aborted)
+        file.append(started)
+        watcher.poll()
+        assertTrue(watcher.abortedInLastPoll().isEmpty())
+    }
+
+    @Test
     fun `取消监控后不再提醒`() {
         val file = newFile("e.jsonl")
         val watcher = TurnWatcher()
@@ -443,6 +479,8 @@ class TurnWatcherTest {
         """{"type":"message","id":"u1","timestamp":"2026-08-13T08:03:09.000Z","message":{"role":"user","content":[{"type":"text","text":"改一下"}]}}"""
     private val piStop =
         """{"type":"message","id":"a1","timestamp":"2026-08-13T08:03:21.000Z","message":{"role":"assistant","content":[],"stopReason":"stop"}}"""
+    private val piAborted =
+        """{"type":"message","id":"a3","timestamp":"2026-08-13T08:03:21.000Z","message":{"role":"assistant","content":[],"stopReason":"aborted"}}"""
     private val piError =
         """{"type":"message","id":"a2","timestamp":"2026-08-13T08:03:21.000Z","message":{"role":"assistant","content":[],"stopReason":"error"}}"""
 

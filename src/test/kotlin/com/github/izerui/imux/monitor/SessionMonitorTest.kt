@@ -32,6 +32,29 @@ class SessionMonitorTest {
     }
 
     @Test
+    fun `中断停下的会话告诉副驾驶这一轮已结束，中断后又开了新一轮的不告诉`() {
+        val dispatched = mutableListOf<String>()
+        dispatchAbortedPeerTurns(listOf("stopped", "restarted"), setOf("restarted"), dispatched::add)
+        assertEquals(listOf("stopped"), dispatched)
+    }
+
+    @Test
+    fun `轮询把监控到的中断交给副驾驶`() {
+        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/monitor/SessionMonitor.kt")
+        assertTrue(
+            "中断要在 poll 之后立刻取，下一次 poll 会清掉",
+            source.compact(source.normalized).contains(
+                source.compact("val completed = (outcome.completed + watcher.poll()).distinct() val aborted = watcher.abortedInLastPoll()"),
+            ),
+        )
+        assertTrue(
+            source.compact(source.normalized).contains(
+                source.compact("dispatchAbortedPeerTurns(aborted, working, peerCoordinator::onTurnAborted)"),
+            ),
+        )
+    }
+
+    @Test
     fun `model 变化会透传给 monitor 监听器`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val monitor = SessionMonitor(testProject(), scope)

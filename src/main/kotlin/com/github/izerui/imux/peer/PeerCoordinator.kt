@@ -416,6 +416,17 @@ class PeerCoordinator internal constructor(
         return true
     }
 
+    /**
+     * 主会话这一轮被用户中断（Codex、Pi 按 Esc）。这一轮同样结束了：处理意见的那一轮到此为止，
+     * 被打断的那一轮也已过去，之后的「重新审查」立即开审、下一次任务开始时清掉中止提示。
+     * 但用户是主动停下的，不按完成去启动预约或持续结对的审查。
+     */
+    fun onTurnAborted(sessionKey: String) {
+        ApplicationManager.getApplication()?.assertIsDispatchThread()
+        if (disposed) return
+        reviewLifecycles[sessionKey]?.turnCompleted()
+    }
+
     fun onTurnCompleted(sessionKey: String) {
         ApplicationManager.getApplication()?.assertIsDispatchThread()
         if (disposed) return
