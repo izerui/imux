@@ -61,7 +61,7 @@ enum class PeerOutcomeKind {
     /**
      * 单次审查还没出结论，主会话就开始了新一轮，审查作废。不是失败，也没有结论：
      * 只为让桌面上看得到它停了、能再审一次；手机已由 [PeerStopReason.TURN_STARTED] 告知，不再发结果。
-     * 下一次任务开始、重新预约或重新审查时清除。
+     * 被打断的这一轮结束后、下一次任务开始时清除（同一轮重复报告开始不算）；重新预约或重新审查时也清除。
      */
     INTERRUPTED,
 }
@@ -502,7 +502,7 @@ class PeerCoordinator internal constructor(
             reviewLifecycles[sessionKey]?.clearUnpairedOutcome()
             // 审查还没交出结论就被打断：留下「已中止」，否则桌面上「审查中」一撤什么都不剩，看着像出了故障
             if (cancelledRun != null && !cancelledRun.concluded && target != null) {
-                reviewLifecycles[sessionKey]?.recordOutcome(
+                reviewLifecycles[sessionKey]?.interrupted(
                     PeerOutcome(PeerOutcomeKind.INTERRUPTED, target, round, System.currentTimeMillis(), instruction = cancelledRun.instruction),
                 )
             }

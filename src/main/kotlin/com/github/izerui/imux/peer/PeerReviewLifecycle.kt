@@ -26,6 +26,12 @@ internal class PeerReviewLifecycle {
     @Volatile var outcome: PeerOutcome? = null
         private set
 
+    /**
+     * 「已中止」是在哪一轮开始时留下的，那一轮还没结束。同一轮的开始可能报告不止一次（Pi 收到用户消息
+     * 先报一次，运行态轮询看到进入工作态再报一次），只有这一轮结束后的下一轮开始才清除它。
+     */
+    @Volatile private var interruptedTurnOpen: Boolean = false
+
     /** 持续结对连续自动审查到上限而暂停时，记下上限轮数；用户发下一条消息、重新开启或下一轮审查开始时清除。 */
     @Volatile var pausedAtLimit: Int? = null
         private set
@@ -76,6 +82,13 @@ internal class PeerReviewLifecycle {
 
     fun turnCompleted() {
         isHandlingFeedback = false
+        interruptedTurnOpen = false
+    }
+
+    /** 单次审查没交出结论就被新一轮打断；见 [PeerOutcomeKind.INTERRUPTED]。 */
+    fun interrupted(result: PeerOutcome) {
+        outcome = result
+        interruptedTurnOpen = true
     }
 
     fun reviewStarted() {
@@ -95,6 +108,7 @@ internal class PeerReviewLifecycle {
     /** 未持续结对时，结果只留到下次任务；自动处理审查意见仍属于原任务。 */
     fun clearUnpairedOutcome(): Boolean {
         if (isHandlingFeedback || outcome == null) return false
+        if (outcome?.kind == PeerOutcomeKind.INTERRUPTED && interruptedTurnOpen) return false
         outcome = null
         return true
     }

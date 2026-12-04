@@ -238,7 +238,7 @@ class PeerReviewEventsTest {
     }
 
     @Test
-    fun `已中止的提示在下一次任务开始时消失`() {
+    fun `已中止的提示熬过同一轮的重复开始信号，到下一次任务开始才消失`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         using(coordinator(runCli = blockingCli(entered, release))) { c ->
@@ -249,6 +249,8 @@ class PeerReviewEventsTest {
             Thread.sleep(200)
             assertEquals(PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
 
+            c.onTurnStarted("s1")
+            assertEquals("同一轮再报一次开始（Pi 的用户消息之后轮询又看到进入工作态）不能清掉", PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
             c.onTurnCompleted("s1")
             assertEquals("本轮结束时仍要看得到", PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
             c.onTurnStarted("s1")
