@@ -244,6 +244,9 @@ class SessionMonitor(
     /** 前台轮次状态，仅在 EDT 更新；后台任务的持续运行不应掩盖新一轮开始。 */
     private var workingIds: Set<String> = emptySet()
 
+    /** 会话此刻是否在跑一轮任务（按运行态轮询的最近结果）。 */
+    fun isWorking(sessionId: String): Boolean = sessionId in workingIds
+
     private val listenerDispatcher = EventDispatcher.create(SessionMonitorListener::class.java)
     private val started = AtomicBoolean(false)
     private val scanning = AtomicBoolean(false)

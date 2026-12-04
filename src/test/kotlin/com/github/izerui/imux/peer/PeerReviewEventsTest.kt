@@ -207,6 +207,122 @@ class PeerReviewEventsTest {
             assertEquals(PeerOutcomeKind.PASSED, (events.last() as PeerReviewEvent.Finished).outcome.kind)
         }
 
+    /**
+     * 单次审查没交出结论就被新一轮打断：桌面上得留下「已中止」，否则审查中的提示一撤什么都不剩。
+     * 手机已经收到 TURN_STARTED 那条中止，不再另发结果。
+     */
+    @Test
+    fun `单次审查中开了新一轮：留下已中止并带上原审查要求，手机只收到中止`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        using(coordinator(runCli = blockingCli(entered, release))) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, "重点看边界")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+
+            val outcome = c.lastOutcome("s1")
+            assertEquals(PeerOutcomeKind.INTERRUPTED, outcome?.kind)
+            assertEquals(AgentType.CODEX, outcome?.targetAgentType)
+            assertEquals("重新审查要按原来的要求审", "重点看边界", outcome?.instruction)
+            assertEquals(null, c.boundTarget("s1"))
+            assertEquals(
+                listOf(
+                    PeerReviewEvent.Started("s1", AgentType.CODEX, round = 1, oneShot = true),
+                    PeerReviewEvent.Stopped("s1", AgentType.CODEX, PeerStopReason.TURN_STARTED),
+                ),
+                events.toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `已中止的提示在下一次任务开始时消失`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        using(coordinator(runCli = blockingCli(entered, release))) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+            assertEquals(PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
+
+            c.onTurnCompleted("s1")
+            assertEquals("本轮结束时仍要看得到", PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
+            c.onTurnStarted("s1")
+            assertEquals(null, c.lastOutcome("s1"))
+        }
+    }
+
+    @Test
+    fun `已中止后预约重新审查：提示消失，本轮结束时照常审查`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var calls = 0
+        val cli = blockingCli(entered, release)
+        using(coordinator(runCli = { a, b, d, e, f, g, h, i -> calls++; cli(a, b, d, e, f, g, h, i) })) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+
+            assertEquals(PeerScheduleResult.SCHEDULED, c.scheduleReviewOnce("s1", AgentType.CODEX, null))
+            assertEquals(null, c.lastOutcome("s1"))
+            assertEquals(AgentType.CODEX, c.scheduledReview("s1"))
+
+            c.onTurnCompleted("s1")
+            Thread.sleep(300)
+            assertEquals(2, calls)
+            assertEquals(PeerOutcomeKind.PASSED, c.lastOutcome("s1")?.kind)
+        }
+    }
+
+    @Test
+    fun `已中止后立即重新审查：提示被新结果替换`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        using(coordinator(runCli = blockingCli(entered, release))) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+            assertEquals(PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
+
+            c.reviewOnce("s1", AgentType.CODEX, null)
+            assertEquals("新审查一绑定，旧的中止就过时了", null, c.lastOutcome("s1"))
+            Thread.sleep(200)
+            assertEquals(PeerOutcomeKind.PASSED, c.lastOutcome("s1")?.kind)
+        }
+    }
+
+    /** 持续结对下这一轮结束还会再审，打断不算中止，不留提示，免得每发一条消息就弹一次。 */
+    @Test
+    fun `持续结对审查中开了新一轮不留已中止`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        using(coordinator(runCli = blockingCli(entered, release))) { c ->
+            c.bind("s1", AgentType.CODEX)
+            c.onTurnCompleted("s1")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            c.onTurnStarted("s1")
+            release.countDown()
+            Thread.sleep(200)
+            assertEquals(null, c.lastOutcome("s1"))
+        }
+    }
+
+    @Test
+    fun `单次审查已交出结论后新一轮开始不留已中止`() =
+        using(coordinator(runCli = output("PASS"))) { c ->
+            awaitIdle(c) { c.reviewOnce("s1", AgentType.CODEX, null) }
+            c.onTurnStarted("s1")
+            assertEquals(null, c.lastOutcome("s1"))
+        }
+
     private fun blockingCli(entered: CountDownLatch, release: CountDownLatch) =
         { _: AgentType, _: List<String>, _: Path, _: String, _: Map<String, String>, _: Long, _: (Process?) -> Unit, _: (PeerProgressEvent) -> Unit ->
             entered.countDown()

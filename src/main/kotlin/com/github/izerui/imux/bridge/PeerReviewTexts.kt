@@ -25,6 +25,8 @@ internal fun peerReviewText(
                 PeerOutcomeKind.FAILED -> message("bridge.peer.failed", listOf(reviewer, outcome.detail.orEmpty()))
                 // 意见自动交给主会话后，手机上随后就是那条「电脑端输入」，不再重复说
                 PeerOutcomeKind.FEEDBACK -> null
+                // 不会作为结果推送：打断时手机已收到 TURN_STARTED 那条
+                PeerOutcomeKind.INTERRUPTED -> null
             }
         }
         is PeerReviewEvent.Stopped ->

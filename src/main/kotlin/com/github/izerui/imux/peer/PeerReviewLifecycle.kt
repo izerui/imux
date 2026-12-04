@@ -103,7 +103,8 @@ internal class PeerReviewLifecycle {
         outcome = result
     }
 
+    /** 失败与「已中止」都挂着按当时方式再审的入口；重新预约或换伙伴后它们已过时。 */
     private fun clearFailure() {
-        if (outcome?.kind == PeerOutcomeKind.FAILED) outcome = null
+        if (outcome?.kind == PeerOutcomeKind.FAILED || outcome?.kind == PeerOutcomeKind.INTERRUPTED) outcome = null
     }
 }

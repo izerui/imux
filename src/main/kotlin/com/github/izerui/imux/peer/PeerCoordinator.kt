@@ -53,7 +53,18 @@ data class PeerStatus(
     val lastReviewPassed: Boolean,
 )
 
-enum class PeerOutcomeKind { PASSED, FEEDBACK, FAILED }
+enum class PeerOutcomeKind {
+    PASSED,
+    FEEDBACK,
+    FAILED,
+
+    /**
+     * 单次审查还没出结论，主会话就开始了新一轮，审查作废。不是失败，也没有结论：
+     * 只为让桌面上看得到它停了、能再审一次；手机已由 [PeerStopReason.TURN_STARTED] 告知，不再发结果。
+     * 下一次任务开始、重新预约或重新审查时清除。
+     */
+    INTERRUPTED,
+}
 
 /**
  * 最近一轮审查的结果，终端顶部的结果 chip 靠它显示。
@@ -486,8 +497,15 @@ class PeerCoordinator internal constructor(
         }
         val target = bindings[sessionKey]?.targetAgentType
         if (reviewLifecycles[sessionKey]?.isOneShot == true) {
+            val round = (roundCounts[sessionKey]?.get() ?: 0) + 1
             val cancelledRun = unbindInner(sessionKey)
             reviewLifecycles[sessionKey]?.clearUnpairedOutcome()
+            // 审查还没交出结论就被打断：留下「已中止」，否则桌面上「审查中」一撤什么都不剩，看着像出了故障
+            if (cancelledRun != null && !cancelledRun.concluded && target != null) {
+                reviewLifecycles[sessionKey]?.recordOutcome(
+                    PeerOutcome(PeerOutcomeKind.INTERRUPTED, target, round, System.currentTimeMillis(), instruction = cancelledRun.instruction),
+                )
+            }
             cancelledRun?.killProcess()
             announceStopped(sessionKey, target, cancelledRun, PeerStopReason.TURN_STARTED)
             notifyStateChanged(sessionKey)

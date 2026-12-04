@@ -21,7 +21,7 @@ internal fun resultTime(outcome: PeerOutcome, zone: ZoneId = ZoneId.systemDefaul
     LocalTime.ofInstant(Instant.ofEpochMilli(outcome.finishedAtMillis), zone).format(RESULT_TIME)
 
 /**
- * 上一轮审查结果的一句话，例如「上一轮 14:32 · Codex：没有新的反馈」；没有结果或上一轮失败时为 null。
+ * 上一轮审查结果的一句话，例如「上一轮 14:32 · Codex：没有新的反馈」；没有结果、上一轮失败或被打断时为 null。
  * 结果 chip 在窄屏会被收起，悬停说明和结对菜单里都附上这句，保证结果始终有地方看。
  */
 internal fun lastResultLine(
@@ -30,7 +30,7 @@ internal fun lastResultLine(
     message: PairMessages = pluginMessages,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String? {
-    if (outcome == null || outcome.kind == PeerOutcomeKind.FAILED) return null
+    if (outcome == null || outcome.kind == PeerOutcomeKind.FAILED || outcome.kind == PeerOutcomeKind.INTERRUPTED) return null
     val detail =
         if (outcome.kind == PeerOutcomeKind.PASSED) message("action.peer.chip.passed.detail", emptyList())
         else message("action.peer.chip.feedback.detail", listOf(mainAgent))

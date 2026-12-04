@@ -57,6 +57,11 @@ class PeerReviewTextsTest {
     }
 
     @Test
+    fun `被打断的单次审查不作为结果推送，手机已收到中止那条`() {
+        assertEquals(null, zh(PeerReviewEvent.Finished("s1", outcome(PeerOutcomeKind.INTERRUPTED))))
+    }
+
+    @Test
     fun `失败原因与上限轮数写进消息`() {
         assertTrue(zh(idle[1])!!.contains("调用超时"))
         assertTrue(zh(idle.last { it is PeerReviewEvent.Stopped && it.reason == PeerStopReason.MAX_ROUNDS })!!.contains("3"))

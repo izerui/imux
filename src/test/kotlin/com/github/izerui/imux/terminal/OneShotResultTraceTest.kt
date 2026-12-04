@@ -6,6 +6,7 @@ import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.peer.PeerCoordinator
 import com.github.izerui.imux.peer.PeerMcpConfig
+import com.github.izerui.imux.peer.PeerOutcome
 import com.github.izerui.imux.peer.PeerOutcomeKind
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.settings.PluginLanguage
@@ -190,6 +191,34 @@ class OneShotResultTraceTest {
         assertTrue(withResult.description.endsWith("上一轮 14:32 · Codex：没有新的反馈"))
         assertEquals("Codex", withResult.label)
         assertNull(lastResultLine(null, "Claude Code", zh, zone))
+    }
+
+    @Test
+    fun `被打断的审查没有结论，不算上一轮结果`() {
+        val interrupted = PeerOutcome(PeerOutcomeKind.INTERRUPTED, AgentType.CODEX, 1, 0L)
+        assertNull(lastResultLine(interrupted, "Claude Code", zh, zone))
+    }
+
+    @Test
+    fun `被打断时顶部有常驻提示与重新审查，结果提示和结果 chip 不把它当结论`() {
+        val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt")
+        fun has(body: String, code: String) = editor.compact(body).contains(editor.compact(code))
+        val refresh = editor.bodyAfter("private fun refreshPeer()", '{')
+        assertTrue(has(refresh, "interrupted != null -> interruptedNotice(interrupted)"))
+        assertTrue(has(refresh, "val fresh = outcome?.takeIf { it.isConclusion() && it.finishedAtMillis != announcedOutcomeAt }"))
+        assertTrue(has(editor.bodyAfter("private fun refreshResultChip()", '{'), "?.takeIf { it.isConclusion() }"))
+        val notice = editor.bodyAfter("private fun interruptedNotice(outcome: PeerOutcome): Notice", '{')
+        assertTrue(
+            "主会话还在跑就预约到本轮结束，已经停了就立即审",
+            has(
+                notice,
+                """if (monitor.isWorking(key)) {
+                    monitor.peerCoordinator.scheduleReviewOnce(key, outcome.targetAgentType, outcome.instruction)
+                } else {
+                    monitor.peerCoordinator.reviewOnce(key, outcome.targetAgentType, outcome.instruction)
+                }""",
+            ),
+        )
     }
 
     @Test

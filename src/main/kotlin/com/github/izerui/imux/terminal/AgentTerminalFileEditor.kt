@@ -547,6 +547,7 @@ class AgentTerminalFileEditor(
         val progress = status?.progress
         val running = model.kind == PeerSegmentKind.RUNNING
         val failed = outcome?.takeIf { it.kind == PeerOutcomeKind.FAILED && !running }
+        val interrupted = outcome?.takeIf { it.kind == PeerOutcomeKind.INTERRUPTED && !running }
         val pausedAtLimit = coordinator.pausedAtLimit(key).takeIf { !running }
         val runningText =
             if (progress != null) progressSummary(name, progress) else ImuxBundle.message("action.peer.status.starting", name)
@@ -562,6 +563,7 @@ class AgentTerminalFileEditor(
                         actions = listOf(NoticeAction(ImuxBundle.message("action.peer.segment.cancelRun")) { coordinator.cancelCurrentRun(key) }),
                     )
                 failed != null -> failedNotice(failed)
+                interrupted != null -> interruptedNotice(interrupted)
                 pausedAtLimit != null ->
                     Notice(
                         key = "pair:maxRounds",
@@ -580,7 +582,7 @@ class AgentTerminalFileEditor(
             },
         )
         if (peerRefreshed) {
-            val fresh = outcome?.takeIf { it.kind != PeerOutcomeKind.FAILED && it.finishedAtMillis != announcedOutcomeAt }
+            val fresh = outcome?.takeIf { it.isConclusion() && it.finishedAtMillis != announcedOutcomeAt }
             // 结对就绪不再闪提示：结对按钮变绿并显示伙伴名就说明了
             if (fresh != null) pairNotices.flash(resultNotice(fresh))
         }
@@ -630,6 +632,32 @@ class AgentTerminalFileEditor(
         )
     }
 
+    /**
+     * 单次审查被新一轮打断。「重新审查」：主会话还在跑就预约到这一轮结束（此刻立即审只能看到半截工作），
+     * 已经停了就立即审。提示在下一次任务开始、重新审查或手动关闭时消失。
+     */
+    private fun interruptedNotice(outcome: PeerOutcome): Notice {
+        val retry =
+            NoticeAction(ImuxBundle.message("action.peer.notice.reviewAgain")) {
+                val monitor = SessionMonitor.getInstance(project)
+                val key = virtualFile.sessionKey
+                if (monitor.isWorking(key)) {
+                    monitor.peerCoordinator.scheduleReviewOnce(key, outcome.targetAgentType, outcome.instruction)
+                } else {
+                    monitor.peerCoordinator.reviewOnce(key, outcome.targetAgentType, outcome.instruction)
+                }
+            }
+        return Notice(
+            key = "pair:interrupted:${outcome.finishedAtMillis}",
+            tone = NoticeTone.WARNING,
+            text = ImuxBundle.message("action.peer.notice.interrupted", outcome.targetAgentType.displayName),
+            actions = listOf(retry),
+        )
+    }
+
+    /** 审查给出了结论（通过或提了意见）；失败与被打断都没有结论，不进结果提示与结果 chip。 */
+    private fun PeerOutcome.isConclusion(): Boolean = kind == PeerOutcomeKind.PASSED || kind == PeerOutcomeKind.FEEDBACK
+
     private fun resultNotice(outcome: PeerOutcome): Notice {
         val agent = outcome.targetAgentType.displayName
         return if (outcome.kind == PeerOutcomeKind.PASSED) {
@@ -648,7 +676,7 @@ class AgentTerminalFileEditor(
     private fun refreshResultChip() {
         val outcome =
             SessionMonitor.getInstance(project).peerCoordinator.lastOutcome(virtualFile.sessionKey)
-                ?.takeIf { it.kind != PeerOutcomeKind.FAILED }
+                ?.takeIf { it.isConclusion() }
         val visible = outcome != null && peerSegment.kind != PeerSegmentKind.RUNNING && !noticeOverlay.isShowing(NoticeSource.PAIR)
         if (outcome != null) {
             val agent = outcome.targetAgentType.displayName
