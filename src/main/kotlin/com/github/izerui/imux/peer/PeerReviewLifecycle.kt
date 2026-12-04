@@ -92,6 +92,13 @@ internal class PeerReviewLifecycle {
         pausedAtLimit = null
     }
 
+    /** 未持续结对时，结果只留到下次任务；自动处理审查意见仍属于原任务。 */
+    fun clearUnpairedOutcome(): Boolean {
+        if (isHandlingFeedback || outcome == null) return false
+        outcome = null
+        return true
+    }
+
     fun recordOutcome(result: PeerOutcome) {
         outcome = result
     }

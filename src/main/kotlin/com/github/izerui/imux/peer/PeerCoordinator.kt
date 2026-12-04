@@ -478,10 +478,16 @@ class PeerCoordinator internal constructor(
 
     fun onTurnStarted(sessionKey: String) {
         ApplicationManager.getApplication()?.assertIsDispatchThread()
-        if (disposed || !bindings.containsKey(sessionKey)) return
+        if (disposed) return
+        if (!bindings.containsKey(sessionKey)) {
+            // 单次审查收尾后已自动解绑，但结果仍在；新任务开始时也要清理并刷新界面。
+            if (reviewLifecycles[sessionKey]?.clearUnpairedOutcome() == true) notifyStateChanged(sessionKey)
+            return
+        }
         val target = bindings[sessionKey]?.targetAgentType
         if (reviewLifecycles[sessionKey]?.isOneShot == true) {
             val cancelledRun = unbindInner(sessionKey)
+            reviewLifecycles[sessionKey]?.clearUnpairedOutcome()
             cancelledRun?.killProcess()
             announceStopped(sessionKey, target, cancelledRun, PeerStopReason.TURN_STARTED)
             notifyStateChanged(sessionKey)

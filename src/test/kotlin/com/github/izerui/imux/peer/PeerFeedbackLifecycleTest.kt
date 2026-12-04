@@ -30,6 +30,69 @@ import kotlin.time.Duration.Companion.seconds
 
 class PeerFeedbackLifecycleTest {
     @Test
+    fun `单次审查通过后新任务清除结果并通知界面刷新`() = runBlocking {
+        for (agent in listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI)) {
+            Fixture(agent).use { f ->
+                f.reply = "PASS"
+                f.review()
+                assertNull(f.coordinator.boundTarget("s1"))
+                assertEquals(PeerOutcomeKind.PASSED, f.coordinator.lastOutcome("s1")?.kind)
+                val refreshed = mutableListOf<String>()
+                f.coordinator.addStateListener(f.coordinator) { refreshed += it }
+
+                f.coordinator.onTurnStarted("s1")
+
+                assertNull("$agent 新任务不能显示旧审查结果", f.coordinator.lastOutcome("s1"))
+                assertEquals("$agent 应通知结果条和按钮刷新", listOf("s1"), refreshed)
+                f.coordinator.onTurnCompleted("s1")
+                f.awaitReviews()
+                assertEquals("未开启持续结对，不再自动审查", 1, f.calls.get())
+            }
+        }
+    }
+
+    @Test
+    fun `单次审查失败后新任务清除旧失败提示`() = runBlocking {
+        Fixture().use { f ->
+            f.reply = ""
+            f.review()
+            assertEquals(PeerOutcomeKind.FAILED, f.coordinator.lastOutcome("s1")?.kind)
+            f.coordinator.onTurnStarted("s1")
+            assertNull(f.coordinator.lastOutcome("s1"))
+        }
+    }
+
+    @Test
+    fun `单次反馈处理期间保留结果而后续新任务清除结果`() = runBlocking {
+        Fixture().use { f ->
+            f.review()
+            f.coordinator.onTurnStarted("s1")
+            assertEquals(PeerOutcomeKind.FEEDBACK, f.coordinator.lastOutcome("s1")?.kind)
+            assertEquals(PeerScheduleResult.FEEDBACK_TURN, f.schedule())
+            f.coordinator.onTurnCompleted("s1")
+            f.coordinator.onTurnStarted("s1")
+            assertNull(f.coordinator.lastOutcome("s1"))
+            assertEquals(PeerScheduleResult.SCHEDULED, f.schedule())
+        }
+    }
+
+    @Test
+    fun `新任务清除旧结果时保留新的审查预约`() = runBlocking {
+        Fixture().use { f ->
+            f.reply = "PASS"
+            f.review()
+            assertEquals(PeerScheduleResult.SCHEDULED, f.schedule())
+            f.coordinator.onTurnStarted("s1")
+            assertNull(f.coordinator.lastOutcome("s1"))
+            assertEquals(AgentType.PI, f.coordinator.scheduledReview("s1"))
+            f.coordinator.onTurnCompleted("s1")
+            f.awaitReviews()
+            assertEquals(2, f.calls.get())
+            assertEquals(AgentType.PI, f.coordinator.lastOutcome("s1")?.targetAgentType)
+        }
+    }
+
+    @Test
     fun `自动反馈处理中关闭会话后恢复可以重新预约`() = runBlocking {
         Fixture().use { f ->
             f.review()
