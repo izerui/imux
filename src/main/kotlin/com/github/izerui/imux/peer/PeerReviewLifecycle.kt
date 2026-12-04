@@ -30,7 +30,8 @@ internal class PeerReviewLifecycle {
      * 「已中止」是在哪一轮开始时留下的，那一轮还没结束。同一轮的开始可能报告不止一次（Pi 收到用户消息
      * 先报一次，运行态轮询看到进入工作态再报一次），只有这一轮结束后的下一轮开始才清除它。
      */
-    @Volatile private var interruptedTurnOpen: Boolean = false
+    @Volatile var interruptedTurnOpen: Boolean = false
+        private set
 
     /** 持续结对连续自动审查到上限而暂停时，记下上限轮数；用户发下一条消息、重新开启或下一轮审查开始时清除。 */
     @Volatile var pausedAtLimit: Int? = null

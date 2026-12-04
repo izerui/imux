@@ -360,6 +360,23 @@ class PeerCoordinator internal constructor(
 
     fun isHandlingOneShotFeedback(sessionKey: String): Boolean = reviewLifecycles[sessionKey]?.isHandlingFeedback == true
 
+    /**
+     * 「已中止」提示上的「重新审查」，按原伙伴和原审查要求再审一次。
+     * 被打断的那一轮还没结束就预约到它结束（此刻立即审只能看到半截工作，而且同一轮迟到的开始信号会把它再次取消），
+     * 已经结束就立即审。轮次是否结束以协调器自己收到的信号为准，不看运行态轮询：Pi 收到用户消息时轮询还没跟上。
+     */
+    fun retryInterrupted(sessionKey: String) {
+        ApplicationManager.getApplication()?.assertIsDispatchThread()
+        if (disposed) return
+        val lifecycle = reviewLifecycles[sessionKey] ?: return
+        val outcome = lifecycle.outcome?.takeIf { it.kind == PeerOutcomeKind.INTERRUPTED } ?: return
+        if (lifecycle.interruptedTurnOpen) {
+            scheduleReviewOnce(sessionKey, outcome.targetAgentType, outcome.instruction)
+        } else {
+            reviewOnce(sessionKey, outcome.targetAgentType, outcome.instruction)
+        }
+    }
+
     /** 撤销预约；已有预约被撤销时返回 true。 */
     fun cancelScheduledReview(sessionKey: String): Boolean {
         ApplicationManager.getApplication()?.assertIsDispatchThread()

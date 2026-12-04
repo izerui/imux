@@ -200,7 +200,7 @@ class OneShotResultTraceTest {
     }
 
     @Test
-    fun `被打断时顶部有常驻提示与重新审查，结果提示和结果 chip 不把它当结论`() {
+    fun `被打断时顶部有常驻提示，重新审查交给协调器，结果提示和结果 chip 不把它当结论`() {
         val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt")
         fun has(body: String, code: String) = editor.compact(body).contains(editor.compact(code))
         val refresh = editor.bodyAfter("private fun refreshPeer()", '{')
@@ -209,16 +209,10 @@ class OneShotResultTraceTest {
         assertTrue(has(editor.bodyAfter("private fun refreshResultChip()", '{'), "?.takeIf { it.isConclusion() }"))
         val notice = editor.bodyAfter("private fun interruptedNotice(outcome: PeerOutcome): Notice", '{')
         assertTrue(
-            "主会话还在跑就预约到本轮结束，已经停了就立即审",
-            has(
-                notice,
-                """if (monitor.isWorking(key)) {
-                    monitor.peerCoordinator.scheduleReviewOnce(key, outcome.targetAgentType, outcome.instruction)
-                } else {
-                    monitor.peerCoordinator.reviewOnce(key, outcome.targetAgentType, outcome.instruction)
-                }""",
-            ),
+            "重新审查交给协调器按它自己收到的轮次信号决定，不能看运行态轮询（Pi 刚收到用户消息时轮询还没跟上）",
+            has(notice, "SessionMonitor.getInstance(project).peerCoordinator.retryInterrupted(virtualFile.sessionKey)"),
         )
+        assertFalse(has(notice, "isWorking("))
     }
 
     @Test

@@ -632,20 +632,11 @@ class AgentTerminalFileEditor(
         )
     }
 
-    /**
-     * 单次审查被新一轮打断。「重新审查」：主会话还在跑就预约到这一轮结束（此刻立即审只能看到半截工作），
-     * 已经停了就立即审。提示在下一次任务开始、重新审查或手动关闭时消失。
-     */
+    /** 单次审查被新一轮打断。提示在下一次任务开始、重新审查或手动关闭时消失；重新审查怎么审见 [com.github.izerui.imux.peer.PeerCoordinator.retryInterrupted]。 */
     private fun interruptedNotice(outcome: PeerOutcome): Notice {
         val retry =
             NoticeAction(ImuxBundle.message("action.peer.notice.reviewAgain")) {
-                val monitor = SessionMonitor.getInstance(project)
-                val key = virtualFile.sessionKey
-                if (monitor.isWorking(key)) {
-                    monitor.peerCoordinator.scheduleReviewOnce(key, outcome.targetAgentType, outcome.instruction)
-                } else {
-                    monitor.peerCoordinator.reviewOnce(key, outcome.targetAgentType, outcome.instruction)
-                }
+                SessionMonitor.getInstance(project).peerCoordinator.retryInterrupted(virtualFile.sessionKey)
             }
         return Notice(
             key = "pair:interrupted:${outcome.finishedAtMillis}",

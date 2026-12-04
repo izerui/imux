@@ -258,45 +258,62 @@ class PeerReviewEventsTest {
         }
     }
 
+    /**
+     * Pi 收到用户消息就报一次开始，运行态轮询稍后对同一轮再报一次。被打断的这一轮里点「重新审查」，
+     * 必须预约到本轮结束：立即开审会被迟到的那次开始信号再取消一次，用户又看到中止。
+     */
     @Test
-    fun `已中止后预约重新审查：提示消失，本轮结束时照常审查`() {
+    fun `被打断的这一轮里重新审查：预约到本轮结束，同一轮迟到的开始信号不取消它`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        var calls = 0
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val instructions = ConcurrentLinkedQueue<String>()
         val cli = blockingCli(entered, release)
-        using(coordinator(runCli = { a, b, d, e, f, g, h, i -> calls++; cli(a, b, d, e, f, g, h, i) })) { c ->
-            c.reviewOnce("s1", AgentType.CODEX, null)
+        using(coordinator(runCli = { a, b, d, prompt, f, g, h, i -> calls.incrementAndGet(); instructions += prompt; cli(a, b, d, prompt, f, g, h, i) })) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, "重点看边界")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             c.onTurnStarted("s1")
             release.countDown()
             Thread.sleep(200)
 
-            assertEquals(PeerScheduleResult.SCHEDULED, c.scheduleReviewOnce("s1", AgentType.CODEX, null))
-            assertEquals(null, c.lastOutcome("s1"))
+            c.retryInterrupted("s1")
+            assertEquals("提示随之消失", null, c.lastOutcome("s1"))
+            assertEquals("不是立即开审", null, c.boundTarget("s1"))
             assertEquals(AgentType.CODEX, c.scheduledReview("s1"))
+
+            c.onTurnStarted("s1")
+            assertEquals("同一轮迟到的开始信号不能取消预约", AgentType.CODEX, c.scheduledReview("s1"))
+            assertEquals(1, calls.get())
 
             c.onTurnCompleted("s1")
             Thread.sleep(300)
-            assertEquals(2, calls)
+            assertEquals("本轮结束后审查一次", 2, calls.get())
+            assertTrue("沿用原审查要求", instructions.last().contains("重点看边界"))
             assertEquals(PeerOutcomeKind.PASSED, c.lastOutcome("s1")?.kind)
         }
     }
 
     @Test
-    fun `已中止后立即重新审查：提示被新结果替换`() {
+    fun `被打断的那一轮已经结束后重新审查：立即开审并沿用原审查要求`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        using(coordinator(runCli = blockingCli(entered, release))) { c ->
-            c.reviewOnce("s1", AgentType.CODEX, null)
+        val instructions = ConcurrentLinkedQueue<String>()
+        val cli = blockingCli(entered, release)
+        using(coordinator(runCli = { a, b, d, prompt, f, g, h, i -> instructions += prompt; cli(a, b, d, prompt, f, g, h, i) })) { c ->
+            c.reviewOnce("s1", AgentType.CODEX, "重点看边界")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             c.onTurnStarted("s1")
             release.countDown()
             Thread.sleep(200)
+            c.onTurnCompleted("s1")
             assertEquals(PeerOutcomeKind.INTERRUPTED, c.lastOutcome("s1")?.kind)
 
-            c.reviewOnce("s1", AgentType.CODEX, null)
-            assertEquals("新审查一绑定，旧的中止就过时了", null, c.lastOutcome("s1"))
+            c.retryInterrupted("s1")
+            assertEquals("新审查一开始，旧的中止就过时了", null, c.lastOutcome("s1"))
+            assertEquals(null, c.scheduledReview("s1"))
             Thread.sleep(200)
+            assertEquals(2, instructions.size)
+            assertTrue(instructions.last().contains("重点看边界"))
             assertEquals(PeerOutcomeKind.PASSED, c.lastOutcome("s1")?.kind)
         }
     }
