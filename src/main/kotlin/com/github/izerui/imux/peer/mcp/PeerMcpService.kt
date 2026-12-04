@@ -114,6 +114,12 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
             }
 
             override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT) { speechTools.run(action) }
+            // 只改应用偏好；设置窗口开着时，手机的关闭请求也必须能及时生效。
+            override suspend fun continuousDictation(enabled: Boolean?) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                com.github.izerui.imux.voice.continuousDictationSettings(
+                    com.github.izerui.imux.voice.VoiceSettings.getInstance(), enabled,
+                )
+            }
 
             override suspend fun status() = withContext(Dispatchers.EDT) { tools.status() }
             override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT) { tools.enable(agent) }

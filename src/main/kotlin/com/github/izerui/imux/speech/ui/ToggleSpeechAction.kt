@@ -14,7 +14,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.terminal.frontend.view.TerminalView
 
 /**
- * 终端右键菜单与 Keymap 里的「朗读这个会话 / 停止朗读」，与右上角喇叭走同一个开关。
+ * Keymap 里的「朗读这个会话 / 停止朗读」，与右上角喇叭走同一个开关。
  *
  * 在终端里按：作用于这个终端的会话。别处按快捷键：作用于当前选中的会话；
  * 没有选中会话、但朗读开着时直接关掉——开了一定关得掉。

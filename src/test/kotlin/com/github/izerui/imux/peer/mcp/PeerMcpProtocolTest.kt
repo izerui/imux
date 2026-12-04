@@ -15,6 +15,9 @@ class PeerMcpProtocolTest {
         override suspend fun enable(agent: String?) = result("enable:$agent")
         override suspend fun reviewOnce(agent: String?, instruction: String?) = result("review:$agent:$instruction")
         override suspend fun speech(action: SpeechToolAction) = result("speech:$action")
+        val voiceSettings = com.github.izerui.imux.voice.VoiceSettings()
+        override suspend fun continuousDictation(enabled: Boolean?) =
+            com.github.izerui.imux.voice.continuousDictationSettings(voiceSettings, enabled)
         var nudge: String? = null
         var nudgeError = false
         override suspend fun toolCompleted(tool: String, failed: Boolean): String? {
@@ -80,12 +83,13 @@ class PeerMcpProtocolTest {
             listOf(
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
+                "continuous_dictation",
             ),
             tools.map { it["name"].asString },
         )
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
         assertEquals(
-            listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet()),
+            listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -111,6 +115,45 @@ class PeerMcpProtocolTest {
             assertEquals("$name 不接受参数", -32602, rejected.getAsJsonObject("error")["code"].asInt)
         }
         assertEquals(listOf("speech:STATUS", "speech:ENABLE", "speech:DISABLE"), backend.calls)
+    }
+
+    @Test fun 对话切换持续听写后更新发送停止判据且保留自动发送设置() = runBlocking {
+        val backend = Backend()
+        val protocol = PeerMcpProtocol(backend, this)
+        for ((enabled, stop) in listOf(true to false, false to true)) {
+            val reply = protocol.receive(call("continuous_dictation", """{"enabled":$enabled}""")).body!!.await()
+            val result = json(reply.getAsJsonObject("result").getAsJsonArray("content")[0].asJsonObject["text"].asString)
+            assertEquals(enabled, result["continuous_dictation"].asBoolean)
+            assertEquals(stop, com.github.izerui.imux.voice.shouldStopAfterSend(
+                backend.voiceSettings.state, com.github.izerui.imux.voice.VoiceState.RECORDING,
+            ))
+            assertTrue("切换持续听写不改变自动发送", backend.voiceSettings.state.autoSubmit)
+        }
+    }
+
+    @Test fun `查询持续听写不改配置且不把偏好冒充麦克风状态`() = runBlocking {
+        val backend = Backend()
+        backend.voiceSettings.update { it.copy(stopAfterSend = false, autoSubmit = false) }
+        val before = backend.voiceSettings.state
+        val reply = PeerMcpProtocol(backend, this).receive(call("continuous_dictation")).body!!.await()
+        val result = json(reply.getAsJsonObject("result").getAsJsonArray("content")[0].asJsonObject["text"].asString)
+        assertEquals(before, backend.voiceSettings.state)
+        assertTrue(result["continuous_dictation"].asBoolean)
+        assertFalse(result["auto_submit"].asBoolean)
+        assertEquals("application", result["scope"].asString)
+        assertFalse(result.has("recording"))
+    }
+
+    @Test fun `持续听写拒绝非布尔参数和额外字段且不改设置`() = runBlocking {
+        val backend = Backend()
+        val protocol = PeerMcpProtocol(backend, this)
+        val before = backend.voiceSettings.state
+        for (args in listOf("""{"enabled":"true"}""", """{"enabled":null}""", """{"enabled":1}""",
+            """{"enabled":[]}""", """{"enabled":true,"session":"other"}""")) {
+            val reply = protocol.receive(call("continuous_dictation", args)).body!!.await()
+            assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
+            assertEquals(args, before, backend.voiceSettings.state)
+        }
     }
 
     @Test fun `上报缺少字段不能当成获取上下文`() = runBlocking {

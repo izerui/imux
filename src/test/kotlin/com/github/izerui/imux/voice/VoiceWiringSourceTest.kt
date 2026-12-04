@@ -59,7 +59,7 @@ class VoiceWiringSourceTest {
         assertTrue(c.contains("if (service.state.inSession) stop()"))
         // 界面只用只启不停 / 只停不启，不用切换：连点或会话恰好已结束时，切换会把录音反着开关
         assertFalse(c.contains("service.toggle()"))
-        assertTrue(c.contains("service.start()"))
+        assertTrue(c.contains("val begin = service.prepareStart() ?: return scope.launch(Dispatchers.IO) { begin() }"))
         assertTrue(c.contains("service.stop()"))
     }
 

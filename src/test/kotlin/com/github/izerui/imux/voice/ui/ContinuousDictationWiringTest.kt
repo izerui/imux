@@ -1,0 +1,57 @@
+package com.github.izerui.imux.voice.ui
+
+import com.github.izerui.imux.SourceCode
+import com.intellij.openapi.util.JDOMUtil
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Path
+
+class ContinuousDictationWiringTest {
+    @Test
+    fun `终端右键与会话列表右键引用同一个持续听写动作`() {
+        val plugin = JDOMUtil.load(Path.of("src/main/resources/META-INF/plugin.xml"))
+        val action = plugin.getChild("actions").getChildren("action")
+            .single { it.getAttributeValue("id") == "imux.ContinuousDictation" }
+        assertEquals("com.github.izerui.imux.voice.ui.ContinuousDictationAction", action.getAttributeValue("class"))
+        assertEquals("Terminal.ReworkedTerminalContextMenu", action.getChild("add-to-group").getAttributeValue("group-id"))
+        val tree = SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/AgentSessionTree.kt")
+        assertTrue(tree.normalized.contains("actions.add(com.github.izerui.imux.voice.ui.ContinuousDictationAction(tabId, fromSessionList = true))"))
+        assertTrue("列表右键绑定所点会话，不能取当前编辑器", tree.normalized.contains(
+            "val sessionKey = when (data) { is NodeData.Session -> data.id is NodeData.PendingSession -> data.key }",
+        ))
+        assertTrue(tree.normalized.contains(".entries.firstOrNull { it.value == sessionKey }?.key"))
+        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/ContinuousDictationAction.kt")
+        assertTrue("重绑后必须用稳定 tabId 重新查找，找不到不回退到其它会话",
+            source.normalized.contains("val key = tabId?.let { host.openTabsByTabId()[it] } ?: return null host.terminalViewOf(key)"))
+    }
+
+    @Test
+    fun `菜单启动只调用幂等开始入口而不是开关入口`() {
+        val action = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/ContinuousDictationAction.kt")
+        assertTrue(action.normalized.contains("VoiceDictationController.getInstance().start(it)"))
+        assertFalse(action.normalized.contains("controller.toggle(target)"))
+        val controller = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt")
+        val start = controller.bodyAfter("fun start(session: VoiceTarget)", '{')
+        assertFalse("启动入口不能在状态变化后反而停止", start.contains("stop()"))
+        assertTrue(start.contains("state.inSession && isTarget(session.file) -> Unit"))
+        assertTrue("必须在后台任务排队之前登记启动状态",
+            start.contains("val begin = service.prepareStart() ?: return scope.launch(Dispatchers.IO) { begin() }"))
+    }
+
+    @Test
+    fun `持续听写工具声明在模态窗口内也可调度偏好操作`() {
+        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/mcp/PeerMcpService.kt")
+        service.assertSameCode(
+            "设置窗口打开时，偏好操作不应排到窗口关闭之后",
+            """= withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                com.github.izerui.imux.voice.continuousDictationSettings(
+                    com.github.izerui.imux.voice.VoiceSettings.getInstance(), enabled,
+                )
+            }""",
+            service.bodyAfter("override suspend fun continuousDictation(enabled: Boolean?)", '{'),
+        )
+    }
+
+}

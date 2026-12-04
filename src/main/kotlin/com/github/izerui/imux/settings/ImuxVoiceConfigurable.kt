@@ -120,10 +120,10 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                 }
                 // 与「说完自动发送」平级：自动发出或自己按回车发出，都按这一项决定是否停止录音
                 row {
-                    checkBox(ImuxBundle.message("voice.settings.stop.after.send"))
-                        .bindSelected({ settings.state.stopAfterSend }, { v -> settings.update { it.copy(stopAfterSend = v) } })
+                    checkBox(ImuxBundle.message("voice.settings.continuous"))
+                        .bindSelected({ !settings.state.stopAfterSend }, { v -> settings.update { it.copy(stopAfterSend = !v) } })
                         .comment(
-                            ImuxBundle.message("voice.settings.stop.after.send.comment"),
+                            ImuxBundle.message("voice.settings.continuous.comment"),
                             maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                         )
                 }

@@ -190,11 +190,20 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
      * 原会话还没放进去的文字先照常放进原会话，之后的话进 [session]，识别引擎不用重启。
      */
     fun toggle(session: VoiceTarget) {
+        if (service.state.inSession && isTarget(session.file)) {
+            stop()
+        } else {
+            start(session)
+        }
+    }
+
+    /** 明确的开始动作只启不停；状态在菜单判断与调用之间变化，也不能关闭刚开始的录音。 */
+    fun start(session: VoiceTarget) {
         val state = service.state
         when {
-            state.inSession && isTarget(session.file) -> stop()
             // 原会话正在收尾最后一句，此时转走会把它的最后一句抢过来；等收尾完再开。
             state == VoiceState.STOPPING -> Unit
+            state.inSession && isTarget(session.file) -> Unit
             state.inSession -> {
                 // 换会话不是「发完就停」：原会话攒着的话照常发出，录音不停，接着在新会话听写。
                 switchingTarget = true
@@ -212,7 +221,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
             settings.state.enabled -> {
                 target = session
                 // 前置条件探测要跑 `node -v`，放到后台线程；失败原因经 onError 统一显示。
-                scope.launch(Dispatchers.IO) { service.start() }
+                val begin = service.prepareStart() ?: return
+                scope.launch(Dispatchers.IO) { begin() }
             }
         }
     }
@@ -333,7 +343,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
 
     /**
      * 文字已进输入框。自动发送（[executed]）时就是「发送了」；没有回车时等用户自己在这个会话里按回车，
-     * 那一下才算发送，见 [userPressedEnter]。勾了「发送后停止听写」时，两种发送之后都停止录音。
+     * 那一下才算发送，见 [userPressedEnter]。没勾「持续听写」时，两种发送之后都停止录音。
      */
     private fun afterDelivered(executed: Boolean) {
         if (executed) {

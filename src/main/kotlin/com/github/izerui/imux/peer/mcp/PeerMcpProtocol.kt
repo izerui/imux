@@ -27,6 +27,7 @@ interface PeerToolsBackend {
     /** AI 开始调用上报工具（结果还没出来）。 */
     suspend fun reportStarting() = Unit
     suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
+    suspend fun continuousDictation(enabled: Boolean?): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
 }
 
 /** 朗读的三个工具：查状态、开、关。 */
@@ -71,6 +72,17 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
 
     private fun call(id: JsonElement, name: String, args: JsonObject): McpRpcReply {
         fun error(code: Int, text: String) = McpJsonRpc.reply(rpcError(id, code, text))
+        if (name == CONTINUOUS_DICTATION) {
+            if (args.keySet().any { it != "enabled" }) return error(-32602, "Unsupported argument")
+            val enabled = args.get("enabled")
+            if (enabled != null && (!enabled.isJsonPrimitive || !enabled.asJsonPrimitive.isBoolean)) {
+                return error(-32602, "enabled must be a boolean")
+            }
+            return McpRpcReply(200, scope.async {
+                val result = backend.continuousDictation(enabled?.asBoolean)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
         if (name == REPORT_PROGRESS) {
             val allowed = setOf("percent", "message")
             if (args.keySet().any { it !in allowed }) return error(-32602, "Unsupported argument")
@@ -109,6 +121,7 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
 
     companion object {
         private const val REPORT_PROGRESS = "report_progress"
+        private const val CONTINUOUS_DICTATION = "continuous_dictation"
         private const val STATUS = "get_pair_status"
         private const val ENABLE = "enable_pair_programming"
         private const val DISABLE = "disable_pair_programming"
@@ -142,6 +155,12 @@ class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: 
             add(tool(SPEECH_STATUS, "Read whether read-aloud is on for this terminal's own session (the IDE speaks the assistant's replies through the computer's speakers), whether it is speaking right now, whether the user stopped it with a spoken command (stopped_for_user: the rest of this reply is skipped until the user's next message is sent), and the last failure if any.", readOnly = true))
             add(tool(SPEECH_ENABLE, "Turn on read-aloud for this terminal's own session: from now on the IDE speaks each new piece of the assistant's reply text through the computer's speakers (code blocks and tables are skipped). Only one session is read aloud at a time; turning it on here turns it off elsewhere. Use only when the user asks to have replies read aloud, e.g. \"read it to me\", \"念给我听\".", readOnly = false))
             add(tool(SPEECH_DISABLE, "Turn off read-aloud for this terminal's own session and stop speaking immediately. Use when the user asks to stop reading aloud, e.g. \"stop reading\", \"别念了\".", readOnly = false))
+            add(tool(CONTINUOUS_DICTATION, "Read or change the computer-wide continuous dictation preference shared by Settings and session context menus. Omit enabled to read it; true keeps listening after sending, false stops dictation after the next dictated message is sent. Change only when the user asks. This does not start the microphone, immediately stop recording, change auto-send, or record phone audio. The returned preference is not the microphone's running status.", readOnly = false) {
+                add("enabled", JsonObject().apply {
+                    addProperty("type", "boolean")
+                    addProperty("description", "Whether to keep listening after sending. Omit to query without changing.")
+                })
+            })
         }
 
         private fun JsonObject.agentProperty() = add("agent", JsonObject().apply {

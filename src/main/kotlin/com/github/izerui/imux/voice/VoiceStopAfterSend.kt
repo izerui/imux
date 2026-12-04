@@ -3,8 +3,8 @@ package com.github.izerui.imux.voice
 import java.awt.event.KeyEvent
 
 /**
- * 「发送后停止听写」：消息发出之后要不要停止录音。自动发送与用户手动按回车发送都适用；
- * 只在勾了这一项、且录音仍在进行时才停（用户自己停止录音的收尾不再重复停）。
+ * 没勾「持续听写」时，自动发送或用户手动按回车发送后停止录音；
+ * 仅在录音仍在进行时才停（用户自己停止录音的收尾不再重复停）。
  */
 internal fun shouldStopAfterSend(
     options: VoiceSettingsState,

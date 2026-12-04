@@ -19,11 +19,7 @@ class VoiceSettingsTest {
         val original = VoiceSettings()
         original.update { it.copy(stopAfterSend = true) }
         val xml = XmlSerializer.serialize(original.state, SkipDefaultValuesSerializationFilters(VoiceSettingsState()))
-        assertEquals(
-            "开启后必须写入 XML，不能只在当前 IDE 内存里生效",
-            "true",
-            xml.getChildren("option").singleOrNull { it.getAttributeValue("name") == "stopAfterSend" }?.getAttributeValue("value"),
-        )
+        assertTrue(XmlSerializer.deserialize(xml, VoiceSettingsState::class.java).stopAfterSend)
         val restored = reload(original)
 
         assertTrue("重新加载配置必须保留发送后停止听写", restored.state.stopAfterSend)
@@ -40,7 +36,7 @@ class VoiceSettingsTest {
                 sogouAppPath = "/custom path/Sogou.app",
                 autoSubmit = false,
                 autoSubmitDelaySeconds = 0,
-                stopAfterSend = true,
+                stopAfterSend = false,
                 language = "en-US",
                 lastWorkingVersion = "1.0.12",
             )
@@ -52,7 +48,7 @@ class VoiceSettingsTest {
         assertEquals("/custom path/Sogou.app", restored.sogouAppPath)
         assertFalse(restored.autoSubmit)
         assertEquals(0, restored.autoSubmitDelaySeconds)
-        assertTrue(restored.stopAfterSend)
+        assertFalse(restored.stopAfterSend)
         assertEquals("en-US", restored.language)
         assertEquals("1.0.12", restored.lastWorkingVersion)
     }
@@ -85,7 +81,16 @@ class VoiceSettingsTest {
         assertEquals("/old/node", restored.state.nodePath)
         assertFalse(restored.state.autoSubmit)
         assertEquals(7, restored.state.autoSubmitDelaySeconds)
-        assertFalse(restored.state.stopAfterSend)
+        assertTrue(restored.state.stopAfterSend)
+        assertTrue(shouldStopAfterSend(restored.state, VoiceState.RECORDING))
+    }
+
+    @Test
+    fun `旧配置明确选择继续听写时升级后仍继续`() {
+        val xml = JDOMUtil.load("""<VoiceSettingsState><option name="stopAfterSend" value="false" /></VoiceSettingsState>""")
+        val restored = VoiceSettings()
+        restored.loadState(XmlSerializer.deserialize(xml, VoiceSettingsState::class.java))
+        assertFalse(shouldStopAfterSend(reload(restored).state, VoiceState.RECORDING))
     }
 
     private fun reload(original: VoiceSettings): VoiceSettings {
@@ -103,7 +108,7 @@ class VoiceSettingsTest {
         assertTrue(s.enabled)
         assertTrue(s.autoSubmit)
         assertEquals(3, s.autoSubmitDelaySeconds)
-        assertFalse("默认发送后继续聆听", s.stopAfterSend)
+        assertTrue("默认发送后结束听写", shouldStopAfterSend(s, VoiceState.RECORDING))
     }
 
     @Test

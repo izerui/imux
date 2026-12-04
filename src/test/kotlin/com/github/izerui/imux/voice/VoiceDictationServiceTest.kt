@@ -252,6 +252,57 @@ class VoiceDictationServiceTest {
     }
 
     @Test
+    fun `启动任务排队时已经登记启动中但还未打开录音桥`() {
+        val bridge = FakeBridge()
+        val (service, probes) = countingService({ bridge })
+        val queued = checkNotNull(service.prepareStart())
+        assertEquals(VoiceState.STARTING, service.state)
+        assertTrue("登记阶段不能打开录音桥", bridge.startedConfigs.isEmpty())
+        assertEquals("Node 探测留在后台任务中", 0, probes())
+        queued()
+        assertEquals(1, probes())
+        assertEquals(1, bridge.startedConfigs.size)
+    }
+
+    @Test
+    fun `排队期间停止后迟到的启动任务不会打开录音桥`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val queued = checkNotNull(service.prepareStart())
+        // 控制器在关闭标签、按停止时以 inSession 判断是否需要停止。
+        if (service.state.inSession) service.stop()
+        queued()
+        assertEquals(VoiceState.IDLE, service.state)
+        assertTrue("关闭之后不能迟到启动麦克风", bridge.startedConfigs.isEmpty())
+    }
+
+    @Test
+    fun `排队期间关闭总开关后迟到的任务不会启动`() {
+        val bridge = FakeBridge()
+        val settings = VoiceSettings()
+        val service = newService(bridge, settings = settings)
+        val queued = checkNotNull(service.prepareStart())
+        settings.update { it.copy(enabled = false) }
+        queued()
+        assertEquals(VoiceState.IDLE, service.state)
+        assertTrue(bridge.startedConfigs.isEmpty())
+    }
+
+    @Test
+    fun `旧排队任务作废后不会抢先启动新一轮`() {
+        val bridge = FakeBridge()
+        val service = newService(bridge)
+        val old = checkNotNull(service.prepareStart())
+        service.stop()
+        val current = checkNotNull(service.prepareStart())
+        old()
+        assertTrue("旧任务不能借新一轮的启动状态运行", bridge.startedConfigs.isEmpty())
+        assertEquals(VoiceState.STARTING, service.state)
+        current()
+        assertEquals(1, bridge.startedConfigs.size)
+    }
+
+    @Test
     fun `停止并收到完成后回到空闲`() {
         val bridge = FakeBridge()
         val service = newService(bridge)

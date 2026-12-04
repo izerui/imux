@@ -54,13 +54,14 @@ class ImuxVoiceUiSourceTest {
         assertTrue("停顿可设 0 秒（不等待，一句一发）到 10 秒", source.contains("intTextField(0..10)"))
         assertTrue("停顿时长只在开着自动发送时出现，关掉就藏起", source.contains(".visibleIf(autoSubmitToggle.selected)"))
         assertFalse(source.contains(".enabledIf(autoSubmitToggle.selected)"))
-        assertTrue(source.contains("checkBox(ImuxBundle.message(\"voice.settings.stop.after.send\"))"))
+        assertTrue(source.contains("checkBox(ImuxBundle.message(\"voice.settings.continuous\"))"))
+        assertTrue(source.contains(".bindSelected({ !settings.state.stopAfterSend }"))
         assertTrue(
-            "发送后停止听写与自动发送平级，不随自动发送隐藏",
-            source.contains("{ v -> settings.update { it.copy(stopAfterSend = v) } }) .comment( ImuxBundle.message(\"voice.settings.stop.after.send.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }"),
+            "持续听写与自动发送平级，不随自动发送隐藏",
+            source.contains("{ v -> settings.update { it.copy(stopAfterSend = !v) } }) .comment( ImuxBundle.message(\"voice.settings.continuous.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }"),
         )
         assertFalse(
-            source.contains("ImuxBundle.message(\"voice.settings.stop.after.send.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }.visibleIf"),
+            source.contains("ImuxBundle.message(\"voice.settings.continuous.comment\"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP, ) }.visibleIf"),
         )
     }
 

@@ -310,6 +310,16 @@
             <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
                           relative-to-action="imux.CopySessionIdentity"/>
         </action>
+        <action
+                id="imux.ContinuousDictation"
+                class="com.github.izerui.imux.voice.ui.ContinuousDictationAction"
+                key="voice.settings.continuous"
+                description="voice.continuous.menu.description"
+                bundle="messages.ImuxBundle"
+                icon="AllIcons.CodeWithMe.CwmMicOn">
+            <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
+                          relative-to-action="imux.CopySessionIdentity"/>
+        </action>
         <!-- 电脑端语音听写：语音识别由本机安装的搜狗语音助手提供，文字进当前活动终端。
              Mac 用 meta alt V，Windows/Linux 用 ctrl alt V；均可在 Keymap 中改。 -->
         <action
@@ -330,9 +340,6 @@
                 key="speech.action.start"
                 description="speech.action.start.description"
                 bundle="messages.ImuxBundle"
-                icon="/icons/speaker.svg">
-            <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="before"
-                          relative-to-action="imux.CopySessionIdentity"/>
-        </action>
+                icon="/icons/speaker.svg"/>
     </actions>
 </idea-plugin>
