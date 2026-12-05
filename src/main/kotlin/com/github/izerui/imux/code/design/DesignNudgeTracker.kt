@@ -25,8 +25,11 @@ internal class DesignNudgeTracker(
     private val resolveFile: suspend (String) -> List<DesignHit>,
     private val resolveBrief: suspend (CodeQuery) -> List<String>,
 ) {
-    /** 一次进行中的后台识别；被轮次结束或代理结束移出 [inFlight] 后，结果作废。 */
-    private class Resolution(val agent: String, val survivesTurn: Boolean) {
+    /**
+     * 一次进行中的后台识别；被轮次结束或代理结束移出 [inFlight] 后，结果作废。
+     * [file] 是编辑识别的文件：同一代理同一文件已有识别在跑时不再起新的（连改同一文件只识别一次）；领单识别为 null，不合并。
+     */
+    private class Resolution(val agent: String, val survivesTurn: Boolean, val file: String?) {
         var job: Job? = null
     }
 
@@ -34,21 +37,24 @@ internal class DesignNudgeTracker(
     private val policy = DesignNudgePolicy()
     private val inFlight = mutableSetOf<Resolution>()
 
-    /** 立即返回：先取上一次识别挂起的提醒，再在后台识别这一次的改动或领取。 */
+    /** 立即返回：取出该代理挂起的全部提醒合成一条，再在后台识别这一次的改动或领取。 */
     fun toolCompleted(agent: String, tool: String, input: JsonObject?, failed: Boolean): String? {
         // 关着（或会话没挂代码工具）时不识别、不送出；挂起的提醒留到轮次结束自然清掉。
         if (!enabled()) return null
-        val hit = synchronized(lock) { policy.takePending(agent, failed) }
+        val event = designHookEvent(tool, input)
+        // AI 刚领完交底，这次回复不催它「去领交底」：挂起的留到下一次，届时领单识别多半已作废同设计的挂起项。
+        val hits = if (event is DesignHookEvent.BriefFetched) emptyList()
+        else synchronized(lock) { policy.takePending(agent, failed) }
         // 出错的编辑没改成文件、出错的领取没领到交底，都不必识别。
-        if (!failed) when (val event = designHookEvent(tool, input)) {
+        if (!failed) when (event) {
             is DesignHookEvent.Edited ->
-                resolve(agent, survivesTurn = false, { resolveFile(event.file) }) { policy.designsResolved(agent, it) }
+                resolve(agent, survivesTurn = false, event.file, { resolveFile(event.file) }) { policy.designsResolved(agent, it) }
             // 领过交底跨轮次有效，只随代理结束作废。
             is DesignHookEvent.BriefFetched ->
-                resolve(agent, survivesTurn = true, { resolveBrief(event.query) }) { policy.briefFetched(agent, it) }
+                resolve(agent, survivesTurn = true, null, { resolveBrief(event.query) }) { policy.briefFetched(agent, it) }
             null -> Unit
         }
-        return hit?.let { designNudgeText(chinese(), it) }
+        return hits.takeIf { it.isNotEmpty() }?.let { designNudgeText(chinese(), it) }
     }
 
     fun agentEnded(agent: String) = synchronized(lock) {
@@ -67,9 +73,13 @@ internal class DesignNudgeTracker(
         resolution.job?.cancel()
     }
 
-    private fun <T> resolve(agent: String, survivesTurn: Boolean, work: suspend () -> List<T>, apply: (List<T>) -> Unit) {
-        val resolution = Resolution(agent, survivesTurn)
-        synchronized(lock) { inFlight.add(resolution) }
+    private fun <T> resolve(agent: String, survivesTurn: Boolean, file: String?, work: suspend () -> List<T>, apply: (List<T>) -> Unit) {
+        val resolution = Resolution(agent, survivesTurn, file)
+        synchronized(lock) {
+            // 同一代理同一文件的识别还在跑：连改同一个文件时设计归属很少变，不再叠一次识别（每次都要搜索，叠多了拖慢 IDE）。
+            if (file != null && inFlight.any { it.agent == agent && it.file == file }) return
+            inFlight.add(resolution)
+        }
         val job = scope.launch {
             val result = try {
                 work()

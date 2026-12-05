@@ -2,7 +2,7 @@ package com.github.izerui.imux.code.design
 
 internal class DesignRecognizer(private val index: DesignIndex) {
     /**
-     * 轻量模式仍查登记处以判定库契约，但不挑参照例子、不输出对应测试。
+     * 轻量模式只为认出设计：库契约仍查登记处来判定，工程内契约与按命名推测的不查登记处和测试；都不挑参照例子、不输出对应测试。
      *
      * 目标本身也可能是契约：准备新增同类时指向的是共同接口，它的祖先里没有它自己。所以祖先查完后，
      * 再把目标当契约查一次它的实现；规则与祖先契约相同（同类至少 2 个、库契约要有登记处），参照仍按真实目标的目录挑。
@@ -43,7 +43,9 @@ internal class DesignRecognizer(private val index: DesignIndex) {
     private fun design(
         target: TypeRef, key: String, contract: TypeRef?, suffix: String?, members: List<TypeRef>, full: Boolean,
     ): Design {
-        // 测试文件也参与登记处排除；轻量模式不能跳过这项查询。
+        // 轻量模式（提醒）只要认出设计：工程内契约与按命名推测的设计不靠登记处判定，不必对每个同类搜一遍引用。
+        if (!full && contract?.inProject != false) return Design(key, contract, suffix, members, emptyList(), null, emptyList())
+        // 库契约要靠登记处判定；测试文件也参与登记处排除，所以这项查询轻量模式也不能跳过。
         val tests = members.associateWith { index.testFilesReferencing(it).distinct().sorted() }
         val excludedFiles = members.map { it.file }.toSet() + tests.values.flatten()
         val coverage = mutableMapOf<String, Int>()

@@ -24,8 +24,10 @@ class DesignRecognizerTest {
             queriedContracts += contract
             return implementations[contract].orEmpty()
         }
-        override fun referencingFiles(type: TypeRef) = references[type].orEmpty()
-        override fun testFilesReferencing(type: TypeRef) = tests[type].orEmpty()
+        val referenceQueries = mutableListOf<TypeRef>()
+        val testQueries = mutableListOf<TypeRef>()
+        override fun referencingFiles(type: TypeRef) = references[type].orEmpty().also { referenceQueries += type }
+        override fun testFilesReferencing(type: TypeRef) = tests[type].orEmpty().also { testQueries += type }
         override fun typesInDirectory(type: TypeRef) = neighbors
         override fun timeLeft() = remaining()
     }
@@ -251,5 +253,30 @@ class DesignRecognizerTest {
         }, target, "app.Handler")
         val names = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
         check(FakeIndex().apply { neighbors = names }, names.first(), "naming:app/*Handler")
+    }
+
+    @Test fun `轻量模式下工程内契约和命名推测不查登记处与测试，库契约照查`() {
+        val project = graph()
+        assertEquals(listOf("app.Handler"), DesignRecognizer(project).brief(target, full = false).designs.map { it.key })
+        assertTrue("工程契约不查引用", project.referenceQueries.isEmpty())
+        assertTrue("工程契约不查测试", project.testQueries.isEmpty())
+
+        val names = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
+        val naming = FakeIndex().apply { neighbors = names }
+        assertEquals(listOf("naming:app/*Handler"), DesignRecognizer(naming).brief(names.first(), full = false).designs.map { it.key })
+        assertTrue("命名推测不查引用", naming.referenceQueries.isEmpty())
+        assertTrue("命名推测不查测试", naming.testQueries.isEmpty())
+
+        val library = graph(contract.copy(inProject = false)).apply {
+            references[target] = setOf("plugin.xml")
+            references[other] = setOf("plugin.xml")
+        }
+        assertEquals(listOf("app.Handler"), DesignRecognizer(library).brief(target, full = false).designs.map { it.key })
+        assertEquals("库契约对每个同类查引用", setOf(target, other), library.referenceQueries.toSet())
+        assertEquals("库契约对每个同类查测试（登记处排除测试文件）", setOf(target, other), library.testQueries.toSet())
+
+        val full = graph()
+        DesignRecognizer(full).brief(target)
+        assertEquals("完整交底对工程契约照查", setOf(target, other), full.referenceQueries.toSet())
     }
 }

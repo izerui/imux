@@ -135,4 +135,58 @@ class DesignNudgeTrackerTest {
         assertEquals("出错的编辑不识别", listOf("/p/A.kt"), f.files)
         assertNotNull("挂起的提醒留到下一次", f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false))
     }
+
+    @Test fun `刚领完交底的那次回复不送出挂起的提醒而留到下一次`() = runBlocking {
+        val f = Fixture(this).apply { hits = { listOf(hit) }; keys = listOf("contract:other.Design") }
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/OrderHandler.kt"), false)
+        f.settle()
+        assertNull("领单那次不催", f.tracker.toolCompleted(MAIN_AGENT, "mcp__imux_code__design_brief", brief("src/other/X.kt", 3), false))
+        f.settle()
+        assertEquals("领单照常识别", listOf(CodeQuery("src/other/X.kt", 3)), f.briefs)
+        val text = f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false)
+        assertNotNull("没领的那套留到下一次", text)
+        assertTrue(text!!.contains("Handler"))
+    }
+
+    @Test fun `领的正是挂起的那套设计时之后也不再提醒`() = runBlocking {
+        val f = Fixture(this).apply { hits = { listOf(hit) }; keys = listOf(hit.key) }
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/OrderHandler.kt"), false)
+        f.settle()
+        assertNull(f.tracker.toolCompleted(MAIN_AGENT, "mcp__imux_code__design_brief", brief("src/app/Handler.kt", 5), false))
+        f.settle()
+        assertEquals("领单走了识别", listOf(CodeQuery("src/app/Handler.kt", 5)), f.briefs)
+        assertNull(f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false))
+    }
+
+    @Test fun `一个文件属于两套设计时合成一条只提醒一次`() = runBlocking {
+        val base = DesignHit("contract:app.AbstractHandler", "AbstractHandler", 2, hit.file)
+        val f = Fixture(this).apply { hits = { listOf(hit, base) } }
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/OrderHandler.kt"), false)
+        f.settle()
+        val text = f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false)
+        assertNotNull(text)
+        assertTrue("第一套", text!!.contains("「Handler」"))
+        assertTrue("第二套", text.contains("「AbstractHandler」"))
+        assertNull("两套都已提醒，不再分次送出", f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false))
+    }
+
+    @Test fun `同一代理同一文件识别未完成时不再起新的识别`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val f = Fixture(this).apply { hits = { gate.await(); listOf(hit) } }
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/A.kt"), false)
+        yield()
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/A.kt"), false)
+        yield()
+        assertEquals("同一文件只识别一次", listOf("/p/A.kt"), f.files)
+        f.tracker.toolCompleted("child", "Edit", edit("/p/A.kt"), false)
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/B.kt"), false)
+        yield()
+        assertEquals("别的代理、别的文件照常识别", listOf("/p/A.kt", "/p/A.kt", "/p/B.kt"), f.files)
+        gate.complete(Unit)
+        f.settle()
+        assertNotNull("合并后的识别结果照常挂起", f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false))
+        f.tracker.toolCompleted(MAIN_AGENT, "Edit", edit("/p/A.kt"), false)
+        f.settle()
+        assertEquals("识别完成后再改同一文件重新识别", listOf("/p/A.kt", "/p/A.kt", "/p/B.kt", "/p/A.kt"), f.files)
+    }
 }

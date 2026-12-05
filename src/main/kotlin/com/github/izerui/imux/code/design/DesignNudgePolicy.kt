@@ -33,13 +33,14 @@ internal class DesignNudgePolicy {
         }
     }
 
-    fun takePending(agent: String, failed: Boolean): DesignHit? {
-        if (failed) return null
-        val state = agents[agent] ?: return null
-        val hit = state.pending.values.firstOrNull() ?: return null
-        state.pending.remove(hit.key)
-        state.nudged.add(hit.key)
-        return hit
+    /** 该代理所有挂起的设计按识别顺序一次交出（合成一条提醒），并都记为已提醒；出错那次一条都不交。 */
+    fun takePending(agent: String, failed: Boolean): List<DesignHit> {
+        if (failed) return emptyList()
+        val state = agents[agent] ?: return emptyList()
+        val hits = state.pending.values.toList()
+        state.pending.clear()
+        hits.forEach { state.nudged.add(it.key) }
+        return hits
     }
 
     fun agentEnded(agent: String) {
