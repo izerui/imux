@@ -82,3 +82,14 @@
 - 每步：`./gradlew test` 全绿，IDE 编译与 lint，护栏白名单收缩。
 - 全部完成：`./gradlew verifyPlugin`；沙箱 IDE 手动走一遍——三种 CLI 各开会话、LSP 体检页、结对与单次审查、重新生成标题、AI 上报进度与开关朗读、手机绑定收发。
 - Windows 相关修复需在真机验证。
+
+## 进度（2026-12-05）
+
+- [x] 第 0 步 护栏测试（`PackageLayeringSourceTest`，已用临时插入的反向 import 验证能抓到）
+- [x] 第 1 步 `shell` 包
+- [x] 第 2 步 `launch` 包
+- [x] 第 3 步 `terminal.submitPromptText`（新增单测覆盖提交与不提交两种形态；三处源码断言里的函数名随之改名）
+- [x] 第 4 步 `sessiontools` 包（`McpToolResult` 落在 `mcp`，`SpeechToolAction` 回到 `speech`，`peer.mcp` 包取消）
+- [x] 第 5 步 零散反向引用、设置页移入 `settings/ui`
+- 与计划的出入：`icons → terminal`（按 `NoticeTone` 上色）与 `voice/ui → settings.ui`（右键菜单按页面类打开听写设置页）改为有意保留并写明理由——改掉它们要么改调用形态、要么改打开设置页的方式，超出纯搬家范围。
+- 待办：缺陷修复（见上文三档）、结对按钮改挂件（下一轮）。
