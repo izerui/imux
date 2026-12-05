@@ -1,4 +1,4 @@
-package com.github.izerui.imux.agent
+package com.github.izerui.imux.process
 
 import com.intellij.openapi.diagnostic.logger
 import java.util.concurrent.atomic.AtomicReference

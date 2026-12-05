@@ -19,7 +19,7 @@ class PackageLayeringSourceTest {
 
     /** 包（点分、相对 [prefix]）→ 层号。按最长前缀匹配，子包继承父包的层。根包只匹配它自己。 */
     private val layers = mapOf(
-        "" to 0, "model" to 0, "settings" to 0, "shell" to 0, "mcp" to 0, "project" to 0, "icons" to 0, "watch" to 0,
+        "" to 0, "model" to 0, "settings" to 0, "shell" to 0, "process" to 0, "mcp" to 0, "project" to 0, "icons" to 0, "watch" to 0,
         "session" to 1, "turn" to 1, "progress" to 1,
         "launch" to 2,
         "monitor" to 3,

@@ -1,13 +1,13 @@
 package com.github.izerui.imux.peer
 
-import com.github.izerui.imux.agent.TrackedProcess
-import com.github.izerui.imux.agent.destroyAndAwait
 import com.github.izerui.imux.agent.removeClaudeScratchDirs
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.ideaMcpCliArgument
 import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.process.CLI_DRAIN_TIMEOUT_SECONDS
+import com.github.izerui.imux.process.runCliProcess
 import com.github.izerui.imux.session.AgentHomes
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
@@ -94,98 +94,42 @@ internal fun runPeerCli(
     onProgress: (PeerProgressEvent) -> Unit,
     claudeHome: () -> Path? = { runCatching { AgentHomes.current().claude }.getOrNull() },
 ): String? {
-    var process: Process? = null
-    // 与单次 agent 同一套清理：CLI 活着时持续记下它起的子进程，CLI 先退出后后台进程被系统重新托管，
-    // 事后再查 descendants() 就找不到了；结束时连同记下的子进程一起结束并等待退出。
-    var tracked: TrackedProcess? = null
     var parser: PeerJsonEventParser? = null
     return try {
-        val processBuilder =
-            ProcessBuilder(command)
-                .directory(cwd.toFile())
-        processBuilder.environment().putAll(environment)
-        val started = processBuilder.start()
-        process = started
-        tracked = TrackedProcess(started).also { it.watchDescendants() }
-        onProcess(started)
-
         val fallbackOutput = StringBuffer()
         val fallbackOverflowed = java.util.concurrent.atomic.AtomicBoolean(false)
-        val writeFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
-        val stderr = StringBuffer()
         val parser = PeerJsonEventParser(agentType, onProgress).also { parser = it }
-        val finishedWriting = CountDownLatch(1)
-        val finishedReading = CountDownLatch(1)
-        val finishedStderr = CountDownLatch(1)
-        Thread {
-            runCatching {
-                started.outputStream.bufferedWriter().use { it.write(prompt) }
-            }.onFailure(writeFailure::set)
-            finishedWriting.countDown()
-        }.apply {
-            isDaemon = true
-            name = "imux-peer-cli-writer"
-        }.start()
-        Thread {
-            runCatching {
-                started.inputStream.bufferedReader().use { reader ->
-                    var markerFound = false
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (!markerFound) {
-                            markerFound = line.contains(PEER_OUTPUT_MARKER)
-                            continue
-                        }
-                        if (!parser.accept(line) && !appendCappedLine(fallbackOutput, line)) fallbackOverflowed.set(true)
-                    }
-                }
-            }
-            finishedReading.countDown()
-        }.apply {
-            isDaemon = true
-            name = "imux-peer-cli-reader"
-        }.start()
-        Thread {
-            runCatching {
-                started.errorStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(2_048)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        val room = MAX_STDERR_CHARS - stderr.length
-                        if (room > 0) stderr.append(buffer, 0, minOf(room, count))
-                    }
-                }
-            }
-            finishedStderr.countDown()
-        }.apply {
-            isDaemon = true
-            name = "imux-peer-cli-stderr"
-        }.start()
-
-        if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            throw PeerCliException("CLI timed out after ${timeoutSeconds}s")
-        }
-        val promptWritten = finishedWriting.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        if (!finishedReading.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            // CLI 已经退出，输出却读不完：多半是它起的后台进程继承了输出管道还占着。结束记下的后台进程再接着读，
-            // 不能因此把已经给出结论的这一轮算作失败（结束时本来也要清理它们）。
-            tracked?.let { destroyAndAwait(it) }
-            awaitPeerCliDrain(finishedReading, "output", READ_DRAIN_TIMEOUT_SECONDS)
-        }
-        finishedStderr.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        // 与一次性调用共用一套进程处理：子进程记录与清理、读不完输出时先结束占着管道的后台进程，见 runCliProcess
+        val outcome =
+            runCliProcess(
+                start = {
+                    ProcessBuilder(command)
+                        .directory(cwd.toFile())
+                        .apply { environment().putAll(environment) }
+                        .start()
+                },
+                input = prompt,
+                timeoutSeconds = timeoutSeconds,
+                outputMarker = PEER_OUTPUT_MARKER,
+                onLine = { line ->
+                    if (!parser.accept(line) && !appendCappedLine(fallbackOutput, line)) fallbackOverflowed.set(true)
+                },
+                onTimeout = { PeerCliException("CLI timed out after ${it}s") },
+                onStarted = { onProcess(it.process) },
+                threadName = "imux-peer-cli",
+            )
+        if (!outcome.outputDrained) throw drainFailure("output", CLI_DRAIN_TIMEOUT_SECONDS)
         val jsonError = parser.failureDetail()
-        if (jsonError != null || started.exitValue() != 0) {
-            val stderrText = stderr.toString().trim()
+        if (jsonError != null || outcome.exitCode != 0) {
             val detail = listOfNotNull(
-                stderrText.ifEmpty { null },
+                outcome.stderr.ifEmpty { null },
                 jsonError,
-            ).joinToString("; ").ifEmpty { "exit code ${started.exitValue()}" }
+            ).joinToString("; ").ifEmpty { "exit code ${outcome.exitCode}" }
             throw PeerCliException(detail)
         }
         // CLI 没拿到完整的提示词，审的就不是我们要它审的东西：不能把这样的结论当正常审查展示
-        if (!promptWritten) throw PeerCliException("CLI did not finish receiving the prompt")
-        writeFailure.get()?.let { throw PeerCliException("CLI did not receive the whole prompt: ${it.message}") }
+        if (!outcome.inputDelivered) throw PeerCliException("CLI did not finish receiving the prompt")
+        outcome.inputError?.let { throw PeerCliException("CLI did not receive the whole prompt: ${it.message}") }
         parser.finalText()
             ?: run {
                 if (fallbackOverflowed.get()) {
@@ -195,7 +139,6 @@ internal fun runPeerCli(
             }
     } finally {
         onProcess(null)
-        tracked?.let { destroyAndAwait(it) } ?: process?.let(::destroyProcessTree)
         if (agentType == AgentType.CLAUDE) {
             parser?.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
@@ -207,10 +150,11 @@ internal fun awaitPeerCliDrain(
     streamName: String,
     timeoutSeconds: Long,
 ) {
-    if (!finished.await(timeoutSeconds, TimeUnit.SECONDS)) {
-        throw PeerCliException("CLI $streamName did not finish draining after ${timeoutSeconds}s")
-    }
+    if (!finished.await(timeoutSeconds, TimeUnit.SECONDS)) throw drainFailure(streamName, timeoutSeconds)
 }
+
+private fun drainFailure(streamName: String, timeoutSeconds: Long) =
+    PeerCliException("CLI $streamName did not finish draining after ${timeoutSeconds}s")
 
 /** 追加一行，超出上限的部分丢掉；有内容被丢掉时返回 false，调用方据此报错而不是展示截断的结论。 */
 private fun appendCappedLine(output: StringBuffer, line: String): Boolean {
@@ -230,6 +174,4 @@ internal fun destroyProcessTree(process: Process) {
 }
 
 internal const val MAX_PEER_OUTPUT_CHARS = 16_000
-private const val MAX_STDERR_CHARS = 4_000
-private const val READ_DRAIN_TIMEOUT_SECONDS = 2L
 internal const val PEER_OUTPUT_MARKER = "__IMUX_PEER_OUTPUT_BEGIN__"

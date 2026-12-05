@@ -1,12 +1,14 @@
 package com.github.izerui.imux.agent
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.process.DESCENDANT_POLL_MILLIS
+import com.github.izerui.imux.process.TrackedProcess
+import com.github.izerui.imux.process.releaseProcess
+import com.github.izerui.imux.process.runCliProcess
 import com.github.izerui.imux.session.AgentHomes
 import com.intellij.openapi.diagnostic.logger
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -51,93 +53,41 @@ internal fun runOneShotAgent(
         }
         onProgress(event)
     })
+    val fallbackOutput = StringBuilder()
+    val fallbackOverflowed = AtomicBoolean(false)
     try {
-        val started = start.start(invocation, cwd)
-        tracked = TrackedProcess(started)
-        // CLI 存活期间就开始记录子进程：它先退出时，工具启动的后台进程已被托管，事后查不到
-        tracked.watchDescendants(descendantPollMillis)
-        processRef.set(tracked)
-        onStarted(started)
-
-        val finishedWriting = CountDownLatch(1)
-        val writeError = AtomicReference<Throwable?>()
-        daemon("imux-agent-cli-writer") {
-            try {
-                started.outputStream.bufferedWriter().use { it.write(prompt) }
-            } catch (e: Throwable) {
-                writeError.set(e)
-            } finally {
-                finishedWriting.countDown()
-            }
-        }
-
-        val fallbackOutput = StringBuilder()
-        val fallbackOverflowed = AtomicBoolean(false)
-        val finishedReading = CountDownLatch(1)
-        val readError = AtomicReference<Throwable?>()
-        daemon("imux-agent-cli-reader") {
-            try {
-                started.inputStream.bufferedReader().use { reader ->
-                    var markerFound = false
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (!markerFound) {
-                            markerFound = line.contains(AGENT_OUTPUT_MARKER)
-                            continue
-                        }
-                        if (!parser.accept(line) && !appendCapped(fallbackOutput, line)) fallbackOverflowed.set(true)
-                    }
-                }
-            } catch (e: Throwable) {
-                readError.set(e)
-            } finally {
-                finishedReading.countDown()
-            }
-        }
-
-        val stderr = StringBuilder()
-        val finishedStderr = CountDownLatch(1)
-        daemon("imux-agent-cli-stderr") {
-            runCatching {
-                started.errorStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(2_048)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        synchronized(stderr) {
-                            val room = MAX_STDERR_CHARS - stderr.length
-                            if (room > 0) stderr.appendRange(buffer, 0, minOf(room, count))
-                        }
-                    }
-                }
-            }
-            finishedStderr.countDown()
-        }
-
-        if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) throw OneShotAgentTimeoutException(timeoutSeconds)
+        val outcome =
+            runCliProcess(
+                start = { start.start(invocation, cwd) },
+                input = prompt,
+                timeoutSeconds = timeoutSeconds,
+                outputMarker = AGENT_OUTPUT_MARKER,
+                onLine = { line ->
+                    if (!parser.accept(line) && !appendCapped(fallbackOutput, line)) fallbackOverflowed.set(true)
+                },
+                onTimeout = ::OneShotAgentTimeoutException,
+                onStarted = {
+                    tracked = it
+                    processRef.set(it)
+                    onStarted(it.process)
+                },
+                descendantPollMillis = descendantPollMillis,
+                threadName = "imux-agent-cli",
+                // 先清理再注销：只有确认退出才清空引用，未退出的进程仍可被兜底清理拿到
+                finish = { releaseProcess(it, processRef) },
+            )
         // prompt 没有完整送达时，CLI 即便正常退出，也只是回答了一部分输入
-        if (!finishedWriting.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            throw OneShotAgentException("Prompt was not fully sent to the CLI")
-        }
-        writeError.get()?.let { throw OneShotAgentException("Prompt was not fully sent to the CLI: ${it.message}") }
-        if (!finishedReading.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            // CLI 已经退出，输出却读不完：多半是工具起的后台进程继承了输出管道还占着。结束记下的后台进程再接着读，
-            // 不能因此把已经给出回答的调用算作失败（返回前本来也要清理它们）。
-            destroyAndAwait(tracked)
-            if (!finishedReading.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw OneShotAgentException("CLI output did not finish draining")
-            }
-        }
-        readError.get()?.let { throw OneShotAgentException("Failed to read CLI output: ${it.message}") }
-        finishedStderr.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        if (!outcome.inputDelivered) throw OneShotAgentException("Prompt was not fully sent to the CLI")
+        outcome.inputError?.let { throw OneShotAgentException("Prompt was not fully sent to the CLI: ${it.message}") }
+        if (!outcome.outputDrained) throw OneShotAgentException("CLI output did not finish draining")
+        outcome.readError?.let { throw OneShotAgentException("Failed to read CLI output: ${it.message}") }
 
-        val stderrText = synchronized(stderr) { stderr.toString().trim() }
         val failure = parser.failureDetail()
-        if (failure != null || started.exitValue() != 0) {
+        if (failure != null || outcome.exitCode != 0) {
             val detail =
-                listOfNotNull(stderrText.ifEmpty { null }, failure?.ifEmpty { null })
+                listOfNotNull(outcome.stderr.ifEmpty { null }, failure?.ifEmpty { null })
                     .joinToString("; ")
-                    .ifEmpty { "exit code ${started.exitValue()}" }
+                    .ifEmpty { "exit code ${outcome.exitCode}" }
             throw OneShotAgentException(detail)
         }
         val finalText = parser.finalText()
@@ -152,8 +102,6 @@ internal fun runOneShotAgent(
         }
         return fallbackOutput.toString().trim().ifEmpty { throw OneShotAgentException("No answer from the CLI") }
     } finally {
-        // 先清理再注销：只有确认退出才清空引用，未退出的进程仍可被兜底清理拿到
-        tracked?.let { releaseProcess(it, processRef) }
         if (agentType == AgentType.CLAUDE) {
             parser.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
@@ -209,10 +157,5 @@ private fun appendCapped(output: StringBuilder, line: String): Boolean {
     return true
 }
 
-internal fun daemon(name: String, body: () -> Unit) {
-    Thread(body, name).apply { isDaemon = true }.start()
-}
 
 internal val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-internal const val MAX_STDERR_CHARS = 4_000
-private const val DRAIN_TIMEOUT_SECONDS = 2L

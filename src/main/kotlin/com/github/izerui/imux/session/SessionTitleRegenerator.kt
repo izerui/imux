@@ -2,6 +2,7 @@ package com.github.izerui.imux.session
 
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.process.runCliProcess
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quoteNativeArgument
 import com.github.izerui.imux.shell.shellArgs
@@ -16,8 +17,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 internal class SessionTitleRegenerator(
     private val shell: String,
@@ -293,64 +292,26 @@ private fun runTitleCli(
     cwd: Path,
     timeoutSeconds: Long,
 ): String {
-    var process: Process? = null
-    return try {
-        val started =
-            ProcessBuilder(command)
-                .directory(cwd.toFile())
-                .start()
-        process = started
-        started.outputStream.close()
-
-        // stderr 只为失败时说清原因：此前直接丢弃，Windows 上参数被拆坏时用户只看到「退出码 1」。
-        val errors = StringBuffer()
-        Thread {
-            runCatching {
-                started.errorStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(2048)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        errors.append(buffer, 0, count)
-                        if (errors.length > MAX_CLI_ERROR_CHARS * 2) errors.delete(0, errors.length - MAX_CLI_ERROR_CHARS)
-                    }
+    // 与副驾驶、一次性调用共用一套进程处理（子进程记录与清理、读不完输出时先结束占着管道的后台进程）。
+    // 提示词在命令行里，不经 stdin；生成标题不追究输出是否读完，只看退出码。
+    val output = StringBuilder()
+    val outcome =
+        runCliProcess(
+            start = { ProcessBuilder(command).directory(cwd.toFile()).start() },
+            input = null,
+            timeoutSeconds = timeoutSeconds,
+            outputMarker = null,
+            onLine = { line ->
+                synchronized(output) {
+                    val room = MAX_CLI_OUTPUT_CHARS - output.length
+                    if (room > 0) output.append(line, 0, minOf(room, line.length)).append('\n')
                 }
-            }
-        }.apply {
-            isDaemon = true
-            name = "imux-session-title-errors"
-        }.start()
-
-        val output = StringBuilder()
-        val finishedReading = CountDownLatch(1)
-        Thread {
-            runCatching {
-                started.inputStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(2048)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        val room = MAX_CLI_OUTPUT_CHARS - output.length
-                        if (room > 0) output.append(buffer, 0, minOf(room, count))
-                    }
-                }
-            }
-            finishedReading.countDown()
-        }.apply {
-            isDaemon = true
-            name = "imux-session-title-reader"
-        }.start()
-
-        if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            error("CLI 生成标题超时")
-        }
-        finishedReading.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        check(started.exitValue() == 0) { titleFailureMessage(started.exitValue(), errors.toString()) }
-        output.toString()
-    } finally {
-        process?.descendants()?.forEach(ProcessHandle::destroyForcibly)
-        process?.destroyForcibly()
-    }
+            },
+            onTimeout = { IllegalStateException("CLI 生成标题超时") },
+            threadName = "imux-session-title",
+        )
+    check(outcome.exitCode == 0) { titleFailureMessage(outcome.exitCode, outcome.stderr) }
+    return synchronized(output) { output.toString() }
 }
 
 /** 生成失败时给用户看的一句话：退出码，加上 CLI 自己在 stderr 里说的最后几行（截到 [MAX_CLI_ERROR_CHARS]）。 */
@@ -373,5 +334,4 @@ private const val TITLE_TAIL_BYTES = 256L * 1024
 private const val MAX_TITLE_TAIL_BYTES = 4L * 1024 * 1024
 private const val MAX_CLI_OUTPUT_CHARS = 16_000
 private const val TITLE_TIMEOUT_SECONDS = 60L
-private const val READ_DRAIN_TIMEOUT_SECONDS = 2L
 private const val SQLITE_BUSY_TIMEOUT_MS = 5_000
