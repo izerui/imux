@@ -300,4 +300,13 @@ class SessionMcpProtocolTest {
             .receive(hook("""{"hook_event_name":"PreToolUse","session_id":"main","agent_id":"c","tool_name":"mcp__imux_session__report_progress"}""")).body!!.await()
         assertEquals("子代理不算", 1, backend.calls.size)
     }
+
+    /** 「预约了能取消」也要能说出来：用户说「算了别审了」时，模型得知道调哪个工具。 */
+    @Test
+    fun `审查一次的说明指明怎么取消，关闭结对的说明写明会撤销尚未开始的预约`() {
+        val tools = SessionMcpProtocol.tools()
+        fun description(name: String) = tools.map { it.asJsonObject }.single { it["name"].asString == name }["description"].asString
+        assertTrue(description("review_once").contains("call disable_pair_programming to cancel the scheduled review"))
+        assertTrue(description("disable_pair_programming").contains("one-time review scheduled with review_once that has not started yet"))
+    }
 }
