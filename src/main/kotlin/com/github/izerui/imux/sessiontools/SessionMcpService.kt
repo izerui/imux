@@ -50,9 +50,11 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
         )
         return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
+            // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
+            // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
             override suspend fun lifecycle(event: String, sessionId: String) {
                 if (agentType != AgentType.CLAUDE) return
-                withContext(Dispatchers.EDT) {
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (project.isDisposed) return@withContext
                     val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
                     if (key != sessionId && !key.startsWith("pending-")) return@withContext
@@ -88,7 +90,7 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             }
 
             override suspend fun progress(args: com.google.gson.JsonObject): McpToolResult {
-                return withContext(Dispatchers.EDT) {
+                return withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     val key =
                         if (project.isDisposed) null else TerminalHost.getInstance(project).openTabsByTabId()[tabId]
                     if (key == null) return@withContext McpToolResult(
@@ -116,7 +118,7 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
                 }
             }
 
-            override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT) { speechTools.run(action) }
+            override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { speechTools.run(action) }
             // 只改应用偏好；设置窗口开着时，手机的关闭请求也必须能及时生效。
             override suspend fun continuousDictation(enabled: Boolean?) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 com.github.izerui.imux.voice.continuousDictationSettings(
@@ -124,11 +126,11 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
                 )
             }
 
-            override suspend fun status() = withContext(Dispatchers.EDT) { tools.status() }
-            override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT) { tools.enable(agent) }
-            override suspend fun disable() = withContext(Dispatchers.EDT) { tools.disable() }
+            override suspend fun status() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.status() }
+            override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.enable(agent) }
+            override suspend fun disable() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.disable() }
             override suspend fun reviewOnce(agent: String?, instruction: String?) =
-                withContext(Dispatchers.EDT) { tools.reviewOnce(agent, instruction) }
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.reviewOnce(agent, instruction) }
         }, scope))
     }
 
