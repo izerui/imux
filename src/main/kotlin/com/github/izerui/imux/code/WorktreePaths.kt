@@ -31,8 +31,29 @@ internal data class PathView(
     }
 
     private fun insideLinkedCheckout(path: String, root: String): Boolean {
-        val directory = normalizeAbsolutePath(joinPath(path, "..")) ?: return false
-        return linkedDirectories.getOrPut(directory) { WorktreePaths(root, readGitFile).map(directory) != null }
+        var directory = normalizeAbsolutePath(joinPath(path, "..")) ?: return false
+        val visited = mutableListOf<String>()
+        val linked: Boolean
+        while (true) {
+            // 只检查主目录内的嵌套副本，不读取主目录的父级。
+            if (relativeWithin(directory, root) == null || directory == root) {
+                linked = false
+                break
+            }
+            linkedDirectories[directory]?.let { cached ->
+                visited.forEach { linkedDirectories[it] = cached }
+                return cached
+            }
+            visited.add(directory)
+            val content = readGitFile(directory)
+            if (content != null) {
+                linked = WorktreePaths(root) { content }.map(directory) != null
+                break
+            }
+            directory = normalizeAbsolutePath(joinPath(directory, "..")) ?: return false
+        }
+        visited.forEach { linkedDirectories[it] = linked }
+        return linked
     }
 
     val mapped: Boolean get() = worktreeRoot != null
@@ -80,7 +101,7 @@ internal class WorktreePaths(
 }
 
 /**
- * 智能体给的查询路径落在本仓库某个 worktree 里时，换成主目录的对应路径；不落在里面（含相对路径）返回 null。
+ * 智能体给的查询路径落在本仓库某个 worktree 里时，换成主目录的对应路径；相对路径先按查询规则解析为绝对路径，不落在里面则返回 null。
  * `imux_code` 的查询与会话侧的设计识别共用这一处，换算规则只有一份。只读 `.git` 文件，不在读锁里调用也无妨。
  */
 internal fun mapQueryPath(project: Project, path: String): MappedPath? {
@@ -89,10 +110,17 @@ internal fun mapQueryPath(project: Project, path: String): MappedPath? {
     return WorktreePaths(base, ::readGitFileFromDisk).map(absolute)
 }
 
-/** 读取失败按没有可用映射处理，不让辅助识别阻断代码查询。 */
+/**
+ * 普通文件返回内容；目录返回空串，表示已到仓库根、应停止向上查找；不存在或读取失败返回 null。
+ * 空串与无效文件一样不会产生映射，保留可注入的读取接口，也不让辅助识别阻断代码查询。
+ */
 internal fun readGitFileFromDisk(directory: String): String? = try {
     val file = Path.of(directory).resolve(".git")
-    if (Files.isRegularFile(file)) Files.readString(file) else null
+    when {
+        Files.isDirectory(file) -> ""
+        Files.isRegularFile(file) -> Files.readString(file)
+        else -> null
+    }
 } catch (_: IOException) {
     null
 } catch (_: InvalidPathException) {

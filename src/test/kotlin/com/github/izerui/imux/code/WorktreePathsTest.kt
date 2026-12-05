@@ -109,13 +109,13 @@ class WorktreePathsTest {
         assertEquals("/r", paths("/r", "/w/a" to "gitdir: /r/.git/worktrees/a").map("/w/a")?.mainPath)
     }
 
-    @Test fun `磁盘读取仅接受 git 普通文件`() {
+    @Test fun `磁盘读取区分 git 文件目录与缺失`() {
         val fileRoot = temporary.newFolder("linked")
         fileRoot.resolve(".git").writeText("gitdir: /r/.git/worktrees/a\n")
         assertEquals("gitdir: /r/.git/worktrees/a\n", readGitFileFromDisk(fileRoot.path))
         val directoryRoot = temporary.newFolder("main")
         directoryRoot.resolve(".git").mkdir()
-        assertNull(readGitFileFromDisk(directoryRoot.path))
+        assertEquals("", readGitFileFromDisk(directoryRoot.path))
         assertNull(readGitFileFromDisk(temporary.newFolder("missing").path))
         assertNull(readGitFileFromDisk("\u0000"))
     }
@@ -146,4 +146,27 @@ class WorktreePathsTest {
         ).map("/w/a/src/F.kt")!!
         assertEquals("/w/a/sub/F.kt", result.view.present("/r/sub/F.kt", "sub/F.kt"))
     }
+    @Test fun `主仓库的 git 目录阻止查找越过仓库根`() {
+        val root = temporary.newFolder("repo")
+        root.resolve(".git").mkdir()
+        val visited = mutableListOf<String>()
+        assertNull(WorktreePaths(root.path) {
+            visited.add(it)
+            readGitFileFromDisk(it)
+        }.map("${root.path}/src/F.kt"))
+        assertEquals(listOf("${root.path}/src/F.kt", "${root.path}/src", root.path), visited)
+    }
+
+    @Test fun `present 检查嵌套副本止于主目录并缓存中间目录`() {
+        val visited = mutableListOf<String>()
+        val view = PathView("/w/a", "/r") { visited.add(it); null }
+        assertEquals("/w/a/src/deep/F.kt", view.present("/r/src/deep/F.kt", "src/deep/F.kt"))
+        assertEquals(listOf("/r/src/deep", "/r/src"), visited)
+        visited.clear()
+        assertEquals("/w/a/src/G.kt", view.present("/r/src/G.kt", "src/G.kt"))
+        assertTrue("中间目录已缓存，不再读盘", visited.isEmpty())
+        assertEquals("/w/a/F.kt", view.present("/r/F.kt", "F.kt"))
+        assertTrue("主目录不向上探测", visited.isEmpty())
+    }
+
 }
