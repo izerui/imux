@@ -290,7 +290,7 @@ class TerminalDecouplingSourceTest {
     @Test
     fun `文件大纲不等索引，其它查询要等索引`() {
         val service = SourceCode("src/main/kotlin/com/github/izerui/imux/code/CodeMcpService.kt").normalized
-        assertTrue(service.contains("run(file, needsIndex = false) { CodeNavigator(project).fileOutline(file, limit) }"))
+        assertTrue(service.contains("run(file, needsIndex = false) { path, navigator -> navigator.fileOutline(path, limit) }"))
         assertTrue(service.contains("if (needsIndex && DumbService.isDumb(project))"))
     }
 }

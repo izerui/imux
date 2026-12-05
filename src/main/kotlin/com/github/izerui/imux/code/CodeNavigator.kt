@@ -72,6 +72,11 @@ internal class CodeNavigator(
      * 而不是被外层超时整个取消、什么都拿不到。
      */
     private val scanDeadline: Long = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS,
+    /**
+     * 这次请求的路径视角：请求来自本仓库的 worktree 时，结果里的工程文件换回那份副本里的绝对路径，
+     * 行号也容许上下错开；普通请求（[PathView.DIRECT]）一切照旧。由 [CodeMcpService] 在入口换算后传入。
+     */
+    private val pathView: PathView = PathView.DIRECT,
 ) {
     private val outlines = HashMap<PsiFile, List<PsiElement>>()
     private val superCache = HashMap<Pair<PsiElement, Boolean>, List<PsiElement>>()
@@ -248,7 +253,7 @@ internal class CodeNavigator(
      * 三个设计方法共用的索引：同一次查询里，类型与声明的对应、实现和引用的搜索结果只算一次。
      * 父类型含库里的（库契约如 `Configurable` 也算设计，由识别器按登记处筛），时限沿用整次查询的 [scanDeadline]。
      */
-    private val designIndex by lazy { PsiDesignIndex(project, scanDeadline, { supertypesOf(it, true) }, ::topLevelTypes) }
+    private val designIndex by lazy { PsiDesignIndex(project, scanDeadline, { supertypesOf(it, true) }, ::topLevelTypes, ::relativePath) }
 
     /** 设计交底：指向的代码属于哪套设计、同类、参照、登记处和测试；只给名字和位置。 */
     fun designBrief(query: CodeQuery): CodeToolResult {
@@ -791,6 +796,10 @@ internal class CodeNavigator(
                     "Use the language server (LSP) tools or text search for this file instead.",
             )
         }
+        // 换算过的请求：智能体看的是 worktree 里那份副本，主目录这份可能上下错开几行；按名字在附近找最近的一处再查。
+        if (pathView.mapped && query.symbol != null && !symbolOnLine(document, query.line, query.symbol)) {
+            nearestLineWithSymbol(documentLines(document), query.line - 1, query.symbol)?.let { return locate(query.copy(line = it + 1)) }
+        }
         if (query.line < 1 || query.line > document.lineCount) return failure("bad_position", "line ${query.line} is outside 1..${document.lineCount}.")
         val lineStart = document.getLineStartOffset(query.line - 1)
         val lineEnd = document.getLineEndOffset(query.line - 1)
@@ -844,6 +853,16 @@ internal class CodeNavigator(
             language != PlainTextLanguage.INSTANCE &&
                 LanguageFindUsages.INSTANCE.allForLanguage(language).any { it !is EmptyFindUsagesProvider }
         }
+
+    private fun documentLines(document: com.intellij.openapi.editor.Document): List<String> =
+        (0 until document.lineCount).map { document.charsSequence.subSequence(document.getLineStartOffset(it), document.getLineEndOffset(it)).toString() }
+
+    /** [line]（1 起）在文件范围内且含整词 [symbol]。 */
+    private fun symbolOnLine(document: com.intellij.openapi.editor.Document, line: Int, symbol: String): Boolean {
+        if (line < 1 || line > document.lineCount) return false
+        val text = document.charsSequence.subSequence(document.getLineStartOffset(line - 1), document.getLineEndOffset(line - 1)).toString()
+        return wordOffsets(text, symbol).isNotEmpty()
+    }
 
     /** 优先取该位置引用解析到的声明；位置落在声明自己的名字或声明头上时取声明本身。 */
     private fun symbolAt(file: PsiFile, offset: Int, line: Int, document: com.intellij.openapi.editor.Document, symbol: String?): PsiElement? {
@@ -1381,13 +1400,18 @@ internal class CodeNavigator(
     /** 按路径打开文件：找不到、IDE 打不开、没有文本时各自如实说明。定位符号（[locate]）和文件大纲共用。 */
     private fun openFile(path: String): Opened {
         fun fail(message: String) = Opened.Failed(codeFailure("file_not_found", message))
-        val vf = findFile(path) ?: return fail("No file at $path. Pass a path relative to the project root or an absolute path.")
+        // 换算过的请求里 [path] 是主目录路径；失败信息按智能体那份副本回显，免得它照着去改主目录。普通请求原样回显。
+        val shown = pathView.present(path, path)
+        val vf = findFile(path)
+            // 换算到主目录后没有这个文件：多半只在智能体那份副本里新建过，IDE 没有它的索引。
+            ?: return if (pathView.mapped) Opened.Failed(codeFailure("not_indexed", NOT_INDEXED_MESSAGE))
+            else fail("No file at $shown. Pass a path relative to the project root or an absolute path.")
         val canonical = vf.canonicalFile ?: return fail("Cannot resolve this file in the project or its dependencies.")
         if (!fileIndex.isInContent(canonical) && !fileIndex.isInLibrary(canonical)) {
             return Opened.Failed(codeFailure("outside_project", "The file is outside this project's content, libraries and SDK."))
         }
-        val psiFile = PsiManager.getInstance(project).findFile(vf) ?: return fail("The IDE cannot open $path.")
-        val document = PsiDocumentManager.getInstance(project).getDocument(psiFile) ?: return fail("The IDE has no text for $path.")
+        val psiFile = PsiManager.getInstance(project).findFile(vf) ?: return fail("The IDE cannot open $shown.")
+        val document = PsiDocumentManager.getInstance(project).getDocument(psiFile) ?: return fail("The IDE has no text for $shown.")
         return Opened.File(psiFile, document)
     }
 
@@ -1488,10 +1512,17 @@ internal class CodeNavigator(
     private fun kindOf(element: PsiElement): String =
         ElementDescriptionUtil.getElementDescription(element, UsageViewTypeLocation.INSTANCE).ifBlank { "symbol" }
 
+    /**
+     * 结果里每个文件路径的唯一出口（设计交底的 [PsiDesignIndex] 也用它）：普通请求给工程相对路径；
+     * 来自 worktree 的请求，工程文件给那份副本里的绝对路径。库、SDK 里的文件（jar、jrt）不随请求改写。
+     */
     private fun relativePath(file: PsiFile): String {
-        val path = file.virtualFile?.path ?: return file.name
+        val vf = file.virtualFile ?: return file.name
+        val path = vf.path
         val base = project.basePath ?: return path
-        return if (path.startsWith("$base/")) path.removePrefix("$base/") else path
+        val relative = if (path.startsWith("$base/")) path.removePrefix("$base/") else path
+        if (!vf.isInLocalFileSystem) return relative
+        return pathView.present(path, relative)
     }
 }
 
@@ -1524,6 +1555,19 @@ internal fun resolveQueryPath(project: Project, path: String): String? {
 }
 
 private const val UNANALYZED_LIMIT = 50
+
+/** 换算后主目录里没有被查的文件时的失败信息；措辞中性，不提换算这回事。 */
+internal const val NOT_INDEXED_MESSAGE = "The IDE has not indexed this file. Query an existing file or the interface it implements, or use your own tools."
+
+/** 行号容错的纯逻辑：在 [lines]（0 起）里找离 [line] 最近、在 ±[window] 内包含整词 [symbol] 的行号；没有返回 null。距离相同时取上方。 */
+internal fun nearestLineWithSymbol(lines: List<String>, line: Int, symbol: String, window: Int = 50): Int? {
+    for (distance in 0..window) {
+        for (candidate in listOf(line - distance, line + distance).distinct()) {
+            if (candidate in lines.indices && wordOffsets(lines[candidate], symbol).isNotEmpty()) return candidate
+        }
+    }
+    return null
+}
 
 internal class CallSiteEvidence {
     private val sites = JsonArray()

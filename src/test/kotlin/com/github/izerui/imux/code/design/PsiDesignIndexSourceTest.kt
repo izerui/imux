@@ -48,9 +48,9 @@ class PsiDesignIndexSourceTest {
         val query = session.compact(session.bodyAfter("private suspend fun <T> designQuery(", '{'))
         assertTrue("时限按识别器预算计算", query.contains(session.compact("val deadline = System.nanoTime() + DESIGN_SCAN_BUDGET_MS * 1_000_000")))
         assertTrue("外层用另一个超时兜底", query.contains(session.compact("withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS)")))
-        assertTrue("读锁里把时限交给识别", query.contains(session.compact("{ block(deadline) }")))
-        session.wired("CodeNavigator(project, deadline).designHitsOfFile(path)")
-        session.wired("CodeNavigator(project, deadline).designKeysAt(query)")
+        assertTrue("读锁里把时限交给识别", query.contains(session.compact("{ block(target, CodeNavigator(project, deadline, view)) }")))
+        session.wired("resolveFile = { path -> designQuery(project, diskSync, path) { file, navigator -> navigator.designHitsOfFile(file) } }")
+        session.wired("resolveBrief = { query -> designQuery(project, diskSync, query.file) { file, navigator -> navigator.designKeysAt(query.copy(file = file)) } }")
         assertEquals("提醒路径不能再用默认时限新建 CodeNavigator", 0, session.count("CodeNavigator(project)"))
         navigator.wired("private val scanDeadline: Long = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS")
     }
