@@ -887,6 +887,12 @@ class SessionMonitor(
                 onTick = ::checkCompletedTurns,
                 // 一个标签页都没开时没人看运行中标记，退回慢节奏
                 fastTickWanted = { TerminalHost.getInstance(project).openTabKeys().isNotEmpty() },
+                // 续聊几天前的 codex 会话时文件在旧日期目录里，开着标签的单独盯上
+                watchedFiles = {
+                    TerminalHost.getInstance(project).openTabKeys().mapNotNull { key ->
+                        model.sessionOf(key)?.takeIf { it.agentType == AgentType.CODEX }?.filePath
+                    }
+                },
             )
         watcher.start()
         Disposer.register(this, watcher)
