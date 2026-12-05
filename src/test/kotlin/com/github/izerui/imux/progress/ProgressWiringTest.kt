@@ -9,7 +9,7 @@ class ProgressWiringTest {
     @Test
     fun `进度上报直接保存且不增加独立会话文件刷新`() {
         val monitor = SourceCode("src/main/kotlin/com/github/izerui/imux/monitor/SessionMonitor.kt").normalized
-        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/mcp/PeerMcpService.kt").normalized
+        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt").normalized
 
         assertFalse(monitor.contains("progress.refreshInBackground"))
         assertFalse(monitor.contains("progress.observe(session.id, session.agentType, session.filePath"))

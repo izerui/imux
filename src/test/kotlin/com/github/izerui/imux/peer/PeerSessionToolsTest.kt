@@ -1,10 +1,6 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.PeerCoordinator
-import com.github.izerui.imux.peer.PeerMcpConfig
-import com.github.izerui.imux.peer.PeerOutcomeKind
-import com.github.izerui.imux.peer.PeerReviewEvent
 import com.github.izerui.imux.session.SessionListModel
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CoroutineScope

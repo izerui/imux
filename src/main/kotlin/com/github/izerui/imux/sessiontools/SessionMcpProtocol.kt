@@ -1,24 +1,26 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.mcp.McpJsonRpc
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcError
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcResult
 import com.github.izerui.imux.mcp.McpJsonRpc.toolResult
 import com.github.izerui.imux.mcp.McpRpcReply
+import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.mcp.text
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.speech.SpeechToolAction
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 
-interface PeerToolsBackend {
-    suspend fun status(): PeerToolResult
-    suspend fun enable(agent: String?): PeerToolResult
-    suspend fun disable(): PeerToolResult
-    suspend fun reviewOnce(agent: String?, instruction: String?): PeerToolResult
-    suspend fun progress(args: JsonObject): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
+interface SessionToolsBackend {
+    suspend fun status(): McpToolResult
+    suspend fun enable(agent: String?): McpToolResult
+    suspend fun disable(): McpToolResult
+    suspend fun reviewOnce(agent: String?, instruction: String?): McpToolResult
+    suspend fun progress(args: JsonObject): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun lifecycle(event: String, sessionId: String) = Unit
     /** 主会话一次工具调用完成；返回要悄悄送给 AI 的进度提醒，null 为不提醒。 */
     suspend fun toolCompleted(tool: String, failed: Boolean): String? = null
@@ -26,15 +28,13 @@ interface PeerToolsBackend {
     suspend fun backgroundReturned() = Unit
     /** AI 开始调用上报工具（结果还没出来）。 */
     suspend fun reportStarting() = Unit
-    suspend fun speech(action: SpeechToolAction): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
-    suspend fun continuousDictation(enabled: Boolean?): PeerToolResult = PeerToolResult(JsonObject(), failed = true)
+    suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
 }
 
-/** 朗读的三个工具：查状态、开、关。 */
-enum class SpeechToolAction { STATUS, ENABLE, DISABLE }
 
-/** `imux_session` 服务：调用方终端自己这个会话的结对编程开关。 */
-class PeerMcpProtocol(private val backend: PeerToolsBackend, private val scope: CoroutineScope) {
+/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写。 */
+class SessionMcpProtocol(private val backend: SessionToolsBackend, private val scope: CoroutineScope) {
     fun receive(root: JsonObject): McpRpcReply {
         // Passive Claude HTTP hooks share the terminal credential, but are not model-facing tools.
         if (root.has("hook_event_name")) {

@@ -14,7 +14,7 @@ import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.overview.TrailCursor
 import com.github.izerui.imux.overview.report.reportPrompt
-import com.github.izerui.imux.peer.mcp.PeerMcpProtocol
+import com.github.izerui.imux.sessiontools.SessionMcpProtocol
 import com.github.izerui.imux.session.peerFeedbackMessage
 import com.github.izerui.imux.session.titleGenerationPrompt
 import com.github.izerui.imux.settings.GuidanceRole
@@ -96,7 +96,7 @@ class PromptReviewDumpTest {
     private fun tools(): String = buildString {
         append("# imux 内置 MCP 工具说明\n\n由 `PromptReviewDumpTest` 随测试生成，不要手改。以下是各服务向智能体公开的工具说明、输入参数和标记原文。\n\n")
         section("imux_code", pretty(CodeMcpProtocol.tools()))
-        section("imux_session", pretty(PeerMcpProtocol.tools()))
+        section("imux_session", pretty(SessionMcpProtocol.tools()))
         section("imux_mobile", pretty(MobileMcpProtocol.tools()))
     }
 

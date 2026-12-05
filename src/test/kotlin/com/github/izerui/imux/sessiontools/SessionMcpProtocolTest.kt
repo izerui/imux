@@ -1,13 +1,15 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.sessiontools
 
+import com.github.izerui.imux.mcp.McpToolResult
+import com.github.izerui.imux.speech.SpeechToolAction
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
-class PeerMcpProtocolTest {
-    private class Backend : PeerToolsBackend {
+class SessionMcpProtocolTest {
+    private class Backend : SessionToolsBackend {
         val calls = mutableListOf<String>()
         override suspend fun progress(args: JsonObject) = result("progress")
         override suspend fun lifecycle(event: String, sessionId: String) { calls += "$event:$sessionId" }
@@ -27,8 +29,8 @@ class PeerMcpProtocolTest {
         }
         override suspend fun backgroundReturned() { calls += "background" }
         override suspend fun reportStarting() { calls += "reportStarting" }
-        override suspend fun disable() = PeerToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
-        private fun result(call: String) = PeerToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
+        override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
+        private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
     private fun json(text: String) = JsonParser.parseString(text).asJsonObject
     private fun call(name: String, args: String = "{}") =
@@ -36,7 +38,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `主会话开始和结束的被动钩子不返回审批决定`() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         for (event in listOf("UserPromptSubmit", "Stop", "StopFailure")) {
             val reply = protocol.receive(json("""{"hook_event_name":"$event","session_id":"main"}"""))
             assertEquals(0, reply.body!!.await().asJsonObject.size())
@@ -69,15 +71,15 @@ class PeerMcpProtocolTest {
         val metadata = readProgressHook(input.toString().reader())
         assertEquals(setOf("hook_event_name", "session_id", "agent_id"), metadata.keySet())
         val backend = Backend()
-        PeerMcpProtocol(backend, this).receive(metadata).body!!.await()
+        SessionMcpProtocol(backend, this).receive(metadata).body!!.await()
         assertTrue(backend.calls.isEmpty())
         input.remove("agent_id")
-        PeerMcpProtocol(backend, this).receive(readProgressHook(input.toString().reader())).body!!.await()
+        SessionMcpProtocol(backend, this).receive(readProgressHook(input.toString().reader())).body!!.await()
         assertEquals(listOf("Stop:main"), backend.calls)
     }
 
     @Test fun `工具列表是会话工具包含单个进度入口且不暴露内部身份`() = runBlocking {
-        val reply = PeerMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
+        val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
         val tools = reply.getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject }
         assertEquals(
             listOf(
@@ -102,7 +104,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `朗读的三个工具各自分派到对应动作且不收参数`() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         for ((name, action) in listOf(
             "get_read_aloud_status" to "STATUS",
             "enable_read_aloud" to "ENABLE",
@@ -119,7 +121,7 @@ class PeerMcpProtocolTest {
 
     @Test fun 对话切换持续听写后更新发送停止判据且保留自动发送设置() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         for ((enabled, stop) in listOf(true to false, false to true)) {
             val reply = protocol.receive(call("continuous_dictation", """{"enabled":$enabled}""")).body!!.await()
             val result = json(reply.getAsJsonObject("result").getAsJsonArray("content")[0].asJsonObject["text"].asString)
@@ -135,7 +137,7 @@ class PeerMcpProtocolTest {
         val backend = Backend()
         backend.voiceSettings.update { it.copy(stopAfterSend = false, autoSubmit = false) }
         val before = backend.voiceSettings.state
-        val reply = PeerMcpProtocol(backend, this).receive(call("continuous_dictation")).body!!.await()
+        val reply = SessionMcpProtocol(backend, this).receive(call("continuous_dictation")).body!!.await()
         val result = json(reply.getAsJsonObject("result").getAsJsonArray("content")[0].asJsonObject["text"].asString)
         assertEquals(before, backend.voiceSettings.state)
         assertTrue(result["continuous_dictation"].asBoolean)
@@ -146,7 +148,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `持续听写拒绝非布尔参数和额外字段且不改设置`() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         val before = backend.voiceSettings.state
         for (args in listOf("""{"enabled":"true"}""", """{"enabled":null}""", """{"enabled":1}""",
             """{"enabled":[]}""", """{"enabled":true,"session":"other"}""")) {
@@ -158,26 +160,26 @@ class PeerMcpProtocolTest {
 
     @Test fun `上报缺少字段不能当成获取上下文`() = runBlocking {
         val backend = Backend()
-        val reply = PeerMcpProtocol(backend, this).receive(call("report_progress")).body!!.await()
+        val reply = SessionMcpProtocol(backend, this).receive(call("report_progress")).body!!.await()
         assertEquals(-32602, reply.getAsJsonObject("error")["code"].asInt)
         assertTrue(backend.calls.isEmpty())
     }
 
     @Test fun `只传百分比和说明即可分派上报`() = runBlocking {
         val backend = Backend()
-        val reply = PeerMcpProtocol(backend, this).receive(call("report_progress", """{"percent":60,"message":"正在测试"}""")).body!!.await()
+        val reply = SessionMcpProtocol(backend, this).receive(call("report_progress", """{"percent":60,"message":"正在测试"}""")).body!!.await()
         assertNotNull(reply.getAsJsonObject("result"))
         assertEquals(listOf("progress"), backend.calls)
     }
 
     @Test fun `初始化报告会话服务名`() = runBlocking {
-        val reply = PeerMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""")).body!!.await()
+        val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""")).body!!.await()
         assertEquals("imux_session", reply.getAsJsonObject("result").getAsJsonObject("serverInfo")["name"].asString)
     }
 
     @Test fun `参数分派到后端，失败结果标为 isError`() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         val enable = protocol.receive(call("enable_pair_programming", """{"agent":"codex"}""")).body!!.await().getAsJsonObject("result")
         assertFalse(enable["isError"].asBoolean)
         assertEquals("enable:codex", enable.getAsJsonObject("structuredContent")["call"].asString)
@@ -191,7 +193,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `多余参数、非字符串伙伴和未知工具被拒绝且不调用后端`() = runBlocking {
         val backend = Backend()
-        val protocol = PeerMcpProtocol(backend, this)
+        val protocol = SessionMcpProtocol(backend, this)
         listOf(
             call("disable_pair_programming", """{"agent":"codex"}"""),
             call("enable_pair_programming", """{"session":"other"}"""),
@@ -213,7 +215,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `主会话工具完成且后端要提醒时以附加上下文回复`() = runBlocking {
         val backend = Backend().apply { nudge = "X" }
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read","tool_input":{"file_path":"/a"}}""")).body!!.await()
         assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"X"}}"""), reply)
         assertEquals(listOf("tool:Read:false"), backend.calls)
@@ -221,7 +223,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `后端不提醒时工具完成钩子回空对象`() = runBlocking {
         val backend = Backend()
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Bash","tool_input":{"command":"ls","description":"列文件"}}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertEquals(listOf("tool:Bash:false"), backend.calls)
@@ -229,7 +231,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `子代理的工具完成钩子不调用后端`() = runBlocking {
         val backend = Backend().apply { nudge = "X" }
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","agent_id":"child","tool_name":"Read"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertTrue(backend.calls.isEmpty())
@@ -237,7 +239,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `工具出错钩子以出错身份计数且回空对象`() = runBlocking {
         val backend = Backend().apply { nudge = "X" }
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PostToolUseFailure","session_id":"main","tool_name":"Bash"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertEquals(listOf("tool:Bash:true"), backend.calls)
@@ -245,7 +247,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `子任务结束钩子记为后台返回`() = runBlocking {
         val backend = Backend()
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"SubagentStop","session_id":"main","agent_id":"a1"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertEquals(listOf("background"), backend.calls)
@@ -253,7 +255,7 @@ class PeerMcpProtocolTest {
 
     @Test fun `后端抛错时钩子回空对象`() = runBlocking {
         val backend = Backend().apply { nudgeError = true }
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
     }
@@ -290,11 +292,11 @@ class PeerMcpProtocolTest {
 
     @Test fun `主会话开始上报时记下正在上报且不返回审批决定`() = runBlocking {
         val backend = Backend()
-        val reply = PeerMcpProtocol(backend, this)
+        val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PreToolUse","session_id":"main","tool_name":"mcp__imux_session__report_progress"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertEquals(listOf("reportStarting"), backend.calls)
-        PeerMcpProtocol(backend, this)
+        SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"PreToolUse","session_id":"main","agent_id":"c","tool_name":"mcp__imux_session__report_progress"}""")).body!!.await()
         assertEquals("子代理不算", 1, backend.calls.size)
     }

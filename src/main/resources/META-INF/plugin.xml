@@ -221,7 +221,7 @@
         <httpRequestHandler implementation="com.github.izerui.imux.session.PiSessionReportHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.bridge.mcp.MobileMcpHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.bridge.mcp.ClaudeHookHandler"/>
-        <httpRequestHandler implementation="com.github.izerui.imux.peer.mcp.PeerMcpHandler"/>
+        <httpRequestHandler implementation="com.github.izerui.imux.sessiontools.SessionMcpHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.code.CodeMcpHandler"/>
 
         <!-- 朗读读会话记录：接口在 speech 包，实现在 bridge 包（复用解码器），守住「别人不依赖桥接」的方向 -->
@@ -236,7 +236,7 @@
 
     <extensions defaultExtensionNs="com.github.izerui.imux">
         <terminalLaunchContributor implementation="com.github.izerui.imux.bridge.mcp.MobileLaunchContributor"/>
-        <terminalLaunchContributor implementation="com.github.izerui.imux.peer.mcp.PeerLaunchContributor"/>
+        <terminalLaunchContributor implementation="com.github.izerui.imux.sessiontools.SessionLaunchContributor"/>
         <terminalLaunchContributor implementation="com.github.izerui.imux.code.CodeLaunchContributor"/>
         <sessionDecorator implementation="com.github.izerui.imux.bridge.ui.BridgeSessionDecorator"/>
         <!-- 图标组最前面：麦克风在前，朗读喇叭紧随其后 -->

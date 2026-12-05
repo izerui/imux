@@ -1,7 +1,6 @@
 package com.github.izerui.imux.speech
 
-import com.github.izerui.imux.peer.mcp.PeerToolResult
-import com.github.izerui.imux.peer.mcp.SpeechToolAction
+import com.github.izerui.imux.mcp.McpToolResult
 import com.google.gson.JsonObject
 
 /** 朗读开关能做的事，供 MCP 工具调用；真实实现就是 [SpeechService]，测试可换成假的。 */
@@ -24,7 +23,7 @@ internal class SpeechSessionTools(
     private val target: () -> SpeechTarget?,
     private val control: SpeechControl,
 ) {
-    fun run(action: SpeechToolAction): PeerToolResult {
+    fun run(action: SpeechToolAction): McpToolResult {
         val self = target() ?: return failed("session_closed")
         return when (action) {
             SpeechToolAction.STATUS -> status(self)
@@ -33,10 +32,10 @@ internal class SpeechSessionTools(
         }
     }
 
-    private fun status(self: SpeechTarget): PeerToolResult {
+    private fun status(self: SpeechTarget): McpToolResult {
         val on = control.isTarget(self)
         val snapshot = control.snapshot
-        return PeerToolResult(
+        return McpToolResult(
             JsonObject().apply {
                 addProperty("enabled", on)
                 addProperty("speaking", on && snapshot.speaking)
@@ -50,7 +49,7 @@ internal class SpeechSessionTools(
         )
     }
 
-    private fun enable(self: SpeechTarget): PeerToolResult {
+    private fun enable(self: SpeechTarget): McpToolResult {
         if (control.isTarget(self)) return outcome("already_enabled")
         if (!control.featureEnabled) return failed("feature_disabled")
         val switched = control.snapshot.target != null
@@ -58,13 +57,16 @@ internal class SpeechSessionTools(
         return outcome(if (switched) "switched_from_other_session" else "enabled")
     }
 
-    private fun disable(self: SpeechTarget): PeerToolResult {
+    private fun disable(self: SpeechTarget): McpToolResult {
         if (!control.isTarget(self)) return outcome("already_disabled")
         control.disable()
         return outcome("disabled")
     }
 
-    private fun outcome(value: String) = PeerToolResult(JsonObject().apply { addProperty("outcome", value) })
+    private fun outcome(value: String) = McpToolResult(JsonObject().apply { addProperty("outcome", value) })
 
-    private fun failed(reason: String) = PeerToolResult(JsonObject().apply { addProperty("reason", reason) }, failed = true)
+    private fun failed(reason: String) = McpToolResult(JsonObject().apply { addProperty("reason", reason) }, failed = true)
 }
+
+/** 朗读的三个工具：查状态、开、关。 */
+enum class SpeechToolAction { STATUS, ENABLE, DISABLE }

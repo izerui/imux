@@ -52,8 +52,6 @@ class PackageLayeringSourceTest {
 
     /** 技改过程中尚未处理的现状。每完成一步删去对应条目，最终应为空。 */
     private val pending = setOf(
-        // 第 4 步：会话工具服务搬出结对包
-        "terminal/AgentTerminalFileEditor.kt -> peer.mcp",
         // 第 5 步：零散反向引用
         "icons/AgentIcons.kt -> terminal",
         "session/PiSessionReportHandler.kt -> monitor",

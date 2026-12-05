@@ -1,10 +1,13 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.mcp.McpTokenRegistry
+import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
+import com.github.izerui.imux.peer.PeerSessionTools
 import com.github.izerui.imux.settings.isChinese
+import com.github.izerui.imux.speech.SpeechToolAction
 import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -21,8 +24,8 @@ import kotlinx.coroutines.withContext
 
 /** 按终端发放 `imux_session` 凭证；凭证只认启动它的那个标签页，终端关闭时撤销。 */
 @Service(Service.Level.APP)
-class PeerMcpService(val scope: CoroutineScope) : Disposable {
-    private val protocols = McpTokenRegistry<PeerMcpProtocol>()
+class SessionMcpService(val scope: CoroutineScope) : Disposable {
+    private val protocols = McpTokenRegistry<SessionMcpProtocol>()
 
     fun register(project: Project, tabId: String, agentType: AgentType): String {
         val tools = PeerSessionTools(
@@ -46,7 +49,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
             },
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
         )
-        return protocols.register(PeerMcpProtocol(object : PeerToolsBackend {
+        return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             override suspend fun lifecycle(event: String, sessionId: String) {
                 if (agentType != AgentType.CLAUDE) return
                 withContext(Dispatchers.EDT) {
@@ -84,11 +87,11 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).backgroundReturned(key)
             }
 
-            override suspend fun progress(args: com.google.gson.JsonObject): PeerToolResult {
+            override suspend fun progress(args: com.google.gson.JsonObject): McpToolResult {
                 return withContext(Dispatchers.EDT) {
                     val key =
                         if (project.isDisposed) null else TerminalHost.getInstance(project).openTabsByTabId()[tabId]
-                    if (key == null) return@withContext PeerToolResult(
+                    if (key == null) return@withContext McpToolResult(
                         com.google.gson.JsonObject().apply { addProperty("reason", "session_closed") }, failed = true
                     )
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
@@ -105,7 +108,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                         val percent = rawPercent.asBigDecimal.intValueExact()
                         store.report(key, percent, string(args, "message"))
                     }.getOrDefault(false)
-                    PeerToolResult(com.google.gson.JsonObject().apply {
+                    McpToolResult(com.google.gson.JsonObject().apply {
                         addProperty("available", accepted)
                         addProperty("accepted", accepted)
                         if (!accepted) addProperty("reason", "invalid_progress")
@@ -129,7 +132,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
         }, scope))
     }
 
-    fun protocol(token: String): PeerMcpProtocol? = protocols[token]
+    fun protocol(token: String): SessionMcpProtocol? = protocols[token]
     fun revoke(token: String) = protocols.revoke(token)
 
     /** 智能体自己开关了结对，留一条用户看得见的记录。 */
@@ -157,6 +160,6 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
 
     companion object {
         private const val NOTIFICATION_GROUP = "imux.turnCompleted"
-        fun getInstance(): PeerMcpService = ApplicationManager.getApplication().getService(PeerMcpService::class.java)
+        fun getInstance(): SessionMcpService = ApplicationManager.getApplication().getService(SessionMcpService::class.java)
     }
 }

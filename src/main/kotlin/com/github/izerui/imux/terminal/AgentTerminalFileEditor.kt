@@ -12,7 +12,7 @@ import com.github.izerui.imux.peer.PeerOutcome
 import com.github.izerui.imux.peer.PeerOutcomeKind
 import com.github.izerui.imux.peer.PeerProgressEvent
 import com.github.izerui.imux.peer.collapseWhitespace
-import com.github.izerui.imux.peer.mcp.defaultPeerPartner
+import com.github.izerui.imux.peer.defaultPeerPartner
 import com.github.izerui.imux.peer.PeerProgressKind
 import com.github.izerui.imux.peer.PeerProgressSnapshot
 import com.github.izerui.imux.settings.ImuxSettings

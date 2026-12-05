@@ -1,4 +1,4 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.piPluginMcpScript
@@ -10,13 +10,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.ide.BuiltInServerManager
 
-class PeerLaunchContributor : NamedLaunchContributor {
+class SessionLaunchContributor : NamedLaunchContributor {
     override val toolLabelKey = "terminal.tools.peer"
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }
         check(port > 0)
         val script = if (agentType == AgentType.PI) checkNotNull(piPluginMcpScript()) { "session MCP extension unavailable" } else null
-        val service = PeerMcpService.getInstance()
+        val service = SessionMcpService.getInstance()
         val token = service.register(project, tabId, agentType)
         val url = "http://127.0.0.1:$port$SESSION_MCP_PATH"
         return TerminalLaunchContribution(

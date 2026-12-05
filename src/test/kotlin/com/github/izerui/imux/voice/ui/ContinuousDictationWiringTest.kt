@@ -42,7 +42,7 @@ class ContinuousDictationWiringTest {
 
     @Test
     fun `持续听写工具声明在模态窗口内也可调度偏好操作`() {
-        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/mcp/PeerMcpService.kt")
+        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt")
         service.assertSameCode(
             "设置窗口打开时，偏好操作不应排到窗口关闭之后",
             """= withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
