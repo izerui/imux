@@ -130,7 +130,7 @@ class ProcessProbesTest {
             },
         )
 
-        assertEquals(listOf(listOf("lsof", "-p", "31694")), commands)
+        assertEquals("不反查主机名与端口名，免得网络慢时探测超时", listOf(listOf("lsof", "-n", "-P", "-p", "31694")), commands)
         assertEquals(listOf(path), held)
         assertTrue("解码后的路径必须能读到交互会话，不能只提取出文件名里的 id", isInteractiveCodexRollout(held.single()))
     }
@@ -365,7 +365,7 @@ class ProcessProbesTest {
         assertEquals(listOf(rollout), held)
         assertEquals(
             "macOS 上 codex 的漂移探测就靠这一条命令；分派改成 emptyList() 之后它一次都跑不到",
-            listOf(listOf("lsof", "-p", "31694")),
+            listOf(listOf("lsof", "-n", "-P", "-p", "31694")),
             asked,
         )
     }

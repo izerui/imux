@@ -186,7 +186,9 @@ internal fun readHeldRollouts(
     when {
         isWindows -> listOfNotNull(rolloutOfPid(pid))
         isLinux -> readHeldRolloutsFromProc(pid, procRoot)
-        else -> rolloutPathsFromLsof(runCommand(listOf("lsof", "-p", pid.toString())) ?: return emptyList())
+        // -n -P：不把网络连接的地址、端口反查成主机名和服务名。Codex 一直开着到 API 的连接，反查 DNS 在
+        // VPN、公司网络下常常超过 3 秒的探测上限，这一轮就探测不出来；文件路径那一列不受这两个选项影响。
+        else -> rolloutPathsFromLsof(runCommand(listOf("lsof", "-n", "-P", "-p", pid.toString())) ?: return emptyList())
     }
 
 /**
