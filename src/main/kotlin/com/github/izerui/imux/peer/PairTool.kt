@@ -3,8 +3,6 @@ package com.github.izerui.imux.peer
 import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
-import com.github.izerui.imux.peer.PeerOutcome
-import com.github.izerui.imux.peer.PeerOutcomeKind
 import com.github.izerui.imux.pluginMessages
 import com.github.izerui.imux.terminal.ToolState
 import java.time.Instant

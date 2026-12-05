@@ -27,7 +27,7 @@ internal class OneShotAgentTimeoutException(val timeoutSeconds: Long) :
  *   CLI 报告失败或退出码非零，都抛 [OneShotAgentException]，带上 stderr 便于排查。
  * - CLI 存活期间定时扫描、并在每个工具事件时记录子进程，CLI 先退出也能清理工具留下的后台进程。
  * - 返回前销毁并等待整个进程树退出；没在截止时间内退出的，引用留在 [processRef] 里，
- *   调用方可交给 [cleanupProcesses] / [UnexitedProcesses] 兜底。
+ *   调用方可交给 [com.github.izerui.imux.process.cleanupProcesses] / [com.github.izerui.imux.process.UnexitedProcesses] 兜底。
  * - Claude 即使不保存会话，工具输出过大时仍会写临时文件，结束后按会话 ID 清掉。
  */
 internal fun runOneShotAgent(
