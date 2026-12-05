@@ -335,6 +335,40 @@ class AgentGuidanceTest {
 
     // region 什么时候用哪个
 
+    @Test
+    fun `挂了代码工具时干活的和只查不改的各自拿到设计交底一条`() {
+        fun check(chinese: Boolean, ideaMcp: Boolean, role: GuidanceRole, expected: String, previous: String) {
+            val text = agentGuidance(chinese, ideaMcp, true, role)!!
+            val lines = priorities(text, chinese).lines()
+            val previousIndex = lines.indexOfFirst { it.startsWith(previous) }
+            assertTrue("前一条存在", previousIndex >= 0)
+            assertEquals(expected, lines.getOrNull(previousIndex + 1))
+            assertEquals("设计交底只讲一次", 1, Regex("`design_brief`").findAll(text).count())
+        }
+        for (ideaMcp in listOf(false, true)) {
+            check(true, ideaMcp, GuidanceRole.WORKER,
+                "- 改动已有代码或新增和已有某某同类的功能之前：用 `$CODE_TOOLS_SERVER` 的 `design_brief` 领一份设计交底，按系统已有的方式扩展（照参照例子写、在登记处登记），不要在出错处加条件分支绕过。交底说没发现设计时，照常做。",
+                "- 动手改一个已有的函数")
+            check(false, ideaMcp, GuidanceRole.WORKER,
+                "- Before changing existing code or adding something similar to what already exists: `design_brief` from `$CODE_TOOLS_SERVER`, then extend the existing design the way it is already done (follow the reference implementation, register where siblings are registered) instead of adding a conditional branch where the problem shows. If it finds no design, proceed as usual.",
+                "- Before you change an existing function")
+            check(true, ideaMcp, GuidanceRole.INVESTIGATOR,
+                "- 审查改动时：对改动涉及的代码用 `design_brief` 领一份设计交底，检查改动是否顺着已有设计扩展，而不是用条件分支绕过。",
+                "- 判断一处改动影响多大")
+            check(false, ideaMcp, GuidanceRole.INVESTIGATOR,
+                "- When reviewing a change: `design_brief` on the code it touches, to check whether the change extends the existing design rather than working around it with conditional branches.",
+                "- Before judging how far a change reaches")
+        }
+    }
+
+    @Test
+    fun `没挂代码工具时引导词不提设计交底`() {
+        assertFalse(zhIdeaOnly.contains("design_brief"))
+        assertFalse(enIdeaOnly.contains("design_brief"))
+        assertFalse(investigator(true, true, false).contains("design_brief"))
+        assertFalse(investigator(false, true, false).contains("design_brief"))
+    }
+
     /** 「什么时候用哪个」已经讲了的，后面各节不再重复；重复会拉长篇幅、冲淡重点。 */
     @Test
     fun `干活的中文和英文引导词里，按名字找符号和改名各只点名一次`() {
