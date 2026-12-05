@@ -76,7 +76,7 @@ internal class PsiDesignIndex(
         val element = elements[contract] ?: return emptyList()
         val result = mutableListOf<TypeRef>()
         DefinitionsScopedSearch.search(element, projectScope).forEach(Processor { definition ->
-            if (!timeLeft() || result.size >= IMPLEMENTATION_LIMIT) return@Processor false
+            if (!timeLeft() || result.size >= DESIGN_IMPLEMENTATION_LIMIT) return@Processor false
             if (definition != element) ref(definition)?.takeIf { it != contract }?.let(result::add)
             true
         })
@@ -151,8 +151,11 @@ internal class PsiDesignIndex(
 
     private companion object {
         val ABSTRACT_WORDS = setOf("abstract", "interface", "sealed")
-
-        /** 一个契约最多取这么多实现：再多也只列前若干个，搜下去只会拖慢整次查询。 */
-        const val IMPLEMENTATION_LIMIT = 500
     }
 }
+
+/**
+ * 一个契约最多取这么多实现：再多也只列前若干个，搜下去只会拖慢整次查询。
+ * 封顶时 member_count 也就停在这里，`design_brief` 的参数说明据此如实写明，不承诺完整数量。
+ */
+internal const val DESIGN_IMPLEMENTATION_LIMIT = 500

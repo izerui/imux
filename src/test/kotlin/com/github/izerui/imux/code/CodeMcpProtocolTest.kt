@@ -53,6 +53,15 @@ class CodeMcpProtocolTest {
         assertTrue(tools[4].getAsJsonObject("annotations")["readOnlyHint"].asBoolean)
     }
 
+    /** 实现搜索在 500 个处封顶且结果里不标记，说明不能承诺 member_count 总是完整数量。 */
+    @Test fun `design_brief 的上限说明如实写出同类计数的封顶`() {
+        val description = toolList()[4].getAsJsonObject("inputSchema").getAsJsonObject("properties")
+            .getAsJsonObject("max_results")["description"].asString
+        assertFalse("不承诺完整数量", description.contains("always"))
+        assertTrue(description, description.contains("at most ${com.github.izerui.imux.code.design.DESIGN_IMPLEMENTATION_LIMIT}"))
+        assertEquals(500, com.github.izerui.imux.code.design.DESIGN_IMPLEMENTATION_LIMIT)
+    }
+
     @Test fun `五个工具都要求 Claude Code 直接加载，不藏到工具搜索后面`() {
         val tools = toolList()
         fun alwaysLoad(i: Int) = tools[i].getAsJsonObject("_meta")?.get("anthropic/alwaysLoad")?.asBoolean

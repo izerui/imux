@@ -1,5 +1,6 @@
 package com.github.izerui.imux.code
 
+import com.github.izerui.imux.code.design.DESIGN_IMPLEMENTATION_LIMIT
 import com.github.izerui.imux.mcp.McpJsonRpc
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcError
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcResult
@@ -304,7 +305,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
                     if (name == DESIGN_BRIEF) {
                         add("max_results", JsonObject().apply {
                             addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", BRIEF_MAX_LIMIT)
-                            addProperty("description", "Upper bound on siblings listed per design. Default $BRIEF_DEFAULT_LIMIT; the full count is always given.")
+                            addProperty("description", "Upper bound on siblings listed per design. Default $BRIEF_DEFAULT_LIMIT; member_count still gives how many were found, counting at most $DESIGN_IMPLEMENTATION_LIMIT.")
                         })
                     } else {
                         add("include_libraries", JsonObject().apply {
