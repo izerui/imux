@@ -619,6 +619,8 @@ class SessionMonitor(
         clearUnreadOnTabSwitch()
         TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { from, to ->
             peerCoordinator.migrateSessionKey(from, to)
+            // 旧编号已不是任何标签的身份，它的记录代数不再有人读
+            transcriptGenerations.remove(from)
         }
         // 接在 start 而非构造函数里：这两件都是运行时行为，需要 TerminalHost 服务已经可用。
         // 顺序有意义：先把 key 迁到真实 id，标题同步才查得到对应的会话。

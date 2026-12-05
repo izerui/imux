@@ -106,6 +106,8 @@ class RuntimeStatusTracker(private val clock: () -> Instant = { Instant.now() })
         busySince.keys.retainAll(current.keys)
         seen.retainAll(current.keys)
         waiting.retainAll(current.keys)
+        // 耗时只在完成那一拍读；会话消失后不再需要，不清理的话开得越久越多
+        durations.keys.retainAll(current.keys)
 
         return TurnOutcome(completed, entered, resumed)
     }
