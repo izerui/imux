@@ -63,6 +63,9 @@ export default function (pi) {
  * 处理函数把这次询问的 Promise 交还给 Pi：Pi 会等扩展事件处理完再发下一次请求，提醒才能赶上紧接着的那次请求
  * （不交还的话，询问几乎总是输给下一次请求，提醒晚一拍）。等待以 300 ms 为上限，并吞掉一切错误：
  * 插件慢或不可达时只是少一次提醒，不能拖慢或打断 Pi。
+ * 设计交底提醒走同一个入口，但插件把它放在回复的 imuxDesignNudge 字段里，与进度提醒分开记：
+ * 同批里上报过进度只作废进度提醒；出错的批次两种都不附，进度提醒作废，设计提醒留到下一次请求
+ * （插件端发出即记为已提醒，这里丢了就再也不会提）。
  */
 function registerProgressNudge(pi, state) {
   const toolInputs = new Map();
@@ -87,8 +90,8 @@ function registerProgressNudge(pi, state) {
     // 同一批里有工具出错：AI 接下来要处理失败结果，这次请求不附提醒。用标记而不是直接清空，
     // 因为并行工具的询问可能晚于出错才返回，又把提醒写回来。
     if (event.isError) state.nudgeBlocked = true;
-    // 同一批里 AI 自己已经上报了进度：已拿到但还没送出的提醒作废，不再告诉它。
-    if (event.toolName.includes("report_progress")) state.nudgeBlocked = true;
+    // 同一批里 AI 自己已经上报了进度：已拿到但还没送出的进度提醒作废，不再告诉它；设计提醒与进度无关，照常送。
+    if (event.toolName.includes("report_progress")) state.progressBlocked = true;
     const { url, token } = state.imux_session;
     return Promise.resolve()
       .then(() => fetch(`${url}?progress-hook`, {
@@ -102,13 +105,16 @@ function registerProgressNudge(pi, state) {
           hook_event_name: event.isError ? "PostToolUseFailure" : "PostToolUse",
           tool_name: event.toolName,
           tool_input: toolInput,
+          // 报上身份：插件把设计提醒放进单独的 imuxDesignNudge 字段，进度提醒仍在 additionalContext。
+          imux_client: "pi",
         }),
         signal: AbortSignal.timeout(300),
       }))
       .then((response) => (response.ok ? response.json() : null))
       .then((reply) => {
-        const text = reply?.hookSpecificOutput?.additionalContext;
-        if (typeof text === "string" && text) state.pendingNudge = text;
+        // 同批并行工具的提醒各自返回：追加而不是覆盖，后到的不能挤掉先到的。
+        state.pendingNudge = appendNudge(state.pendingNudge, reply?.hookSpecificOutput?.additionalContext);
+        state.pendingDesignNudge = appendNudge(state.pendingDesignNudge, reply?.imuxDesignNudge);
       })
       .catch(() => {});
   });
@@ -130,13 +136,28 @@ function registerProgressNudge(pi, state) {
       }))
       .catch(() => {});
     state.pendingNudge = undefined;
+    state.pendingDesignNudge = undefined;
     state.nudgeBlocked = false;
+    state.progressBlocked = false;
   });
   pi.on("context", (event) => {
-    const text = state.nudgeBlocked ? undefined : state.pendingNudge;
+    const blocked = state.nudgeBlocked;
+    const progress = blocked || state.progressBlocked ? undefined : state.pendingNudge;
+    // 出错的批次不附任何提醒；设计提醒在插件端已记为「已提醒」，丢了就再也不会提，所以留到下一次请求。
+    const design = blocked ? undefined : state.pendingDesignNudge;
     state.pendingNudge = undefined;
+    if (!blocked) state.pendingDesignNudge = undefined;
     state.nudgeBlocked = false;
+    state.progressBlocked = false;
+    const text = appendNudge(progress, design);
     if (!text) return undefined;
     return { messages: [...event.messages, { role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] };
   });
+}
+
+/** 把新提醒接到已有的后面；空的、与已有完全相同的不重复追加。 */
+function appendNudge(current, text) {
+  if (typeof text !== "string" || !text) return current;
+  if (!current) return text;
+  return current === text || current.split("\n\n").includes(text) ? current : `${current}\n\n${text}`;
 }

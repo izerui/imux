@@ -246,6 +246,78 @@ class PiPluginMcpBehaviorTest {
         assertTrue("刚报过就不用再催", result["out"].isJsonNull)
     }
 
+    /** 按请求的工具名回不同提醒的假插件：[replies] 是 工具名 → 回复 JSON 的 JS 对象字面量。 */
+    private fun perToolScenario(replies: String, body: String) = nudgeScenario("{}", """
+        const replies = $replies;
+        globalThis.fetch = async (url, init) => {
+          const request = JSON.parse(init.body);
+          requests.push({url, headers: init.headers, body: request});
+          return {ok: true, json: async () => (replies[request.tool_name] ?? {})};
+        };
+        const text = (out) => out?.messages?.at(-1)?.content?.[0]?.text ?? null;
+        $body
+    """)
+
+    @Test fun `工具完成的询问报上 Pi 身份而轮次结束不带`() {
+        val result = nudgeScenario("{}", """
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "read", isError: false});
+            on("agent_end")[0]({});
+            await settle();
+            console.log(JSON.stringify({requests}));
+        """)
+        val requests = result.getAsJsonArray("requests")
+        assertEquals("pi", requests[0].asJsonObject.getAsJsonObject("body")["imux_client"].asString)
+        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("imux_client"))
+    }
+
+    @Test fun `同批两条提醒都送达而不是后到的覆盖先到的`() {
+        val result = perToolScenario("""{
+            edit: {imuxDesignNudge: "D1"},
+            write: {imuxDesignNudge: "D2"},
+            read: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}},
+        }""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "write", isError: false}, {});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "3", toolName: "read", isError: false}, {});
+            const first = text(await on("context")[0]({messages: []}, {}));
+            const second = text(await on("context")[0]({messages: []}, {}));
+            console.log(JSON.stringify({first, second}));
+        """)
+        val first = result["first"].asString
+        assertTrue(first, first.contains("D1"))
+        assertTrue(first, first.contains("D2"))
+        assertTrue(first, first.contains("P"))
+        assertTrue("送出后清空", result["second"].isJsonNull)
+    }
+
+    @Test fun `同批上报过进度时只作废进度提醒而设计提醒照常送达`() {
+        val result = perToolScenario("""{
+            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}, imuxDesignNudge: "D"},
+        }""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "imux_session_report_progress", isError: false}, {});
+            const out = text(await on("context")[0]({messages: []}, {}));
+            console.log(JSON.stringify({out}));
+        """)
+        assertEquals("D", result["out"].asString)
+    }
+
+    @Test fun `出错批次不附提醒而设计提醒留到下一次请求送达`() {
+        val result = perToolScenario("""{
+            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}, imuxDesignNudge: "D"},
+        }""", """
+            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
+            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "bash", isError: true}, {});
+            const blocked = text(await on("context")[0]({messages: []}, {}));
+            const next = text(await on("context")[0]({messages: []}, {}));
+            const after = text(await on("context")[0]({messages: []}, {}));
+            console.log(JSON.stringify({blocked, next, after}));
+        """)
+        assertTrue("出错的那批不附任何提醒", result["blocked"].isJsonNull)
+        assertEquals("进度提醒作废，设计提醒下一次送达", "D", result["next"].asString)
+        assertTrue("只送一次", result["after"].isJsonNull)
+    }
+
     @Test fun `出错的工具以出错事件上报`() {
         val result = nudgeScenario("{}", """
             for (const h of on("tool_execution_end")) h({toolCallId: "1", toolName: "bash", isError: true}, {});

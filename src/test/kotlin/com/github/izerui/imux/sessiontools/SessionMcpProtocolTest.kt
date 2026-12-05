@@ -274,6 +274,28 @@ class SessionMcpProtocolTest {
         assertEquals("进度\n\n设计", reply.getAsJsonObject("hookSpecificOutput")["additionalContext"].asString)
     }
 
+    @Test fun `Pi 的请求把设计提醒放进单独字段而进度提醒仍在附加上下文`() = runBlocking {
+        val backend = Backend().apply { nudge = "进度"; designNudge = "设计" }
+        val both = SessionMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
+        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"进度"},"imuxDesignNudge":"设计"}"""), both)
+        backend.nudge = null
+        val designOnly = SessionMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
+        assertEquals(json("""{"imuxDesignNudge":"设计"}"""), designOnly)
+        backend.designNudge = null
+        val none = SessionMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
+        assertEquals(JsonObject(), none)
+    }
+
+    @Test fun `不是 Pi 的请求不出现单独的设计提醒字段`() = runBlocking {
+        val backend = Backend().apply { designNudge = "设计" }
+        val reply = SessionMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"other"}""")).body!!.await()
+        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"设计"}}"""), reply)
+    }
+
     @Test fun `进度提醒出错时设计提醒照常送出`() = runBlocking {
         val backend = Backend().apply { nudgeError = true; designNudge = "设计" }
         val reply = SessionMcpProtocol(backend, this)

@@ -70,9 +70,13 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                             // 两种提醒互不牵连：一边出错只少这一边。进度只看主会话；设计提醒每个代理各记各的。
                             val progress = if (main) runCatching { backend.toolCompleted(tool, failed) }.getOrNull() else null
                             val design = runCatching { backend.designToolCompleted(agent, tool, input, failed) }.getOrNull()
-                            val nudge = listOfNotNull(progress, design).filter { it.isNotBlank() }.joinToString("\n\n")
                             // 出错时 AI 正在查错，不插话：只计数，一律不回提醒。
-                            if (nudge.isEmpty() || failed) JsonObject() else nudgeReply(nudge)
+                            if (failed) JsonObject()
+                            // Pi 扩展要分开处理两种提醒（同批上报过进度只作废进度提醒，出错批次把设计提醒留到下一次），
+                            // 所以设计提醒单独放一个字段。只给 Pi：Claude Code 对钩子回复里未知顶层字段的处理没有文档保证。
+                            else if (root.text(HOOK_CLIENT_FIELD) == PI_HOOK_CLIENT) piNudgeReply(progress, design)
+                            else listOfNotNull(progress, design).filter { it.isNotBlank() }.joinToString("\n\n")
+                                .let { if (it.isEmpty()) JsonObject() else nudgeReply(it) }
                         }
                         // 只为上报工具注册（见 progressHookSettings 的 matcher）：同批里先完成的工具就不再拿到提醒。
                         // 回空对象＝不做任何审批决定，照常执行。
@@ -211,3 +215,15 @@ private fun nudgeReply(text: String) = JsonObject().apply {
         addProperty("additionalContext", text)
     })
 }
+
+/** 钩子请求体里 imux 扩展报身份的字段，见 `pi-imux-mcp.js`。 */
+internal const val HOOK_CLIENT_FIELD = "imux_client"
+internal const val PI_HOOK_CLIENT = "pi"
+/** Pi 回复里设计交底提醒的单独字段；进度提醒仍走 additionalContext。 */
+internal const val DESIGN_NUDGE_FIELD = "imuxDesignNudge"
+
+/** 给 Pi 的回复：进度提醒沿用 Claude 的格式，设计提醒放在同级的 [DESIGN_NUDGE_FIELD]。 */
+private fun piNudgeReply(progress: String?, design: String?): JsonObject =
+    (progress?.takeIf { it.isNotBlank() }?.let(::nudgeReply) ?: JsonObject()).apply {
+        design?.takeIf { it.isNotBlank() }?.let { addProperty(DESIGN_NUDGE_FIELD, it) }
+    }

@@ -39,6 +39,8 @@ internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use
             }
             // 进度提醒只要工具名；字段异常时只丢这一项，不能让整个钩子失败。
             "tool_name" -> optionalString(reader)?.takeIf { it.length <= 256 }?.let { result.addProperty(name, it) }
+            // imux 自己的扩展（目前只有 Pi）报上身份，好把设计提醒放进单独字段；Claude Code 不带这个字段。
+            HOOK_CLIENT_FIELD -> optionalString(reader)?.takeIf { it.length <= 32 }?.let { result.addProperty(name, it) }
             // 设计交底提醒只要定位参数（改动的文件、领交底的位置）；Write 的正文等一律跳过，不进内存。
             "tool_input" -> toolInputLocation(reader)?.let { result.add(name, it) }
             else -> reader.skipValue()
