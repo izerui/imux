@@ -48,6 +48,9 @@ interface CodeToolsBackend {
 
     /** 文件大纲：不定位符号，只要文件和条数上限。 */
     suspend fun fileOutline(file: String, limit: Int): CodeToolResult
+
+    /** 设计交底：按位置定位，`limit` 是每套设计列出的同类个数。 */
+    suspend fun designBrief(query: CodeQuery): CodeToolResult
 }
 
 /**
@@ -76,6 +79,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             FIND_REFERENCES -> COMMON_ARGS
             CALL_HIERARCHY -> COMMON_ARGS + setOf("direction", "depth")
             TYPE_HIERARCHY -> COMMON_ARGS + setOf("direction")
+            DESIGN_BRIEF -> BRIEF_ARGS
             else -> return error("Unknown tool")
         }
         args.keySet().firstOrNull { it !in allowed }?.let { return error("Unsupported argument: $it") }
@@ -84,9 +88,11 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
         val column = if (args.has("column")) args.positiveInt("column") ?: return error("column must be a positive integer") else null
         val symbol = if (args.has("symbol")) args.text("symbol")?.takeIf { it.isNotBlank() } ?: return error("symbol must be a non-empty string") else null
         val includeLibraries = if (args.has("include_libraries")) args.bool("include_libraries") ?: return error("include_libraries must be a boolean") else false
-        val limit = if (args.has("max_results")) args.positiveInt("max_results")?.coerceAtMost(CodeQuery.MAX_LIMIT) ?: return error("max_results must be a positive integer") else CodeQuery.DEFAULT_LIMIT
+        val defaultLimit = if (name == DESIGN_BRIEF) BRIEF_DEFAULT_LIMIT else CodeQuery.DEFAULT_LIMIT
+        val limit = if (args.has("max_results")) args.positiveInt("max_results")?.coerceAtMost(CodeQuery.MAX_LIMIT) ?: return error("max_results must be a positive integer") else defaultLimit
         val query = CodeQuery(file, line, column, symbol, includeLibraries, limit)
         if (name == FIND_REFERENCES) return async(id) { backend.references(query) }
+        if (name == DESIGN_BRIEF) return async(id) { backend.designBrief(query) }
         if (name == TYPE_HIERARCHY) {
             val hierarchy = when (args.text("direction")) {
                 "supers" -> HierarchyDirection.SUPERS
@@ -114,13 +120,20 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
         const val CALL_HIERARCHY = "call_hierarchy"
         const val TYPE_HIERARCHY = "type_hierarchy"
         const val FILE_OUTLINE = "file_outline"
+        const val DESIGN_BRIEF = "design_brief"
         const val MAX_DEPTH = 6
         private val COMMON_ARGS = setOf("file", "line", "column", "symbol", "include_libraries", "max_results")
+        /** 交底只在工程里找同类和登记处，不接受 include_libraries。 */
+        private val BRIEF_ARGS = COMMON_ARGS - "include_libraries"
+        /** 交底单每套设计默认列出的同类个数：交底单只要几百 token，列不下的照样给出数量。 */
+        private const val BRIEF_DEFAULT_LIMIT = 10
+        /** 交底单每套设计最多列出的同类个数，超过的按这个封顶（由 `CodeNavigator.designBrief` 执行）。 */
+        internal const val BRIEF_MAX_LIMIT = 50
         private val OUTLINE_ARGS = setOf("file", "max_results")
 
         fun defaultDepth(direction: CallDirection) = if (direction == CallDirection.CALLERS) 3 else 1
 
-        /** 按位置定位的三个工具共用：怎么指定要查的符号。 */
+        /** 按位置定位的工具（查引用、调用链、继承、设计交底）共用：怎么指定要查的符号。 */
         private const val LOCATE =
             "Locate the symbol with `file` and `line` (1-based; its declaration or any line that uses it), plus `symbol` (the name as written there) or `column`. " +
                 "Positions from search results or compiler errors can be passed as they are. "
@@ -136,7 +149,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
                 "an entry without `in_test` is not proven to be production code."
 
         /**
-         * 四个工具的说明，写法约定：
+         * 五个工具的说明，写法约定：
          * - 固定四块，按顺序：什么时候用、比自带的办法强在哪 → 怎么定位 → 能拿到什么（只点 AI 要据此行动的标记，
          *   字段名一看就懂的不解释）→ 下结论前注意什么（只留防误判的要点）。实测里模型读完只讲结果格式的长说明，
          *   知道它能干什么，却想不起在哪个时刻该用它，转头就用了文字搜索；所以触发时刻和理由放最前，篇幅压短。
@@ -199,7 +212,23 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
                 })
             })
             add(outlineTool())
+            add(briefTool())
         }
+
+        /**
+         * 设计交底：写法同上面四块的约定。触发时刻是「改已有代码或新增同类之前」，强在哪是「顺着已有设计扩展、
+         * 不加特例」；它只给名字和位置，参照实现要智能体自己读，说明里写明。三种状态各说一句该怎么做，
+         * 免得 `none` 被当成出错、`incomplete` 被当成没有设计。不带 [LIMITS]：那几条讲的是引用结果的标记，交底单里没有。
+         */
+        private fun briefTool() = tool(
+            DESIGN_BRIEF,
+            "Use it before changing existing code or adding something similar to what already exists, so your change follows the project's existing design instead of adding a special case. " +
+                "It finds, from the IDE index, which design the code belongs to: the contract it implements, its sibling implementations, the one most worth following, where siblings are registered, and their tests. " +
+                LOCATE +
+                "Point it at the code you will change, or at any existing sibling or their shared interface when adding a new one. " +
+                "Returns names and positions only; read the reference implementation yourself. " +
+                "`status: none` means no design was found, so proceed as usual; `by_naming` means siblings were inferred from file names; `incomplete` means the search was cut off by time.",
+        )
 
         /**
          * 文件大纲：先纵观一个文件、决定从哪下手的第一层。写法同上面四块的约定；它不替代阅读——要改、要下结论的代码
@@ -237,7 +266,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
         }
 
         /**
-         * 四个工具共有的提示：只读；并要求 Claude Code 直接加载，不藏到工具搜索后面。
+         * 每个工具共有的提示：只读；并要求 Claude Code 直接加载，不藏到工具搜索后面。
          * Claude Code 默认把外接工具一律延迟加载，模型要先搜索才看得到说明：实测里 Claude 因此跳过这几个工具，
          * 或用文本搜索找到调用处就先改了、事后才查。`anthropic/alwaysLoad` 是它认的工具级标记（用户在配置里
          * 对整个服务写 `alwaysLoad: false` 时仍以用户为准）；终端启动时 `claudeIdeaMcpConfig` 也在服务级写了
@@ -272,14 +301,21 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
                         addProperty("type", "integer"); addProperty("minimum", 1)
                         addProperty("description", "1-based column of the symbol name. Used alone when symbol is omitted; together with symbol it picks among several occurrences of that name on the line (e.g. two overloads), nearest first.")
                     })
-                    add("include_libraries", JsonObject().apply {
-                        addProperty("type", "boolean")
-                        addProperty("description", "Also include dependencies and SDKs: usages inside them, and library callees (by default only counted in library_callees_omitted). Default false: project sources only.")
-                    })
-                    add("max_results", JsonObject().apply {
-                        addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", CodeQuery.MAX_LIMIT)
-                        addProperty("description", "Upper bound on returned entries. Default ${CodeQuery.DEFAULT_LIMIT}; results beyond it set truncated=true.")
-                    })
+                    if (name == DESIGN_BRIEF) {
+                        add("max_results", JsonObject().apply {
+                            addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", BRIEF_MAX_LIMIT)
+                            addProperty("description", "Upper bound on siblings listed per design. Default $BRIEF_DEFAULT_LIMIT; the full count is always given.")
+                        })
+                    } else {
+                        add("include_libraries", JsonObject().apply {
+                            addProperty("type", "boolean")
+                            addProperty("description", "Also include dependencies and SDKs: usages inside them, and library callees (by default only counted in library_callees_omitted). Default false: project sources only.")
+                        })
+                        add("max_results", JsonObject().apply {
+                            addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", CodeQuery.MAX_LIMIT)
+                            addProperty("description", "Upper bound on returned entries. Default ${CodeQuery.DEFAULT_LIMIT}; results beyond it set truncated=true.")
+                        })
+                    }
                     extra()
                 })
                 add("required", JsonArray().apply {

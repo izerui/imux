@@ -1,5 +1,12 @@
 package com.github.izerui.imux.code
 
+import com.github.izerui.imux.code.design.DesignBrief
+import com.github.izerui.imux.code.design.DesignHit
+import com.github.izerui.imux.code.design.DesignRecognizer
+import com.github.izerui.imux.code.design.PsiDesignIndex
+import com.github.izerui.imux.code.design.TypeRef
+import com.github.izerui.imux.code.design.designBriefJson
+import com.github.izerui.imux.code.design.hit
 import com.intellij.ide.structureView.StructureViewTreeElement
 import com.intellij.ide.structureView.TreeBasedStructureViewBuilder
 import com.intellij.lang.LanguageStructureViewBuilder
@@ -232,6 +239,80 @@ internal class CodeNavigator(private val project: Project) {
             if (direction == HierarchyDirection.SUPERS && target in supersIncomplete) addProperty("overrides_incomplete", true)
             if (truncated) addProperty("truncated", true)
         })
+    }
+
+    /**
+     * 三个设计方法共用的索引：同一次查询里，类型与声明的对应、实现和引用的搜索结果只算一次。
+     * 父类型含库里的（库契约如 `Configurable` 也算设计，由识别器按登记处筛），时限沿用整次查询的 [scanDeadline]。
+     */
+    private val designIndex by lazy { PsiDesignIndex(project, scanDeadline, { supertypesOf(it, true) }, ::topLevelTypes) }
+
+    /** 设计交底：指向的代码属于哪套设计、同类、参照、登记处和测试；只给名字和位置。 */
+    fun designBrief(query: CodeQuery): CodeToolResult {
+        val element = when (val located = locate(query)) {
+            is Located.Found -> located.element
+            is Located.Failed -> return located.result
+        }
+        val brief = designBriefOf(designTarget(element), full = true)
+            ?: return codeFailure("no_symbol", "The code at line ${query.line} has no named declaration to look up. Point at a class, interface, or one of its members.")
+        return CodeToolResult(designBriefJson(brief, query.limit.coerceAtMost(CodeMcpProtocol.BRIEF_MAX_LIMIT)))
+    }
+
+    /** `design_brief` 指向的那处属于哪些设计（设计键）；定位不到时为空。供会话提醒记「已领过交底」。 */
+    fun designKeysAt(query: CodeQuery): List<String> {
+        val element = (locate(query) as? Located.Found)?.element ?: return emptyList()
+        return designBriefOf(designTarget(element), full = false)?.designs?.map { it.key }.orEmpty()
+    }
+
+    /**
+     * 刚改过的文件里各顶层类型属于哪些设计（轻量识别，按设计键去重），供会话提醒用。
+     * 不是工程里的文件、IDE 不支持查用法的语言、没有类型的文件都返回空；路径解析与其它工具一样走 [openFile]。
+     */
+    fun designHitsOfFile(path: String): List<DesignHit> {
+        val psiFile = (openFile(path) as? Opened.File)?.file ?: return emptyList()
+        val vf = psiFile.virtualFile ?: return emptyList()
+        if (!fileIndex.isInContent(vf) || !supportsFindUsages(psiFile)) return emptyList()
+        val file = relativePath(psiFile)
+        return topLevelTypes(psiFile)
+            .flatMap { designBriefOf(it, full = false)?.designs.orEmpty() }
+            .distinctBy { it.key }
+            .map { it.hit(file) }
+    }
+
+    /** 交底针对的类型：指向类型就是它本身，指向成员取所在类型；顶层函数没有所在类型，就按它自己认（多半只能按命名推测）。 */
+    private fun designTarget(element: PsiElement): PsiElement =
+        element.takeIf { isTypeDeclarationRole(it.node?.elementType?.toString()) } ?: enclosingType(element) ?: element
+
+    /**
+     * 识别入口，三个设计方法都经由这里，认出的设计键才前后一致（提醒按键记「已领过」）。
+     *
+     * 指向共同接口（准备新增同类时）：接口的父类型里没有它自己，识别器认不出以它为契约的那套设计。
+     * 这时按它在工程里的一个实现再认一次，只取以它为契约的那套，交底的目标仍是这个接口。
+     */
+    private fun designBriefOf(element: PsiElement, full: Boolean): DesignBrief? {
+        val target = designIndex.ref(element) ?: return null
+        val recognizer = DesignRecognizer(designIndex)
+        val brief = recognizer.brief(target, full)
+        if (!brief.complete || brief.designs.any { it.key == target.qualifiedName }) return brief
+        val sibling = designIndex.implementations(target)
+            .filter { it.inProject && !it.inTest }
+            .minWithOrNull(compareBy<TypeRef> { it.name }.thenBy { it.qualifiedName })
+            ?: return brief
+        val viaSibling = recognizer.brief(sibling, full)
+        val own = viaSibling.designs.filter { it.key == target.qualifiedName }
+        if (own.isEmpty()) return brief.copy(complete = viaSibling.complete)
+        // 认出了契约设计，就不再保留按命名推测的那套（识别器只在没有契约设计时才推测）。
+        return DesignBrief(target, brief.designs.filter { it.contract != null } + own, viaSibling.complete)
+    }
+
+    /** 文件里不套在别的节点里的类型声明（结构视图的顶层），按出现顺序。 */
+    private fun topLevelTypes(file: PsiFile): List<PsiElement> {
+        val outline = outline(file)
+        return outline.filter { type ->
+            val range = type.textRange ?: return@filter false
+            isTypeDeclarationRole(type.node?.elementType?.toString()) &&
+                outline.none { it != type && it.textRange?.let { other -> other.contains(range) && other != range } == true }
+        }
     }
 
     /**
@@ -1428,6 +1509,15 @@ private val typeDeclarationRoles = setOf(
     "CLASS", "INTERFACE", "ENUM", "RECORD", "CLASS_DECLARATION", "INTERFACE_DECLARATION",
     "OBJECT_DECLARATION", "TYPE_DECLARATION", "TYPE_ALIAS", "TYPEALIAS",
 )
+
+/**
+ * 语法节点是不是类型声明：各语言的类、接口、枚举、对象、Go 的类型。按节点类型名判断，不分语言；
+ * 不能按「有没有成员」判断，XML 标签也有下级节点，会把 plugin.xml 的标签当成类型。
+ */
+internal fun isTypeDeclarationRole(nodeType: String?): Boolean {
+    val role = nodeType?.substringAfterLast(':')?.trim()?.uppercase() ?: return false
+    return role in typeDeclarationRoles || role == "TYPE_SPEC" || role.endsWith("_CLASS") || role.endsWith("_INTERFACE")
+}
 
 internal inline fun acceptsMemberDeclaration(namedFunction: Boolean, nodeType: String?, isOutlineLeaf: () -> Boolean): Boolean =
     when {

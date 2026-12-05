@@ -60,6 +60,7 @@ private class ProjectCodeBackend(private val project: Project) : CodeToolsBacken
     // 结构视图只看这一个文件的语法树，不靠索引：IDE 建索引时侧栏的结构视图照样能看，大纲也不必等。
     override suspend fun fileOutline(file: String, limit: Int) =
         run(file, needsIndex = false) { CodeNavigator(project).fileOutline(file, limit) }
+    override suspend fun designBrief(query: CodeQuery) = run(query) { CodeNavigator(project).designBrief(query) }
 
     private suspend fun run(query: CodeQuery, block: () -> CodeToolResult): CodeToolResult = run(query.file, needsIndex = true, block)
 
