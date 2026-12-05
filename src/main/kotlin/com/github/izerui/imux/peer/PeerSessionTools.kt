@@ -36,8 +36,11 @@ internal class PeerSessionTools(
     fun status(): McpToolResult {
         val (key, peer) = session() ?: return closed()
         val status = peer.status(key)
+        // 单次审查内部也靠绑定实现：它进行中时持续结对并没有开着，如实区分开
+        val oneTime = status != null && peer.isOneTimeReview(key)
         return McpToolResult(JsonObject().apply {
-            addProperty("enabled", status != null)
+            addProperty("enabled", status != null && !oneTime)
+            addProperty("one_time_review", oneTime)
             addProperty("partner", status?.targetAgentType?.cli)
             addProperty("reviewing", status?.running == true)
             addProperty("scheduled_reviewer", peer.scheduledReview(key)?.cli)

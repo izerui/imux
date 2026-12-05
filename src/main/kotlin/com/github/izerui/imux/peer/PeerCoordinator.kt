@@ -407,6 +407,9 @@ class PeerCoordinator internal constructor(
 
     fun boundTarget(sessionKey: String): AgentType? = bindings[sessionKey]?.targetAgentType
 
+    /** 当前的绑定只是一次单次审查（跑完自动解绑），而不是持续结对。 */
+    fun isOneTimeReview(sessionKey: String): Boolean = reviewLifecycles[sessionKey]?.isOneShot == true
+
     /** 将单次审查转为持续结对，保留正在进行的审查及其绑定。 */
     internal fun keepPairing(sessionKey: String): Boolean {
         ApplicationManager.getApplication()?.assertIsDispatchThread()

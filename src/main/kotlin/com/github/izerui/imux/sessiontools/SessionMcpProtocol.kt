@@ -136,7 +136,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         )
 
         fun tools(): JsonArray = JsonArray().apply {
-            add(tool(STATUS, "Read whether pair programming is on for this terminal's own session, which partner agent reviews it, whether a review is running, and which agent will review once after this turn (scheduled_reviewer).", readOnly = true))
+            add(tool(STATUS, "Read whether pair programming is on for this terminal's own session, which partner agent reviews it, whether a review is running, whether that review is a one-time review rather than continuous pairing (one_time_review; enabled stays false during it), and which agent will review once after this turn (scheduled_reviewer).", readOnly = true))
             add(tool(ENABLE, "Turn on pair programming for this terminal's own session: after each turn a partner agent reviews the changes and sends feedback back into this session (each one opens with a copilot-review header and is not a user request). Use only when the user asks for it. Omit agent to use the configured default partner. Switching to another partner cancels a running review. The current turn is reviewed too once it ends.", readOnly = false) {
                 agentProperty()
             })
