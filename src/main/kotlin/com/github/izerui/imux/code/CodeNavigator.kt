@@ -4,7 +4,6 @@ import com.github.izerui.imux.code.design.DesignBrief
 import com.github.izerui.imux.code.design.DesignHit
 import com.github.izerui.imux.code.design.DesignRecognizer
 import com.github.izerui.imux.code.design.PsiDesignIndex
-import com.github.izerui.imux.code.design.TypeRef
 import com.github.izerui.imux.code.design.designBriefJson
 import com.github.izerui.imux.code.design.hit
 import com.intellij.ide.structureView.StructureViewTreeElement
@@ -285,24 +284,11 @@ internal class CodeNavigator(private val project: Project) {
 
     /**
      * 识别入口，三个设计方法都经由这里，认出的设计键才前后一致（提醒按键记「已领过」）。
-     *
-     * 指向共同接口（准备新增同类时）：接口的父类型里没有它自己，识别器认不出以它为契约的那套设计。
-     * 这时按它在工程里的一个实现再认一次，只取以它为契约的那套，交底的目标仍是这个接口。
+     * 指向共同接口时以它为契约的那套设计由识别器自己认出（见 [DesignRecognizer.brief]）。
      */
     private fun designBriefOf(element: PsiElement, full: Boolean): DesignBrief? {
         val target = designIndex.ref(element) ?: return null
-        val recognizer = DesignRecognizer(designIndex)
-        val brief = recognizer.brief(target, full)
-        if (!brief.complete || brief.designs.any { it.key == target.qualifiedName }) return brief
-        val sibling = designIndex.implementations(target)
-            .filter { it.inProject && !it.inTest }
-            .minWithOrNull(compareBy<TypeRef> { it.name }.thenBy { it.qualifiedName })
-            ?: return brief
-        val viaSibling = recognizer.brief(sibling, full)
-        val own = viaSibling.designs.filter { it.key == target.qualifiedName }
-        if (own.isEmpty()) return brief.copy(complete = viaSibling.complete)
-        // 认出了契约设计，就不再保留按命名推测的那套（识别器只在没有契约设计时才推测）。
-        return DesignBrief(target, brief.designs.filter { it.contract != null } + own, viaSibling.complete)
+        return DesignRecognizer(designIndex).brief(target, full)
     }
 
     /** 文件里不套在别的节点里的类型声明（结构视图的顶层），按出现顺序。 */

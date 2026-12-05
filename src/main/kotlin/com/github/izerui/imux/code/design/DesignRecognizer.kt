@@ -1,15 +1,20 @@
 package com.github.izerui.imux.code.design
 
 internal class DesignRecognizer(private val index: DesignIndex) {
-    /** 轻量模式仍查登记处以判定库契约，但不挑参照例子、不输出对应测试。 */
+    /**
+     * 轻量模式仍查登记处以判定库契约，但不挑参照例子、不输出对应测试。
+     *
+     * 目标本身也可能是契约：准备新增同类时指向的是共同接口，它的祖先里没有它自己。所以祖先查完后，
+     * 再把目标当契约查一次它的实现；规则与祖先契约相同（同类至少 2 个、库契约要有登记处），参照仍按真实目标的目录挑。
+     */
     fun brief(target: TypeRef, full: Boolean = true): DesignBrief {
         val designs = mutableListOf<Design>()
         if (!index.timeLeft()) return DesignBrief(target, designs, false)
-        val contracts = index.supertypes(target).filter {
-            !it.inTest && it.qualifiedName !in UNIVERSAL_SUPERTYPES &&
-                UNIVERSAL_SUPERTYPE_PREFIXES.none(it.qualifiedName::startsWith)
-        }.distinctBy { it.qualifiedName }.sortedBy { it.qualifiedName }
-        for (contract in contracts) {
+        val contracts = index.supertypes(target).filter(::isContract)
+            .distinctBy { it.qualifiedName }.sortedBy { it.qualifiedName }
+            .filter { it.qualifiedName != target.qualifiedName }
+        val candidates = if (isContract(target)) contracts + target else contracts
+        for (contract in candidates) {
             if (!index.timeLeft()) return DesignBrief(target, designs, false)
             val members = members(index.implementations(contract))
             if (members.size >= 2) {
@@ -24,6 +29,11 @@ internal class DesignRecognizer(private val index: DesignIndex) {
         }
         return DesignBrief(target, designs, index.timeLeft())
     }
+
+    /** 能当契约的类型：不是测试代码里的，也不在通用父类型名单里。 */
+    private fun isContract(type: TypeRef): Boolean =
+        !type.inTest && type.qualifiedName !in UNIVERSAL_SUPERTYPES &&
+            UNIVERSAL_SUPERTYPE_PREFIXES.none(type.qualifiedName::startsWith)
 
     private fun members(types: List<TypeRef>): List<TypeRef> = types
         .filter { it.inProject && !it.inTest }

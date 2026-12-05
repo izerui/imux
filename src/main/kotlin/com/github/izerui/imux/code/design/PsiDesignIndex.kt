@@ -70,7 +70,7 @@ internal class PsiDesignIndex(
         return supertypesOf(element).mapNotNull(::ref).filter { it != type }
     }
 
-    /** 同一契约可能被问两次（指向共同接口时先找它的实现、再按其中一个认设计），搜一次就缓存；查到一半超时的不缓存。 */
+    /** 同一契约可能被问多次（一个文件里几个类型实现同一个接口），搜一次就缓存；查到一半超时的不缓存。 */
     override fun implementations(contract: TypeRef): List<TypeRef> {
         implementationCache[contract]?.let { return it }
         val element = elements[contract] ?: return emptyList()

@@ -159,6 +159,60 @@ class DesignRecognizerTest {
         assertEquals(DesignHit("app.Handler", "Handler", 2, target.file), designs[0].hit(target.file))
     }
 
+    @Test fun `指向共同接口时认出以它为键的设计且不再按命名推测`() {
+        val index = FakeIndex().apply {
+            implementations[contract] = listOf(target, other)
+            neighbors = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
+        }
+        val result = DesignRecognizer(index).brief(contract)
+        assertEquals(listOf("app.Handler"), result.designs.map { it.key })
+        assertEquals(listOf("A", "B"), result.designs.single().members.map { it.name })
+        assertTrue(result.designs.none { it.key.startsWith("naming:") })
+        assertTrue(result.complete)
+    }
+
+    @Test fun `指向只有一个实现的接口时结果与原来一样`() {
+        val index = FakeIndex().apply {
+            implementations[contract] = listOf(target)
+            neighbors = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
+        }
+        val result = DesignRecognizer(index).brief(contract)
+        assertEquals(listOf("naming:app/*Handler"), result.designs.map { it.key })
+        assertTrue(result.complete)
+    }
+
+    @Test fun `指向普通类时设计不变，只多查一次它自己有没有实现`() {
+        val index = graph()
+        val result = DesignRecognizer(index).brief(target)
+        assertEquals(listOf("app.Handler"), result.designs.map { it.key })
+        assertEquals(listOf(contract, target), index.queriedContracts)
+    }
+
+    @Test fun `把目标当契约查到一半超时标未查完`() {
+        val index = FakeIndex().apply {
+            implementations[contract] = listOf(target, other)
+            remaining = { queriedContracts.isEmpty() }
+        }
+        val result = DesignRecognizer(index).brief(contract)
+        assertFalse(result.complete)
+        assertEquals(listOf(contract), index.queriedContracts)
+    }
+
+    @Test fun `指向共同接口时参照按接口所在目录挑`() {
+        val api = contract.copy(file = "api/Handler.kt")
+        val near = type("Zed", "api")
+        val far = type("Abc", "impl")
+        val result = DesignRecognizer(FakeIndex().apply { implementations[api] = listOf(far, near) }).brief(api)
+        assertEquals("Zed", result.designs.single().reference?.name)
+    }
+
+    @Test fun `指向通用父类型或测试里的接口时不把它当契约`() {
+        val runnable = contract.copy(qualifiedName = "java.lang.Runnable")
+        assertTrue(DesignRecognizer(FakeIndex().apply { implementations[runnable] = listOf(target, other) }).brief(runnable).designs.isEmpty())
+        val testBase = contract.copy(inTest = true)
+        assertTrue(DesignRecognizer(FakeIndex().apply { implementations[testBase] = listOf(target, other) }).brief(testBase).designs.isEmpty())
+    }
+
     @Test fun `超时返回已认出的部分并标未查完`() {
         val plugin = type("Plugin")
         val index = graph().apply {
