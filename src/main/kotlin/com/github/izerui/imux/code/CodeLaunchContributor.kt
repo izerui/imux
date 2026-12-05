@@ -13,8 +13,9 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * 给会话终端挂上 `imux_code`：三种 CLI 都走插件内置 MCP 的同一条注入通道，标签关闭时撤销凭证。
  *
- * 有自己的开关（「查用法、查调用链工具」），不跟「注入 IDEA MCP」走：它由 imux 自己直接调
- * IDE 引擎，不经过 IDEA MCP。挂上后，使用引导随之自动注入，没有单独开关。
+ * 有自己的开关（「给 Imux 会话添加看大纲、查用法、查调用链、查继承、设计交底工具」，位于
+ * 「看大纲、查调用链、设计交底」组），不跟「注入 IDEA MCP」走：它由 imux 自己直接调
+ * IDE 引擎，不经过 IDEA MCP，包含 design_brief 设计交底。挂上后，使用引导随之自动注入，没有单独开关。
  */
 class CodeLaunchContributor : NamedLaunchContributor {
     override val toolLabelKey = "settings.code.tools.group"
