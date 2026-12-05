@@ -20,6 +20,7 @@ import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.defaultPeerPromptForLanguage
 import com.github.izerui.imux.settings.isChinese
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -37,7 +38,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.view.TerminalOutputModel
-import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.EventListener
@@ -880,7 +880,7 @@ class PeerCoordinator internal constructor(
                     val outputModel = view.outputModels.active.value
                     val sendOffset = outputModel.endOffset.toAbsolute()
                     val screenTop = screenTopOffset(outputModel, view.gridSize?.rows)
-                    trySendPeerFeedback(view.createSendTextBuilder(), prompt).also { accepted ->
+                    submitPromptText(view.createSendTextBuilder(), prompt).also { accepted ->
                         if (accepted) hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
                     }
                 }
@@ -1023,20 +1023,6 @@ If you have nothing to say this round, output the single word PASS and nothing e
 """.trimIndent()
     }
 }
-
-/**
- * 必须用 require 而不是 use：`useBracketedPasteMode()` 只是尽力而为，终端没开 `?2004h` 时
- * 会静默退化成裸发整段文本。裸发会命中 Claude Code 的 byte-run 启发式被当成一次粘贴，
- * 连末尾回车一起并进粘贴内容，于是反馈完整停在输入框、永远不提交，调用方却以为成功了。
- *
- * require 在模式未开启时一个字节都不写并返回 false，交给 injectFeedback 的重试循环。
- * shouldExecute 与正文同一次 trySend 发出：平台生成的是 `ESC[200~ 正文 ESC[201~ \r`，
- * 回车落在括号外，是抓包验证过可提交的形态；拆成两次发送只会多出取消窗口。
- */
-internal fun trySendPeerFeedback(builder: TerminalSendTextBuilder, prompt: String): Boolean =
-    builder.requireBracketedPasteMode()
-        .shouldExecute()
-        .trySend(prompt)
 
 private val CONTEXT_OVERFLOW_PATTERNS = listOf(
     Regex("context.{0,20}(window|length|limit|exceed|overflow)", RegexOption.IGNORE_CASE),

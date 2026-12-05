@@ -27,18 +27,6 @@ class TerminalSubmitTest {
     }
 
     @Test
-    fun `一次发送正文并提交，要求括号粘贴模式`() {
-        val calls = mutableListOf<String>()
-        assertTrue(submitText(builder(calls, accept = true), "修一下"))
-        assertEquals(listOf("requireBracketedPasteMode", "shouldExecute", "trySend(修一下)"), calls)
-    }
-
-    @Test
-    fun `终端未开启括号粘贴时如实返回未送出`() {
-        assertFalse(submitText(builder(mutableListOf(), accept = false), "x"))
-    }
-
-    @Test
     fun `停止的键原样写进终端，不用括号粘贴也不回车`() {
         val calls = mutableListOf<String>()
         sendKey(builder(calls, accept = true), "\u001b")

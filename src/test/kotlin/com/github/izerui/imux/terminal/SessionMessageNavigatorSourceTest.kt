@@ -17,7 +17,7 @@ class SessionMessageNavigatorSourceTest {
         val listener = navigator.bodyAfter("private suspend fun refreshAnchors()", '{')
 
         assertTrue("副驾驶应从终端模型取得当前位置", send.contains("outputModel.endOffset.toAbsolute()"))
-        val accepted = send.indexOf("trySendPeerFeedback(view.createSendTextBuilder(), prompt)")
+        val accepted = send.indexOf("submitPromptText(view.createSendTextBuilder(), prompt)")
         val hint = send.indexOf("if (accepted) hint = PeerFeedbackHint(")
         assertTrue("只有终端受理后才登记定位信息", accepted >= 0 && hint > accepted)
         assertTrue("登记后应通知气泡刷新", send.contains("notifyStateChanged(mainSessionKey)"))

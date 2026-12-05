@@ -12,6 +12,7 @@ import com.github.izerui.imux.bridge.core.SubmitResult
 import com.github.izerui.imux.bridge.core.TerminalSessionPort
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.editor.VisualPosition
@@ -160,7 +161,7 @@ class ImuxTerminalSessionPort internal constructor(
             if (reviewScreen(binding, view)?.let(CodexReviewMenu::parse) != null) return SubmitResult.NOT_READY
             if (bindings().bindingOf(binding.robotId) != binding || liveView(target) !== view) return SubmitResult.OFFLINE
         }
-        return if (submitText(view.createSendTextBuilder(), text)) SubmitResult.SUBMITTED_TO_TERMINAL else SubmitResult.NOT_READY
+        return if (submitPromptText(view.createSendTextBuilder(), text)) SubmitResult.SUBMITTED_TO_TERMINAL else SubmitResult.NOT_READY
     }
 
     private fun liveView(target: SessionTarget): TerminalView? {
@@ -193,15 +194,6 @@ internal fun answerCurrentReview(
 
 internal fun bindingSessionAvailable(binding: Binding): Boolean =
     ImuxTerminalSessionPort().isAvailable(binding.target)
-
-/**
- * 与副驾驶已抓包验证的形态一致：require 在括号粘贴未开启时一个字节都不写并返回 false；
- * 正文与回车同一次发送，回车落在括号外才会被 CLI 当作提交。
- */
-internal fun submitText(
-    builder: TerminalSendTextBuilder,
-    text: String,
-): Boolean = builder.requireBracketedPasteMode().shouldExecute().trySend(text)
 
 /** 停止时按的一个键：[text] 原样写进终端，发它之前先等 [delayMs]。 */
 internal data class StopKey(

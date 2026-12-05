@@ -2,6 +2,7 @@ package com.github.izerui.imux.voice
 
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
@@ -124,9 +125,7 @@ internal object ActiveTerminalPutter : VoiceTerminalPutter<VoiceTarget> {
             target.project.serviceIfCreated<TerminalHost>()?.terminalViewOf(target.file.sessionKey)
                 ?: return VoicePutResult.NO_TERMINAL
         if (view.sessionState.value !is TerminalViewSessionState.Running) return VoicePutResult.NO_TERMINAL
-        val builder = view.createSendTextBuilder().requireBracketedPasteMode()
-        val withExecute = if (execute) builder.shouldExecute() else builder
-        return if (withExecute.trySend(text)) VoicePutResult.SENT else VoicePutResult.NOT_READY
+        return if (submitPromptText(view.createSendTextBuilder(), text, execute)) VoicePutResult.SENT else VoicePutResult.NOT_READY
     }
 
     private fun sameSession(
