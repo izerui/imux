@@ -19,6 +19,12 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * 成本被刻意限制：claude 与 pi 侧各只看本项目那一个目录，codex 侧只看最近两天的
  * 日期目录——新会话必然落在这些位置。历史目录不参与轮询。
+ *
+ * 也不改用平台的 VFS 事件（`LocalFileSystem.addRootToWatch` + 文件变化监听），评估过三点：
+ * 1. 每秒一拍的运行态刷新（[onTick]）与文件无关，轮询本来就得留着，省不掉这个定时器；
+ * 2. 这些目录在工程之外，VFS 只对已经加载进来的文件发事件，得先把会话库（本机 codex 六百多个会话）
+ *    整个装进 VFS，内存与首次扫描都比每 3 秒 stat 几个目录贵；
+ * 3. 依赖 fsnotifier，Linux 上受 inotify 数量上限约束，超限时静默收不到事件，比轮询更难察觉。
  */
 class SessionStoreWatcher(
     private val claudeHome: Path,
