@@ -32,6 +32,8 @@ class PiSessionReader(
     private val customSessionDir: Path? = null,
     /** 展开设置里 `~` 开头的路径用。 */
     private val userHome: Path = Path.of(System.getProperty("user.home")),
+    /** 比较首行 cwd 时是否按 Windows 归一化分隔符，见 [sameCodexCwd]；测试显式传。 */
+    private val isWindows: Boolean = com.intellij.openapi.util.SystemInfo.isWindows,
 ) {
 
     /**
@@ -94,7 +96,8 @@ class PiSessionReader(
         // 编码把 '/' 和 '-' 映射到同一个字符，/Users/demo/a-b 与 /Users/demo/a/b
         // 会落进同一个目录名。首行的 cwd 是原始路径，用它排除撞进来的会话。
         val cwd = JsonLineScanner.stringValue(head, "cwd") ?: return null
-        if (cwd != projectPath) return null
+        // Windows 上 pi 写的是 `C:\x\proj`，IDE 的工程路径是 `C:/x/proj`；与 Claude、Codex 一样按 [sameCodexCwd] 比较。
+        if (!sameCodexCwd(cwd, projectPath, isWindows)) return null
 
         val id = JsonLineScanner.stringValue(head, "id") ?: return null
         if (!hasUserMessage(file)) return null

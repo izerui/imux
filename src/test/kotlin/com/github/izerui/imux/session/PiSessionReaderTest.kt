@@ -65,6 +65,19 @@ class PiSessionReaderTest {
         assertEquals(listOf("uuid-mine"), reader.read("/Users/demo/proj").map { it.id })
     }
 
+    /**
+     * Windows 上 IDE 给的工程路径是 `C:/x/proj`，pi 用 Node 的 `process.cwd()` 写的是 `C:\\x\\proj`。
+     * 只按字面比较会把本工程的 Pi 会话全部排除：会话列表里看不到，`/new` 后标签也不跟随。
+     */
+    @Test
+    fun `Windows 上首行 cwd 用反斜杠时仍归属本工程，POSIX 上照旧逐字节比较`() {
+        writeSession("uuid-win", "C:/x/proj", userMessage("窗口消息"), headCwd = "C:\\\\x\\\\proj")
+        val windows = PiSessionReader(tmp.root.toPath().resolve("agent"), isWindows = true)
+        assertEquals(listOf("uuid-win"), windows.read("C:/x/proj").map { it.id })
+        val posix = PiSessionReader(tmp.root.toPath().resolve("agent"), isWindows = false)
+        assertEquals(emptyList<String>(), posix.read("C:/x/proj").map { it.id })
+    }
+
     @Test
     fun `按项目路径编码后的目录读取会话`() {
         writeSession("uuid-mine", "/Users/demo/proj", userMessage("项目内消息"))

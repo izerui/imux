@@ -106,6 +106,13 @@ class SessionMonitorTest {
     }
 
     @Test
+    fun `Windows 上 pi 上报的反斜杠路径仍归属本工程，POSIX 上照旧逐字节比较`() {
+        val report = PiSessionReport(PiReportType.SESSION_START, "imux-1", "session-1", "C:\\x\\proj")
+        assertEquals(true, piReportBelongsToProject(report, "C:/x/proj", isWindows = true))
+        assertFalse(piReportBelongsToProject(report, "C:/x/proj", isWindows = false))
+    }
+
+    @Test
     fun `pi 启动上报触发扫描且扫描后立即刷新运行态`() {
         val source = SourceCode("src/main/kotlin/com/github/izerui/imux/monitor/SessionMonitor.kt")
         val reportBody = source.bodyAfter("fun onPiSessionReported(report: PiSessionReport)", '{')

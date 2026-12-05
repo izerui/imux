@@ -18,6 +18,7 @@ import com.github.izerui.imux.session.SessionRepository
 import com.github.izerui.imux.session.SessionTitleRegenerator
 import com.github.izerui.imux.session.driftOf
 import com.github.izerui.imux.session.normalizeManualTitle
+import com.github.izerui.imux.session.sameCodexCwd
 import com.github.izerui.imux.session.storedTitle
 import com.github.izerui.imux.session.writeSessionTitle
 import com.github.izerui.imux.settings.ImuxSettings
@@ -74,7 +75,8 @@ fun interface SessionMonitorListener : EventListener {
 internal fun piReportBelongsToProject(
     report: PiSessionReport,
     projectPath: String,
-): Boolean = report.cwd == projectPath
+    isWindows: Boolean = com.intellij.openapi.util.SystemInfo.isWindows,
+): Boolean = sameCodexCwd(report.cwd, projectPath, isWindows)
 
 /**
  * 恢复这批标签之前，是否必须**等**上报端点算好。
