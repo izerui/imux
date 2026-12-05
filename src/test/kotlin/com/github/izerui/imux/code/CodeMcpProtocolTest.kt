@@ -13,6 +13,7 @@ class CodeMcpProtocolTest {
         override suspend fun callHierarchy(query: CodeQuery, direction: CallDirection, depth: Int) = record("calls ${direction.id} $depth $query")
         override suspend fun typeHierarchy(query: CodeQuery, direction: HierarchyDirection) = record("types ${direction.id} $query")
         override suspend fun fileOutline(file: String, limit: Int) = record("outline $file $limit")
+        override suspend fun designBrief(query: CodeQuery) = record("brief $query")
         private fun record(call: String) = CodeToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
 
@@ -29,9 +30,9 @@ class CodeMcpProtocolTest {
             .getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject }
     }
 
-    @Test fun `工具列表是查引用、调用链、继承、文件大纲四个只读工具，调用链和继承必须给方向`() {
+    @Test fun `工具列表是查引用、调用链、继承、文件大纲、设计交底五个只读工具，调用链和继承必须给方向`() {
         val tools = toolList()
-        assertEquals(listOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline"), tools.map { it["name"].asString })
+        assertEquals(listOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline", "design_brief"), tools.map { it["name"].asString })
         val common = setOf("file", "line", "column", "symbol", "include_libraries", "max_results")
         fun properties(i: Int) = tools[i].getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet()
         fun required(i: Int) = tools[i].getAsJsonObject("inputSchema").getAsJsonArray("required").map { it.asString }
@@ -47,15 +48,57 @@ class CodeMcpProtocolTest {
         assertEquals(setOf("file", "max_results"), properties(3))
         assertEquals(listOf("file"), required(3))
         assertTrue(tools[3].getAsJsonObject("annotations")["readOnlyHint"].asBoolean)
+        assertEquals(setOf("file", "line", "column", "symbol", "max_results"), properties(4))
+        assertEquals(listOf("file", "line"), required(4))
+        assertTrue(tools[4].getAsJsonObject("annotations")["readOnlyHint"].asBoolean)
     }
 
-    @Test fun `四个工具都要求 Claude Code 直接加载，不藏到工具搜索后面`() {
+    /** 实现搜索在 500 个处封顶且结果里不标记，说明不能承诺 member_count 总是完整数量。 */
+    @Test fun `design_brief 的上限说明如实写出同类计数的封顶`() {
+        val description = toolList()[4].getAsJsonObject("inputSchema").getAsJsonObject("properties")
+            .getAsJsonObject("max_results")["description"].asString
+        assertFalse("不承诺完整数量", description.contains("always"))
+        assertTrue(description, description.contains("at most ${com.github.izerui.imux.code.design.DESIGN_IMPLEMENTATION_LIMIT}"))
+        assertEquals(500, com.github.izerui.imux.code.design.DESIGN_IMPLEMENTATION_LIMIT)
+    }
+
+    @Test fun `五个工具都要求 Claude Code 直接加载，不藏到工具搜索后面`() {
         val tools = toolList()
         fun alwaysLoad(i: Int) = tools[i].getAsJsonObject("_meta")?.get("anthropic/alwaysLoad")?.asBoolean
         assertEquals("find_references", true, alwaysLoad(0))
         assertEquals("call_hierarchy", true, alwaysLoad(1))
         assertEquals("type_hierarchy", true, alwaysLoad(2))
         assertEquals("file_outline", true, alwaysLoad(3))
+        assertEquals("design_brief", true, alwaysLoad(4))
+    }
+
+    @Test fun `design_brief 按位置定位并把上限交给后端`() {
+        val backend = Backend()
+        reply(backend, "design_brief", """{"file":"a.kt","line":3,"symbol":"Foo","max_results":5}""")
+        assertEquals(listOf("brief CodeQuery(file=a.kt, line=3, column=null, symbol=Foo, includeLibraries=false, limit=5)"), backend.calls)
+    }
+
+    @Test fun `design_brief 未给上限时每套设计默认列 10 个同类`() {
+        val backend = Backend()
+        reply(backend, "design_brief", """{"file":"a.kt","line":3}""")
+        assertEquals(listOf("brief ${CodeQuery("a.kt", 3, limit = 10)}"), backend.calls)
+    }
+
+    @Test fun `design_brief 不接受 include_libraries`() {
+        val backend = Backend()
+        val error = reply(backend, "design_brief", """{"file":"a.kt","line":3,"include_libraries":true}""").getAsJsonObject("error")
+        assertEquals("Unsupported argument: include_libraries", error["message"].asString)
+        assertEquals(emptyList<String>(), backend.calls)
+    }
+
+    @Test fun `design_brief 的说明以什么时候用开头，写明怎么定位和三种状态各怎么办`() {
+        val d = descriptions().getValue("design_brief")
+        assertTrue(d.startsWith("Use it before changing existing code or adding something similar to what already exists"))
+        assertTrue(d.contains("Locate the symbol with `file` and `line` (1-based; its declaration or any line that uses it), plus `symbol` (the name as written there) or `column`."))
+        assertTrue("none", d.contains("`status: none` means no design was found, so proceed as usual"))
+        assertTrue("by_naming", d.contains("`by_naming` means siblings were inferred from file names"))
+        assertTrue("incomplete", d.contains("`incomplete` means the search was cut off by time"))
+        assertTrue("只给名字位置", d.contains("Returns names and positions only; read the reference implementation yourself."))
     }
 
     @Test fun `文件大纲把文件和条数上限交给后端，未给上限取默认值，超出封顶 1000`() {
@@ -184,9 +227,9 @@ class CodeMcpProtocolTest {
     }
 
     /** 关掉 IDEA MCP 时智能体照样读得到这些说明：提到没挂的工具，它会去调。 */
-    @Test fun `三个工具的说明和参数说明都不提别的服务的工具`() {
+    @Test fun `每个工具的说明和参数说明都不提别的服务的工具`() {
         val tools = toolList()
-        assertEquals(4, tools.size)
+        assertEquals(5, tools.size)
         for (tool in tools) {
             val text = tool.toString()
             val name = tool["name"].asString
@@ -197,21 +240,22 @@ class CodeMcpProtocolTest {
     }
 
     /** 三个 CLI 共用一份说明：点了某一家自带工具或扩展的名字，另外两家读到就对不上。 */
-    @Test fun `四个工具的说明都不点任何一家 CLI 自带工具或扩展的名字`() {
+    @Test fun `每个工具的说明都不点任何一家 CLI 自带工具或扩展的名字`() {
         val names = listOf("grep", "Grep", "ripgrep", "`rg`", "Glob", "pi-lens", "Claude", "Codex", "Pi ")
         for ((tool, text) in descriptions()) {
             for (name in names) assertFalse("$tool 提到了 $name", text.contains(name))
         }
-        assertEquals(setOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline"), descriptions().keys)
+        assertEquals(setOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline", "design_brief"), descriptions().keys)
     }
 
     /** 说明每轮都要发给模型；越写越长会把「什么时候用」淹掉，所以给每个设一个上限。 */
-    @Test fun `四个工具的说明各自不超过 1800 个字符`() {
+    @Test fun `五个工具的说明各自不超过 1800 个字符`() {
         val d = descriptions()
         assertTrue("查用法 ${d.getValue("find_references").length}", d.getValue("find_references").length <= 1800)
         assertTrue("调用链 ${d.getValue("call_hierarchy").length}", d.getValue("call_hierarchy").length <= 1800)
         assertTrue("继承 ${d.getValue("type_hierarchy").length}", d.getValue("type_hierarchy").length <= 1800)
         assertTrue("大纲 ${d.getValue("file_outline").length}", d.getValue("file_outline").length <= 1800)
+        assertTrue("交底 ${d.getValue("design_brief").length}", d.getValue("design_brief").length <= 1800)
     }
 
     @Test fun `列号参数的说明讲清它和名字一起给时用来挑同一行的同名符号`() {
@@ -263,6 +307,7 @@ class CodeMcpProtocolTest {
             override suspend fun callHierarchy(query: CodeQuery, direction: CallDirection, depth: Int) = CodeToolResult(JsonObject())
             override suspend fun typeHierarchy(query: CodeQuery, direction: HierarchyDirection) = CodeToolResult(JsonObject())
             override suspend fun fileOutline(file: String, limit: Int) = CodeToolResult(JsonObject())
+            override suspend fun designBrief(query: CodeQuery) = CodeToolResult(JsonObject())
         }
         val protocol = CodeMcpProtocol(failing, this)
         val refs = protocol.receive(call("find_references", """{"file":"a.go","line":1}""")).body!!.await().getAsJsonObject("result")

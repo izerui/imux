@@ -42,6 +42,7 @@ data class TurnParseResult(
  * - Claude Code：`--settings` 注入的 http 钩子（PostToolUse 等）回 `additionalContext`，不需用户确认。
  * - Pi：插件扩展在工具结束时询问插件，经 `context` 事件只给下一次请求临时附加，不写会话文件。
  * - Codex：**不做提醒**——它的外部钩子首次需要用户信任，违反「不弹确认」；只享有进度线平滑等界面改进。
+ * 设计交底提醒同进度提醒：Claude Code、Pi 做，Codex 不做（只有设计交底使用引导）。
  */
 object TurnSignalParser {
 

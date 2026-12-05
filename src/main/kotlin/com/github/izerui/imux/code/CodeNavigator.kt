@@ -1,5 +1,11 @@
 package com.github.izerui.imux.code
 
+import com.github.izerui.imux.code.design.DesignBrief
+import com.github.izerui.imux.code.design.DesignHit
+import com.github.izerui.imux.code.design.DesignRecognizer
+import com.github.izerui.imux.code.design.PsiDesignIndex
+import com.github.izerui.imux.code.design.designBriefJson
+import com.github.izerui.imux.code.design.hit
 import com.intellij.ide.structureView.StructureViewTreeElement
 import com.intellij.ide.structureView.TreeBasedStructureViewBuilder
 import com.intellij.lang.LanguageStructureViewBuilder
@@ -57,17 +63,21 @@ import java.nio.file.Path
  *
  * 全部函数都要求调用方已持有读锁（见 [CodeMcpService] 的 smartReadAction）。
  */
-internal class CodeNavigator(private val project: Project) {
+internal class CodeNavigator(
+    private val project: Project,
+    /**
+     * 整次查询共用的扫描时限（`System.nanoTime()` 的时刻）：按名字找重写对象、扫「分析不了的文件」都按名字走单词索引，调用链上每个节点各扫一次，
+     * 节点一多就会把整次查询拖过总超时、一点结果都拿不到。超过这个时限后不再扫，结果里如实标出没查的地方。
+     * 默认按工具查询的预算；设计提醒的后台识别外层只等 5 秒，传入更早的时限，让识别器到点自己截断、交回已认出的部分，
+     * 而不是被外层超时整个取消、什么都拿不到。
+     */
+    private val scanDeadline: Long = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS,
+) {
     private val outlines = HashMap<PsiFile, List<PsiElement>>()
     private val superCache = HashMap<Pair<PsiElement, Boolean>, List<PsiElement>>()
     /** 按名字扫同名候选时撞上限、上层可能没找全的元素；结果里标 `overrides_incomplete`。 */
     private val supersIncomplete = HashSet<PsiElement>()
     private val unanalyzedCache = HashMap<String, Pair<JsonArray, Boolean>>()
-    /**
-     * 整次查询共用的扫描时限：按名字找重写对象、扫「分析不了的文件」都按名字走单词索引，调用链上每个节点各扫一次，
-     * 节点一多就会把整次查询拖过总超时、一点结果都拿不到。超过这个时限后不再扫，结果里如实标出没查的地方。
-     */
-    private val scanDeadline = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS
     private fun scanTimeLeft() = System.nanoTime() < scanDeadline
     private val fileIndex = ProjectFileIndex.getInstance(project)
 
@@ -232,6 +242,67 @@ internal class CodeNavigator(private val project: Project) {
             if (direction == HierarchyDirection.SUPERS && target in supersIncomplete) addProperty("overrides_incomplete", true)
             if (truncated) addProperty("truncated", true)
         })
+    }
+
+    /**
+     * 三个设计方法共用的索引：同一次查询里，类型与声明的对应、实现和引用的搜索结果只算一次。
+     * 父类型含库里的（库契约如 `Configurable` 也算设计，由识别器按登记处筛），时限沿用整次查询的 [scanDeadline]。
+     */
+    private val designIndex by lazy { PsiDesignIndex(project, scanDeadline, { supertypesOf(it, true) }, ::topLevelTypes) }
+
+    /** 设计交底：指向的代码属于哪套设计、同类、参照、登记处和测试；只给名字和位置。 */
+    fun designBrief(query: CodeQuery): CodeToolResult {
+        val element = when (val located = locate(query)) {
+            is Located.Found -> located.element
+            is Located.Failed -> return located.result
+        }
+        val brief = designBriefOf(designTarget(element), full = true)
+            ?: return codeFailure("no_symbol", "The code at line ${query.line} has no named declaration to look up. Point at a class, interface, or one of its members.")
+        return CodeToolResult(designBriefJson(brief, query.limit.coerceAtMost(CodeMcpProtocol.BRIEF_MAX_LIMIT)))
+    }
+
+    /** `design_brief` 指向的那处属于哪些设计（设计键）；定位不到时为空。供会话提醒记「已领过交底」。 */
+    fun designKeysAt(query: CodeQuery): List<String> {
+        val element = (locate(query) as? Located.Found)?.element ?: return emptyList()
+        return designBriefOf(designTarget(element), full = false)?.designs?.map { it.key }.orEmpty()
+    }
+
+    /**
+     * 刚改过的文件里各顶层类型属于哪些设计（轻量识别，按设计键去重），供会话提醒用。
+     * 不是工程里的文件、IDE 不支持查用法的语言、没有类型的文件都返回空；路径解析与其它工具一样走 [openFile]。
+     */
+    fun designHitsOfFile(path: String): List<DesignHit> {
+        val psiFile = (openFile(path) as? Opened.File)?.file ?: return emptyList()
+        val vf = psiFile.virtualFile ?: return emptyList()
+        if (!fileIndex.isInContent(vf) || !supportsFindUsages(psiFile)) return emptyList()
+        val file = relativePath(psiFile)
+        return topLevelTypes(psiFile)
+            .flatMap { designBriefOf(it, full = false)?.designs.orEmpty() }
+            .distinctBy { it.key }
+            .map { it.hit(file) }
+    }
+
+    /** 交底针对的类型：指向类型就是它本身，指向成员取所在类型；顶层函数没有所在类型，就按它自己认（多半只能按命名推测）。 */
+    private fun designTarget(element: PsiElement): PsiElement =
+        element.takeIf { isTypeDeclarationRole(it.node?.elementType?.toString()) } ?: enclosingType(element) ?: element
+
+    /**
+     * 识别入口，三个设计方法都经由这里，认出的设计键才前后一致（提醒按键记「已领过」）。
+     * 指向共同接口时以它为契约的那套设计由识别器自己认出（见 [DesignRecognizer.brief]）。
+     */
+    private fun designBriefOf(element: PsiElement, full: Boolean): DesignBrief? {
+        val target = designIndex.ref(element) ?: return null
+        return DesignRecognizer(designIndex).brief(target, full)
+    }
+
+    /** 文件里不套在别的节点里的类型声明（结构视图的顶层），按出现顺序。 */
+    private fun topLevelTypes(file: PsiFile): List<PsiElement> {
+        val outline = outline(file)
+        return outline.filter { type ->
+            val range = type.textRange ?: return@filter false
+            isTypeDeclarationRole(type.node?.elementType?.toString()) &&
+                outline.none { it != type && it.textRange?.let { other -> other.contains(range) && other != range } == true }
+        }
     }
 
     /**
@@ -1428,6 +1499,15 @@ private val typeDeclarationRoles = setOf(
     "CLASS", "INTERFACE", "ENUM", "RECORD", "CLASS_DECLARATION", "INTERFACE_DECLARATION",
     "OBJECT_DECLARATION", "TYPE_DECLARATION", "TYPE_ALIAS", "TYPEALIAS",
 )
+
+/**
+ * 语法节点是不是类型声明：各语言的类、接口、枚举、对象、Go 的类型。按节点类型名判断，不分语言；
+ * 不能按「有没有成员」判断，XML 标签也有下级节点，会把 plugin.xml 的标签当成类型。
+ */
+internal fun isTypeDeclarationRole(nodeType: String?): Boolean {
+    val role = nodeType?.substringAfterLast(':')?.trim()?.uppercase() ?: return false
+    return role in typeDeclarationRoles || role == "TYPE_SPEC" || role.endsWith("_CLASS") || role.endsWith("_INTERFACE")
+}
 
 internal inline fun acceptsMemberDeclaration(namedFunction: Boolean, nodeType: String?, isOutlineLeaf: () -> Boolean): Boolean =
     when {

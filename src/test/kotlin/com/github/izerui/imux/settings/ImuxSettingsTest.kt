@@ -73,6 +73,11 @@ class ImuxSettingsTest {
         assertEquals(true, ImuxSettings().state.injectCodeTools)
     }
 
+    @Test
+    fun `设计交底提醒默认打开`() {
+        assertTrue(ImuxSettings.State().designBriefNudgeEnabled)
+    }
+
     // region pendingLanguage / effectiveLanguage
 
     @Test

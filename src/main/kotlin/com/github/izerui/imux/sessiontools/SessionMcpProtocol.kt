@@ -1,5 +1,6 @@
 package com.github.izerui.imux.sessiontools
 
+import com.github.izerui.imux.code.design.MAIN_AGENT
 import com.github.izerui.imux.mcp.McpJsonRpc
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcError
 import com.github.izerui.imux.mcp.McpJsonRpc.rpcResult
@@ -28,6 +29,15 @@ interface SessionToolsBackend {
     suspend fun backgroundReturned() = Unit
     /** AI 开始调用上报工具（结果还没出来）。 */
     suspend fun reportStarting() = Unit
+    /**
+     * 某个代理（主会话为 [MAIN_AGENT]）一次工具调用完成；返回要悄悄送给 AI 的设计交底提醒，null 为不提醒。
+     * 必须立即返回：识别在后台跑，提醒在下一次工具完成时才送出（见 DesignNudgeTracker）。
+     */
+    suspend fun designToolCompleted(agent: String, tool: String, input: JsonObject?, failed: Boolean): String? = null
+    /** 子代理结束：清掉它的设计提醒记账。 */
+    suspend fun agentEnded(agent: String) = Unit
+    /** 主会话一轮结束（Stop/StopFailure），不分 CLI；与只管 Claude 进度条的 [lifecycle] 分开。 */
+    suspend fun turnEnded() = Unit
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
 }
@@ -46,22 +56,36 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 runCatching {
                     when (event) {
                         "UserPromptSubmit", "Stop", "StopFailure" -> {
-                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event, sessionId)
+                            // 两件事分开兜底：进度生命周期出错，挂起的设计提醒也得随轮次结束作废，不能漏到下一轮。
+                            if (!sessionId.isNullOrBlank() && main) runCatching { backend.lifecycle(event, sessionId) }
+                            if (event != "UserPromptSubmit" && main) runCatching { backend.turnEnded() }
                             JsonObject()
                         }
                         "PostToolUse", "PostToolUseFailure" -> {
                             val tool = root.text("tool_name")
-                            if (!main || tool.isNullOrBlank()) return@runCatching JsonObject()
+                            if (tool.isNullOrBlank()) return@runCatching JsonObject()
                             val failed = event == "PostToolUseFailure"
-                            val nudge = backend.toolCompleted(tool, failed)
+                            val agent = root.text("agent_id")?.takeIf { it.isNotBlank() } ?: MAIN_AGENT
+                            val input = root.get("tool_input")?.takeIf { it.isJsonObject }?.asJsonObject
+                            // 两种提醒互不牵连：一边出错只少这一边。进度只看主会话；设计提醒每个代理各记各的。
+                            val progress = if (main) runCatching { backend.toolCompleted(tool, failed) }.getOrNull() else null
+                            val design = runCatching { backend.designToolCompleted(agent, tool, input, failed) }.getOrNull()
                             // 出错时 AI 正在查错，不插话：只计数，一律不回提醒。
-                            if (nudge.isNullOrBlank() || failed) JsonObject() else nudgeReply(nudge)
+                            if (failed) JsonObject()
+                            // Pi 扩展要分开处理两种提醒（同批上报过进度只作废进度提醒，出错批次把设计提醒留到下一次），
+                            // 所以设计提醒单独放一个字段。只给 Pi：Claude Code 对钩子回复里未知顶层字段的处理没有文档保证。
+                            else if (root.text(HOOK_CLIENT_FIELD) == PI_HOOK_CLIENT) piNudgeReply(progress, design)
+                            else listOfNotNull(progress, design).filter { it.isNotBlank() }.joinToString("\n\n")
+                                .let { if (it.isEmpty()) JsonObject() else nudgeReply(it) }
                         }
                         // 只为上报工具注册（见 progressHookSettings 的 matcher）：同批里先完成的工具就不再拿到提醒。
                         // 回空对象＝不做任何审批决定，照常执行。
                         "PreToolUse" -> JsonObject().also { if (main) backend.reportStarting() }
                         // SubagentStop 本身总带子代理的 agent_id，不按 agent_id 过滤。
-                        "SubagentStop" -> JsonObject().also { backend.backgroundReturned() }
+                        "SubagentStop" -> JsonObject().also {
+                            backend.backgroundReturned()
+                            root.text("agent_id")?.takeIf { it.isNotBlank() }?.let { backend.agentEnded(it) }
+                        }
                         else -> JsonObject()
                     }
                 }.getOrElse { JsonObject() }
@@ -191,3 +215,15 @@ private fun nudgeReply(text: String) = JsonObject().apply {
         addProperty("additionalContext", text)
     })
 }
+
+/** 钩子请求体里 imux 扩展报身份的字段，见 `pi-imux-mcp.js`。 */
+internal const val HOOK_CLIENT_FIELD = "imux_client"
+internal const val PI_HOOK_CLIENT = "pi"
+/** Pi 回复里设计交底提醒的单独字段；进度提醒仍走 additionalContext。 */
+internal const val DESIGN_NUDGE_FIELD = "imuxDesignNudge"
+
+/** 给 Pi 的回复：进度提醒沿用 Claude 的格式，设计提醒放在同级的 [DESIGN_NUDGE_FIELD]。 */
+private fun piNudgeReply(progress: String?, design: String?): JsonObject =
+    (progress?.takeIf { it.isNotBlank() }?.let(::nudgeReply) ?: JsonObject()).apply {
+        design?.takeIf { it.isNotBlank() }?.let { addProperty(DESIGN_NUDGE_FIELD, it) }
+    }
