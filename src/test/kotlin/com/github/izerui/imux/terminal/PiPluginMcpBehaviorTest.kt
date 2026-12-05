@@ -114,6 +114,74 @@ class PiPluginMcpBehaviorTest {
         $body
     """, mobile = false)
 
+    @Test fun `工具完成的询问带上该次工具的参数`() {
+        val result = nudgeScenario("{}", """
+            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
+            console.log(JSON.stringify({requests}));
+        """)
+        val body = result.getAsJsonArray("requests").single().asJsonObject.getAsJsonObject("body")
+        assertTrue(body.has("tool_input"))
+        assertEquals("a.kt", body.getAsJsonObject("tool_input")["path"].asString)
+    }
+
+    @Test fun `参数用完即删不在内存里累积`() {
+        val result = nudgeScenario("{}", """
+            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
+            console.log(JSON.stringify({requests}));
+        """)
+        val requests = result.getAsJsonArray("requests")
+        assertTrue(requests[0].asJsonObject.getAsJsonObject("body").has("tool_input"))
+        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("tool_input"))
+    }
+
+    @Test fun `一轮结束时通知插件`() {
+        val result = nudgeScenario("{}", """
+            const timeouts = [];
+            AbortSignal.timeout = (ms) => { timeouts.push(ms); return new AbortController().signal; };
+            const returned = on("agent_end")[0]({});
+            await settle();
+            console.log(JSON.stringify({requests, timeouts, nonblocking: returned === undefined}));
+        """)
+        val request = result.getAsJsonArray("requests").single().asJsonObject
+        assertEquals("http://127.0.0.1:63342/imux/session-mcp?progress-hook", request["url"].asString)
+        assertEquals("Bearer session-token", request.getAsJsonObject("headers")["Authorization"].asString)
+        assertEquals(JsonParser.parseString("""{"hook_event_name":"Stop"}"""), request["body"])
+        assertEquals(listOf(300), result.getAsJsonArray("timeouts").map { it.asInt })
+        assertTrue(result["nonblocking"].asBoolean)
+    }
+
+    @Test fun `写入正文不进入请求且交底定位字段保留`() {
+        val result = nudgeScenario("{}", """
+            const start = on("tool_execution_start")[0];
+            start?.({toolCallId: "1", toolName: "write", args: {path: "a.kt", content: "secret".repeat(1000000)}});
+            start?.({toolCallId: "2", toolName: "imux_code_design_brief", args: {file: "b.kt", line: 12, column: 3, symbol: "run", extra: "secret"}});
+            await on("tool_execution_end")[0]({toolCallId: "2", toolName: "imux_code_design_brief"});
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "write"});
+            console.log(JSON.stringify({requests}));
+        """)
+        val requests = result.getAsJsonArray("requests")
+        assertEquals(JsonParser.parseString("""{"file":"b.kt","line":12,"column":3,"symbol":"run"}"""), requests[0].asJsonObject.getAsJsonObject("body")["tool_input"])
+        assertEquals(JsonParser.parseString("""{"path":"a.kt"}"""), requests[1].asJsonObject.getAsJsonObject("body")["tool_input"])
+    }
+
+    @Test fun `轮次结束清除未完成调用参数且通知失败不抛错`() {
+        val result = nudgeScenario(null, """
+            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
+            const returned = on("agent_end")[0]({});
+            await settle();
+            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit"});
+            console.log(JSON.stringify({requests, nonblocking: returned === undefined}));
+        """)
+        val requests = result.getAsJsonArray("requests")
+        assertEquals(2, requests.size())
+        assertEquals("Stop", requests[0].asJsonObject.getAsJsonObject("body")["hook_event_name"].asString)
+        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("tool_input"))
+        assertTrue(result["nonblocking"].asBoolean)
+    }
+
     @Test fun `主会话工具结束后下一次请求临时附加提醒且只附加一次`() {
         val result = nudgeScenario("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"N"}}""", """
             // 不额外等待：Pi 会 await 扩展处理函数，下一次请求前提醒必须已经就位

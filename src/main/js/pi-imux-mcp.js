@@ -52,6 +52,11 @@ export default function (pi) {
 }
 
 /**
+ * 本机 Pi 1.7.0（@earendil-works/pi-coding-agent）的 extensions/types.d.ts 与 agent-session.js 已核实：
+ * tool_execution_start 带 toolCallId、toolName、args；end 带 toolCallId、toolName、isError，不带 args。
+ * 内置 edit/write 用 path 定位文件；因此按调用 ID 暂存定位字段，完成即删，不保存或发送正文。
+ * README 明确没有内置独立子代理；parentToolCallId 是 executeTool 的嵌套调用标记，不是子代理身份。
+ * 保留该过滤，只处理主会话的顶层工具，不推断第三方子代理扩展的上下文。
  * 进度提醒：主会话每完成一次工具调用，就问插件「现在要不要提醒 AI 上报进度」（与 Claude 钩子同一个入口、同样的请求体）。
  * 要提醒时，只在下一次请求模型的消息末尾临时附加一句：`context` 拿到的是副本，不写进会话历史和会话文件，
  * 界面上也不显示，所以手机桥接和会话报告都读不到，后续请求也不会带着旧提醒。
@@ -60,8 +65,25 @@ export default function (pi) {
  * 插件慢或不可达时只是少一次提醒，不能拖慢或打断 Pi。
  */
 function registerProgressNudge(pi, state) {
+  const toolInputs = new Map();
+  pi.on("tool_execution_start", (event) => {
+    if (event?.parentToolCallId || typeof event?.toolCallId !== "string") return;
+    const args = event.args;
+    if (!args || typeof args !== "object") return;
+    // 只截取插件识别所需的标量，避免把 write 的 content 或 edit 的正文留在内存、发给插件。
+    const input = {};
+    for (const key of ["path", "file", "symbol"]) {
+      if (typeof args[key] === "string") input[key] = args[key];
+    }
+    for (const key of ["line", "column"]) {
+      if (Number.isInteger(args[key])) input[key] = args[key];
+    }
+    toolInputs.set(event.toolCallId, input);
+  });
   pi.on("tool_execution_end", (event) => {
     if (event?.parentToolCallId || typeof event?.toolName !== "string") return;
+    const toolInput = toolInputs.get(event.toolCallId);
+    toolInputs.delete(event.toolCallId);
     // 同一批里有工具出错：AI 接下来要处理失败结果，这次请求不附提醒。用标记而不是直接清空，
     // 因为并行工具的询问可能晚于出错才返回，又把提醒写回来。
     if (event.isError) state.nudgeBlocked = true;
@@ -79,6 +101,7 @@ function registerProgressNudge(pi, state) {
         body: JSON.stringify({
           hook_event_name: event.isError ? "PostToolUseFailure" : "PostToolUse",
           tool_name: event.toolName,
+          tool_input: toolInput,
         }),
         signal: AbortSignal.timeout(300),
       }))
@@ -91,6 +114,21 @@ function registerProgressNudge(pi, state) {
   });
   // 一轮结束时还没送出的提醒作废：不能附到用户下一轮第一句话后面。
   pi.on("agent_end", () => {
+    toolInputs.clear();
+    // 轮次收尾只通知插件清掉未领交底，不把 Promise 交还 Pi，也不消费返回的提醒。
+    const { url, token } = state.imux_session;
+    void Promise.resolve()
+      .then(() => fetch(`${url}?progress-hook`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ hook_event_name: "Stop" }),
+        signal: AbortSignal.timeout(300),
+      }))
+      .catch(() => {});
     state.pendingNudge = undefined;
     state.nudgeBlocked = false;
   });
