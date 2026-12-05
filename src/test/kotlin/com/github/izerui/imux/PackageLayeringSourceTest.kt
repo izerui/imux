@@ -19,7 +19,7 @@ class PackageLayeringSourceTest {
 
     /** 包（点分、相对 [prefix]）→ 层号。按最长前缀匹配，子包继承父包的层。根包只匹配它自己。 */
     private val layers = mapOf(
-        "" to 0, "model" to 0, "settings" to 0, "shell" to 0, "mcp" to 0, "project" to 0, "icons" to 0, "watch" to 0,
+        "" to 0, "model" to 0, "settings" to 0, "shell" to 0, "process" to 0, "mcp" to 0, "project" to 0, "icons" to 0, "watch" to 0,
         "session" to 1, "turn" to 1, "progress" to 1,
         "launch" to 2,
         "monitor" to 3,
@@ -42,16 +42,10 @@ class PackageLayeringSourceTest {
         "terminal/AgentTerminalFileEditor.kt -> peer" to "结对按钮与提示挂在编辑器上",
         "terminal/AgentTerminalFileEditor.kt -> overview" to "总览浮层挂在编辑器上",
         "terminal/AgentTerminalFileEditor.kt -> clarification" to "先聊再做挂在编辑器上",
-        "terminal/PairTool.kt -> peer" to "结对按钮",
-        "terminal/PeerSegment.kt -> peer" to "结对状态段",
         "terminal/SessionMessageNavigator.kt -> peer" to "消息导航标出审查意见",
         "terminal/SessionTrailOverlay.kt -> overview" to "总览浮层",
         "terminal/SessionTrailOverlay.kt -> overview.report" to "总览浮层里的会话报告",
         "terminal/ToggleSessionTrailAction.kt -> overview" to "总览浮层开关",
-        // 按钮配色按提示色调取：色调（NoticeTone）是终端挂件接口的一部分，上色缓存放在图标包里统一管理。
-        "icons/AgentIcons.kt -> terminal" to "按提示色调给图标上色",
-        // 平台打开设置页按页面类定位，听写的右键菜单要直接跳到听写设置页。
-        "voice/ui/ContinuousDictationAction.kt -> settings.ui" to "右键菜单直接打开听写设置页",
     )
 
     /** 技改过程中尚未处理的现状。每完成一步删去对应条目；技改已完成，保持为空，新的例外要么修掉要么写明理由放进上面。 */

@@ -54,4 +54,17 @@ class ContinuousDictationWiringTest {
         )
     }
 
+
+    /** 通知里的「语音听写」按钮要打开的就是听写设置页：按 id 打开时，id 必须与 plugin.xml 登记的一致。 */
+    @Test
+    fun `通知按钮按插件描述文件登记的 id 打开听写设置页`() {
+        val action = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/ContinuousDictationAction.kt").normalized
+        val pluginXml = java.io.File("src/main/resources/META-INF/plugin.xml").readText()
+        assertTrue(action.contains("const val VOICE_SETTINGS_ID = \"com.github.izerui.imux.settings.voice\""))
+        assertTrue(action.contains("(it as? com.intellij.openapi.options.SearchableConfigurable)?.id == VOICE_SETTINGS_ID"))
+        assertTrue(
+            "plugin.xml 里听写设置页登记的就是这个 id",
+            Regex("""instance="com\.github\.izerui\.imux\.settings\.ui\.ImuxVoiceConfigurable"\s+id="com\.github\.izerui\.imux\.settings\.voice"""").containsMatchIn(pluginXml),
+        )
+    }
 }

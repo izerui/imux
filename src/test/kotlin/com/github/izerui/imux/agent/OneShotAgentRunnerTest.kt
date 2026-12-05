@@ -1,6 +1,7 @@
 package com.github.izerui.imux.agent
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.process.TrackedProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

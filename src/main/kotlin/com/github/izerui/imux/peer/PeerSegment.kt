@@ -1,7 +1,6 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.PeerStatus
 
 /** 横幅上结对编程段的状态。 */
 enum class PeerSegmentKind { IDLE, SCHEDULED, READY, RUNNING, PASSED }

@@ -3,14 +3,14 @@ package com.github.izerui.imux.clarification
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.agent.AgentMcpConfig
 import com.github.izerui.imux.agent.OneShotAgentTimeoutException
-import com.github.izerui.imux.agent.UnexitedProcesses
 import com.github.izerui.imux.agent.agentConversation
 import com.github.izerui.imux.agent.conversationInvocation
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.submitPromptText
+import com.github.izerui.imux.process.UnexitedProcesses
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType

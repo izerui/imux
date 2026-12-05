@@ -3,12 +3,8 @@ package com.github.izerui.imux.overview
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.agent.AgentMcpConfig
 import com.github.izerui.imux.agent.AgentProgressEvent
-import com.github.izerui.imux.agent.TrackedProcess
-import com.github.izerui.imux.agent.UnexitedProcesses
-import com.github.izerui.imux.agent.cleanupProcesses
 import com.github.izerui.imux.agent.oneShotAgentInvocation
 import com.github.izerui.imux.agent.runOneShotAgent
-import com.github.izerui.imux.agent.runTracked
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.LatestReportWrites
 import com.github.izerui.imux.overview.report.REPORT_TEMPLATE
@@ -26,6 +22,10 @@ import com.github.izerui.imux.overview.report.reportFromJson
 import com.github.izerui.imux.overview.report.reportPrompt
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.overview.report.writeReportFile
+import com.github.izerui.imux.process.TrackedProcess
+import com.github.izerui.imux.process.UnexitedProcesses
+import com.github.izerui.imux.process.cleanupProcesses
+import com.github.izerui.imux.process.runTracked
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.shell.resolveShell
 import com.intellij.openapi.application.ApplicationManager

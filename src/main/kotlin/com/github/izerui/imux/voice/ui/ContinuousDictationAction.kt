@@ -1,7 +1,6 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.settings.ui.ImuxVoiceConfigurable
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.voice.VoiceDictationController
 import com.github.izerui.imux.voice.VoiceDictationService
@@ -79,13 +78,20 @@ class ContinuousDictationAction(
             .createNotification(ImuxBundle.message("voice.notification.title"), message, NotificationType.INFORMATION)
         if (openSettings) {
             notification.addAction(NotificationAction.createSimpleExpiring(ImuxBundle.message("voice.settings.displayName")) {
-                ShowSettingsUtil.getInstance().showSettingsDialog(project, ImuxVoiceConfigurable::class.java)
+                // 按 plugin.xml 里登记的页面 id 打开，听写不必认识设置页的类（设置页在上层，见 PackageLayeringSourceTest）
+                ShowSettingsUtil.getInstance().showSettingsDialog(
+                    project,
+                    java.util.function.Predicate { (it as? com.intellij.openapi.options.SearchableConfigurable)?.id == VOICE_SETTINGS_ID },
+                    null as java.util.function.Consumer<com.intellij.openapi.options.Configurable>?,
+                )
             })
         }
         notification.notify(project)
     }
 
     private companion object {
+        /** plugin.xml 里语音听写设置页的 id。 */
+        const val VOICE_SETTINGS_ID = "com.github.izerui.imux.settings.voice"
         val offIcon: Icon by lazy { modeIcon(false) }
         val onIcon: Icon by lazy { modeIcon(true) }
 

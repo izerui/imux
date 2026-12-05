@@ -1,10 +1,10 @@
 package com.github.izerui.imux.bridge
 
+import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.peer.PeerOutcomeKind
 import com.github.izerui.imux.peer.PeerReviewEvent
 import com.github.izerui.imux.peer.PeerStopReason
-import com.github.izerui.imux.terminal.PairMessages
-import com.github.izerui.imux.terminal.pluginMessages
+import com.github.izerui.imux.pluginMessages
 
 /**
  * 结对审查推到手机的文字。没开结对时手机只收每轮回复，什么也不加；开了结对编程，就单独说审查这件事：

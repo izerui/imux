@@ -1,12 +1,12 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.speech.SpeechService
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.Notice
 import com.github.izerui.imux.terminal.NoticeAction
 import com.github.izerui.imux.terminal.NoticeSink
-import com.github.izerui.imux.terminal.NoticeTone
 import com.github.izerui.imux.voice.VoiceDictationController
 import com.github.izerui.imux.voice.VoiceDictationService
 import com.github.izerui.imux.voice.VoiceEventSink
