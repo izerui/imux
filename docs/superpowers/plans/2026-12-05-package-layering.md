@@ -113,3 +113,15 @@
 - [x] 单次审查进行中 `get_pair_status` 返回 `enabled=true` — 新增 `one_time_review`，单次审查时 `enabled=false`。原记录：单次审查进行中 `get_pair_status` 返回 `enabled=true`，需要在协调器暴露「是否单次审查」，单独做。
 
 第三档：未动。
+
+## 第三档与顺手整理（2026-12-05，分支 fix/minor-issues）
+
+- [x] 拖动标签后已收起提示重现 — 收起记录放到会话上（`AgentTerminalVirtualFile.dismissedNotices`）
+- [x] 点提示条文字收不起轨迹 — 固定组件跟着补挂后加入的子组件
+- [x] 快捷键展开不可用的轨迹 — 与按钮共用 `trailToggleAllowed`
+- [x] Pi 上报端点失败后永不重试 — `RetryingEndpoint` 后台重试
+- [x] 副驾驶提示词没写全、输出超长不报错 — 两种情况都报 `PeerCliException`
+- [x] 只增不减的按会话记录 — 运行时长随会话消失清理，换编号时删旧编号的记录代数
+- [x] 会话工具不可用时文案写成「结对」— 键改 `terminal.tools.session`，十种语言同步
+- [x] 测试文件归位 — Pi 上报入口、设置页界面、结对默认提示词的测试随代码移动
+- 仍未做：结对按钮改挂件、三套后台 CLI 合并、两处有意保留的跨层引用、检查中标「存疑」的几条
