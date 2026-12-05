@@ -1400,16 +1400,18 @@ internal class CodeNavigator(
     /** 按路径打开文件：找不到、IDE 打不开、没有文本时各自如实说明。定位符号（[locate]）和文件大纲共用。 */
     private fun openFile(path: String): Opened {
         fun fail(message: String) = Opened.Failed(codeFailure("file_not_found", message))
+        // 换算过的请求里 [path] 是主目录路径；失败信息按智能体那份副本回显，免得它照着去改主目录。普通请求原样回显。
+        val shown = pathView.present(path, path)
         val vf = findFile(path)
             // 换算到主目录后没有这个文件：多半只在智能体那份副本里新建过，IDE 没有它的索引。
             ?: return if (pathView.mapped) Opened.Failed(codeFailure("not_indexed", NOT_INDEXED_MESSAGE))
-            else fail("No file at $path. Pass a path relative to the project root or an absolute path.")
+            else fail("No file at $shown. Pass a path relative to the project root or an absolute path.")
         val canonical = vf.canonicalFile ?: return fail("Cannot resolve this file in the project or its dependencies.")
         if (!fileIndex.isInContent(canonical) && !fileIndex.isInLibrary(canonical)) {
             return Opened.Failed(codeFailure("outside_project", "The file is outside this project's content, libraries and SDK."))
         }
-        val psiFile = PsiManager.getInstance(project).findFile(vf) ?: return fail("The IDE cannot open $path.")
-        val document = PsiDocumentManager.getInstance(project).getDocument(psiFile) ?: return fail("The IDE has no text for $path.")
+        val psiFile = PsiManager.getInstance(project).findFile(vf) ?: return fail("The IDE cannot open $shown.")
+        val document = PsiDocumentManager.getInstance(project).getDocument(psiFile) ?: return fail("The IDE has no text for $shown.")
         return Opened.File(psiFile, document)
     }
 

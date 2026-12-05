@@ -59,4 +59,13 @@ class WorktreeWiringSourceTest {
         val open = navigator.compact(navigator.bodyAfter("private fun openFile(path: String): Opened", '{'))
         assertTrue(open.contains(navigator.compact("if (pathView.mapped) Opened.Failed(codeFailure(\"not_indexed\", NOT_INDEXED_MESSAGE))")))
     }
+
+    @Test fun `打开文件的失败信息都按智能体视角回显路径`() {
+        val open = navigator.bodyAfter("private fun openFile(path: String): Opened", '{')
+        assertTrue("回显用的路径经视角换算", navigator.compact(open).contains(navigator.compact("val shown = pathView.present(path, path)")))
+        assertTrue("找不到文件", open.contains("No file at \$shown."))
+        assertTrue("打不开", open.contains("The IDE cannot open \$shown."))
+        assertTrue("没有文本", open.contains("The IDE has no text for \$shown."))
+        assertFalse("不再直接回显主目录路径", open.contains("\$path"))
+    }
 }

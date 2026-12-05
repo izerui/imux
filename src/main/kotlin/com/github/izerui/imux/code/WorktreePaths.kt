@@ -6,14 +6,33 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
-/** 一次请求的路径视角；普通请求继续使用工程相对路径。 */
-internal data class PathView(val worktreeRoot: String?, val mainRoot: String?) {
+/**
+ * 一次请求的路径视角；普通请求继续使用工程相对路径。
+ * [readGitFile] 用来认出主目录里嵌着的其它 worktree（如 `<主目录>/.claude/worktrees/<名>`）：
+ * 它们的文件本来就是各自副本里的真实路径，不能再拼到这次请求的副本下面。
+ */
+internal data class PathView(
+    val worktreeRoot: String?,
+    val mainRoot: String?,
+    private val readGitFile: (String) -> String? = NO_GIT_FILES,
+) {
+    /** 按目录记下「是否落在本仓库某个 worktree 里」；一次请求里同一目录的文件很多，不重复读盘。 */
+    private val linkedDirectories = HashMap<String, Boolean>()
+
     fun present(absoluteMainPath: String, projectRelative: String): String {
         val target = worktreeRoot ?: return projectRelative
         val root = mainRoot?.let(::normalizeAbsolutePath) ?: return absoluteMainPath
         val path = normalizeAbsolutePath(absoluteMainPath) ?: return absoluteMainPath
         val relative = relativeWithin(path, root) ?: return absoluteMainPath
-        return joinPath(normalizeAbsolutePath(target) ?: return absoluteMainPath, relative)
+        val targetRoot = normalizeAbsolutePath(target) ?: return absoluteMainPath
+        // 已经在这次请求的副本里，或在主目录里嵌着的另一个副本里：原样给出，不再拼接。
+        if (relativeWithin(path, targetRoot) != null || insideLinkedCheckout(path, root)) return absoluteMainPath
+        return joinPath(targetRoot, relative)
+    }
+
+    private fun insideLinkedCheckout(path: String, root: String): Boolean {
+        val directory = normalizeAbsolutePath(joinPath(path, "..")) ?: return false
+        return linkedDirectories.getOrPut(directory) { WorktreePaths(root, readGitFile).map(directory) != null }
     }
 
     val mapped: Boolean get() = worktreeRoot != null
@@ -22,6 +41,8 @@ internal data class PathView(val worktreeRoot: String?, val mainRoot: String?) {
         val DIRECT = PathView(null, null)
     }
 }
+
+private val NO_GIT_FILES: (String) -> String? = { null }
 
 internal data class MappedPath(val mainPath: String, val view: PathView)
 
@@ -49,7 +70,7 @@ internal class WorktreePaths(
                 // IDE 打开的工程本身就在这个 worktree 里：文件已是工程自己的，换到主目录反而落到工程外。
                 if (relativeWithin(base, directory) != null) return null
                 val relative = relativeWithin(path, directory) ?: return null
-                return MappedPath(joinPath(mainRoot, relative), PathView(directory, mainRoot))
+                return MappedPath(joinPath(mainRoot, relative), PathView(directory, mainRoot, readGitFile))
             }
             val parent = normalizeAbsolutePath(joinPath(directory, "..")) ?: return null
             if (parent == directory) return null

@@ -125,4 +125,25 @@ class WorktreePathsTest {
         assertNull("工程根就是副本根", paths("/r/.claude/worktrees/a", linked).map("/r/.claude/worktrees/a/src/F.kt"))
         assertNull("工程根在副本的子目录", paths("/r/.claude/worktrees/a/sub", linked).map("/r/.claude/worktrees/a/sub/F.kt"))
     }
+
+    @Test fun `present 遇到主目录里嵌着的副本时原样返回`() {
+        val result = paths("/r",
+            "/r/.claude/worktrees/a" to "gitdir: /r/.git/worktrees/a",
+            "/r/.claude/worktrees/b" to "gitdir: /r/.git/worktrees/b",
+        ).map("/r/.claude/worktrees/a/src/F.kt")!!
+        assertEquals("本次请求的副本里的文件", "/r/.claude/worktrees/a/src/F.kt",
+            result.view.present("/r/.claude/worktrees/a/src/F.kt", ".claude/worktrees/a/src/F.kt"))
+        assertEquals("另一个副本里的文件", "/r/.claude/worktrees/b/src/G.kt",
+            result.view.present("/r/.claude/worktrees/b/src/G.kt", ".claude/worktrees/b/src/G.kt"))
+        assertEquals("主目录自己的文件照常换回副本", "/r/.claude/worktrees/a/src/H.kt",
+            result.view.present("/r/src/H.kt", "src/H.kt"))
+    }
+
+    @Test fun `present 不把子模块当成另一个副本`() {
+        val result = paths("/r",
+            "/w/a" to "gitdir: /r/.git/worktrees/a",
+            "/r/sub" to "gitdir: ../.git/modules/sub",
+        ).map("/w/a/src/F.kt")!!
+        assertEquals("/w/a/sub/F.kt", result.view.present("/r/sub/F.kt", "sub/F.kt"))
+    }
 }
