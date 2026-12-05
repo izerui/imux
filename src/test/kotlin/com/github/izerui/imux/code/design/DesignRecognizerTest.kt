@@ -1,0 +1,201 @@
+package com.github.izerui.imux.code.design
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class DesignRecognizerTest {
+    private fun type(name: String, dir: String = "app") =
+        TypeRef("app.$name", name, "$dir/$name.kt", 1, true, false, false)
+
+    private val target = type("A")
+    private val other = type("B")
+    private val contract = type("Handler").copy(isAbstract = true)
+
+    private class FakeIndex : DesignIndex {
+        val parents = mutableMapOf<TypeRef, List<TypeRef>>()
+        val implementations = mutableMapOf<TypeRef, List<TypeRef>>()
+        val references = mutableMapOf<TypeRef, Set<String>>()
+        val tests = mutableMapOf<TypeRef, List<String>>()
+        var neighbors = emptyList<TypeRef>()
+        var remaining: () -> Boolean = { true }
+        val queriedContracts = mutableListOf<TypeRef>()
+        override fun supertypes(type: TypeRef) = parents[type].orEmpty()
+        override fun implementations(contract: TypeRef): List<TypeRef> {
+            queriedContracts += contract
+            return implementations[contract].orEmpty()
+        }
+        override fun referencingFiles(type: TypeRef) = references[type].orEmpty()
+        override fun testFilesReferencing(type: TypeRef) = tests[type].orEmpty()
+        override fun typesInDirectory(type: TypeRef) = neighbors
+        override fun timeLeft() = remaining()
+    }
+
+    private fun graph(parent: TypeRef = contract, members: List<TypeRef> = listOf(other, target)) = FakeIndex().apply {
+        parents[target] = listOf(parent)
+        implementations[parent] = members
+    }
+
+    @Test fun `工程接口有两个以上实现就算一套设计`() {
+        val result = DesignRecognizer(graph()).brief(target)
+        assertEquals("app.Handler", result.designs.single().key)
+        assertEquals(listOf("A", "B"), result.designs.single().members.map { it.name })
+        assertTrue(result.complete)
+    }
+
+    @Test fun `工程接口只有一个实现不算设计`() {
+        assertTrue(DesignRecognizer(graph(members = listOf(target))).brief(target).designs.isEmpty())
+    }
+
+    @Test fun `通用父类型一律排除`() {
+        val excluded = listOf(
+            "java.lang.Object", "kotlin.Any", "java.lang.Enum", "kotlin.Enum", "java.lang.Record",
+            "java.lang.Runnable", "java.util.concurrent.Callable", "java.lang.AutoCloseable", "java.io.Closeable",
+            "java.io.Serializable", "java.lang.Cloneable", "java.lang.Comparable", "kotlin.Comparable",
+            "java.lang.Iterable", "kotlin.collections.Iterable", "com.intellij.openapi.Disposable",
+        )
+        assertEquals(excluded.toSet(), UNIVERSAL_SUPERTYPES)
+        assertEquals(listOf("kotlin.Function", "kotlin.jvm.functions.Function"), UNIVERSAL_SUPERTYPE_PREFIXES)
+        for (name in excluded + listOf("kotlin.Function2", "kotlin.jvm.functions.Function1")) {
+            val parent = contract.copy(qualifiedName = name)
+            assertTrue(name, DesignRecognizer(graph(parent)).brief(target).designs.isEmpty())
+        }
+    }
+
+    @Test fun `库契约要有共同登记处才算设计`() {
+        val parent = contract.copy(qualifiedName = "platform.Configurable", inProject = false)
+        val index = graph(parent, listOf(target, other, type("C")))
+        index.implementations.getValue(parent).forEach { index.references[it] = setOf("plugin.xml") }
+        assertEquals(Registry("plugin.xml", 3), DesignRecognizer(index).brief(target).designs.single().registries.first())
+    }
+
+    @Test fun `库契约没有共同登记处不算设计`() {
+        val parent = contract.copy(inProject = false)
+        val index = graph(parent, listOf(target, other, type("C")))
+        index.implementations.getValue(parent).forEach { index.references[it] = setOf("${it.name}.xml") }
+        assertTrue(DesignRecognizer(index).brief(target).designs.isEmpty())
+    }
+
+    @Test fun `测试代码里的父类型不算设计`() {
+        assertTrue(DesignRecognizer(graph(contract.copy(inTest = true))).brief(target).designs.isEmpty())
+    }
+
+    @Test fun `登记处要被至少一半且至少两个同类引用`() {
+        val members = listOf(target, other, type("C"), type("D"))
+        val index = graph(members = members)
+        members.forEachIndexed { i, member ->
+            index.references[member] = setOf("All.xml", target.file, "Test.kt") +
+                (if (i < 2) setOf("X.kt") else emptySet()) + (if (i == 0) setOf("Y.kt") else emptySet())
+        }
+        index.tests[target] = listOf("Test.kt")
+        assertEquals(listOf(Registry("All.xml", 4), Registry("X.kt", 2)),
+            DesignRecognizer(index).brief(target).designs.single().registries)
+        index.implementations[contract] = members + type("E")
+        assertEquals(listOf(Registry("All.xml", 4)), DesignRecognizer(index).brief(target).designs.single().registries)
+    }
+
+    @Test fun `工程外实现与测试实现不凑数`() {
+        val members = listOf(target, other.copy(inTest = true), type("External").copy(inProject = false))
+        assertTrue(DesignRecognizer(graph(members = members)).brief(target).designs.isEmpty())
+    }
+
+    @Test fun `参照例子按非测试非抽象有测试同目录的顺序挑`() {
+        val best = type("Best")
+        val tested = type("Tested", "elsewhere")
+        val abstract = type("Abstract").copy(isAbstract = true)
+        val test = type("Test").copy(inTest = true)
+        val index = graph(members = listOf(target, tested, abstract, test, best))
+        listOf(best, tested, abstract, test).forEach { index.tests[it] = listOf("${it.name}Test.kt") }
+        assertEquals(best, DesignRecognizer(index).brief(target).designs.single().reference)
+        assertEquals(listOf("BestTest.kt"), DesignRecognizer(index).brief(target).designs.single().tests)
+        index.implementations[contract] = listOf(target, tested, abstract, test)
+        assertEquals(tested, DesignRecognizer(index).brief(target).designs.single().reference)
+        index.tests.clear()
+        assertEquals(target, DesignRecognizer(index).brief(target).designs.single().reference)
+    }
+
+    @Test fun `没有所属设计时按同目录同后缀至少三个推测`() {
+        val names = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
+        val index = FakeIndex().apply { neighbors = names }
+        val design = DesignRecognizer(index).brief(names.first()).designs.single()
+        assertEquals("naming:app/*Handler", design.key)
+        assertEquals("Handler", design.namingSuffix)
+        assertNull(design.contract)
+        assertEquals(listOf("BarHandler", "BazHandler", "FooHandler"), design.members.map { it.name })
+        assertEquals(DesignHit(design.key, "*Handler", 3, "edited.kt"), design.hit("edited.kt"))
+    }
+
+    @Test fun `同后缀只有两个不推测`() {
+        val names = listOf(type("FooHandler"), type("BarHandler"))
+        assertTrue(DesignRecognizer(FakeIndex().apply { neighbors = names }).brief(names.first()).designs.isEmpty())
+    }
+
+    @Test fun `命名回退选择够数的最长完整词尾`() {
+        val names = listOf("FooRequestHandler", "BarRequestHandler", "BazRequestHandler", "OtherHandler").map { type(it) }
+        val index = FakeIndex().apply { neighbors = names }
+        assertEquals("RequestHandler", DesignRecognizer(index).brief(names.first()).designs.single().namingSuffix)
+        index.neighbors = listOf(type("FooHandler"), type("BarHandler"), type("Mishandler"))
+        assertTrue(DesignRecognizer(index).brief(index.neighbors.first()).designs.isEmpty())
+    }
+
+    @Test fun `命名回退不混入其他目录测试和外部类型`() {
+        val first = type("FooHandler")
+        val index = FakeIndex().apply {
+            neighbors = listOf(first, type("BarHandler"), type("ElseHandler", "elsewhere"),
+                type("TestHandler").copy(inTest = true), type("ExternalHandler").copy(inProject = false))
+        }
+        assertTrue(DesignRecognizer(index).brief(first).designs.isEmpty())
+    }
+
+    @Test fun `一个类属于两套设计时两套都列出`() {
+        val plugin = type("Plugin")
+        val index = graph().apply {
+            parents[target] = listOf(plugin, contract)
+            implementations[plugin] = listOf(target, other)
+        }
+        val designs = DesignRecognizer(index).brief(target).designs
+        assertEquals("app.Handler", designs[0].key)
+        assertEquals("app.Plugin", designs[1].key)
+        assertEquals(2, designs.size)
+        assertEquals(DesignHit("app.Handler", "Handler", 2, target.file), designs[0].hit(target.file))
+    }
+
+    @Test fun `超时返回已认出的部分并标未查完`() {
+        val plugin = type("Plugin")
+        val index = graph().apply {
+            parents[target] = listOf(contract, plugin)
+            implementations[plugin] = listOf(target, other)
+            remaining = { queriedContracts.isEmpty() }
+        }
+        val result = DesignRecognizer(index).brief(target)
+        assertFalse(result.complete)
+        assertEquals(listOf("app.Handler"), result.designs.map { it.key })
+        assertEquals(listOf(contract), index.queriedContracts)
+    }
+
+    @Test fun `预算开始已耗尽时不查询实现`() {
+        val index = graph().apply { remaining = { false } }
+        val result = DesignRecognizer(index).brief(target)
+        assertFalse(result.complete)
+        assertTrue(result.designs.isEmpty())
+        assertTrue(index.queriedContracts.isEmpty())
+    }
+
+    @Test fun `轻量判断与完整交底认出的设计一致`() {
+        fun check(index: FakeIndex, target: TypeRef, key: String) {
+            val full = DesignRecognizer(index).brief(target)
+            val light = DesignRecognizer(index).brief(target, full = false)
+            assertEquals(listOf(key), full.designs.map { it.key })
+            assertEquals(full.designs.map { it.key }, light.designs.map { it.key })
+            assertNull(light.designs.single().reference)
+            assertTrue(light.designs.single().tests.isEmpty())
+        }
+        check(graph(), target, "app.Handler")
+        val library = contract.copy(inProject = false)
+        check(graph(library).apply {
+            references[target] = setOf("plugin.xml")
+            references[other] = setOf("plugin.xml")
+        }, target, "app.Handler")
+        val names = listOf("FooHandler", "BarHandler", "BazHandler").map { type(it) }
+        check(FakeIndex().apply { neighbors = names }, names.first(), "naming:app/*Handler")
+    }
+}
