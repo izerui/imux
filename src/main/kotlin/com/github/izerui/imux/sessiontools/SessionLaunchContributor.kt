@@ -17,7 +17,9 @@ class SessionLaunchContributor : NamedLaunchContributor {
         check(port > 0)
         val script = if (agentType == AgentType.PI) checkNotNull(piPluginMcpScript()) { "session MCP extension unavailable" } else null
         val service = SessionMcpService.getInstance()
-        val token = service.register(project, tabId, agentType)
+        // 与 CodeLaunchContributor.prepare 读同一项设置：会话挂上了 imux_code 才提醒领设计交底。
+        val codeTools = com.github.izerui.imux.settings.ImuxSettings.getInstance().state.injectCodeTools
+        val token = service.register(project, tabId, agentType, codeTools)
         val url = "http://127.0.0.1:$port$SESSION_MCP_PATH"
         return TerminalLaunchContribution(
             listOf(TerminalMcpServer("imux_session", url, "IMUX_SESSION_TOKEN")),

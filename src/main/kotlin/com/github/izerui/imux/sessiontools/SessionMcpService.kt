@@ -18,16 +18,29 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
+import com.github.izerui.imux.code.CodeNavigator
+import com.github.izerui.imux.code.design.DesignNudgeTracker
+import com.github.izerui.imux.settings.ImuxSettings
+import com.intellij.openapi.application.smartReadAction
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 按终端发放 `imux_session` 凭证；凭证只认启动它的那个标签页，终端关闭时撤销。 */
 @Service(Service.Level.APP)
 class SessionMcpService(val scope: CoroutineScope) : Disposable {
     private val protocols = McpTokenRegistry<SessionMcpProtocol>()
+    /** 每个凭证一份设计提醒后台识别的父任务；撤销凭证时取消。 */
+    private val designJobs = ConcurrentHashMap<String, Job>()
 
-    fun register(project: Project, tabId: String, agentType: AgentType): String {
+    /** [codeTools]：这个会话启动时是否挂上了 imux_code（与 CodeLaunchContributor 读的是同一时刻的设置）。 */
+    fun register(project: Project, tabId: String, agentType: AgentType, codeTools: Boolean): String {
         val tools = PeerSessionTools(
             agentType,
             sessionKey = {
@@ -49,7 +62,17 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             },
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
         )
-        return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
+        val designJob = SupervisorJob(scope.coroutineContext.job)
+        val settings = ImuxSettings.getInstance()
+        val design = DesignNudgeTracker(
+            CoroutineScope(scope.coroutineContext + designJob),
+            // Codex 的钩子要用户先信任工程才生效，imux 不注册，不会走到这里；这里不另按 CLI 过滤。
+            enabled = { codeTools && settings.state.designBriefNudgeEnabled },
+            chinese = { settings.language.isChinese() },
+            resolveFile = { path -> designQuery(project) { CodeNavigator(project).designHitsOfFile(path) } },
+            resolveBrief = { query -> designQuery(project) { CodeNavigator(project).designKeysAt(query) } },
+        )
+        val token = protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
             override suspend fun lifecycle(event: String, sessionId: String) {
@@ -131,11 +154,36 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun disable() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.disable() }
             override suspend fun reviewOnce(agent: String?, instruction: String?) =
                 withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.reviewOnce(agent, instruction) }
+            // 立即返回，识别在后台；不切 EDT，模态窗口开着也不受影响。
+            override suspend fun designToolCompleted(agent: String, tool: String, input: com.google.gson.JsonObject?, failed: Boolean) =
+                design.toolCompleted(agent, tool, input, failed)
+
+            override suspend fun agentEnded(agent: String) = design.agentEnded(agent)
+
+            // 所有 CLI 的轮次结束都到这里（Claude 走钩子，Pi 由扩展发 Stop）。
+            override suspend fun turnEnded() = design.turnEnded()
         }, scope))
+        designJobs[token] = designJob
+        return token
     }
 
     fun protocol(token: String): SessionMcpProtocol? = protocols[token]
-    fun revoke(token: String) = protocols.revoke(token)
+    fun revoke(token: String) {
+        protocols.revoke(token)
+        designJobs.remove(token)?.cancel()
+    }
+
+    /** 设计识别要读 PSI、要索引：放进 smartReadAction，最多 5 秒；出错、超时、工程已关都只当「没认出」。 */
+    private suspend fun <T> designQuery(project: Project, block: () -> List<T>): List<T> {
+        if (project.isDisposed) return emptyList()
+        return try {
+            withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS) { smartReadAction(project) { block() } } ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     /** 智能体自己开关了结对，留一条用户看得见的记录。 */
     private fun notifySwitched(project: Project, tabId: String, partner: AgentType?) {
@@ -158,10 +206,13 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
 
     override fun dispose() {
         protocols.clear()
+        designJobs.values.forEach { it.cancel() }
+        designJobs.clear()
     }
 
     companion object {
         private const val NOTIFICATION_GROUP = "imux.turnCompleted"
+        private const val DESIGN_QUERY_TIMEOUT_MS = 5_000L
         fun getInstance(): SessionMcpService = ApplicationManager.getApplication().getService(SessionMcpService::class.java)
     }
 }

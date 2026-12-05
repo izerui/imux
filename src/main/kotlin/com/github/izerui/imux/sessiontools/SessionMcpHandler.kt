@@ -1,5 +1,6 @@
 package com.github.izerui.imux.sessiontools
 
+import com.github.izerui.imux.code.design.DESIGN_HOOK_INPUT_FIELDS
 import com.github.izerui.imux.mcp.LocalMcpHandler
 import com.github.izerui.imux.mcp.McpRequestTooLargeException
 import com.google.gson.JsonObject
@@ -38,6 +39,8 @@ internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use
             }
             // 进度提醒只要工具名；字段异常时只丢这一项，不能让整个钩子失败。
             "tool_name" -> optionalString(reader)?.takeIf { it.length <= 256 }?.let { result.addProperty(name, it) }
+            // 设计交底提醒只要定位参数（改动的文件、领交底的位置）；Write 的正文等一律跳过，不进内存。
+            "tool_input" -> toolInputLocation(reader)?.let { result.add(name, it) }
             else -> reader.skipValue()
         }
     }
@@ -45,6 +48,27 @@ internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use
     require(reader.peek() == JsonToken.END_DOCUMENT)
     require(result.has("hook_event_name"))
     result
+}
+
+/** 只留 [DESIGN_HOOK_INPUT_FIELDS] 里的短字符串与数字；不是对象或一个都没有时为 null。 */
+private fun toolInputLocation(reader: JsonReader): JsonObject? {
+    if (reader.peek() != JsonToken.BEGIN_OBJECT) return null.also { reader.skipValue() }
+    val result = JsonObject()
+    reader.beginObject()
+    while (reader.hasNext()) {
+        val name = reader.nextName()
+        val token = reader.peek()
+        if (name !in DESIGN_HOOK_INPUT_FIELDS || (token != JsonToken.STRING && token != JsonToken.NUMBER)) {
+            reader.skipValue()
+            continue
+        }
+        val value = reader.nextString()
+        if (value.length > 4096) continue
+        if (token == JsonToken.NUMBER) value.toIntOrNull()?.let { result.addProperty(name, it) }
+        else result.addProperty(name, value)
+    }
+    reader.endObject()
+    return result.takeIf { it.size() > 0 }
 }
 
 private fun optionalString(reader: JsonReader): String? =
