@@ -1,11 +1,11 @@
 package com.github.izerui.imux.speech
 
+import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.speech.ui.SpeechSessionTool
 import com.github.izerui.imux.speech.ui.SpeechTerminalNotice
 import com.github.izerui.imux.terminal.Notice
 import com.github.izerui.imux.terminal.NoticeSink
-import com.github.izerui.imux.terminal.NoticeTone
 import com.intellij.openapi.project.Project
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

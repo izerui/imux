@@ -2,6 +2,7 @@ package com.github.izerui.imux.speech.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.speech.SpeechService
 import com.github.izerui.imux.speech.SpeechSettings
 import com.github.izerui.imux.speech.SpeechSnapshot
@@ -11,7 +12,6 @@ import com.github.izerui.imux.terminal.Notice
 import com.github.izerui.imux.terminal.NoticeAction
 import com.github.izerui.imux.terminal.NoticeSink
 import com.github.izerui.imux.terminal.NoticeSource
-import com.github.izerui.imux.terminal.NoticeTone
 import com.github.izerui.imux.terminal.SessionDecorator
 import com.github.izerui.imux.terminal.SessionTool
 import com.github.izerui.imux.terminal.ToolState

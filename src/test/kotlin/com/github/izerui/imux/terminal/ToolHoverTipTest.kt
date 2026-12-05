@@ -1,6 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.NoticeTone
 import com.intellij.ide.ui.laf.darcula.DarculaLaf
 import com.intellij.mock.MockApplication
 import com.intellij.openapi.application.ApplicationManager

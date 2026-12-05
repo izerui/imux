@@ -2,7 +2,7 @@ package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
-import com.github.izerui.imux.terminal.NoticeTone
+import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.terminal.SessionTool
 import com.github.izerui.imux.terminal.ToolState
 import com.github.izerui.imux.terminal.ToolVisibility

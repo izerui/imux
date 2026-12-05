@@ -1,7 +1,6 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.voice.VoiceState
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,7 +43,7 @@ class VoiceSessionToolTest {
             val recording = state == VoiceState.STARTING || state == VoiceState.RECORDING
             assertEquals(
                 "$state：" + if (recording) "录音中红框" else "没有框",
-                if (recording) com.github.izerui.imux.terminal.NoticeTone.LIVE else null,
+                if (recording) com.github.izerui.imux.icons.NoticeTone.LIVE else null,
                 presentation.tone,
             )
         }

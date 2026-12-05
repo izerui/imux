@@ -48,8 +48,6 @@ class PackageLayeringSourceTest {
         "terminal/SessionTrailOverlay.kt -> overview" to "总览浮层",
         "terminal/SessionTrailOverlay.kt -> overview.report" to "总览浮层里的会话报告",
         "terminal/ToggleSessionTrailAction.kt -> overview" to "总览浮层开关",
-        // 按钮配色按提示色调取：色调（NoticeTone）是终端挂件接口的一部分，上色缓存放在图标包里统一管理。
-        "icons/AgentIcons.kt -> terminal" to "按提示色调给图标上色",
     )
 
     /** 技改过程中尚未处理的现状。每完成一步删去对应条目；技改已完成，保持为空，新的例外要么修掉要么写明理由放进上面。 */

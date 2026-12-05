@@ -3,6 +3,7 @@ package com.github.izerui.imux.terminal
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.peer.PeerCoordinator
 import com.github.izerui.imux.peer.PeerMcpConfig

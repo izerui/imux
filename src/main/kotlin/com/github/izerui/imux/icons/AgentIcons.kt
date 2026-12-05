@@ -1,12 +1,12 @@
 package com.github.izerui.imux.icons
 
-import com.intellij.util.IconUtil
-import com.intellij.ui.JBColor
 import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.JBColor
 import com.intellij.ui.RowIcon
+import com.intellij.util.IconUtil
 import java.awt.Component
 import java.awt.Graphics
 import java.awt.Graphics2D
@@ -97,10 +97,10 @@ internal object AgentIcons {
      */
     fun tinted(
         base: Icon,
-        tone: com.github.izerui.imux.terminal.NoticeTone,
+        tone: NoticeTone,
     ): Icon = tintedCache.computeIfAbsent(base to tone) { (icon, t) -> IconUtil.colorize(icon, toneColor(t)) }
 
-    private val tintedCache = ConcurrentHashMap<Pair<Icon, com.github.izerui.imux.terminal.NoticeTone>, Icon>()
+    private val tintedCache = ConcurrentHashMap<Pair<Icon, NoticeTone>, Icon>()
 
     /**
      * 进行中不再换成通用的转圈，而是让各自的图标动起来（蓝色），几个功能同时在忙也认得出是谁：
@@ -113,7 +113,7 @@ internal object AgentIcons {
     private fun busy(vararg frames: String): Icon =
         AnimatedIcon(
             BUSY_FRAME_MS,
-            *frames.map { IconUtil.colorize(IconLoader.getIcon("/icons/$it.svg", javaClass), toneColor(com.github.izerui.imux.terminal.NoticeTone.INFO)) }
+            *frames.map { IconUtil.colorize(IconLoader.getIcon("/icons/$it.svg", javaClass), toneColor(NoticeTone.INFO)) }
                 .toTypedArray(),
         )
 
@@ -247,10 +247,10 @@ private const val SPEAK_FRAME_MS = 320
 private const val BUSY_FRAME_MS = 320
 
 /** 新 UI 的绿、蓝、黄，浅色 / 深色主题各一份；与按钮底色（Banner 配色）同一色系。 */
-private fun toneColor(tone: com.github.izerui.imux.terminal.NoticeTone): JBColor =
+private fun toneColor(tone: NoticeTone): JBColor =
     when (tone) {
-        com.github.izerui.imux.terminal.NoticeTone.SUCCESS -> JBColor(0x208A3C, 0x57965C)
-        com.github.izerui.imux.terminal.NoticeTone.INFO -> JBColor(0x3574F0, 0x548AF7)
-        com.github.izerui.imux.terminal.NoticeTone.WARNING -> JBColor(0xC27D04, 0xD6AE58)
-        com.github.izerui.imux.terminal.NoticeTone.LIVE -> ACTIVE_RED
+        NoticeTone.SUCCESS -> JBColor(0x208A3C, 0x57965C)
+        NoticeTone.INFO -> JBColor(0x3574F0, 0x548AF7)
+        NoticeTone.WARNING -> JBColor(0xC27D04, 0xD6AE58)
+        NoticeTone.LIVE -> ACTIVE_RED
     }
