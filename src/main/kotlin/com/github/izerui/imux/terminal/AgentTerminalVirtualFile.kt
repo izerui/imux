@@ -45,6 +45,9 @@ class AgentTerminalVirtualFile(
     /** 右上角会话轨迹面板是否展开。放在会话上：拖动标签页重建编辑器后保持。 */
     var trailExpanded: Boolean = false
 
+    /** 用户按 × 收起的提示（来源 → 提示的 key）。放在会话上：拖动标签页重建编辑器后不再冒出来。只在 EDT 上读写。 */
+    internal val dismissedNotices: MutableMap<NoticeSource, String> = java.util.EnumMap(NoticeSource::class.java)
+
     init {
         // 一个会话只对应一个编辑器：终端组件只有一份，分屏出的第二个编辑器会把它挪走，
         // 让原分屏变空白；关掉任一分屏又会被当成关闭标签而结束会话。平台的分屏动作、

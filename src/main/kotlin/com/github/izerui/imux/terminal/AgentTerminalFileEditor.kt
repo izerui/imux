@@ -263,6 +263,9 @@ class AgentTerminalFileEditor(
         }
 
     init {
+        // 收起记录放在会话上：拖动、移动标签重建编辑器后，用户收起的提示不再冒出来
+        noticeOverlay.useDismissalStore(virtualFile.dismissedNotices)
+        voiceNoticeOverlay.useDismissalStore(virtualFile.dismissedNotices)
         ImuxSettings.getInstance().addLanguageListener(this) {
             scrollToBottomAction.templatePresentation.text = ImuxBundle.message("action.scroll.bottom.text")
             scrollToBottomAction.templatePresentation.description =
