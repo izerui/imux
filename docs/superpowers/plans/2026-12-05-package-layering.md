@@ -1,0 +1,84 @@
+# 包结构分层技改 Implementation Plan
+
+**Goal:** 在不改变任何功能逻辑的前提下，把放错位置的十几个文件和函数搬到该在的包里，解开包之间互相引用的大圈；之后再单独修复复查中发现的缺陷。
+
+**依据:** 2026-12-05 全工程复查（启动链路、会话工具服务、终端宿主耦合、会话监控与进程探测四路），以及按符号引用计算的包依赖图。
+
+## 保留不动的既有设计
+
+- 终端是宿主，功能通过 `sessionDecorator` / `terminalLaunchContributor` 扩展点挂进来（`TerminalDecouplingSourceTest`）。
+- 手机桥接是旁路：别处不得引用 `bridge`；`bridge/core` 不碰 IntelliJ API 与 `AgentType`；渠道子包互不引用（`BridgeIsolationSourceTest`、`ChannelIsolationSourceTest`）。
+- `mcp/` 是中立的 MCP 底座。
+- 设置页集中在 `settings` 下（本次只把页面挪进 `settings/ui` 子包，约定不变；桥接的设置页因隔离规则仍在桥接内）。
+- `SessionMonitor` 是每个工程的总调度（创建 `PeerCoordinator`、指挥 `TerminalHost`），它与终端互相引用属于总调度的本性，保留。
+- 进度总览浮层（`SessionTrailOverlay`）继续直接写在终端里：为唯一使用者造叠加层接口得不偿失。
+
+## 目标分层（下层不得引用上层）
+
+| 层 | 包 |
+| --- | --- |
+| 0 基础 | 根包（`ImuxBundle`）、`model`、`settings`（数据）、`shell`（新）、`mcp`、`project`、`icons`、`watch` |
+| 1 数据 | `session`、`turn`、`progress` |
+| 2 启动 | `launch`（新） |
+| 3 调度 | `monitor` |
+| 4 宿主 | `terminal` |
+| 5 功能 | `agent`、`code`、`lsp`、`speech`、`voice`、`peer`、`overview`、`clarification`、`toolwindow`、`frame`、`update`、`bridge` |
+| 6 汇总 | `sessiontools`（新）、`settings/ui` |
+
+有意保留的跨层引用（记入护栏白名单并写明理由）：根包 ↔ `settings`（文案要读插件语言）、`monitor` ↔ `terminal` / `peer`（总调度）、`terminal` → `peer` / `overview` / `clarification`（结对按钮与总览浮层直接挂在编辑器上，见下文「本轮不做」）。
+
+## 约束
+
+- **只搬家与改名**：函数体不改；只改 `package`、`import`、`plugin.xml` 的类名、测试里写死的源文件路径。
+- **对外名字一律不变**：MCP 服务名 `imux_session`、工具名、路径 `/imux/session-mcp`、环境变量 `IMUX_SESSION_URL/TOKEN`、钩子匹配名、扩展点 `qualifiedName`、文案键、界面文字。
+- 现有测试的断言一条不改；测试文件随被测代码搬到对应包。
+- 每步一个提交，提交前：`./gradlew test` 全绿、IDE 编译与 lint 通过、护栏白名单删去该步对应条目。
+
+## 步骤
+
+### 第 0 步：结构护栏测试
+`src/test/kotlin/com/github/izerui/imux/PackageLayeringSourceTest.kt`：按目标分层扫描 `src/main/kotlin` 的 import 与全限定名引用，凡下层引用上层且不在白名单里即失败。白名单先登记现状，之后每步删条目。另有断言防恒真：扫到的文件数、每个包都有层级归属（新出现的包未归层直接失败）、白名单里不得有已不存在的条目。
+
+### 第 1 步：`shell` 包
+搬入：`terminal/ShellDialect.kt` 全部；`terminal/AgentCommand.kt` 中的 `resolveShell`、`shellExecutableOf`、`looksLikePosixShell` 及其常量、`singleQuote`；`lsp/BinaryProbe.kt` 中的 `buildProbeScript`、`parseProbeOutput`。解开 `session → terminal`、`lsp ↔ terminal`。
+
+### 第 2 步：`launch` 包
+搬入：`terminal/AgentCommand.kt` 其余部分、`terminal/IdeaMcpSupport.kt`、`terminal/PiReporterScript.kt`、`TerminalMcpServer` 数据类。扩展点接口 `TerminalLaunchContributor` 留在终端。
+
+### 第 3 步：统一「往终端提交一段文字」
+`peer.trySendPeerFeedback`、`bridge/terminal/ImuxTerminalSessionPort.submitText`、`voice/VoiceTerminalSink` 内联的同一写法（`requireBracketedPasteMode` + 可选 `shouldExecute` + `trySend`）收拢为终端宿主提供的一个函数，调用方逐字节等价。澄清不再借结对的函数。
+
+### 第 4 步：`sessiontools` 包
+`peer/mcp` 的通用部分（`PeerMcpHandler`、`PeerMcpProtocol`、`PeerMcpService`、`PeerLaunchContributor`）搬入并改名为 `SessionMcp*`；`PeerToolResult` 改通用名放进 `sessiontools`；`SpeechToolAction` 搬回 `speech`；`PeerSessionTools`、`defaultPeerPartner` 留在 `peer`。同步 `plugin.xml` 两处注册与 `ProgressWiringTest`、`ContinuousDictationWiringTest` 里的源文件路径。
+
+### 第 5 步：零散反向引用
+- `defaultPeerPromptForLanguage`：从设置页文件搬到设置数据层。
+- `session/PiSessionReportHandler` → `monitor`（同步 `plugin.xml`）。
+- `overview.toolActionText` 及其依赖 → `agent`（澄清与总览共用）。
+- `icons` 不再引用 `terminal.NoticeTone`。
+- `closeNonSessionEditors` / `hasClosableEditors` → `terminal`。
+- 各 `*Configurable` → `settings/ui`（同步 `plugin.xml` 与读源码的测试路径）。
+
+### 本轮不做
+- 结对按钮改成挂件：需要给挂件接口补单个按钮刷新、结果小标签、提示可见性等能力，会碰到刷新时机，下一轮单独做。
+- 三套「后台跑一次 CLI」合并：合并即改逻辑。
+- 总览浮层改成挂件。
+
+## 缺陷修复（技改完成后单独提交，每条先写失败测试）
+
+第一档（已对过代码）：
+1. 模态窗口打开时 `report_progress`、朗读开关、结对四个工具被卡住：`PeerMcpService` 中这几处 `Dispatchers.EDT` 未带 `ModalityState.any()`。
+2. 挂件按钮 `state()` / `visible()` / `perform()` 出错会让终端标签打不开：`TerminalNoticeOverlay` 未像 `collectSafely` 那样容错。
+3. Windows PowerShell 下重新生成标题：空参数与双引号未走 `quoteEmbeddingDoubleQuotes`；stderr 被丢弃。
+4. Windows 上 Pi 会话归属判断未归一化路径（`PiSessionReader`、`piReportBelongsToProject`）。
+5. 副驾驶不追踪审查中起的后台进程；Claude 副驾驶不清理临时目录。
+
+第二档（修前再核实）：macOS `lsof` 未加 `-n -P`；漂移重试窗口实际约 5 秒；换 key 时进度被清零；设置页开着时 MCP 改听写被写回；续聊旧 Codex 会话列表不刷新；`review_once` 取消路径说明缺失、单次审查时结对状态显示已开启。
+
+第三档（影响小）：拖动标签后已收起提示重现；点提示条收不起轨迹；快捷键可展开不可用的轨迹；Pi 上报端点失败后永不重试；副驾驶提示词写入失败被静默；几个按会话存的表只增不减。
+
+## 验证
+
+- 每步：`./gradlew test` 全绿，IDE 编译与 lint，护栏白名单收缩。
+- 全部完成：`./gradlew verifyPlugin`；沙箱 IDE 手动走一遍——三种 CLI 各开会话、LSP 体检页、结对与单次审查、重新生成标题、AI 上报进度与开关朗读、手机绑定收发。
+- Windows 相关修复需在真机验证。
