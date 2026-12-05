@@ -10,6 +10,26 @@ import org.junit.Test
 
 class ImuxSettingsTest {
     @Test
+    fun `旧配置中的交底开关被忽略且代码工具与进度偏好保留`() {
+        for (legacyValue in listOf(true, false)) {
+            val xml = com.intellij.openapi.util.JDOMUtil.load("""
+                <State>
+                  <option name="designBriefNudgeEnabled" value="$legacyValue" />
+                  <option name="injectCodeTools" value="false" />
+                  <option name="progressNudgeEnabled" value="false" />
+                </State>
+            """.trimIndent())
+            val settings = ImuxSettings()
+            settings.loadState(com.intellij.util.xmlb.XmlSerializer.deserialize(xml, ImuxSettings.State::class.java))
+            assertFalse("旧值=$legacyValue 不改变代码工具偏好", settings.state.injectCodeTools)
+            assertFalse("旧值=$legacyValue 不改变进度偏好", settings.state.progressNudgeEnabled)
+            val saved = com.intellij.util.xmlb.XmlSerializer.serialize(settings.state)
+            assertFalse("旧值=$legacyValue 不再保存已移除开关",
+                saved.getChildren("option").any { it.getAttributeValue("name") == "designBriefNudgeEnabled" })
+        }
+    }
+
+    @Test
     fun `session close confirmation is enabled by default`() {
         assertTrue(ImuxSettings().state.confirmBeforeClosingSession)
     }
@@ -71,11 +91,6 @@ class ImuxSettingsTest {
     @Test
     fun `查调用链工具默认开启`() {
         assertEquals(true, ImuxSettings().state.injectCodeTools)
-    }
-
-    @Test
-    fun `设计交底提醒默认打开`() {
-        assertTrue(ImuxSettings.State().designBriefNudgeEnabled)
     }
 
     // region pendingLanguage / effectiveLanguage

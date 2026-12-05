@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 智能体在本仓库的 Git worktree 里传路径时，`imux_code` 五个工具与设计交底提醒都换算到主目录回答，结果路径换回 worktree，对智能体只字不提 worktree。
+**Goal:** 智能体在本仓库的 Git worktree 里传路径时，`imux_code` 四个工具都换算到主目录回答，结果路径换回 worktree，对智能体只字不提 worktree。
 
-**Architecture:** 纯逻辑 `WorktreePaths` 从路径向上找 `.git` 文件认出本仓库 worktree 并做双向换算；`CodeMcpService` 在查询入口换算输入、把请求上下文 `PathView` 传给 `CodeNavigator`；所有结果路径经 `PathView.present` 统一输出；提醒入口复用同一换算。
+**Architecture:** 纯逻辑 `WorktreePaths` 从路径向上找 `.git` 文件认出本仓库 worktree 并做双向换算；`CodeMcpService` 在查询入口换算输入、把请求上下文 `PathView` 传给 `CodeNavigator`；所有结果路径经 `PathView.present` 统一输出。
 
 **Tech Stack:** Kotlin、IntelliJ Platform 262、JUnit 4。
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 只支持 262+，不用反射，只用公开 API。
-- 智能体能读到的任何文字（工具说明、引导词、工具结果与失败信息、提醒文字）不得出现 "worktree"（不区分大小写）；对外文档不改。代码注释可以说明。
+- 智能体能读到的任何文字（工具说明、引导词、工具结果与失败信息）不得出现 "worktree"（不区分大小写）；对外文档不改。代码注释可以说明。
 - 不启动进程，只读文件；路径统一正斜杠；Windows 盘符比较不区分大小写。
 - 测试只用 JUnit 4，中文反引号方法名；含"任何/都/两/一律/全部/各"的用例名每支独立断言；分派逻辑断言要能区分"走了这支没结果"与"没走这支"。
 - 未换算的请求行为与现在完全一致（已有测试全部保持通过）。
@@ -82,7 +82,6 @@ internal fun readGitFileFromDisk(directory: String): String?
 **Files:**
 - Modify: `src/main/kotlin/com/github/izerui/imux/code/CodeMcpService.kt`（`ProjectCodeBackend.run` 入口换算、把 `PathView` 交给 `CodeNavigator`）
 - Modify: `src/main/kotlin/com/github/izerui/imux/code/CodeNavigator.kt`（构造参数 `pathView: PathView = PathView.DIRECT`；`relativePath` 改为经 `pathView.present`；`symbolAt` 行号容错；`openFile` 换算后找不到时返回 `not_indexed`）
-- Modify: `src/main/kotlin/com/github/izerui/imux/code/design/PsiDesignIndex.kt`（删除重复的 `relativePath`，改用 `CodeNavigator` 传入的路径函数）
 - Test: `src/test/kotlin/com/github/izerui/imux/code/WorktreeWiringSourceTest.kt`（新）、`src/test/kotlin/com/github/izerui/imux/code/NearbySymbolTest.kt`（新）、`src/test/kotlin/com/github/izerui/imux/code/NoWorktreeWordingTest.kt`（新）
 
 **Interfaces:**
@@ -100,28 +99,9 @@ internal const val NOT_INDEXED_MESSAGE = "The IDE has not indexed this file. Que
 
 - [ ] **Step 1: 写失败的测试**
   - `NearbySymbolTest`：`给定行有名字时就用给定行`、`名字下移时找到最近的下方行`、`名字上移时找到最近的上方行`、`超出窗口返回空`、`只认整词不认子串`（`Foo` 不匹配 `FooBar`）。
-  - `WorktreeWiringSourceTest`（`SourceCode`）：`五个查询都先换算路径再查`（references、callHierarchy、typeHierarchy、fileOutline、designBrief 五个方法体各断言一次经过换算入口）；`结果路径只经一个输出函数`（`PsiDesignIndex.kt` 不再含 `fun relativePath`；`CodeNavigator.kt` 的 `relativePath` 体内调用 `pathView.present`）；`库路径不随请求改写`（`present` 的单测已在 Task 1，这里断言 jar 路径分支不经过 `present`：`"!/" in resolved` 分支源码不引用 `pathView`）；`行号容错只在换算过的请求里启用`（`symbolAt` 中 `nearestLineWithSymbol` 调用被 `pathView.mapped` 条件包住）。
-  - `NoWorktreeWordingTest`：`智能体读到的文字都不提 worktree`——对 `CodeMcpProtocol.tools()` 序列化文本、`agentGuidance` 中英 × WORKER/INVESTIGATOR × codeTools/ideaMcp 组合、`designNudgeText` 中英（单设计与多设计）、`NOT_INDEXED_MESSAGE` 各自断言不含 "worktree"（`lowercase()` 后判断），每类一条断言。
+  - `WorktreeWiringSourceTest`（`SourceCode`）：`四个查询都先换算路径再查`（references、callHierarchy、typeHierarchy、fileOutline 四个方法体各断言一次经过换算入口）；`结果路径只经一个输出函数`（`CodeNavigator.kt` 的 `relativePath` 体内调用 `pathView.present`）；`库路径不随请求改写`（`present` 的单测已在 Task 1，这里断言 jar 路径分支不经过 `present`：`"!/" in resolved` 分支源码不引用 `pathView`）；`行号容错只在换算过的请求里启用`（`symbolAt` 中 `nearestLineWithSymbol` 调用被 `pathView.mapped` 条件包住）。
+  - `NoWorktreeWordingTest`：`智能体读到的文字都不提 worktree`——对 `CodeMcpProtocol.tools()` 序列化文本、`agentGuidance` 中英 × WORKER/INVESTIGATOR × codeTools/ideaMcp 组合、`NOT_INDEXED_MESSAGE` 各自断言不含 "worktree"（`lowercase()` 后判断），每类一条断言。
 - [ ] **Step 2: 运行确认失败** — `./gradlew test --tests 'com.github.izerui.imux.code.*'`
 - [ ] **Step 3: 实现**
 - [ ] **Step 4: 运行确认通过**；`./gradlew compileKotlin`
 - [ ] **Step 5: Commit** — `feat(code): 代码工具按 worktree 换算路径进出`
-
----
-
-### Task 3: 设计交底提醒接上换算
-
-**Files:**
-- Modify: `src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt:77-78, 189-`（`designQuery` 前换算编辑文件与领交底位置，`CodeNavigator(project, deadline, mapped.view)`）
-- Test: 扩充 `src/test/kotlin/com/github/izerui/imux/code/WorktreeWiringSourceTest.kt`
-
-**Interfaces:**
-- Consumes: Task 1 `WorktreePaths`；Task 2 `CodeNavigator(project, scanDeadline, pathView)`
-
-`resolveFile`：`path` 先 `map`；有结果用 `mainPath` 识别、`pathView = view`（于是 `DesignHit.file` 为 worktree 路径），磁盘同步针对 `mainPath`。`resolveBrief`：`query.file` 同样换算后识别。
-
-- [ ] **Step 1: 写失败的测试**（`SourceCode`）：`提醒的两条识别都先换算路径`——`resolveFile` 与 `resolveBrief` 各一条断言，二者都经过同一个换算函数并把 `view` 交给 `CodeNavigator`。
-- [ ] **Step 2: 运行确认失败**
-- [ ] **Step 3: 实现**（换算函数与 Task 2 的 `ProjectCodeBackend` 共用，不复制）
-- [ ] **Step 4: 运行确认通过**；全量 `./gradlew test`
-- [ ] **Step 5: Commit** — `feat(design): 设计交底提醒按 worktree 换算路径`

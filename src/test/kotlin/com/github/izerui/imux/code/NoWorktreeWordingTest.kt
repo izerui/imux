@@ -2,8 +2,6 @@ package com.github.izerui.imux.code
 
 import com.github.izerui.imux.SourceCode
 import java.io.File
-import com.github.izerui.imux.code.design.DesignHit
-import com.github.izerui.imux.code.design.designNudgeText
 import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.agentGuidance
 import org.junit.Assert.assertFalse
@@ -23,18 +21,11 @@ class NoWorktreeWordingTest {
             }
         }
 
-        val one = listOf(DesignHit("k1", "Configurable", 3, "src/A.kt"))
-        val two = one + DesignHit("k2", "Action", 5, "src/B.kt")
-        for (chinese in listOf(true, false)) {
-            clean("单设计提醒 chinese=$chinese", designNudgeText(chinese, one))
-            clean("多设计提醒 chinese=$chinese", designNudgeText(chinese, two))
-        }
-
         clean("未索引失败信息", NOT_INDEXED_MESSAGE)
 
         val directory = File("src/main/kotlin/com/github/izerui/imux/code")
         org.junit.Assert.assertTrue("源码目录必须存在", directory.isDirectory)
-        // 包括 design 子目录；只检查字符串，不把标识符或注释当成对外文案。
+        // 只检查字符串，不把标识符或注释当成对外文案。
         val literals = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"")
         for (file in directory.walkTopDown().filter { it.isFile && it.extension == "kt" }) {
             for (match in literals.findAll(SourceCode(file.path).normalized)) {

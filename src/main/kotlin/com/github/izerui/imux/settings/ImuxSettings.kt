@@ -99,12 +99,6 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
          */
         var progressNudgeEnabled: Boolean by property(true)
 
-        /**
-         * 是否在 AI 改了属于某套已有设计的文件后，悄悄提醒它先用 design_brief 领一份设计交底。
-         * 只对挂上了 imux_code 的会话生效；关闭后正在运行的会话立即不再提醒。Codex 不做提醒。
-         */
-        var designBriefNudgeEnabled: Boolean by property(true)
-
         /** Agent 开关使用显式字段持久化；枚举名不是配置文件契约。 */
         var claudeEnabled: Boolean by property(true)
         var codexEnabled: Boolean by property(true)

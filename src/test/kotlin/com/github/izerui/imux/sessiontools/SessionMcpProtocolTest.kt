@@ -32,17 +32,6 @@ class SessionMcpProtocolTest {
             return nudge
         }
         override suspend fun backgroundReturned() { calls += "background" }
-        /** 设计提醒的调用单独记，免得打乱上面只关心进度的断言。 */
-        val designCalls = mutableListOf<String>()
-        val designInputs = mutableListOf<JsonObject?>()
-        var designNudge: String? = null
-        override suspend fun designToolCompleted(agent: String, tool: String, input: JsonObject?, failed: Boolean): String? {
-            designCalls += "design:$agent:$tool:$failed"
-            designInputs += input
-            return designNudge
-        }
-        override suspend fun agentEnded(agent: String) { designCalls += "agentEnded:$agent" }
-        override suspend fun turnEnded() { designCalls += "turnEnded" }
         override suspend fun reportStarting() { calls += "reportStarting" }
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
@@ -60,8 +49,13 @@ class SessionMcpProtocolTest {
             assertEquals("$event:main", backend.calls.last())
         }
         assertEquals(3, backend.calls.size)
-        protocol.receive(json("""{"hook_event_name":"Stop","session_id":"main","agent_id":"child"}""")).body!!.await()
-        assertEquals("子代理结束不能关闭主会话进度", 3, backend.calls.size)
+        for (event in listOf("UserPromptSubmit", "Stop", "StopFailure")) {
+            val reply = protocol.receive(hook("""{"hook_event_name":"$event","session_id":"main","agent_id":"child"}""")).body!!.await()
+            assertEquals(JsonObject(), reply)
+            assertEquals("子代理 $event 不能改变主会话进度", 3, backend.calls.size)
+            protocol.receive(hook("""{"hook_event_name":"$event"}""")).body!!.await()
+            assertEquals("没有会话号的 $event 不改变进度", 3, backend.calls.size)
+        }
     }
 
     @Test fun `进度钩子配置沿用会话凭证并保持短超时`() {
@@ -244,108 +238,32 @@ class SessionMcpProtocolTest {
         assertEquals(listOf("tool:Bash:false"), backend.calls)
     }
 
-    @Test fun `子代理的工具完成只取设计提醒不取进度提醒`() = runBlocking {
-        val backend = Backend().apply { nudge = "进度"; designNudge = "设计" }
-        val reply = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","agent_id":"child","tool_name":"Read"}""")).body!!.await()
-        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"设计"}}"""), reply)
-        assertTrue("进度提醒未被调用", backend.calls.isEmpty())
-        assertEquals(listOf("design:child:Read:false"), backend.designCalls)
-    }
-
-    @Test fun `钩子把代理和工具参数交给设计提醒`() = runBlocking {
-        val backend = Backend()
-        SessionMcpProtocol(backend, this).receive(hook(
-            """{"hook_event_name":"PostToolUse","session_id":"main","agent_id":"a7","tool_name":"Edit","tool_input":{"file_path":"/p/A.kt","old_string":"x","new_string":"y"}}"""
-        )).body!!.await()
-        assertEquals(listOf("design:a7:Edit:false"), backend.designCalls)
-        assertEquals(json("""{"file_path":"/p/A.kt"}"""), backend.designInputs.single())
-        SessionMcpProtocol(backend, this).receive(hook(
-            """{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read"}"""
-        )).body!!.await()
-        assertEquals("主会话记为空代理名", "design::Read:false", backend.designCalls.last())
-        assertNull("没有参数时传 null", backend.designInputs.last())
-    }
-
-    @Test fun `进度提醒和设计提醒同时有时拼成一段`() = runBlocking {
-        val backend = Backend().apply { nudge = "进度"; designNudge = "设计" }
-        val reply = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read"}""")).body!!.await()
-        assertEquals("进度\n\n设计", reply.getAsJsonObject("hookSpecificOutput")["additionalContext"].asString)
-    }
-
-    @Test fun `Pi 的请求把设计提醒放进单独字段而进度提醒仍在附加上下文`() = runBlocking {
-        val backend = Backend().apply { nudge = "进度"; designNudge = "设计" }
-        val both = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
-        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"进度"},"imuxDesignNudge":"设计"}"""), both)
-        backend.nudge = null
-        val designOnly = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
-        assertEquals(json("""{"imuxDesignNudge":"设计"}"""), designOnly)
-        backend.designNudge = null
-        val none = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"pi"}""")).body!!.await()
-        assertEquals(JsonObject(), none)
-    }
-
-    @Test fun `不是 Pi 的请求不出现单独的设计提醒字段`() = runBlocking {
-        val backend = Backend().apply { designNudge = "设计" }
-        val reply = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","tool_name":"Read","imux_client":"other"}""")).body!!.await()
-        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"设计"}}"""), reply)
-    }
-
-    @Test fun `进度提醒出错时设计提醒照常送出`() = runBlocking {
-        val backend = Backend().apply { nudgeError = true; designNudge = "设计" }
-        val reply = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUse","session_id":"main","tool_name":"Read"}""")).body!!.await()
-        assertEquals("设计", reply.getAsJsonObject("hookSpecificOutput")["additionalContext"].asString)
-    }
-
-    @Test fun `工具出错时两种提醒都不回`() = runBlocking {
-        val backend = Backend().apply { nudge = "进度"; designNudge = "设计" }
-        val reply = SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"PostToolUseFailure","session_id":"main","tool_name":"Edit"}""")).body!!.await()
-        assertEquals(JsonObject(), reply)
-        assertEquals("进度照常计数", listOf("tool:Edit:true"), backend.calls)
-        assertEquals("设计照常收到", listOf("design::Edit:true"), backend.designCalls)
-    }
-
-    @Test fun `子代理结束时通知设计提醒清理`() = runBlocking {
-        val backend = Backend()
-        SessionMcpProtocol(backend, this)
-            .receive(hook("""{"hook_event_name":"SubagentStop","session_id":"main","agent_id":"a1"}""")).body!!.await()
-        assertEquals(listOf("agentEnded:a1"), backend.designCalls)
-    }
-
-    @Test fun `主会话轮次结束通知设计提醒而子代理与开始不通知`() = runBlocking {
-        val backend = Backend()
+    @Test fun `子代理的工具完成钩子不调用后端`() = runBlocking {
+        val backend = Backend().apply { nudge = "进度" }
         val protocol = SessionMcpProtocol(backend, this)
-        protocol.receive(hook("""{"hook_event_name":"Stop","session_id":"main"}""")).body!!.await()
-        assertEquals(listOf("turnEnded"), backend.designCalls)
-        protocol.receive(hook("""{"hook_event_name":"StopFailure"}""")).body!!.await()
-        assertEquals("没有会话号也通知", listOf("turnEnded", "turnEnded"), backend.designCalls)
-        protocol.receive(hook("""{"hook_event_name":"Stop","session_id":"main","agent_id":"c"}""")).body!!.await()
-        protocol.receive(hook("""{"hook_event_name":"UserPromptSubmit","session_id":"main"}""")).body!!.await()
-        assertEquals("子代理与开始不算", 2, backend.designCalls.size)
+        for (event in listOf("PostToolUse", "PostToolUseFailure")) {
+            val reply = protocol.receive(hook("""{"hook_event_name":"$event","session_id":"main","agent_id":"child","tool_name":"Read"}""")).body!!.await()
+            assertEquals(event, JsonObject(), reply)
+            assertTrue("$event 不调用后端", backend.calls.isEmpty())
+        }
     }
 
-    @Test fun `进度生命周期出错时设计提醒照常随轮次结束作废`() = runBlocking {
+    @Test fun `进度生命周期出错时钩子回空对象`() = runBlocking {
         val backend = Backend().apply { lifecycleError = true }
         val reply = SessionMcpProtocol(backend, this)
             .receive(hook("""{"hook_event_name":"Stop","session_id":"main"}""")).body!!.await()
         assertEquals(JsonObject(), reply)
         assertEquals("生命周期确实被调用并抛错", listOf("Stop:main"), backend.calls)
-        assertEquals(listOf("turnEnded"), backend.designCalls)
     }
 
-    @Test fun `工具参数只保留定位字段`() {
+    @Test fun `旧客户端身份和定位参数被跳过且进度提醒照常返回`() = runBlocking {
         val input = JsonObject().apply {
             addProperty("hook_event_name", "PostToolUse")
-            addProperty("tool_name", "mcp__imux_code__design_brief")
+            addProperty("tool_name", "Write")
+            addProperty("imux_client", "pi")
             add("tool_input", JsonObject().apply {
                 addProperty("file", "src/A.kt")
+                addProperty("file_path", "src/A.kt")
                 addProperty("line", 3)
                 addProperty("symbol", "A")
                 addProperty("content", "x".repeat(200_000))
@@ -354,7 +272,11 @@ class SessionMcpProtocolTest {
             })
         }
         val metadata = readProgressHook(input.toString().reader())
-        assertEquals(json("""{"file":"src/A.kt","line":3,"symbol":"A"}"""), metadata.getAsJsonObject("tool_input"))
+        assertEquals(json("""{"hook_event_name":"PostToolUse","tool_name":"Write"}"""), metadata)
+        val backend = Backend().apply { nudge = "进度" }
+        val reply = SessionMcpProtocol(backend, this).receive(metadata).body!!.await()
+        assertEquals(json("""{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"进度"}}"""), reply)
+        assertEquals(listOf("tool:Write:false"), backend.calls)
     }
 
     @Test fun `工具出错钩子以出错身份计数且回空对象`() = runBlocking {

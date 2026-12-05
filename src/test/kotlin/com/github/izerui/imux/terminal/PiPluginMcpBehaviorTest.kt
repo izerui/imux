@@ -114,30 +114,22 @@ class PiPluginMcpBehaviorTest {
         $body
     """, mobile = false)
 
-    @Test fun `工具完成的询问带上该次工具的参数`() {
+    @Test fun `进度提醒不注册工具开始事件且不发送定位参数或客户端身份`() {
         val result = nudgeScenario("{}", """
-            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
-            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
-            console.log(JSON.stringify({requests}));
+            await on("tool_execution_end")[0]({
+              toolCallId: "1", toolName: "edit", isError: false,
+              args: {path: "a.kt", content: "secret".repeat(1000000)}
+            });
+            console.log(JSON.stringify({requests, starts: on("tool_execution_start").length}));
         """)
+        assertEquals(0, result["starts"].asInt)
         val body = result.getAsJsonArray("requests").single().asJsonObject.getAsJsonObject("body")
-        assertTrue(body.has("tool_input"))
-        assertEquals("a.kt", body.getAsJsonObject("tool_input")["path"].asString)
+        assertFalse(body.has("tool_input"))
+        assertFalse(body.has("imux_client"))
+        assertEquals(JsonParser.parseString("""{"hook_event_name":"PostToolUse","tool_name":"edit"}"""), body)
     }
 
-    @Test fun `参数用完即删不在内存里累积`() {
-        val result = nudgeScenario("{}", """
-            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
-            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
-            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit", isError: false});
-            console.log(JSON.stringify({requests}));
-        """)
-        val requests = result.getAsJsonArray("requests")
-        assertTrue(requests[0].asJsonObject.getAsJsonObject("body").has("tool_input"))
-        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("tool_input"))
-    }
-
-    @Test fun `一轮结束时通知插件`() {
+    @Test fun `一轮结束时不发网络请求`() {
         val result = nudgeScenario("{}", """
             const timeouts = [];
             AbortSignal.timeout = (ms) => { timeouts.push(ms); return new AbortController().signal; };
@@ -145,41 +137,20 @@ class PiPluginMcpBehaviorTest {
             await settle();
             console.log(JSON.stringify({requests, timeouts, nonblocking: returned === undefined}));
         """)
-        val request = result.getAsJsonArray("requests").single().asJsonObject
-        assertEquals("http://127.0.0.1:63342/imux/session-mcp?progress-hook", request["url"].asString)
-        assertEquals("Bearer session-token", request.getAsJsonObject("headers")["Authorization"].asString)
-        assertEquals(JsonParser.parseString("""{"hook_event_name":"Stop"}"""), request["body"])
-        assertEquals(listOf(300), result.getAsJsonArray("timeouts").map { it.asInt })
+        assertEquals(0, result.getAsJsonArray("requests").size())
+        assertEquals(0, result.getAsJsonArray("timeouts").size())
         assertTrue(result["nonblocking"].asBoolean)
     }
 
-    @Test fun `写入正文不进入请求且交底定位字段保留`() {
+    @Test fun `进度询问保留三百毫秒超时`() {
         val result = nudgeScenario("{}", """
-            const start = on("tool_execution_start")[0];
-            start?.({toolCallId: "1", toolName: "write", args: {path: "a.kt", content: "secret".repeat(1000000)}});
-            start?.({toolCallId: "2", toolName: "imux_code_design_brief", args: {file: "b.kt", line: 12, column: 3, symbol: "run", extra: "secret"}});
-            await on("tool_execution_end")[0]({toolCallId: "2", toolName: "imux_code_design_brief"});
+            const timeouts = [];
+            AbortSignal.timeout = (ms) => { timeouts.push(ms); return new AbortController().signal; };
             await on("tool_execution_end")[0]({toolCallId: "1", toolName: "write"});
-            console.log(JSON.stringify({requests}));
+            console.log(JSON.stringify({requests, timeouts}));
         """)
-        val requests = result.getAsJsonArray("requests")
-        assertEquals(JsonParser.parseString("""{"file":"b.kt","line":12,"column":3,"symbol":"run"}"""), requests[0].asJsonObject.getAsJsonObject("body")["tool_input"])
-        assertEquals(JsonParser.parseString("""{"path":"a.kt"}"""), requests[1].asJsonObject.getAsJsonObject("body")["tool_input"])
-    }
-
-    @Test fun `轮次结束清除未完成调用参数且通知失败不抛错`() {
-        val result = nudgeScenario(null, """
-            on("tool_execution_start")[0]?.({toolCallId: "1", toolName: "edit", args: {path: "a.kt"}});
-            const returned = on("agent_end")[0]({});
-            await settle();
-            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit"});
-            console.log(JSON.stringify({requests, nonblocking: returned === undefined}));
-        """)
-        val requests = result.getAsJsonArray("requests")
-        assertEquals(2, requests.size())
-        assertEquals("Stop", requests[0].asJsonObject.getAsJsonObject("body")["hook_event_name"].asString)
-        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("tool_input"))
-        assertTrue(result["nonblocking"].asBoolean)
+        assertEquals(1, result.getAsJsonArray("requests").size())
+        assertEquals(listOf(300), result.getAsJsonArray("timeouts").map { it.asInt })
     }
 
     @Test fun `主会话工具结束后下一次请求临时附加提醒且只附加一次`() {
@@ -258,23 +229,11 @@ class PiPluginMcpBehaviorTest {
         $body
     """)
 
-    @Test fun `工具完成的询问报上 Pi 身份而轮次结束不带`() {
-        val result = nudgeScenario("{}", """
-            await on("tool_execution_end")[0]({toolCallId: "1", toolName: "read", isError: false});
-            on("agent_end")[0]({});
-            await settle();
-            console.log(JSON.stringify({requests}));
-        """)
-        val requests = result.getAsJsonArray("requests")
-        assertEquals("pi", requests[0].asJsonObject.getAsJsonObject("body")["imux_client"].asString)
-        assertFalse(requests[1].asJsonObject.getAsJsonObject("body").has("imux_client"))
-    }
-
-    @Test fun `同批两条提醒都送达而不是后到的覆盖先到的`() {
+    @Test fun `同批进度提醒累积去重后只送一次`() {
         val result = perToolScenario("""{
-            edit: {imuxDesignNudge: "D1"},
-            write: {imuxDesignNudge: "D2"},
-            read: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}},
+            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P1"}},
+            write: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P2"}},
+            read: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P1"}},
         }""", """
             for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
             for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "write", isError: false}, {});
@@ -283,39 +242,41 @@ class PiPluginMcpBehaviorTest {
             const second = text(await on("context")[0]({messages: []}, {}));
             console.log(JSON.stringify({first, second}));
         """)
-        val first = result["first"].asString
-        assertTrue(first, first.contains("D1"))
-        assertTrue(first, first.contains("D2"))
-        assertTrue(first, first.contains("P"))
+        assertEquals("P1\n\nP2", result["first"].asString)
         assertTrue("送出后清空", result["second"].isJsonNull)
     }
 
-    @Test fun `同批上报过进度时只作废进度提醒而设计提醒照常送达`() {
+    @Test fun `上报进度之后才返回的提醒作废且下一批恢复`() {
         val result = perToolScenario("""{
-            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}, imuxDesignNudge: "D"},
+            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}},
         }""", """
-            for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
-            for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "imux_session_report_progress", isError: false}, {});
+            const late = on("tool_execution_end")[0]({toolCallId: "1", toolName: "edit"});
+            const reported = on("tool_execution_end")[0]({toolCallId: "2", toolName: "imux_session_report_progress"});
+            await Promise.all([late, reported]);
             const out = text(await on("context")[0]({messages: []}, {}));
-            console.log(JSON.stringify({out}));
+            await on("tool_execution_end")[0]({toolCallId: "3", toolName: "edit"});
+            const next = text(await on("context")[0]({messages: []}, {}));
+            console.log(JSON.stringify({out, next}));
         """)
-        assertEquals("D", result["out"].asString)
+        assertTrue(result["out"].isJsonNull)
+        assertEquals("P", result["next"].asString)
     }
 
-    @Test fun `出错批次不附提醒而设计提醒留到下一次请求送达`() {
+    @Test fun `出错批次的提醒作废且下一批恢复`() {
         val result = perToolScenario("""{
-            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}, imuxDesignNudge: "D"},
+            edit: {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "P"}},
         }""", """
             for (const h of on("tool_execution_end")) await h({toolCallId: "1", toolName: "edit", isError: false}, {});
             for (const h of on("tool_execution_end")) await h({toolCallId: "2", toolName: "bash", isError: true}, {});
             const blocked = text(await on("context")[0]({messages: []}, {}));
             const next = text(await on("context")[0]({messages: []}, {}));
+            await on("tool_execution_end")[0]({toolCallId: "3", toolName: "edit"});
             const after = text(await on("context")[0]({messages: []}, {}));
             console.log(JSON.stringify({blocked, next, after}));
         """)
         assertTrue("出错的那批不附任何提醒", result["blocked"].isJsonNull)
-        assertEquals("进度提醒作废，设计提醒下一次送达", "D", result["next"].asString)
-        assertTrue("只送一次", result["after"].isJsonNull)
+        assertTrue("被作废的提醒不能留到下一次", result["next"].isJsonNull)
+        assertEquals("下一批可接收新提醒", "P", result["after"].asString)
     }
 
     @Test fun `出错的工具以出错事件上报`() {

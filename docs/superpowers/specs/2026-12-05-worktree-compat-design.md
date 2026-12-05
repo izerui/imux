@@ -2,9 +2,9 @@
 
 ## 1. 为什么做
 
-imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、查继承、设计交底）和设计交底提醒都依赖 IDE 的索引，而 IDE 只为打开的工程目录建索引。智能体如果在 Git worktree 里干活（Claude Code 建在 `.claude/worktrees/`，Codex 建在 `~/.codex/worktrees/`），实测结果是：
+imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、查继承）依赖 IDE 的索引，而 IDE 只为打开的工程目录建索引。智能体如果在 Git worktree 里干活（Claude Code 建在 `.claude/worktrees/`，Codex 建在 `~/.codex/worktrees/`），实测结果是：
 
-- 传 worktree 里的绝对路径：报 `outside_project`，工具全部失效，提醒悄悄不来；
+- 传 worktree 里的绝对路径：报 `outside_project`，工具全部失效；
 - 传相对路径：按工程目录解析，悄悄回答主目录的代码，返回的路径指向主目录，智能体照着改就会改错地方。
 
 用户不希望用 worktree，但有人用时插件必须能正常工作，不能"那边改着、这边查着对不上，越弄越错"。
@@ -14,7 +14,6 @@ imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、
 **目标**
 - 智能体传入本仓库某个 worktree 里的路径时，插件换算成主目录里的同一文件，用主目录的索引回答。
 - 结果里本仓库的文件路径一律换回请求所在 worktree 的绝对路径，智能体照着打开、修改的是它自己的 worktree。
-- 设计交底提醒（Claude、Pi）在 worktree 里同样生效：改动的文件、领交底的位置都先换算再识别；提醒里显示 worktree 路径。
 - 行号可能因 worktree 里的改动错位：换算过的查询，在给定行找不到给定名字时，在附近找最近的同名位置。
 
 **非目标**
@@ -23,14 +22,14 @@ imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、
 - 不处理其他仓库的 worktree（`.git` 文件指向的不是本工程仓库）。
 
 **反目标（用户明确要求）**
-- 智能体能读到的任何文字（引导词、工具说明、工具结果、失败信息、提醒文字）都不出现 "worktree"，也不约束、不劝阻智能体使用 worktree。
+- 智能体能读到的任何文字（引导词、工具说明、工具结果、失败信息）都不出现 "worktree"，也不约束、不劝阻智能体使用 worktree。
 - 对外文档（README、使用指南、插件介绍）不提这项兼容。只在代码注释里给开发者说明。
 
 ## 3. 考虑过的做法
 
 | 做法 | 取舍 |
 |---|---|
-| **路径换算（选定）** | 改动集中在路径进出口两处；结构性信息（设计、引用、继承）在两边基本一致；看不到 worktree 独有的改动 |
+| **路径换算（选定）** | 改动集中在路径进出口两处；结构性信息（声明、引用、继承）在两边基本一致；看不到 worktree 独有的改动 |
 | 把 worktree 加进工程索引 | 能看到最新代码；但要重建整份索引，同一个类出现两份，同类数翻倍、判断错乱 |
 | 报清楚原因让智能体自己换路径 | 违反"不提 worktree"的要求 |
 
@@ -50,7 +49,7 @@ imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、
 
 ### 4.3 出去的路径
 
-结果中所有本仓库文件的路径都经同一个函数输出（合并 `CodeNavigator` 与 `PsiDesignIndex` 里重复的 `relativePath`）：
+结果中所有本仓库文件的路径都经 `CodeNavigator` 的 `relativePath` 函数输出：
 - 普通请求：维持现状（工程相对路径）；
 - 来自 worktree 的请求：输出 worktree 内的绝对路径。
 库、SDK 路径不变。
@@ -63,19 +62,15 @@ imux 的代码工具（`imux_code` 的看大纲、查谁在用、查调用链、
 
 换算后主目录里没有这个文件：返回失败，原因代号 `not_indexed`，信息为中性措辞："The IDE has not indexed this file. Query an existing file or the interface it implements, or use your own tools."（不提 worktree）。
 
-### 4.6 提醒
+### 4.6 守住"不提 worktree"
 
-`SessionMcpService` 的设计识别（编辑的文件、领交底的位置）先按 4.1 换算再识别；`DesignHit.file` 显示 worktree 路径。
-
-### 4.7 守住"不提 worktree"
-
-新增测试：工具说明、引导词（中英各角色组合）、提醒文字、失败信息常量中都不含 "worktree"（不区分大小写）。
+新增测试：工具说明、引导词（中英各角色组合）、失败信息常量中都不含 "worktree"（不区分大小写）。
 
 ## 5. 交付清单结论
 
 - 入口：无新增入口、无新开关（兼容是静默的，没有"进"也就不需要"出"）。
 - 对话触发：不涉及。
-- 三个 CLI：Claude、Codex、Pi 都传绝对路径，同一套换算；提醒部分 Claude、Pi 生效，Codex 本就无提醒。
+- 三个 CLI：Claude、Codex、Pi 都传绝对路径，同一套换算。
 - 手机桥接：不涉及。
 - 三平台：只读文件；路径统一正斜杠、Windows 盘符不区分大小写，有测试。
 - 多语言：无用户可见文案改动。

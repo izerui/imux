@@ -125,14 +125,12 @@ private object EN : GuidanceText {
         val missed = "Text search misses uses through interfaces, base types and renamed imports."
         if (worker) {
             append("\n- Before you change an existing function, method, class or field (renaming it, adding or removing parameters, changing its return value or behavior, deleting it, or changing what a field means): $usage. $missed")
-            if (codeTools) append("\n- Before changing existing code or adding something similar to what already exists: `design_brief` from `$CODE_TOOLS_SERVER`, then extend the existing design the way it is already done (follow the reference implementation, register where siblings are registered) instead of adding a conditional branch where the problem shows. If it finds no design, proceed as usual.")
             if (ideaMcp) {
                 append("\n- To rename a function, class, field or variable: `rename_refactoring` from `idea`, which updates every use and tells apart same-named things in other scopes; renaming by hand misses or breaks some.")
                 append("\n- After changing code and before telling the user it is done: `lint_files` from `idea` on the changed files, and `build_project` when the change reaches other files. They use the project's full IDE configuration, so they catch compiler and framework problems that generic checkers miss.")
             }
         } else {
             append("\n- Before judging how far a change reaches, or concluding that code is unused: $usage. $missed")
-            if (codeTools) append("\n- When reviewing a change: `design_brief` on the code it touches, to check whether the change extends the existing design rather than working around it with conditional branches.")
             if (ideaMcp) {
                 append("\n- Before claiming that something is an error: `lint_files` from `idea` on that file.")
                 append("\n- To check the changed files against a project rule or by type, when text search cannot tell: the custom inspection tools from `idea` (`run_inspection_kts`; Java and Kotlin only, one file per run).")
@@ -240,14 +238,12 @@ private object ZH : GuidanceText {
         val missed = "文字搜索会漏掉经过接口、父类和改名导入的用法。"
         if (worker) {
             append("\n- 动手改一个已有的函数、方法、类或字段之前（改名、加减参数、改返回值、改行为、删除、改字段的含义）：$usage。$missed")
-            if (codeTools) append("\n- 改动已有代码或新增和已有某某同类的功能之前：用 `$CODE_TOOLS_SERVER` 的 `design_brief` 领一份设计交底，按系统已有的方式扩展（照参照例子写、在登记处登记），不要在出错处加条件分支绕过。交底说没发现设计时，照常做。")
             if (ideaMcp) {
                 append("\n- 要给一个函数、类、字段或变量改名：用 `idea` 的 `rename_refactoring`，所有用到的地方一起改，其他作用域里恰好同名的不会误改；逐处手改容易漏改、错改。")
                 append("\n- 改完代码、准备告诉用户做完了之前：用 `idea` 的 `lint_files` 查改过的文件，改动牵涉其他文件时再用 `build_project` 编译一遍。它们用的是工程在 IDE 里的完整配置，能查出通用查错工具发现不了的编译器和框架问题。")
             }
         } else {
             append("\n- 判断一处改动影响多大、或认定某段代码没人用之前：$usage。$missed")
-            if (codeTools) append("\n- 审查改动时：对改动涉及的代码用 `design_brief` 领一份设计交底，检查改动是否顺着已有设计扩展，而不是用条件分支绕过。")
             if (ideaMcp) {
                 append("\n- 认定某处有错之前：用 `idea` 的 `lint_files` 查那个文件。")
                 append("\n- 要按项目规矩或按类型精确检查改动涉及的文件、文字搜索判断不了时：用 `idea` 的自定义检查工具（`run_inspection_kts`，只支持 Java 和 Kotlin，一次查一个文件）。")

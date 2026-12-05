@@ -30,7 +30,6 @@ class ImuxIdeaMcpConfigurable : BoundConfigurable("IDEA MCP") {
     override fun createPanel(): DialogPanel {
         val settings = ImuxSettings.getInstance()
         lateinit var injectToggle: Cell<JCheckBox>
-        lateinit var codeToolsToggle: Cell<JCheckBox>
         var portField: JBTextField? = null
         val status = JBLabel()
         checkStatus = status
@@ -74,15 +73,10 @@ class ImuxIdeaMcpConfigurable : BoundConfigurable("IDEA MCP") {
             // 使用引导没有单独开关：哪组工具开着，就自动带上哪部分引导（见 agentGuidance）。
             group(ImuxBundle.message("settings.code.tools.group")) {
                 row {
-                    codeToolsToggle = checkBox(ImuxBundle.message("settings.code.tools.inject"))
+                    checkBox(ImuxBundle.message("settings.code.tools.inject"))
                         .bindSelected(settings.state::injectCodeTools)
                         .comment(ImuxBundle.message("settings.code.tools.inject.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
-                row {
-                    checkBox(ImuxBundle.message("settings.design.brief.nudge.enable"))
-                        .bindSelected(settings.state::designBriefNudgeEnabled)
-                        .comment(ImuxBundle.message("settings.design.brief.nudge.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
-                }.enabledIf(codeToolsToggle.selected)
             }
         }
     }
