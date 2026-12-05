@@ -129,6 +129,20 @@ internal class TurnProgressStore : Disposable {
         states.remove(sessionId)?.value = ProgressSnapshot()
     }
 
+    /**
+     * 会话换了编号（Claude 首句后 `pending-…` 换成真实编号、`/clear` 后换新编号）：本轮进度、提醒计数跟着搬到
+     * 新编号，旧编号的订阅置回空进度。新编号已有记录时以它为准，不被旧的覆盖。
+     */
+    @Synchronized
+    fun migrate(from: String, to: String) {
+        if (from == to) return
+        entries.remove(from)?.let { entries.putIfAbsent(to, it) }
+        nudges.remove(from)?.let { nudges.putIfAbsent(to, it) }
+        reportStarts.remove(from)?.let { reportStarts.putIfAbsent(to, it) }
+        states.remove(from)?.value = ProgressSnapshot()
+        states[to]?.value = snapshot(to)
+    }
+
     @Synchronized
     override fun dispose() {
         entries.clear()

@@ -31,4 +31,10 @@ class ProgressWiringTest {
         assertTrue(monitor.contains("PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END"))
         assertTrue(monitor.contains("report.type == PiReportType.UI_PROMPT_START,"))
     }
+
+    @Test
+    fun `终端换编号时把进度搬到新编号而不是丢掉`() {
+        val host = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalHost.kt").normalized
+        assertTrue(host.contains("turnWatcher.unwatch(oldKey) com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).migrate(oldKey, newKey)"))
+    }
 }

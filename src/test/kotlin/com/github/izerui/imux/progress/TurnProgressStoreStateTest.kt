@@ -78,4 +78,34 @@ class TurnProgressStoreStateTest {
         assertEquals(70, a.value.progress?.percent)
         assertFalse(b.value.active)
     }
+
+    /**
+     * Claude 新会话发出第一句话后，会话编号从 `pending-…` 换成真实编号，而这一步发生在这一轮进行中。
+     * 此前换编号时直接丢掉旧编号的进度，进度条和本轮的提醒计数突然清空，要等 AI 下一次上报才回来。
+     */
+    @Test
+    fun `会话换编号时本轮进度跟着搬到新编号，旧编号的订阅收起`() {
+        val store = TurnProgressStore()
+        val old = store.state("pending-1")
+        store.start("pending-1")
+        store.report("pending-1", 40, "排查")
+
+        store.migrate("pending-1", "real-1")
+
+        assertEquals(40, store.snapshot("real-1").progress?.percent)
+        assertTrue("新编号上仍在执行中", store.snapshot("real-1").active)
+        assertEquals(40, store.state("real-1").value.progress?.percent)
+        assertNull("旧编号不再有进度", store.snapshot("pending-1").progress)
+        assertFalse("旧编号的订阅收起", old.value.active)
+    }
+
+    @Test
+    fun `新编号已有进度时不被旧编号覆盖`() {
+        val store = TurnProgressStore()
+        store.report("pending-1", 40, "旧")
+        store.report("real-1", 70, "新")
+        store.migrate("pending-1", "real-1")
+        assertEquals(70, store.snapshot("real-1").progress?.percent)
+        assertNull(store.snapshot("pending-1").progress)
+    }
 }
