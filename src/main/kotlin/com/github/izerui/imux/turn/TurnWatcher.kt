@@ -49,6 +49,8 @@ class TurnWatcher(
         /** 本轮开始执行的时刻；不在执行中时为 null。 */
         @Volatile var workingSince: Instant? = null,
         var lastPiMessageId: String? = null,
+        /** 上一拍看到文件末尾有一段没换行的半行时的文件大小；没有半行时为 -1。 */
+        var pendingTailSize: Long = -1,
     )
 
     /** 最近一次完成的耗时，供提醒展示。 */
@@ -233,12 +235,25 @@ class TurnWatcher(
                 entry.offset = size
                 entry.state = TurnState.IDLE
                 entry.workingSince = null
+                entry.pendingTailSize = -1
                 return@runCatching TurnEvent.NONE
             }
             if (size == entry.offset) return@runCatching TurnEvent.NONE
 
-            val appended = readRange(entry.file, entry.offset, size)
-            entry.offset = size
+            // 只解析到最后一个换行符：CLI 写一行可能分几次落盘，写到一半的行前后两半都解析不出来，
+            // 恰好是完成信号时会一直显示执行中。末尾那段半行留到下一拍；它连着两拍都不再增长，
+            // 说明这一行就是没有换行符的最后一行，照常解析。按字节切，不会把多字节字符切成乱码。
+            val bytes = readRange(entry.file, entry.offset, size)
+            val lastNewline = bytes.lastIndexOf('\n'.code.toByte())
+            val consumed =
+                when {
+                    lastNewline == bytes.size - 1 || size == entry.pendingTailSize -> bytes.size
+                    else -> lastNewline + 1
+                }
+            entry.pendingTailSize = if (consumed < bytes.size) size else -1
+            if (consumed == 0) return@runCatching TurnEvent.NONE
+            entry.offset += consumed
+            val appended = String(bytes, 0, consumed, Charsets.UTF_8)
 
             val lines = appended.lines()
             val result = TurnSignalParser.parse(entry.agentType, entry.state, lines)
@@ -285,12 +300,12 @@ class TurnWatcher(
         file: Path,
         from: Long,
         to: Long,
-    ): String =
+    ): ByteArray =
         Files.newByteChannel(file).use { channel ->
             channel.position(from)
             val buffer = ByteBuffer.allocate((to - from).toInt())
             while (buffer.hasRemaining() && channel.read(buffer) > 0) Unit
-            String(buffer.array(), 0, buffer.position(), Charsets.UTF_8)
+            buffer.array().copyOf(buffer.position())
         }
 
     private fun lastPiMessageId(lines: List<String>): String? =
