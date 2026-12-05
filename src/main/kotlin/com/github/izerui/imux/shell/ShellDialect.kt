@@ -221,6 +221,22 @@ internal fun quoteEmbeddingDoubleQuotes(
         }
     }
 
+/**
+ * 交给原生命令（CLI）的一个参数值：平常用 [quote]，PowerShell 下值为空或含双引号时改用
+ * [quoteEmbeddingDoubleQuotes]。Windows PowerShell 5.1（以及 7.3+ 启动 `.cmd` 脚本时）给原生命令传参
+ * 会丢掉空字符串、吃掉内层双引号；其余情况保持 [quote] 的结果，与改动前逐字节相同。
+ */
+internal fun quoteNativeArgument(
+    dialect: ShellDialect,
+    value: String,
+    nativeCommand: String,
+): String =
+    if (dialect == ShellDialect.POWERSHELL && ('"' in value || value.isEmpty())) {
+        quoteEmbeddingDoubleQuotes(dialect, value, nativeCommand)
+    } else {
+        quote(dialect, value)
+    }
+
 private fun powerShellString(value: String): String =
     value.split('"').joinToString(" + [char]34 + ") { quote(ShellDialect.POWERSHELL, it) }.let { "($it)" }
 

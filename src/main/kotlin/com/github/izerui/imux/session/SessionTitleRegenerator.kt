@@ -3,7 +3,7 @@ package com.github.izerui.imux.session
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.shell.dialectOf
-import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.quoteNativeArgument
 import com.github.izerui.imux.shell.shellArgs
 import com.google.gson.JsonObject
 import org.sqlite.SQLiteConfig
@@ -46,17 +46,17 @@ internal fun titleGenerationCommand(
     val script =
         when (agentType) {
             AgentType.CLAUDE -> {
-                "claude -p --safe-mode --tools ${quote(dialect, "")} --no-session-persistence " +
-                    quote(dialect, prompt)
+                "claude -p --safe-mode --tools ${quoteNativeArgument(dialect, "", "claude")} --no-session-persistence " +
+                    quoteNativeArgument(dialect, prompt, "claude")
             }
 
             AgentType.CODEX -> {
                 "codex exec --ephemeral --skip-git-repo-check --sandbox read-only --color never " +
-                    "-C ${quote(dialect, projectPath)} ${quote(dialect, prompt)}"
+                    "-C ${quoteNativeArgument(dialect, projectPath, "codex")} ${quoteNativeArgument(dialect, prompt, "codex")}"
             }
 
             AgentType.PI -> {
-                "pi -p --no-session --no-tools ${quote(dialect, prompt)}"
+                "pi -p --no-session --no-tools ${quoteNativeArgument(dialect, prompt, "pi")}"
             }
         }
     return listOf(shell) + shellArgs(dialect) + script
@@ -298,10 +298,28 @@ private fun runTitleCli(
         val started =
             ProcessBuilder(command)
                 .directory(cwd.toFile())
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
         process = started
         started.outputStream.close()
+
+        // stderr 只为失败时说清原因：此前直接丢弃，Windows 上参数被拆坏时用户只看到「退出码 1」。
+        val errors = StringBuffer()
+        Thread {
+            runCatching {
+                started.errorStream.bufferedReader().use { reader ->
+                    val buffer = CharArray(2048)
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        errors.append(buffer, 0, count)
+                        if (errors.length > MAX_CLI_ERROR_CHARS * 2) errors.delete(0, errors.length - MAX_CLI_ERROR_CHARS)
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "imux-session-title-errors"
+        }.start()
 
         val output = StringBuilder()
         val finishedReading = CountDownLatch(1)
@@ -327,7 +345,7 @@ private fun runTitleCli(
             error("CLI 生成标题超时")
         }
         finishedReading.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        check(started.exitValue() == 0) { "CLI 生成标题失败（退出码 ${started.exitValue()}）" }
+        check(started.exitValue() == 0) { titleFailureMessage(started.exitValue(), errors.toString()) }
         output.toString()
     } finally {
         process?.descendants()?.forEach(ProcessHandle::destroyForcibly)
@@ -335,6 +353,16 @@ private fun runTitleCli(
     }
 }
 
+/** 生成失败时给用户看的一句话：退出码，加上 CLI 自己在 stderr 里说的最后几行（截到 [MAX_CLI_ERROR_CHARS]）。 */
+internal fun titleFailureMessage(
+    exitCode: Int,
+    stderr: String,
+): String {
+    val reason = stderr.lines().map(String::trim).filter(String::isNotEmpty).joinToString(" ").takeLast(MAX_CLI_ERROR_CHARS)
+    return "CLI 生成标题失败（退出码 $exitCode）" + if (reason.isEmpty()) "" else "：$reason"
+}
+
+private const val MAX_CLI_ERROR_CHARS = 300
 private const val MAX_TITLE_CHARS = 60
 private const val MAX_TRANSCRIPT_LINES = 400
 private const val MAX_MESSAGES = 6

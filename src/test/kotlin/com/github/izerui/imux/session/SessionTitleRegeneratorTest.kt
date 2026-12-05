@@ -51,6 +51,51 @@ class SessionTitleRegeneratorTest {
         assertTrue(command.last().contains("'修复 user''s 登录'"))
     }
 
+    /**
+     * Windows PowerShell 5.1（以及 7.3+ 启动 `.cmd` 脚本时）给原生命令传参会丢掉空字符串、吃掉内层双引号。
+     * `--tools ''` 被丢掉后，`--tools` 会把后面的参数一起吞掉，Claude 收不到提示词直接失败；
+     * 提示词模板自己就带双引号（示例标题），用户消息里也常有。终端启动那条路早已为此改用
+     * [com.github.izerui.imux.shell.quoteNativeArgument]，生成标题这条路此前绕过了它。
+     */
+    @Test
+    fun `PowerShell 下空参数与带双引号的提示词都按原生命令规则包裹`() {
+        val prompt = "把标题写成 \"Fix login\" 这样"
+        val claude = titleGenerationCommand("powershell.exe", AgentType.CLAUDE, "C:\\demo", prompt).last()
+        val emptyTools = com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes(com.github.izerui.imux.shell.ShellDialect.POWERSHELL, "", "claude")
+        val claudePrompt = com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes(com.github.izerui.imux.shell.ShellDialect.POWERSHELL, prompt, "claude")
+        assertTrue("空的 --tools 不能是会被丢掉的 ''：$claude", claude.contains("--tools $emptyTools "))
+        assertTrue("Claude 的提示词：$claude", claude.endsWith(" $claudePrompt"))
+
+        val codex = titleGenerationCommand("powershell.exe", AgentType.CODEX, "C:\\demo", prompt).last()
+        assertTrue("Codex 的提示词：$codex", codex.endsWith(" " + com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes(com.github.izerui.imux.shell.ShellDialect.POWERSHELL, prompt, "codex")))
+
+        val pi = titleGenerationCommand("powershell.exe", AgentType.PI, "C:\\demo", prompt).last()
+        assertTrue("Pi 的提示词：$pi", pi.endsWith(" " + com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes(com.github.izerui.imux.shell.ShellDialect.POWERSHELL, prompt, "pi")))
+    }
+
+    @Test
+    fun `生成失败时带上 CLI 在 stderr 里说的原因，没有就只报退出码`() {
+        assertEquals("CLI 生成标题失败（退出码 1）", titleFailureMessage(1, " \n"))
+        assertEquals(
+            "CLI 生成标题失败（退出码 1）：error: input must be provided hint",
+            titleFailureMessage(1, "\nerror: input must be provided\n  hint\n"),
+        )
+        assertEquals(300, titleFailureMessage(2, "x".repeat(1000)).substringAfter("：").length)
+    }
+
+    @Test
+    fun `POSIX 下生成标题的命令与原来逐字节相同`() {
+        assertEquals(
+            "claude -p --safe-mode --tools '' --no-session-persistence 'a \"b\" c'",
+            titleGenerationCommand("/bin/zsh", AgentType.CLAUDE, "/tmp/p", "a \"b\" c").last(),
+        )
+        assertEquals(
+            "codex exec --ephemeral --skip-git-repo-check --sandbox read-only --color never -C '/tmp/p' 'x'",
+            titleGenerationCommand("/bin/zsh", AgentType.CODEX, "/tmp/p", "x").last(),
+        )
+        assertEquals("pi -p --no-session --no-tools 'x'", titleGenerationCommand("/bin/zsh", AgentType.PI, "/tmp/p", "x").last())
+    }
+
     @Test
     fun `生成标题去掉包装并限制为单行六十字符`() {
         assertEquals("修复会话标题刷新", normalizeGeneratedTitle("shell noise\n标题：修复会话标题刷新。\n"))

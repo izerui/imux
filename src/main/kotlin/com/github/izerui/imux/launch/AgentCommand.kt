@@ -8,6 +8,7 @@ import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.pidFileRecordCommand
 import com.github.izerui.imux.shell.quote
 import com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes
+import com.github.izerui.imux.shell.quoteNativeArgument
 import com.github.izerui.imux.shell.terminalShellCommand
 import com.google.gson.JsonObject
 
@@ -94,25 +95,25 @@ internal fun launchCommand(
             // 所以新建与续聊是同一条命令——新建时 id 由 imux 预先生成传进来。
             agentType == AgentType.PI -> {
                 buildString {
-                    append("$cli --session-id ${quoteCliValue(dialect, resumeId, agentType.cli)}")
+                    append("$cli --session-id ${quoteNativeArgument(dialect, resumeId, agentType.cli)}")
                     // 脚本缺失时调用方不把它放进列表：拼出一个加载不了的扩展会让 pi
                     // 启动失败，而少一个集成扩展只会让对应能力降级。
-                    piExtensions.forEach { append(" -e ${quoteCliValue(dialect, it.toString(), agentType.cli)}") }
+                    piExtensions.forEach { append(" -e ${quoteNativeArgument(dialect, it.toString(), agentType.cli)}") }
                 }
             }
 
             // claude 的 --session-id 只能创建：id 已存在会直接报错退出，所以只用于新建，
             // 续聊仍走 --resume。
             agentType == AgentType.CLAUDE && newSession -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--session-id", quoteCliValue(dialect, resumeId, agentType.cli)).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--session-id", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
             }
 
             agentType == AgentType.CODEX -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, "resume", quoteCliValue(dialect, resumeId, agentType.cli)).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, "resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
             }
 
             else -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--resume", quoteCliValue(dialect, resumeId, agentType.cli)).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
             }
         }
     // 初始 prompt 是**位置参数**，前面必须有 `--` 把选项解析截断。
@@ -131,7 +132,7 @@ internal fun launchCommand(
             ?.let {
                 // PowerShell consumes bare -- for npm's .ps1 shims; a quoted token reaches the CLI.
                 val separator = if (dialect == ShellDialect.POWERSHELL) "'--'" else "--"
-                "$script $separator ${quoteCliValue(dialect, it, agentType.cli)}"
+                "$script $separator ${quoteNativeArgument(dialect, it, agentType.cli)}"
             }
             ?: script
     // pid 自报只在 Windows 分支生成：POSIX 方言下 pidFileRecordCommand 恒为 null，
@@ -150,12 +151,6 @@ internal fun launchCommand(
     return terminalShellCommand(shell, prefixed)
 }
 
-private fun quoteCliValue(dialect: ShellDialect, value: String, cli: String): String =
-    if (dialect == ShellDialect.POWERSHELL && ('"' in value || value.isEmpty())) {
-        quoteEmbeddingDoubleQuotes(dialect, value, cli)
-    } else {
-        quote(dialect, value)
-    }
 
 private fun cliWithSupportedOptions(dialect: ShellDialect, cli: String, options: List<List<String>>): String {
     val help = cliHelpCommand(dialect, cli)
