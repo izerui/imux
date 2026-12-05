@@ -121,7 +121,12 @@ internal fun runOneShotAgent(
         }
         writeError.get()?.let { throw OneShotAgentException("Prompt was not fully sent to the CLI: ${it.message}") }
         if (!finishedReading.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            throw OneShotAgentException("CLI output did not finish draining")
+            // CLI 已经退出，输出却读不完：多半是工具起的后台进程继承了输出管道还占着。结束记下的后台进程再接着读，
+            // 不能因此把已经给出回答的调用算作失败（返回前本来也要清理它们）。
+            destroyAndAwait(tracked)
+            if (!finishedReading.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw OneShotAgentException("CLI output did not finish draining")
+            }
         }
         readError.get()?.let { throw OneShotAgentException("Failed to read CLI output: ${it.message}") }
         finishedStderr.await(DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)

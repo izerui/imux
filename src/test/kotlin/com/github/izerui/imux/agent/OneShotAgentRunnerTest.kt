@@ -334,4 +334,23 @@ class OneShotAgentRunnerTest {
             orphan.ifPresent { it.destroyForcibly() }
         }
     }
+
+    /** 与副驾驶同一个问题：工具起的后台进程占着输出管道时，CLI 已正常退出也不能因此算失败。 */
+    @Test
+    fun `后台进程占着输出管道时，CLI 正常退出后照常拿到回答`() {
+        org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+        val pidFile = Files.createTempFile("holder", ".pid")
+        try {
+            val script = "cat >/dev/null; sleep 60 & echo \$! > '$pidFile'; sleep 1; echo $AGENT_OUTPUT_MARKER; echo 回答"
+            val answer = runOneShotAgent(
+                AgentType.PI, OneShotAgentInvocation(listOf("/bin/sh", "-c", script), emptyMap()), cwd, "x", 20,
+                claudeHome = noClaudeHome,
+            )
+            assertEquals("回答", answer)
+            val child = ProcessHandle.of(Files.readString(pidFile).trim().toLong())
+            assertFalse("占着管道的后台进程已结束", child.map { it.isAlive }.orElse(false))
+        } finally {
+            Files.deleteIfExists(pidFile)
+        }
+    }
 }
