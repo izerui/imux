@@ -37,6 +37,88 @@ class DesignRecognizerTest {
         implementations[parent] = members
     }
 
+    private fun chain(): Pair<FakeIndex, List<TypeRef>> {
+        // 故意让最具体的契约排在最后，避免靠名称排序碰巧通过。
+        val contracts = listOf("ZSpecific", "MMiddle", "AGeneral").map { type(it).copy(inProject = false) }
+        return FakeIndex().apply {
+            parents[target] = contracts
+            parents[contracts[0]] = contracts.drop(1)
+            parents[contracts[1]] = contracts.drop(2)
+            contracts.forEach { implementations[it] = listOf(target, other) }
+            references[target] = setOf("plugin.xml")
+            references[other] = setOf("plugin.xml")
+        } to contracts
+    }
+
+    @Test fun `同一组同类经多层契约只算一套设计`() {
+        val (index, contracts) = chain()
+        val full = DesignRecognizer(index).brief(target)
+        assertEquals(listOf(contracts.first().qualifiedName), full.designs.map { it.key })
+        assertEquals(listOf(Registry("plugin.xml", 2)), full.designs.single().registries)
+        assertEquals(listOf(target, other), index.referenceQueries)
+        assertEquals(listOf(target, other), index.testQueries)
+        index.referenceQueries.clear()
+        index.testQueries.clear()
+        val light = DesignRecognizer(index).brief(target, full = false)
+        assertEquals(listOf(contracts.first().qualifiedName), light.designs.map { it.key })
+        assertEquals(listOf(Registry("plugin.xml", 2)), light.designs.single().registries)
+        assertEquals(listOf(target, other), index.referenceQueries)
+        assertEquals(listOf(target, other), index.testQueries)
+    }
+
+    @Test fun `同类不同的多层契约仍各算一套`() {
+        val (index, contracts) = chain()
+        index.implementations[contracts.last()] = listOf(target, other, type("C"))
+        val designs = DesignRecognizer(index).brief(target).designs
+        assertEquals(listOf(contracts.last().qualifiedName, contracts.first().qualifiedName), designs.map { it.key })
+        assertEquals(listOf(target, other, type("C")), designs[0].members)
+        assertEquals(listOf(target, other), designs[1].members)
+    }
+
+    @Test fun `参照例子不选目标自己`() {
+        val index = graph().apply { tests[target] = listOf("ATest.kt") }
+        val moved = target.copy(line = 99)
+        index.parents[moved] = listOf(contract)
+        val design = DesignRecognizer(index).brief(moved).designs
+        assertEquals(other, design.single().reference)
+        assertEquals(other, DesignRecognizer(index).brief(target).designs.single().reference)
+    }
+
+    @Test fun `每个同类的引用只查一次`() {
+        val (index, contracts) = chain()
+        // 同时保留重叠但不同的集合，防止只做分组就误以为缓存生效。
+        val extra = type("C")
+        index.implementations[contracts.last()] = listOf(target, other, extra)
+        DesignRecognizer(index).brief(target)
+        for (member in listOf(target, other, extra)) {
+            assertEquals(member.name, 1, index.referenceQueries.count { it == member })
+            assertEquals(member.name, 1, index.testQueries.count { it == member })
+        }
+    }
+
+    @Test fun `同名成员位于不同文件时不合并集合`() {
+        val parent = type("Plugin")
+        val elsewhere = other.copy(file = "elsewhere/B.kt")
+        val index = graph().apply {
+            parents[target] = listOf(contract, parent)
+            implementations[parent] = listOf(target, other, elsewhere)
+        }
+        val designs = DesignRecognizer(index).brief(target).designs
+        assertEquals(listOf(contract.qualifiedName, parent.qualifiedName), designs.map { it.key })
+        assertEquals(setOf(target.file, other.file, elsewhere.file), designs[1].members.map { it.file }.toSet())
+    }
+
+    @Test fun `重复识别重新查询引用而不沿用上次缓存`() {
+        val index = graph()
+        val recognizer = DesignRecognizer(index)
+        assertTrue(recognizer.brief(target).designs.single().registries.isEmpty())
+        index.references[target] = setOf("plugin.xml")
+        index.references[other] = setOf("plugin.xml")
+        assertEquals(listOf(Registry("plugin.xml", 2)), recognizer.brief(target).designs.single().registries)
+        assertEquals(listOf(target, other, target, other), index.referenceQueries)
+        assertEquals(listOf(target, other, target, other), index.testQueries)
+    }
+
     @Test fun `工程接口有两个以上实现就算一套设计`() {
         val result = DesignRecognizer(graph()).brief(target)
         assertEquals("app.Handler", result.designs.single().key)
@@ -112,7 +194,7 @@ class DesignRecognizerTest {
         index.implementations[contract] = listOf(target, tested, abstract, test)
         assertEquals(tested, DesignRecognizer(index).brief(target).designs.single().reference)
         index.tests.clear()
-        assertEquals(target, DesignRecognizer(index).brief(target).designs.single().reference)
+        assertEquals(tested, DesignRecognizer(index).brief(target).designs.single().reference)
     }
 
     @Test fun `没有所属设计时按同目录同后缀至少三个推测`() {
@@ -159,6 +241,29 @@ class DesignRecognizerTest {
         assertEquals("app.Plugin", designs[1].key)
         assertEquals(2, designs.size)
         assertEquals(DesignHit("app.Handler", "Handler", 2, target.file), designs[0].hit(target.file))
+    }
+
+    @Test fun `互不相干的契约同类相同时仍各算一套`() {
+        val plugin = type("Plugin").copy(inProject = false)
+        val handler = contract.copy(inProject = false)
+        val index = graph(handler).apply {
+            parents[target] = listOf(plugin, handler)
+            implementations[plugin] = listOf(target, other)
+            references[target] = setOf("plugin.xml")
+            references[other] = setOf("plugin.xml")
+        }
+        for (full in listOf(true, false)) {
+            index.referenceQueries.clear()
+            index.testQueries.clear()
+            val designs = DesignRecognizer(index).brief(target, full).designs
+            assertEquals(2, designs.size)
+            assertEquals(handler, designs[0].contract)
+            assertEquals(plugin, designs[1].contract)
+            assertEquals(listOf(Registry("plugin.xml", 2)), designs[0].registries)
+            assertEquals(listOf(Registry("plugin.xml", 2)), designs[1].registries)
+            assertEquals(listOf(target, other), index.referenceQueries)
+            assertEquals(listOf(target, other), index.testQueries)
+        }
     }
 
     @Test fun `指向共同接口时认出以它为键的设计且不再按命名推测`() {
