@@ -59,6 +59,8 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
     private var nodeField: JTextComponent? = null
     private var sogouField: JTextComponent? = null
     private var sogouInstallRow: Row? = null
+    private var continuousBox: Cell<JCheckBox>? = null
+    private var settingsListener: ((com.github.izerui.imux.voice.VoiceSettingsState) -> Unit)? = null
 
     override fun createPanel(): DialogPanel {
         val settings = VoiceSettings.getInstance()
@@ -120,7 +122,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                 }
                 // 与「说完自动发送」平级：自动发出或自己按回车发出，都按这一项决定是否停止录音
                 row {
-                    checkBox(ImuxBundle.message("voice.settings.continuous"))
+                    continuousBox = checkBox(ImuxBundle.message("voice.settings.continuous"))
                         .bindSelected({ !settings.state.stopAfterSend }, { v -> settings.update { it.copy(stopAfterSend = !v) } })
                         .comment(
                             ImuxBundle.message("voice.settings.continuous.comment"),
@@ -176,7 +178,25 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
         }.also {
             checkNode()
             checkSogou()
+            watchContinuousDictation(settings)
         }
+    }
+
+    /**
+     * 设置页开着时「持续听写」可能被 AI 或手机改掉（continuous_dictation 工具）。复选框停在旧值的话，会因为
+     * 与当前值不一致被判为已修改，点 OK 就把刚改的偏好写回旧值；所以只在这一项真的变了时把复选框改成新值。
+     */
+    private fun watchContinuousDictation(settings: VoiceSettings) {
+        var shownStopAfterSend = settings.state.stopAfterSend
+        val listener: (com.github.izerui.imux.voice.VoiceSettingsState) -> Unit = listener@{ state ->
+            if (state.stopAfterSend == shownStopAfterSend) return@listener
+            shownStopAfterSend = state.stopAfterSend
+            ApplicationManager.getApplication().invokeLater({
+                continuousBox?.component?.isSelected = !state.stopAfterSend
+            }, ModalityState.any())
+        }
+        settingsListener = listener
+        settings.addListener(listener)
     }
 
     /**
@@ -242,6 +262,9 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
         nodeField = null
         sogouField = null
         sogouInstallRow = null
+        settingsListener?.let { VoiceSettings.getInstance().removeListener(it) }
+        settingsListener = null
+        continuousBox = null
         super.disposeUIResources()
     }
 

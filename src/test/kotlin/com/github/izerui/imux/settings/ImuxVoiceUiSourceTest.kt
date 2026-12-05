@@ -66,6 +66,21 @@ class ImuxVoiceUiSourceTest {
         )
     }
 
+    /**
+     * 设置页开着时，用户可能经由 AI 或手机改了「持续听写」（continuous_dictation 工具）。复选框若停在旧值，
+     * 就会因为和当前值不一致被判为已修改，点 OK 把刚改的偏好覆盖回去。所以复选框要跟着偏好变，
+     * 监听要随设置页释放而摘掉。
+     */
+    @Test
+    fun `设置页开着时外部改了持续听写，复选框跟着变，关页时摘掉监听`() {
+        assertTrue(source.contains("continuousBox = checkBox(ImuxBundle.message(\"voice.settings.continuous\"))"))
+        assertTrue(source.contains("if (state.stopAfterSend == shownStopAfterSend) return@listener"))
+        assertTrue(source.contains("continuousBox?.component?.isSelected = !state.stopAfterSend"))
+        assertTrue("刷新要在模态设置窗口里也能执行", source.contains("}, ModalityState.any())"))
+        assertTrue(source.contains("settings.addListener(listener)"))
+        assertTrue("关页时摘掉监听", source.contains("settingsListener?.let { VoiceSettings.getInstance().removeListener(it) }"))
+    }
+
     @Test
     fun `语音设置的每一处控件说明都按页面宽度折行`() {
         val cellComments = Regex("""\.comment\((.*)""").findAll(source).map { it.groupValues[1] }.toList()
