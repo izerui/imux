@@ -1,5 +1,6 @@
 package com.github.izerui.imux.code
 
+import com.intellij.openapi.project.Project
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -45,6 +46,8 @@ internal class WorktreePaths(
                 val match = Regex("^(.*/)?\\.git/worktrees/[^/]+$").matchEntire(resolved) ?: return null
                 val mainRoot = normalizeAbsolutePath(match.groupValues[1]) ?: return null
                 if (relativeWithin(base, mainRoot) == null) return null
+                // IDE 打开的工程本身就在这个 worktree 里：文件已是工程自己的，换到主目录反而落到工程外。
+                if (relativeWithin(base, directory) != null) return null
                 val relative = relativeWithin(path, directory) ?: return null
                 return MappedPath(joinPath(mainRoot, relative), PathView(directory, mainRoot))
             }
@@ -53,6 +56,16 @@ internal class WorktreePaths(
             directory = parent
         }
     }
+}
+
+/**
+ * 智能体给的查询路径落在本仓库某个 worktree 里时，换成主目录的对应路径；不落在里面（含相对路径）返回 null。
+ * `imux_code` 的查询与会话侧的设计识别共用这一处，换算规则只有一份。只读 `.git` 文件，不在读锁里调用也无妨。
+ */
+internal fun mapQueryPath(project: Project, path: String): MappedPath? {
+    val base = project.basePath ?: return null
+    val absolute = resolveQueryPath(project, path) ?: return null
+    return WorktreePaths(base, ::readGitFileFromDisk).map(absolute)
 }
 
 /** 读取失败按没有可用映射处理，不让辅助识别阻断代码查询。 */

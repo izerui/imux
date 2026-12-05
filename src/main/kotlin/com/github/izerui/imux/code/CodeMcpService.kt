@@ -52,21 +52,29 @@ class CodeMcpService(val scope: CoroutineScope) : Disposable {
 private class ProjectCodeBackend(private val project: Project) : CodeToolsBackend {
     private val diskSync = ProjectDiskSync(project)
 
-    override suspend fun references(query: CodeQuery) = run(query) { CodeNavigator(project).references(query) }
+    override suspend fun references(query: CodeQuery) = run(query) { q, navigator -> navigator.references(q) }
     override suspend fun callHierarchy(query: CodeQuery, direction: CallDirection, depth: Int) =
-        run(query) { CodeNavigator(project).callHierarchy(query, direction, depth) }
+        run(query) { q, navigator -> navigator.callHierarchy(q, direction, depth) }
     override suspend fun typeHierarchy(query: CodeQuery, direction: HierarchyDirection) =
-        run(query) { CodeNavigator(project).typeHierarchy(query, direction) }
+        run(query) { q, navigator -> navigator.typeHierarchy(q, direction) }
     // 结构视图只看这一个文件的语法树，不靠索引：IDE 建索引时侧栏的结构视图照样能看，大纲也不必等。
     override suspend fun fileOutline(file: String, limit: Int) =
-        run(file, needsIndex = false) { CodeNavigator(project).fileOutline(file, limit) }
-    override suspend fun designBrief(query: CodeQuery) = run(query) { CodeNavigator(project).designBrief(query) }
+        run(file, needsIndex = false) { path, navigator -> navigator.fileOutline(path, limit) }
+    override suspend fun designBrief(query: CodeQuery) = run(query) { q, navigator -> navigator.designBrief(q) }
 
-    private suspend fun run(query: CodeQuery, block: () -> CodeToolResult): CodeToolResult = run(query.file, needsIndex = true, block)
+    private suspend fun run(query: CodeQuery, block: (CodeQuery, CodeNavigator) -> CodeToolResult): CodeToolResult =
+        run(query.file, needsIndex = true) { file, navigator -> block(query.copy(file = file), navigator) }
 
-    private suspend fun run(file: String, needsIndex: Boolean, block: () -> CodeToolResult): CodeToolResult {
+    /**
+     * 每个查询的唯一入口：路径落在本仓库 worktree 里时，换成主目录的对应文件再同步、再查，
+     * 结果里的路径由 [PathView] 换回智能体那份副本；不落在里面时原样查询，与没有换算时完全一样。
+     */
+    private suspend fun run(file: String, needsIndex: Boolean, block: (String, CodeNavigator) -> CodeToolResult): CodeToolResult {
         if (project.isDisposed) return codeFailure("project_closed", "The project of this session is closed in the IDE.")
         return try {
+            val mapped = mapQueryPath(project, file)
+            val target = mapped?.mainPath ?: file
+            val view = mapped?.view ?: PathView.DIRECT
             // 建索引可能要几分钟：短等一下，还没好就直接告诉智能体稍后重试，不让它干等到超时。
             // 不在建索引就不等：runWhenSmart 经界面线程回调，开着模态对话框时会一直排不上，白等到超时还误报「在建索引」。
             // 用公开的 runWhenSmart 等「索引就绪」通知；带超时的 waitForSmartMode(long) 是 Internal API。
@@ -76,10 +84,11 @@ private class ProjectCodeBackend(private val project: Project) : CodeToolsBacken
                 }
             } ?: return codeFailure("indexing", "The IDE is still indexing this project. Retry in a minute or so.")
             withTimeoutOrNull(TIMEOUT_MS) {
-                diskSync.sync(file)
+                diskSync.sync(target)
                 val committed = ReadConstraint.withDocumentsCommitted(project)
-                if (needsIndex) constrainedReadAction(ReadConstraint.inSmartMode(project), committed) { block() }
-                else constrainedReadAction(committed) { block() }
+                // 导航器在读锁里现建：它的扫描时限从构造时算起，不能被上面等索引的时间吃掉。
+                if (needsIndex) constrainedReadAction(ReadConstraint.inSmartMode(project), committed) { block(target, CodeNavigator(project, pathView = view)) }
+                else constrainedReadAction(committed) { block(target, CodeNavigator(project, pathView = view)) }
             }
                 ?: if (needsIndex && DumbService.isDumb(project)) codeFailure("indexing", "The IDE is still indexing this project. Retry in a moment.")
                 else codeFailure("timeout", "The search took longer than ${TIMEOUT_MS / 1000}s. ${if (needsIndex) "Narrow it with a smaller max_results or depth." else "Try a smaller max_results."}")

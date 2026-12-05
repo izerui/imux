@@ -119,4 +119,10 @@ class WorktreePathsTest {
         assertNull(readGitFileFromDisk(temporary.newFolder("missing").path))
         assertNull(readGitFileFromDisk("\u0000"))
     }
+
+    @Test fun `IDE 打开的工程就在这个副本里时不换算`() {
+        val linked = "/r/.claude/worktrees/a" to "gitdir: /r/.git/worktrees/a"
+        assertNull("工程根就是副本根", paths("/r/.claude/worktrees/a", linked).map("/r/.claude/worktrees/a/src/F.kt"))
+        assertNull("工程根在副本的子目录", paths("/r/.claude/worktrees/a/sub", linked).map("/r/.claude/worktrees/a/sub/F.kt"))
+    }
 }

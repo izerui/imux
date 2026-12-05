@@ -32,6 +32,8 @@ internal class PsiDesignIndex(
     private val deadline: Long,
     private val supertypesOf: (PsiElement) -> List<PsiElement>,
     private val topLevelTypes: (PsiFile) -> List<PsiElement>,
+    /** 结果里文件路径的输出函数，用导航器那一个：普通请求是工程相对路径，换算过的请求换回副本路径。 */
+    private val relativePath: (PsiFile) -> String,
 ) : DesignIndex {
     private val fileIndex = ProjectFileIndex.getInstance(project)
     private val projectScope = GlobalSearchScope.projectScope(project)
@@ -40,7 +42,7 @@ internal class PsiDesignIndex(
     private val usages = HashMap<TypeRef, Usages>()
     private val implementationCache = HashMap<TypeRef, List<TypeRef>>()
 
-    /** 引用它的文件（工程相对路径，不含它自己的文件）和其中的测试文件。 */
+    /** 引用它的文件（经 [relativePath] 输出的路径，不含它自己的文件）和其中的测试文件。 */
     private class Usages(val files: Set<String>, val tests: Set<String>)
 
     override fun timeLeft(): Boolean = System.nanoTime() < deadline
@@ -141,12 +143,6 @@ internal class PsiDesignIndex(
             leaf = PsiTreeUtil.nextLeaf(leaf) ?: return false
         }
         return false
-    }
-
-    private fun relativePath(file: PsiFile): String {
-        val path = file.virtualFile?.path ?: return file.name
-        val base = project.basePath ?: return path
-        return if (path.startsWith("$base/")) path.removePrefix("$base/") else path
     }
 
     private companion object {
