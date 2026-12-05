@@ -155,4 +155,29 @@ class IdeaMcpSupportTest {
 
         assertFalse(canConnectToIdeaMcp(port))
     }
+
+    /**
+     * Pi 的 IDEA 工具靠插件里的扩展脚本挂上：脚本缺失时工具实际没挂，引导词却仍按「有 IDEA 工具」写，
+     * 会让 Pi 去调用不存在的工具。引导词要看工具实际挂没挂上，三种 CLI 各自判断。
+     */
+    @Test
+    fun `IDEA 工具是否实际挂上：Pi 要有扩展脚本，Claude 与 Codex 只看端点`() {
+        val endpoint = IdeaMcpEndpoint(64342, "/workspace")
+        val script = java.nio.file.Path.of("/plugin/scripts/pi-idea-mcp.js")
+        assertFalse("Pi 缺扩展脚本", ideaMcpAttached(com.github.izerui.imux.model.AgentType.PI, endpoint) { null })
+        assertTrue("Pi 有扩展脚本", ideaMcpAttached(com.github.izerui.imux.model.AgentType.PI, endpoint) { script })
+        assertTrue("Claude 只看端点", ideaMcpAttached(com.github.izerui.imux.model.AgentType.CLAUDE, endpoint) { null })
+        assertTrue("Codex 只看端点", ideaMcpAttached(com.github.izerui.imux.model.AgentType.CODEX, endpoint) { null })
+        assertFalse("关了注入就没有", ideaMcpAttached(com.github.izerui.imux.model.AgentType.CLAUDE, null) { script })
+    }
+
+    @Test
+    fun `会话终端、副驾驶、一次性调用拼引导词时都按工具实际挂没挂上`() {
+        val host = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalHost.kt").normalized
+        val peer = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt").normalized
+        val oneShot = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/agent/OneShotAgentCommand.kt").normalized
+        assertTrue("会话终端", host.contains("ideaMcp = ideaMcpAttached(agentType, endpoint),"))
+        assertTrue("副驾驶", peer.contains("configuredAgentGuidance(ideaMcp = ideaMcpAttached(agentType, ep),"))
+        assertTrue("一次性调用", oneShot.contains("configuredAgentGuidance(ideaMcpAttached(agentType, endpoint),"))
+    }
 }

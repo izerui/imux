@@ -3,6 +3,7 @@ package com.github.izerui.imux.agent
 import com.github.izerui.imux.code.CodeToolsLease
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
 import com.github.izerui.imux.launch.ideaMcpCliArgument
 import com.github.izerui.imux.launch.ideaMcpEnvironment
@@ -43,7 +44,7 @@ internal data class AgentMcpConfig(
             return try {
                 AgentMcpConfig(
                     endpoint = endpoint,
-                    guidance = configuredAgentGuidance(endpoint != null, codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR),
+                    guidance = configuredAgentGuidance(ideaMcpAttached(agentType, endpoint), codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR),
                     piExtensionScript = if (agentType == AgentType.PI && endpoint != null) piIdeaMcpScript() else null,
                     codeTools = codeTools,
                 )

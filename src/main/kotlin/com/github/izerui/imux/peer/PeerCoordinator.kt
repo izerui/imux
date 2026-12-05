@@ -4,6 +4,7 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.code.CodeToolsLease
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
 import com.github.izerui.imux.launch.piIdeaMcpScript
 import com.github.izerui.imux.model.AgentSession
@@ -202,7 +203,7 @@ class PeerCoordinator internal constructor(
         // 凭证已发出：后面任何一步出错都要撤销，否则它一直留在服务里、还拽着 Project 不放。
         try {
             // 副驾驶只查不改：引导词只讲怎么用 IDE 查清事实（含审查时核对调用链），不讲改、构建、调试。
-            val guidance = configuredAgentGuidance(ideaMcp = ep != null, capabilities = codeTools?.guidance.orEmpty(), role = GuidanceRole.INVESTIGATOR)
+            val guidance = configuredAgentGuidance(ideaMcp = ideaMcpAttached(agentType, ep), capabilities = codeTools?.guidance.orEmpty(), role = GuidanceRole.INVESTIGATOR)
             val piScript = if (agentType == AgentType.PI && ep != null) piIdeaMcpScript() else null
             PeerMcpConfig(ep, guidance, piScript, codeTools)
         } catch (e: Throwable) {
