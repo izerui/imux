@@ -93,3 +93,23 @@
 - [x] 第 5 步 零散反向引用、设置页移入 `settings/ui`
 - 与计划的出入：`icons → terminal`（按 `NoticeTone` 上色）与 `voice/ui → settings.ui`（右键菜单按页面类打开听写设置页）改为有意保留并写明理由——改掉它们要么改调用形态、要么改打开设置页的方式，超出纯搬家范围。
 - 待办：缺陷修复（见上文三档）、结对按钮改挂件（下一轮）。
+
+## 缺陷修复进度（2026-12-05）
+
+第一档（全部完成，每条先写失败测试）：
+- [x] 1 模态窗口开着时会话工具被卡住 — `SessionMcpService` 全部 EDT 切换带 `ModalityState.any()`
+- [x] 2 挂件按钮出错让终端标签打不开 — `GuardedSessionTool` 包住每个挂件按钮
+- [x] 3 Windows 重新生成标题参数被拆坏 — 提出 `shell.quoteNativeArgument` 与终端启动共用；失败提示附 stderr
+- [x] 4 Windows 上 Pi 会话与上报路径比较 — 改用 `sameCodexCwd`
+- [x] 5 副驾驶残留后台进程与 Claude 临时目录 — 改用 `TrackedProcess`，结束后按会话编号清理
+
+第二档：
+- [x] macOS `lsof` 加 `-n -P`
+- [x] 换编号时进度清零 — `TurnProgressStore.migrate`
+- [x] 设置页开着时外部改持续听写被写回 — 复选框跟随偏好
+- [x] 「审查一次」取消路径写进工具说明
+- [ ] 漂移重试窗口实际约 5 秒（已核实：有标签开着时每秒一拍、每拍消耗一次）。`DriftCoordinator` 与 `SessionDriftApplier` 两个计数要一起改成按时间计，且要更新 `SessionKeyMigrationTest` 钉住的写法，单独做。
+- [ ] 续聊几天前的 Codex 会话列表不刷新（`SessionStoreWatcher` 只盯今天、昨天的目录），涉及监听范围设计，单独做。
+- [ ] 单次审查进行中 `get_pair_status` 返回 `enabled=true`，需要在协调器暴露「是否单次审查」，单独做。
+
+第三档：未动。
