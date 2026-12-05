@@ -1,7 +1,5 @@
-package com.github.izerui.imux.session
+package com.github.izerui.imux.monitor
 
-import com.github.izerui.imux.monitor.handlesPiReport
-import com.github.izerui.imux.monitor.piReportTokenMatches
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

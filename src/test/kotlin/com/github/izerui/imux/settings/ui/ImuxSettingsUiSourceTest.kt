@@ -1,4 +1,4 @@
-package com.github.izerui.imux.settings
+package com.github.izerui.imux.settings.ui
 
 import com.github.izerui.imux.SourceCode
 import org.junit.Assert.assertFalse
