@@ -58,7 +58,7 @@ class PackageLayeringSourceTest {
         "icons/AgentIcons.kt -> terminal",
         "session/PiSessionReportHandler.kt -> monitor",
         "terminal/CloseNonSessionEditorsAction.kt -> toolwindow",
-        "settings/ImuxIdeaMcpConfigurable.kt -> terminal",
+        "settings/ImuxIdeaMcpConfigurable.kt -> launch",
         "settings/ImuxLspConfigurable.kt -> lsp",
         "settings/ImuxLspConfigurable.kt -> session",
         "settings/ImuxSettingsConfigurable.kt -> peer",

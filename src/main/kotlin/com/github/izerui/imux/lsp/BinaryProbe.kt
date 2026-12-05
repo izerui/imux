@@ -5,7 +5,6 @@ import com.github.izerui.imux.shell.parseProbeOutput
 import com.github.izerui.imux.shell.probeScript
 import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.shell.shellArgs
-import com.github.izerui.imux.shell.singleQuote
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.SystemInfo
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
@@ -42,7 +41,7 @@ internal interface BinaryProbe {
  * 本机实测五个已装 server 分散在三个前缀下，没有一个落在系统默认 PATH 里。
  *
  * 从终端 `runIde` 起的沙箱继承了终端 PATH，所以这个 bug 只在正式 IDE 上暴露——
- * 与 [com.github.izerui.imux.terminal.launchCommand] 记录的是同一个坑，
+ * 与 [com.github.izerui.imux.launch.launchCommand] 记录的是同一个坑，
  * 那次表现为「点开会话后标签页一片空白」。
  *
  * `-l` 读 profile 拿 PATH，`-i` 读 rc 拿 alias 与 nvm/rbenv 之类的 shim。

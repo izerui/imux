@@ -250,7 +250,7 @@ internal fun runRowKey(
 /**
  * 丢给终端标签的完整命令行。
  *
- * `-l` 与 `-i` 缺一不可，理由与 [com.github.izerui.imux.terminal.launchCommand]、
+ * `-l` 与 `-i` 缺一不可，理由与 [com.github.izerui.imux.launch.launchCommand]、
  * [ShellBinaryProbe] 完全相同，这个坑项目里踩过两次：
  *
  * - `-l` 读 profile。从 Dock/Finder 启动的 IDE 只有系统默认 PATH

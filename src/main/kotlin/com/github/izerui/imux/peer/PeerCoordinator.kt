@@ -1,25 +1,25 @@
 package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.code.CodeToolsLease
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
+import com.github.izerui.imux.launch.piIdeaMcpScript
+import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.session.SessionTranscriptMessage
-import com.github.izerui.imux.session.scanTail
-import com.github.izerui.imux.session.isUserInput
-import com.github.izerui.imux.session.transcriptMessage
-import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.session.isPeerFeedbackMessage
+import com.github.izerui.imux.session.isUserInput
 import com.github.izerui.imux.session.peerFeedbackMessage
+import com.github.izerui.imux.session.scanTail
+import com.github.izerui.imux.session.transcriptMessage
 import com.github.izerui.imux.settings.GuidanceRole
+import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
-import com.github.izerui.imux.settings.isChinese
 import com.github.izerui.imux.settings.defaultPeerPromptForLanguage
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
-import com.github.izerui.imux.terminal.configuredIdeaMcpEndpoint
-import com.github.izerui.imux.terminal.configuredAgentGuidance
-import com.github.izerui.imux.terminal.piIdeaMcpScript
+import com.github.izerui.imux.settings.isChinese
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -36,15 +36,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.plugins.terminal.view.TerminalOutputModel
+import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.EventListener
-import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicInteger
-import org.jetbrains.plugins.terminal.view.TerminalOutputModel
-import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
+import kotlin.coroutines.cancellation.CancellationException
 
 data class PeerStatus(
     val targetAgentType: AgentType,

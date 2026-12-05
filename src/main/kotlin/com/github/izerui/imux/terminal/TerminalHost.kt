@@ -1,6 +1,15 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredPlainReplyGuidance
+import com.github.izerui.imux.launch.launchCommand
+import com.github.izerui.imux.launch.launchEnvironment
+import com.github.izerui.imux.launch.piIdeaMcpScript
+import com.github.izerui.imux.launch.piReplyStyleScript
+import com.github.izerui.imux.launch.piReporterScript
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.ClaudeRuntimeSession

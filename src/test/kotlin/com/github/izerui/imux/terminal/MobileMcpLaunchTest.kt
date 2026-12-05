@@ -1,5 +1,10 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.claudeHookSettings
+import com.github.izerui.imux.launch.claudeIdeaMcpConfig
+import com.github.izerui.imux.launch.launchCommand
 import com.github.izerui.imux.model.AgentType
 import com.google.gson.JsonParser
 import org.junit.Assert.*

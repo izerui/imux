@@ -1,5 +1,12 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.IDEA_MCP_PROJECT_HEADER
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.claudeHookSettings
+import com.github.izerui.imux.launch.claudeIdeaMcpConfig
+import com.github.izerui.imux.launch.launchCommand
+import com.github.izerui.imux.launch.tomlBasicString
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.dialectOf

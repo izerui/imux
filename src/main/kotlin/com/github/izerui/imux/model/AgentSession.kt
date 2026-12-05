@@ -33,7 +33,7 @@ enum class AgentType(
      * 需要它的是**流式重绘、每帧都移动终端光标**的 TUI：光标一动平台就重建 inlay，
      * 而 inline inlay 参与 soft-wrap 计算，于是输入区在打字期间反复抽行。
      * claude 不需要——它走 `CLAUDE_CODE_NATIVE_CURSOR` 维护真实光标，
-     * 平台原生路径就能正确定位，见 [com.github.izerui.imux.terminal.launchEnvironment]。
+     * 平台原生路径就能正确定位，见 [com.github.izerui.imux.launch.launchEnvironment]。
      */
     val needsImeCompositionOverlay: Boolean = false,
 ) {

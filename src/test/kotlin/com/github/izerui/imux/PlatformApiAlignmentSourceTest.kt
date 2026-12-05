@@ -341,7 +341,7 @@ class PlatformApiAlignmentSourceTest {
             )
         val reporterScript =
             source(
-                "src/main/kotlin/com/github/izerui/imux/terminal/PiReporterScript.kt",
+                "src/main/kotlin/com/github/izerui/imux/launch/PiReporterScript.kt",
             )
 
         assertFalse(terminalHost.contains(".shouldAddToToolWindow("))

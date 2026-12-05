@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.GuidanceCapability
 import com.intellij.openapi.diagnostic.logger
@@ -8,8 +9,6 @@ import com.intellij.openapi.project.Project
 import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
-
-data class TerminalMcpServer(val name: String, val url: String, val tokenEnvironment: String, val timeoutSeconds: Int = 180)
 
 /** 终端只认识附加启动配置，不依赖提供能力的具体功能包。 */
 class TerminalLaunchContribution(

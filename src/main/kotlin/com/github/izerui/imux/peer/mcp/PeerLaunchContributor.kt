@@ -1,10 +1,10 @@
 package com.github.izerui.imux.peer.mcp
 
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.github.izerui.imux.terminal.NamedLaunchContributor
-import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.piPluginMcpScript
+import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible

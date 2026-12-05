@@ -1,4 +1,4 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.shell.ShellDialect
 import com.intellij.openapi.application.PathManager

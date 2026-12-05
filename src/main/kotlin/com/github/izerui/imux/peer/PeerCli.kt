@@ -1,13 +1,13 @@
 package com.github.izerui.imux.peer
 
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.ideaMcpCliArgument
+import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
 import com.github.izerui.imux.shell.shellArgs
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
-import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.ideaMcpCliArgument
-import com.github.izerui.imux.terminal.ideaMcpEnvironment
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit

@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.settings.GuidanceCapability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -1,4 +1,4 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.settings.DEFAULT_IDEA_MCP_PORT

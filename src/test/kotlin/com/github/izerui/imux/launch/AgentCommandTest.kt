@@ -1,4 +1,4 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.model.AgentType
@@ -795,7 +795,7 @@ class AgentCommandTest {
 
         // 上面两条只覆盖「传不传 endpoint」这一个轴。「任何平台」这句话由下面这条兑现：
         // 函数签名里没有平台形参，平台分支因此在构造上不可能存在。
-        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentCommand.kt")
+        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/launch/AgentCommand.kt")
         source.assertSameCode(
             "重新加回平台形参就意味着又要按平台决定令牌发不发——那是上报接口唯一的" +
                 "门禁，必须有人当场重新审视，而不是让一条名为「任何平台」的用例走默认" +

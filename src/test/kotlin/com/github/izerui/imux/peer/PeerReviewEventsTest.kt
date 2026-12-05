@@ -68,7 +68,7 @@ class PeerReviewEventsTest {
         }
 
     private fun codeLease(onRelease: () -> Unit) = com.github.izerui.imux.code.CodeToolsLease(
-        com.github.izerui.imux.terminal.TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
+        com.github.izerui.imux.launch.TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
         mapOf("IMUX_CODE_URL" to "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN" to "code-token"),
         null,
         revoke = onRelease,

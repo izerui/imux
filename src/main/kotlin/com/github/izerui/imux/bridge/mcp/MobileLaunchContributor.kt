@@ -1,12 +1,12 @@
 package com.github.izerui.imux.bridge.mcp
 
 import com.github.izerui.imux.bridge.BridgeHub
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.claudeHookSettings
+import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.github.izerui.imux.terminal.NamedLaunchContributor
-import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.claudeHookSettings
-import com.github.izerui.imux.terminal.piPluginMcpScript
+import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
