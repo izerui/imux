@@ -114,7 +114,7 @@ class PluginXmlRegistrationTest {
     @Test
     fun `IDEA MCP 设置注册为 Imux 独立子页`() {
         assertTrue(
-            pluginXml.contains("""instance="com.github.izerui.imux.settings.ImuxIdeaMcpConfigurable""""),
+            pluginXml.contains("""instance="com.github.izerui.imux.settings.ui.ImuxIdeaMcpConfigurable""""),
         )
         assertTrue(
             pluginXml.contains("""id="com.github.izerui.imux.settings.ideaMcp"""") &&
@@ -222,7 +222,7 @@ class PluginXmlRegistrationTest {
         assertTrue(
             "独立语言偏好必须能从 Settings | Tools | Imux 修改",
             pluginXml.contains("<applicationConfigurable") &&
-                pluginXml.contains("com.github.izerui.imux.settings.ImuxSettingsConfigurable") &&
+                pluginXml.contains("com.github.izerui.imux.settings.ui.ImuxSettingsConfigurable") &&
                 pluginXml.contains("parentId=\"tools\"") &&
                 pluginXml.contains("displayName=\"Imux\""),
         )
@@ -232,7 +232,7 @@ class PluginXmlRegistrationTest {
     fun `注册了语音听写子页`() {
         assertTrue(
             "语音听写设置必须挂在 Imux 设置页下，否则用户找不到入口",
-            pluginXml.contains("com.github.izerui.imux.settings.ImuxVoiceConfigurable") &&
+            pluginXml.contains("com.github.izerui.imux.settings.ui.ImuxVoiceConfigurable") &&
                 pluginXml.contains("""id="com.github.izerui.imux.settings.voice"""") &&
                 pluginXml.contains("""parentId="com.github.izerui.imux.settings""""),
         )
@@ -242,7 +242,7 @@ class PluginXmlRegistrationTest {
     fun `注册了 LSP 体检子页`() {
         assertTrue(
             "LSP 体检必须挂在 Imux 设置页下，否则用户找不到入口",
-            pluginXml.contains("com.github.izerui.imux.settings.ImuxLspConfigurable") &&
+            pluginXml.contains("com.github.izerui.imux.settings.ui.ImuxLspConfigurable") &&
                 pluginXml.contains("parentId=\"com.github.izerui.imux.settings\"") &&
                 pluginXml.contains("displayName=\"LSP\""),
         )
@@ -252,7 +252,7 @@ class PluginXmlRegistrationTest {
     fun `注册了 pi 会话上报的 HTTP 接收端`() {
         assertTrue(
             "缺了注册，pi 扩展报上来的会话切换没人接收，标签页不会跟随",
-            pluginXml.contains("""<httpRequestHandler implementation="com.github.izerui.imux.session.PiSessionReportHandler"/>"""),
+            pluginXml.contains("""<httpRequestHandler implementation="com.github.izerui.imux.monitor.PiSessionReportHandler"/>"""),
         )
     }
 

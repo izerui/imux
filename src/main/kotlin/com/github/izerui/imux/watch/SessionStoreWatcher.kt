@@ -57,6 +57,11 @@ class SessionStoreWatcher(
     private val intervalMs: Long = DEFAULT_INTERVAL_MS,
     /** 每多少个基础节拍做一次会话库全量比对。 */
     private val slowEveryTicks: Int = DEFAULT_SLOW_EVERY_TICKS,
+    /**
+     * 目录之外还要单独盯的会话文件，每轮重新求值：开着标签的 codex 会话。`codex resume` 往原来的
+     * rollout 文件里追加，几天前的日期目录不在 [watchedDirs] 里，不单独盯的话续聊旧会话时列表停住。
+     */
+    private val watchedFiles: () -> List<Path> = { emptyList() },
 ) : Disposable {
     private val lastSignature = AtomicReference<String?>(null)
     private var future: Future<*>? = null
@@ -104,21 +109,28 @@ class SessionStoreWatcher(
      * 用完整路径而不只是文件名：pi 的会话目录可由设置切换，用户把会话整体挪到新目录
      * （保留文件属性）再改设置时，只看文件名的指纹一模一样，列表会一直指向旧位置的文件。
      */
-    fun signature(): String =
-        watchedDirs()
-            .filter { Files.isDirectory(it) }
-            .flatMap { dir ->
-                Files.list(dir).use { stream ->
-                    stream
-                        .toList()
-                        .filter { it.fileName.toString().endsWith(".jsonl") }
-                        .map { file ->
-                            val attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java)
-                            "$file:${attrs.size()}:${attrs.lastModifiedTime().toMillis()}"
-                        }
+    fun signature(): String {
+        val inDirs =
+            watchedDirs()
+                .filter { Files.isDirectory(it) }
+                .flatMap { dir ->
+                    Files.list(dir).use { stream ->
+                        stream
+                            .toList()
+                            .filter { it.fileName.toString().endsWith(".jsonl") }
+                    }
                 }
+        val extra = runCatching { watchedFiles() }.getOrDefault(emptyList()).filter { Files.isRegularFile(it) }
+        return (inDirs + extra).distinct()
+            .mapNotNull { file ->
+                // 列出与读属性之间文件可能刚被删掉：单独盯的文件允许缺席，不让整轮比对失败
+                runCatching {
+                    val attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java)
+                    "$file:${attrs.size()}:${attrs.lastModifiedTime().toMillis()}"
+                }.getOrElse { if (file in extra && file !in inDirs) null else throw it }
             }.sorted()
             .joinToString("|")
+    }
 
     fun watchedDirs(): List<Path> {
         val day = today()

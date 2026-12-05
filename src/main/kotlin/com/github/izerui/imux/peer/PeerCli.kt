@@ -1,13 +1,17 @@
 package com.github.izerui.imux.peer
 
+import com.github.izerui.imux.agent.TrackedProcess
+import com.github.izerui.imux.agent.destroyAndAwait
+import com.github.izerui.imux.agent.removeClaudeScratchDirs
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.ideaMcpCliArgument
+import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
-import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.dialectOf
-import com.github.izerui.imux.terminal.ideaMcpCliArgument
-import com.github.izerui.imux.terminal.ideaMcpEnvironment
-import com.github.izerui.imux.terminal.quote
-import com.github.izerui.imux.terminal.shellArgs
+import com.github.izerui.imux.session.AgentHomes
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.shellArgs
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -50,10 +54,10 @@ internal fun peerCliCommand(
         }
     val marker =
         when (dialect) {
-            com.github.izerui.imux.terminal.ShellDialect.POSIX ->
+            com.github.izerui.imux.shell.ShellDialect.POSIX ->
                 "printf '%s\\n' ${quote(dialect, PEER_OUTPUT_MARKER)}"
 
-            com.github.izerui.imux.terminal.ShellDialect.POWERSHELL ->
+            com.github.izerui.imux.shell.ShellDialect.POWERSHELL ->
                 "Write-Output ${quote(dialect, PEER_OUTPUT_MARKER)}"
         }
     val script = "$marker; $cli"
@@ -88,8 +92,13 @@ internal fun runPeerCli(
     timeoutSeconds: Long,
     onProcess: (Process?) -> Unit,
     onProgress: (PeerProgressEvent) -> Unit,
+    claudeHome: () -> Path? = { runCatching { AgentHomes.current().claude }.getOrNull() },
 ): String? {
     var process: Process? = null
+    // 与单次 agent 同一套清理：CLI 活着时持续记下它起的子进程，CLI 先退出后后台进程被系统重新托管，
+    // 事后再查 descendants() 就找不到了；结束时连同记下的子进程一起结束并等待退出。
+    var tracked: TrackedProcess? = null
+    var parser: PeerJsonEventParser? = null
     return try {
         val processBuilder =
             ProcessBuilder(command)
@@ -97,11 +106,12 @@ internal fun runPeerCli(
         processBuilder.environment().putAll(environment)
         val started = processBuilder.start()
         process = started
+        tracked = TrackedProcess(started).also { it.watchDescendants() }
         onProcess(started)
 
         val fallbackOutput = StringBuffer()
         val stderr = StringBuffer()
-        val parser = PeerJsonEventParser(agentType, onProgress)
+        val parser = PeerJsonEventParser(agentType, onProgress).also { parser = it }
         val finishedWriting = CountDownLatch(1)
         val finishedReading = CountDownLatch(1)
         val finishedStderr = CountDownLatch(1)
@@ -170,7 +180,10 @@ internal fun runPeerCli(
             ?: fallbackOutput.toString().trim().takeIf(String::isNotEmpty)
     } finally {
         onProcess(null)
-        process?.let(::destroyProcessTree)
+        tracked?.let { destroyAndAwait(it) } ?: process?.let(::destroyProcessTree)
+        if (agentType == AgentType.CLAUDE) {
+            parser?.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
+        }
     }
 }
 

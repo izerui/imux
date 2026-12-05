@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.settings.GuidanceCapability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,7 +29,7 @@ class TerminalLaunchContributionsTest {
     @Test
     fun `手机超时与查代码失败按标签汇总，结对可用且重开成功后告警清空`() = kotlinx.coroutines.runBlocking {
         val mobile = com.github.izerui.imux.bridge.mcp.MobileLaunchContributor()
-        val peer = com.github.izerui.imux.peer.mcp.PeerLaunchContributor()
+        val peer = com.github.izerui.imux.sessiontools.SessionLaunchContributor()
         val code = com.github.izerui.imux.code.CodeLaunchContributor()
         val providers = listOf(mobile, peer, code)
         val first = TerminalLaunchContributions.prepareEach(providers, 200) {

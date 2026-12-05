@@ -1,7 +1,9 @@
 package com.github.izerui.imux.lsp
 
-import com.github.izerui.imux.terminal.ShellDialect
-import com.github.izerui.imux.terminal.probeScript
+import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.buildProbeScript
+import com.github.izerui.imux.shell.parseProbeOutput
+import com.github.izerui.imux.shell.probeScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

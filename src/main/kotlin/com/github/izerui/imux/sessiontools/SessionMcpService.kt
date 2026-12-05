@@ -1,10 +1,13 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.mcp.McpTokenRegistry
+import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
+import com.github.izerui.imux.peer.PeerSessionTools
 import com.github.izerui.imux.settings.isChinese
+import com.github.izerui.imux.speech.SpeechToolAction
 import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -21,8 +24,8 @@ import kotlinx.coroutines.withContext
 
 /** 按终端发放 `imux_session` 凭证；凭证只认启动它的那个标签页，终端关闭时撤销。 */
 @Service(Service.Level.APP)
-class PeerMcpService(val scope: CoroutineScope) : Disposable {
-    private val protocols = McpTokenRegistry<PeerMcpProtocol>()
+class SessionMcpService(val scope: CoroutineScope) : Disposable {
+    private val protocols = McpTokenRegistry<SessionMcpProtocol>()
 
     fun register(project: Project, tabId: String, agentType: AgentType): String {
         val tools = PeerSessionTools(
@@ -46,10 +49,12 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
             },
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
         )
-        return protocols.register(PeerMcpProtocol(object : PeerToolsBackend {
+        return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
+            // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
+            // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
             override suspend fun lifecycle(event: String, sessionId: String) {
                 if (agentType != AgentType.CLAUDE) return
-                withContext(Dispatchers.EDT) {
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (project.isDisposed) return@withContext
                     val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
                     if (key != sessionId && !key.startsWith("pending-")) return@withContext
@@ -84,11 +89,11 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).backgroundReturned(key)
             }
 
-            override suspend fun progress(args: com.google.gson.JsonObject): PeerToolResult {
-                return withContext(Dispatchers.EDT) {
+            override suspend fun progress(args: com.google.gson.JsonObject): McpToolResult {
+                return withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     val key =
                         if (project.isDisposed) null else TerminalHost.getInstance(project).openTabsByTabId()[tabId]
-                    if (key == null) return@withContext PeerToolResult(
+                    if (key == null) return@withContext McpToolResult(
                         com.google.gson.JsonObject().apply { addProperty("reason", "session_closed") }, failed = true
                     )
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
@@ -105,7 +110,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                         val percent = rawPercent.asBigDecimal.intValueExact()
                         store.report(key, percent, string(args, "message"))
                     }.getOrDefault(false)
-                    PeerToolResult(com.google.gson.JsonObject().apply {
+                    McpToolResult(com.google.gson.JsonObject().apply {
                         addProperty("available", accepted)
                         addProperty("accepted", accepted)
                         if (!accepted) addProperty("reason", "invalid_progress")
@@ -113,7 +118,7 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 }
             }
 
-            override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT) { speechTools.run(action) }
+            override suspend fun speech(action: SpeechToolAction) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { speechTools.run(action) }
             // 只改应用偏好；设置窗口开着时，手机的关闭请求也必须能及时生效。
             override suspend fun continuousDictation(enabled: Boolean?) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 com.github.izerui.imux.voice.continuousDictationSettings(
@@ -121,15 +126,15 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
                 )
             }
 
-            override suspend fun status() = withContext(Dispatchers.EDT) { tools.status() }
-            override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT) { tools.enable(agent) }
-            override suspend fun disable() = withContext(Dispatchers.EDT) { tools.disable() }
+            override suspend fun status() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.status() }
+            override suspend fun enable(agent: String?) = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.enable(agent) }
+            override suspend fun disable() = withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.disable() }
             override suspend fun reviewOnce(agent: String?, instruction: String?) =
-                withContext(Dispatchers.EDT) { tools.reviewOnce(agent, instruction) }
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.reviewOnce(agent, instruction) }
         }, scope))
     }
 
-    fun protocol(token: String): PeerMcpProtocol? = protocols[token]
+    fun protocol(token: String): SessionMcpProtocol? = protocols[token]
     fun revoke(token: String) = protocols.revoke(token)
 
     /** 智能体自己开关了结对，留一条用户看得见的记录。 */
@@ -157,6 +162,6 @@ class PeerMcpService(val scope: CoroutineScope) : Disposable {
 
     companion object {
         private const val NOTIFICATION_GROUP = "imux.turnCompleted"
-        fun getInstance(): PeerMcpService = ApplicationManager.getApplication().getService(PeerMcpService::class.java)
+        fun getInstance(): SessionMcpService = ApplicationManager.getApplication().getService(SessionMcpService::class.java)
     }
 }

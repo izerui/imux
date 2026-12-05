@@ -306,4 +306,29 @@ class SessionStoreWatcherTest {
 
         assertEquals(1, changes)
     }
+
+    /**
+     * `codex resume` 往原来的 rollout 文件里追加，而几天前的日期目录不在轮询范围里：续聊旧会话时，
+     * 列表里这个会话的时间、排序、标题会停住。开着标签的会话文件要单独盯上。
+     */
+    @Test
+    fun `开着标签的旧日期会话文件有变化时也会通知`() {
+        val old = File(tmp.root, "codex/sessions/2026/07/01").apply { mkdirs() }
+        val rollout = File(old, "rollout-2026-07-01T10-00-00-abc.jsonl").apply { writeText("{}\n") }
+        val w = SessionStoreWatcher(
+            claudeHome = File(tmp.root, "claude").apply { mkdirs() }.toPath(),
+            codexHome = File(tmp.root, "codex").toPath(),
+            claudeProjectDirName = { "-p" },
+            piSessionDir = { File(tmp.root, "pi").toPath() },
+            onChange = { changes++ },
+            today = { today },
+            watchedFiles = { listOf(rollout.toPath()) },
+        )
+        repeat(3) { w.tick() }
+        val baseline = changes
+        rollout.appendText("{\"type\":\"event_msg\"}\n")
+        rollout.setLastModified(rollout.lastModified() + 2_000)
+        repeat(3) { w.tick() }
+        assertEquals("续聊旧会话写进的内容要让列表刷新", baseline + 1, changes)
+    }
 }

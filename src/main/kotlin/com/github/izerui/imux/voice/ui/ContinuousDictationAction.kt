@@ -1,7 +1,7 @@
 package com.github.izerui.imux.voice.ui
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.settings.ImuxVoiceConfigurable
+import com.github.izerui.imux.settings.ui.ImuxVoiceConfigurable
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.voice.VoiceDictationController
 import com.github.izerui.imux.voice.VoiceDictationService

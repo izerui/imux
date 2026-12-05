@@ -1,4 +1,4 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.launch
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

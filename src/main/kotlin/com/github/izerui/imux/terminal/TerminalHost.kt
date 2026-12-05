@@ -1,53 +1,63 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredPlainReplyGuidance
+import com.github.izerui.imux.launch.launchCommand
+import com.github.izerui.imux.launch.launchEnvironment
+import com.github.izerui.imux.launch.piIdeaMcpScript
+import com.github.izerui.imux.launch.piReplyStyleScript
+import com.github.izerui.imux.launch.piReporterScript
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.ImuxBundle
-import com.intellij.notification.NotificationGroupManager
-import com.intellij.notification.NotificationType
-import com.intellij.openapi.application.EDT
 import com.github.izerui.imux.session.ClaudeRuntimeSession
 import com.github.izerui.imux.session.PiReportEndpoint
 import com.github.izerui.imux.session.blocksResume
 import com.github.izerui.imux.session.deleteTabPidFile
 import com.github.izerui.imux.session.imuxTabPidDir
 import com.github.izerui.imux.session.tabPidFilePath
+import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.turn.TurnNotifier
 import com.github.izerui.imux.turn.TurnWatcher
 import com.intellij.ide.DataManager
 import com.intellij.ide.ui.UISettings
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.project.ProjectCloseListener
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.intellij.util.EventDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.block.util.TerminalDataContextUtils
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
 import java.nio.file.Files
 import java.util.EventListener
+import kotlin.coroutines.cancellation.CancellationException
 
 fun interface TerminalSessionsListener : EventListener {
     fun sessionsChanged()
@@ -407,7 +417,7 @@ class TerminalHost(
         views[newKey] = view
         files[newKey] = file
         turnWatcher.unwatch(oldKey)
-        com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).forget(oldKey)
+        com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).migrate(oldKey, newKey)
 
         // 必须同步：未读标记按 sessionKey 清除，留着旧的 pending key 会清不掉；
         // 终端正文右键复制则读取真实 sessionId，二者要在同一次迁移中更新。

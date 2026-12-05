@@ -1,10 +1,10 @@
 package com.github.izerui.imux.code
 
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.GuidanceCapability
 import com.github.izerui.imux.settings.ImuxSettings
-import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.piPluginMcpScript
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import org.jetbrains.ide.BuiltInServerManager

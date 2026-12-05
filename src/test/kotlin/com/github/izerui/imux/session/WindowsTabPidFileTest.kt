@@ -1,7 +1,7 @@
 package com.github.izerui.imux.session
 
-import com.github.izerui.imux.terminal.ShellDialect
-import com.github.izerui.imux.terminal.pidFileRecordCommand
+import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.pidFileRecordCommand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

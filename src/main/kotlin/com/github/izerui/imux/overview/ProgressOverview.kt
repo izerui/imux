@@ -27,7 +27,7 @@ import com.github.izerui.imux.overview.report.reportPrompt
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.overview.report.writeReportFile
 import com.github.izerui.imux.settings.PluginLanguage
-import com.github.izerui.imux.terminal.resolveShell
+import com.github.izerui.imux.shell.resolveShell
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service

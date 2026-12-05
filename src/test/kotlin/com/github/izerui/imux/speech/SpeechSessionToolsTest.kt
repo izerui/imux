@@ -1,7 +1,6 @@
 package com.github.izerui.imux.speech
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.mcp.SpeechToolAction
 import com.intellij.openapi.project.Project
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

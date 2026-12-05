@@ -1,6 +1,7 @@
 package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.lsp.LspReport
+import com.github.izerui.imux.settings.ui.ImuxLspConfigurable
 import com.intellij.ide.ui.laf.darcula.DarculaLaf
 import com.intellij.mock.MockApplication
 import com.intellij.openapi.Disposable
@@ -16,8 +17,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before

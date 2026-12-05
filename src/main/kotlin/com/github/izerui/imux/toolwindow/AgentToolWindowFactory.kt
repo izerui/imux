@@ -6,6 +6,8 @@ import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.closeNonSessionEditors
+import com.github.izerui.imux.terminal.hasClosableEditors
 import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -26,7 +28,6 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
 
@@ -253,21 +254,6 @@ private class RefreshAction :
         event.project?.let { SessionMonitor.getInstance(it).refresh() }
     }
 }
-
-internal fun closeNonSessionEditors(
-    openFiles: Array<VirtualFile>,
-    isSessionFile: (VirtualFile) -> Boolean,
-    closeFile: (VirtualFile) -> Unit,
-) {
-    openFiles
-        .filter { !isSessionFile(it) }
-        .forEach(closeFile)
-}
-
-internal fun hasClosableEditors(
-    openFiles: Array<VirtualFile>,
-    isSessionFile: (VirtualFile) -> Boolean,
-): Boolean = openFiles.any { !isSessionFile(it) }
 
 private class CloseOtherEditorsAction :
     DumbAwareAction(

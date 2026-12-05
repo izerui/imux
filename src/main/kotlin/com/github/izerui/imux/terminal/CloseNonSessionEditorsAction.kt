@@ -1,13 +1,12 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.toolwindow.closeNonSessionEditors
-import com.github.izerui.imux.toolwindow.hasClosableEditors
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.terminal.frontend.view.TerminalView
 
 /**
@@ -45,3 +44,18 @@ class CloseNonSessionEditorsAction : DumbAwareAction() {
         ) { manager.closeFile(it) }
     }
 }
+
+internal fun closeNonSessionEditors(
+    openFiles: Array<VirtualFile>,
+    isSessionFile: (VirtualFile) -> Boolean,
+    closeFile: (VirtualFile) -> Unit,
+) {
+    openFiles
+        .filter { !isSessionFile(it) }
+        .forEach(closeFile)
+}
+
+internal fun hasClosableEditors(
+    openFiles: Array<VirtualFile>,
+    isSessionFile: (VirtualFile) -> Boolean,
+): Boolean = openFiles.any { !isSessionFile(it) }

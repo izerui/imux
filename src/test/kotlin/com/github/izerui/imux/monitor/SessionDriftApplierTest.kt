@@ -156,11 +156,53 @@ class SessionDriftApplierTest {
         assertEquals(listOf(session.id), recorder.watched)
     }
 
+    /**
+     * 重试由轮询推进，而有标签开着时轮询是 1 秒一拍：按次数封顶（5 次）实际只给了约 5 秒，
+     * 与注释承诺的约 15 秒不符，慢的 lsof、慢盘、刚好占着目标 key 的终端都可能来不及让出。
+     */
+    @Test
+    fun `迁移失败后按时间而不是按次数重试，窗口内一直试，过了窗口才放弃`() {
+        val second = 1_000_000_000L
+        val recorder = Recorder(known = mapOf(session.id to session)).apply { rebindSucceeds = false }
+        val applier = recorder.applier(openTabs = mapOf("tab-1" to "旧会话id"))
+        assertFalse(applier.apply(listOf(KeyDrift("tab-1", from = "旧会话id", to = session.id))))
+
+        repeat(10) {
+            recorder.now += second
+            applier.retryPendingWatches()
+        }
+        assertEquals("1 秒一拍、过了 10 秒仍在重试", 11, recorder.rebindCalls)
+
+        recorder.now += 6 * second
+        applier.retryPendingWatches()
+        val afterWindow = recorder.rebindCalls
+        recorder.now += second
+        applier.retryPendingWatches()
+        assertEquals("过了约 15 秒的窗口就不再重试", afterWindow, recorder.rebindCalls)
+    }
+
+    @Test
+    fun `探测窗口打开后在窗口内一直有效，关掉或过期后失效`() {
+        var now = 0L
+        val window = RetryWindow(15_000_000_000L) { now }
+        assertFalse("没登记过探测意图时不探测", window.isOpen())
+        window.open()
+        now += 14_000_000_000L
+        assertTrue(window.isOpen())
+        now += 2_000_000_000L
+        assertFalse("过了 15 秒就失效", window.isOpen())
+        window.open()
+        window.close()
+        assertFalse("迁移成功后关掉", window.isOpen())
+    }
+
     private class Recorder(
         var known: Map<String, AgentSession>,
     ) {
         var openTabs: Map<String, String> = emptyMap()
         var rebindSucceeds = true
+        var now = 0L
+        var rebindCalls = 0
         val rebound = mutableListOf<Pair<String, String>>()
         val watched = mutableListOf<String>()
         val unreadCleared = mutableListOf<String>()
@@ -171,11 +213,13 @@ class SessionDriftApplierTest {
                 sessionOf = { known[it] },
                 openTabs = { this.openTabs },
                 rebindKey = { from, to, _ ->
+                    rebindCalls++
                     if (rebindSucceeds) rebound += from to to
                     rebindSucceeds
                 },
                 startWatching = { watched += it.id },
                 clearUnread = { unreadCleared += it },
+                now = { now },
             )
         }
     }

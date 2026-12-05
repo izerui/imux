@@ -7,7 +7,7 @@ import org.junit.Test
 
 class ImuxSettingsUiSourceTest {
     private val source =
-        SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxSettingsConfigurable.kt").normalized
+        SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt").normalized
 
     @Test
     fun `settings page uses semantic section headers and native control groups`() {
@@ -59,7 +59,7 @@ class ImuxSettingsUiSourceTest {
     @Test
     fun `主设置页与 IDEA MCP 页的每一处控件说明都按页面宽度折行`() {
         listOf("ImuxSettingsConfigurable", "ImuxIdeaMcpConfigurable").forEach { name ->
-            val text = java.io.File("src/main/kotlin/com/github/izerui/imux/settings/$name.kt").readText()
+            val text = java.io.File("src/main/kotlin/com/github/izerui/imux/settings/ui/$name.kt").readText()
             val cellComments = Regex("""\.comment\((.*)""").findAll(text).map { it.groupValues[1] }.toList()
             assertTrue("$name 找不到控件说明，这条断言会恒真", cellComments.isNotEmpty())
             cellComments.forEach { call ->

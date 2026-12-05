@@ -2,7 +2,7 @@ package com.github.izerui.imux.clarification
 
 import com.github.izerui.imux.agent.AgentProgressEvent
 import com.github.izerui.imux.agent.AgentProgressKind
-import com.github.izerui.imux.overview.toolActionText
+import com.github.izerui.imux.agent.toolActionText
 
 /** 对话进度独立于会话轨迹；工具动作描述可共用，回复不能称为生成时间线。 */
 internal fun clarificationProgressText(event: AgentProgressEvent, messages: ViewMessages = pluginMessages): String? =

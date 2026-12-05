@@ -1,8 +1,8 @@
 package com.github.izerui.imux.lsp
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.commandChain
-import com.github.izerui.imux.terminal.dialectOf
+import com.github.izerui.imux.shell.commandChain
+import com.github.izerui.imux.shell.dialectOf
 
 /**
  * 一门语言在某个 CLI 上的 LSP 可用状态。
@@ -63,7 +63,7 @@ internal data class Remedy(
      *
      * **收 [shell] 而不是恒用 `&&`。** `&&` 是 PowerShell **7.0** 才有的操作符，
      * 交给 Windows 自带的 5.1 会直接报解析错误、整条链一个命令都不跑，
-     * 详见 [com.github.izerui.imux.terminal.commandChain]。方言与 [runCommandLine]
+     * 详见 [com.github.izerui.imux.shell.commandChain]。方言与 [runCommandLine]
      * 同源（都由 [dialectOf] 从同一个 shell 路径推出），两处不可能漂移；
      * macOS 上它恒为 POSIX，结果与改动前逐字节相同。
      *

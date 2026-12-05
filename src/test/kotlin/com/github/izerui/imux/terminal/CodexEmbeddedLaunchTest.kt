@@ -1,6 +1,11 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.launchCommand
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.quote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue

@@ -154,7 +154,7 @@ class PeerCoordinatorSourceTest {
     @Test
     fun `injectFeedback 中 send 在 incrementAndGet 和 peerInjectedSessions-add 之前`() {
         val injectFun = coordinator.substringAfter("private suspend fun injectFeedback(").substringBefore("private fun ")
-        val sendPos = injectFun.indexOf("trySendPeerFeedback(view.createSendTextBuilder(), prompt)")
+        val sendPos = injectFun.indexOf("submitPromptText(view.createSendTextBuilder(), prompt)")
         val incrementPos = injectFun.indexOf("incrementAndGet()")
         val addPos = injectFun.indexOf("peerInjectedSessions.add(")
         assertTrue("send 应出现", sendPos >= 0)
@@ -179,18 +179,19 @@ class PeerCoordinatorSourceTest {
         val loopBody = peer.bodyAfter("while (true)", '{')
         assertTrue(
             "终端发送应在重试循环体内",
-            loopBody.contains("trySendPeerFeedback(view.createSendTextBuilder(), prompt)"),
+            loopBody.contains("submitPromptText(view.createSendTextBuilder(), prompt)"),
         )
         assertTrue("测试注入点也应在同一个重试循环体内", loopBody.contains("sendAutoFeedback.invoke("))
 
         val injectFun = coordinator.substringAfter("private suspend fun injectFeedback(").substringBefore("private fun ")
-        val sendPos = injectFun.indexOf("trySendPeerFeedback(view.createSendTextBuilder(), prompt)")
+        val sendPos = injectFun.indexOf("submitPromptText(view.createSendTextBuilder(), prompt)")
         val countPos = injectFun.indexOf("incrementAndGet()")
         assertTrue("发送应出现", sendPos >= 0)
         assertTrue("发送结果应在更新计数前确认", countPos > sendPos)
         assertTrue(
-            "发送函数应要求括号粘贴模式并如实返回结果",
-            peer.compact(coordinator).contains("builder.requireBracketedPasteMode().shouldExecute().trySend(prompt)"),
+            "发送函数应要求括号粘贴模式并如实返回结果（行为由 terminal/TerminalSubmitTest 逐次钉住）",
+            SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalSubmit.kt").normalized
+                .contains("val bracketed = builder.requireBracketedPasteMode() val withExecute = if (execute) bracketed.shouldExecute() else bracketed return withExecute.trySend(text)"),
         )
     }
 

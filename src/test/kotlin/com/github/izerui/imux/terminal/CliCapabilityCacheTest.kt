@@ -1,6 +1,8 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.cliHelpCommand
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.shell.ShellDialect
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Rule

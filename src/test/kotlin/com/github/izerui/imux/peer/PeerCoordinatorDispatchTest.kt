@@ -1,8 +1,9 @@
 package com.github.izerui.imux.peer
 
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionListModel
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.openapi.project.Project
 import com.intellij.terminal.frontend.view.TerminalView
 import kotlinx.coroutines.CoroutineScope
@@ -21,11 +22,11 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 import java.nio.file.Path
 import java.time.Instant
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class PeerCoordinatorDispatchTest {
 
@@ -97,7 +98,7 @@ class PeerCoordinatorDispatchTest {
             }
         } as TerminalSendTextBuilder
 
-        assertFalse(trySendPeerFeedback(builder, "first line\nsecond line"))
+        assertFalse(submitPromptText(builder, "first line\nsecond line"))
         assertEquals(
             listOf("requireBracketedPasteMode", "shouldExecute", "trySend"),
             calls,
@@ -127,7 +128,7 @@ class PeerCoordinatorDispatchTest {
             }
         } as TerminalSendTextBuilder
 
-        assertTrue(trySendPeerFeedback(builder, "first line\nsecond line"))
+        assertTrue(submitPromptText(builder, "first line\nsecond line"))
         assertEquals(
             listOf("requireBracketedPasteMode", "shouldExecute", "trySend"),
             calls,

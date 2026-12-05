@@ -54,7 +54,7 @@ class ClarificationServiceSourceTest {
 
     @Test
     fun `发送复用结对编程的括号粘贴加回车`() {
-        assertTrue(source.normalized.contains("trySendPeerFeedback("))
+        assertTrue(source.normalized.contains("submitPromptText("))
     }
 
     @Test
@@ -67,7 +67,7 @@ class ClarificationServiceSourceTest {
     @Test
     fun `点击发送直接投递终端而不读取主会话运行状态`() {
         val send = source.bodyAfter("internal fun send(", '{')
-        assertTrue(send.contains("if (trySendPeerFeedback(view.createSendTextBuilder(), text))"))
+        assertTrue(send.contains("if (submitPromptText(view.createSendTextBuilder(), text))"))
         assertFalse(source.normalized.contains("SessionMonitor"))
         assertFalse(send.contains("isMainSessionBusy"))
     }

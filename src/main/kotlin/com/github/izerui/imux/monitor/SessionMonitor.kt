@@ -18,12 +18,13 @@ import com.github.izerui.imux.session.SessionRepository
 import com.github.izerui.imux.session.SessionTitleRegenerator
 import com.github.izerui.imux.session.driftOf
 import com.github.izerui.imux.session.normalizeManualTitle
+import com.github.izerui.imux.session.sameCodexCwd
 import com.github.izerui.imux.session.storedTitle
 import com.github.izerui.imux.session.writeSessionTitle
 import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.resolveShell
 import com.github.izerui.imux.turn.RunningSessions
 import com.github.izerui.imux.turn.RuntimeStatusTracker
 import com.github.izerui.imux.turn.TurnNotifier
@@ -54,12 +55,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
 import java.time.Instant
 import java.util.EventListener
@@ -74,7 +75,8 @@ fun interface SessionMonitorListener : EventListener {
 internal fun piReportBelongsToProject(
     report: PiSessionReport,
     projectPath: String,
-): Boolean = report.cwd == projectPath
+    isWindows: Boolean = com.intellij.openapi.util.SystemInfo.isWindows,
+): Boolean = sameCodexCwd(report.cwd, projectPath, isWindows)
 
 /**
  * 恢复这批标签之前，是否必须**等**上报端点算好。
@@ -885,6 +887,12 @@ class SessionMonitor(
                 onTick = ::checkCompletedTurns,
                 // 一个标签页都没开时没人看运行中标记，退回慢节奏
                 fastTickWanted = { TerminalHost.getInstance(project).openTabKeys().isNotEmpty() },
+                // 续聊几天前的 codex 会话时文件在旧日期目录里，开着标签的单独盯上
+                watchedFiles = {
+                    TerminalHost.getInstance(project).openTabKeys().mapNotNull { key ->
+                        model.sessionOf(key)?.takeIf { it.agentType == AgentType.CODEX }?.filePath
+                    }
+                },
             )
         watcher.start()
         Disposer.register(this, watcher)

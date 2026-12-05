@@ -1,25 +1,25 @@
 package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.code.CodeToolsLease
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
+import com.github.izerui.imux.launch.piIdeaMcpScript
+import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.session.SessionTranscriptMessage
-import com.github.izerui.imux.session.scanTail
-import com.github.izerui.imux.session.isUserInput
-import com.github.izerui.imux.session.transcriptMessage
-import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.session.isPeerFeedbackMessage
+import com.github.izerui.imux.session.isUserInput
 import com.github.izerui.imux.session.peerFeedbackMessage
+import com.github.izerui.imux.session.scanTail
+import com.github.izerui.imux.session.transcriptMessage
 import com.github.izerui.imux.settings.GuidanceRole
+import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.isChinese
-import com.github.izerui.imux.settings.defaultPeerPromptForLanguage
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
-import com.github.izerui.imux.terminal.configuredIdeaMcpEndpoint
-import com.github.izerui.imux.terminal.configuredAgentGuidance
-import com.github.izerui.imux.terminal.piIdeaMcpScript
+import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -36,15 +36,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.plugins.terminal.view.TerminalOutputModel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.EventListener
-import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicInteger
-import org.jetbrains.plugins.terminal.view.TerminalOutputModel
-import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
+import kotlin.coroutines.cancellation.CancellationException
 
 data class PeerStatus(
     val targetAgentType: AgentType,
@@ -407,6 +406,9 @@ class PeerCoordinator internal constructor(
     }
 
     fun boundTarget(sessionKey: String): AgentType? = bindings[sessionKey]?.targetAgentType
+
+    /** 当前的绑定只是一次单次审查（跑完自动解绑），而不是持续结对。 */
+    fun isOneTimeReview(sessionKey: String): Boolean = reviewLifecycles[sessionKey]?.isOneShot == true
 
     /** 将单次审查转为持续结对，保留正在进行的审查及其绑定。 */
     internal fun keepPairing(sessionKey: String): Boolean {
@@ -880,7 +882,7 @@ class PeerCoordinator internal constructor(
                     val outputModel = view.outputModels.active.value
                     val sendOffset = outputModel.endOffset.toAbsolute()
                     val screenTop = screenTopOffset(outputModel, view.gridSize?.rows)
-                    trySendPeerFeedback(view.createSendTextBuilder(), prompt).also { accepted ->
+                    submitPromptText(view.createSendTextBuilder(), prompt).also { accepted ->
                         if (accepted) hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
                     }
                 }
@@ -1023,20 +1025,6 @@ If you have nothing to say this round, output the single word PASS and nothing e
 """.trimIndent()
     }
 }
-
-/**
- * 必须用 require 而不是 use：`useBracketedPasteMode()` 只是尽力而为，终端没开 `?2004h` 时
- * 会静默退化成裸发整段文本。裸发会命中 Claude Code 的 byte-run 启发式被当成一次粘贴，
- * 连末尾回车一起并进粘贴内容，于是反馈完整停在输入框、永远不提交，调用方却以为成功了。
- *
- * require 在模式未开启时一个字节都不写并返回 false，交给 injectFeedback 的重试循环。
- * shouldExecute 与正文同一次 trySend 发出：平台生成的是 `ESC[200~ 正文 ESC[201~ \r`，
- * 回车落在括号外，是抓包验证过可提交的形态；拆成两次发送只会多出取消窗口。
- */
-internal fun trySendPeerFeedback(builder: TerminalSendTextBuilder, prompt: String): Boolean =
-    builder.requireBracketedPasteMode()
-        .shouldExecute()
-        .trySend(prompt)
 
 private val CONTEXT_OVERFLOW_PATTERNS = listOf(
     Regex("context.{0,20}(window|length|limit|exceed|overflow)", RegexOption.IGNORE_CASE),

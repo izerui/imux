@@ -1,4 +1,4 @@
-package com.github.izerui.imux.settings
+package com.github.izerui.imux.settings.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.speech.Mp3AudioOut

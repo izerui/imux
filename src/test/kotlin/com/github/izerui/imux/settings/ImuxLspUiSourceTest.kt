@@ -28,7 +28,7 @@ class ImuxLspUiSourceTest {
      * 需要同样的东西。抄一份过去就是两套会漂移的判据，所以搬进公共类、两边共用；
      * 下面几个 private 成员只是转发，KDoc 留在 [SourceCode] 那一侧。
      */
-    private val code = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxLspConfigurable.kt")
+    private val code = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxLspConfigurable.kt")
 
     private val source: String get() = code.source
 
@@ -614,7 +614,7 @@ class ImuxLspUiSourceTest {
             "com.github.izerui.imux.lsp.runTabTarget",
             "com.github.izerui.imux.lsp.statusIconKind",
             "com.github.izerui.imux.lsp.statusMessageKey",
-            "com.github.izerui.imux.terminal.resolveShell",
+            "com.github.izerui.imux.shell.resolveShell",
             "com.intellij.icons.AllIcons",
             // 显示终端工具窗口这件事只能走平台的 ToolWindowManager：本文件里补一个同名
             // object，`activate` 就成了一句什么都不做的桩，工具窗口不显示、组件不具象化，

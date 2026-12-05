@@ -1,7 +1,7 @@
 package com.github.izerui.imux.agent
 
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.IdeaMcpEndpoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -128,7 +128,7 @@ class OneShotAgentCommandTest {
     }
 
     private val codeTools = com.github.izerui.imux.code.CodeToolsLease(
-        com.github.izerui.imux.terminal.TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
+        com.github.izerui.imux.launch.TerminalMcpServer("imux_code", "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN"),
         mapOf("IMUX_CODE_URL" to "http://127.0.0.1:63342/imux/code-mcp", "IMUX_CODE_TOKEN" to "code-token"),
         Path.of("/tmp/pi-imux-mcp.js"),
     ) {}

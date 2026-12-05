@@ -34,6 +34,10 @@ internal class PeerJsonEventParser(
 ) {
     private val claudeTools = mutableMapOf<String, String>()
     private var latestFinalText: String? = null
+
+    /** Claude 这次调用的会话编号；结束后据此清理它写下的临时目录。 */
+    var claudeSessionId: String? = null
+        private set
     private var lastFailureDetail: String? = null
 
     fun accept(line: String): Boolean {
@@ -92,7 +96,10 @@ internal class PeerJsonEventParser(
         when (root.string("type")) {
             "system" -> {
                 when (root.string("subtype")) {
-                    "init" -> emit(PeerProgressKind.STARTING, root.string("model").orEmpty())
+                    "init" -> {
+                        root.string("session_id")?.let { claudeSessionId = it }
+                        emit(PeerProgressKind.STARTING, root.string("model").orEmpty())
+                    }
                     "api_retry" -> {
                         val attempt = root.integer("attempt")
                         val max = root.integer("max_retries")
@@ -131,6 +138,7 @@ internal class PeerJsonEventParser(
             }
 
             "result" -> {
+                root.string("session_id")?.let { if (claudeSessionId == null) claudeSessionId = it }
                 val resultText = root.string("result")
                 resultText?.let(::rememberFinalText)
                 if (root.boolean("is_error") == true) {

@@ -74,7 +74,7 @@ object SessionDecorations {
         notices: (NoticeSource) -> NoticeSink,
         leading: Boolean,
     ): List<SessionTool> = collectSafely(EP_NAME.extensionList.filter { it.leading == leading }, null) {
-        it.createTool(project, file, parent, notices(it.noticeSource))
+        it.createTool(project, file, parent, notices(it.noticeSource))?.let { tool -> GuardedSessionTool(tool, it.javaClass.name) }
     }.filterNotNull()
 
     /** 由装饰实现在 EDT 上调用。 */
@@ -82,6 +82,46 @@ object SessionDecorations {
         val application = ApplicationManager.getApplication()
         if (application.isDisposed) return
         application.messageBus.syncPublisher(SessionDecorationsListener.TOPIC).decorationsChanged()
+    }
+}
+
+/**
+ * 挂件按钮的保护层：[collectSafely] 只管得到「创建按钮」这一步，之后图标组构造时问状态、刷新时再问、
+ * 点击时执行，这些调用不经过它。任何一处抛异常都会让终端标签打不开或后面的按钮停更，
+ * 所以每个挂件按钮交给图标组之前都包一层：出错时记日志，状态退回上一次的样子；
+ * 一次正常状态都没有过的按钮不占位。取消与平台控制流异常照常往外抛。
+ */
+internal class GuardedSessionTool(
+    private val delegate: SessionTool,
+    private val owner: String,
+) : SessionTool, ToolVisibility {
+    private var lastGood: ToolState? = null
+    private var neverWorked = false
+
+    override fun state(): ToolState {
+        guard("state") { delegate.state() }?.let { lastGood = it; neverWorked = false; return it }
+        neverWorked = lastGood == null
+        return lastGood ?: PLACEHOLDER
+    }
+
+    override fun visible(): Boolean =
+        !neverWorked && (guard("visible") { (delegate as? ToolVisibility)?.visible() ?: true } ?: false)
+
+    override fun perform(anchor: javax.swing.JComponent) {
+        guard("perform") { delegate.perform(anchor) }
+    }
+
+    private fun <T> guard(what: String, call: () -> T): T? =
+        try {
+            call()
+        } catch (e: Throwable) {
+            if (e is CancellationException || e is ControlFlowException || e is VirtualMachineError) throw e
+            LOG.warn("会话装饰 $owner 的按钮 $what 出错，已忽略", e)
+            null
+        }
+
+    private companion object {
+        val PLACEHOLDER = ToolState(com.intellij.util.ui.EmptyIcon.ICON_16, "", "", enabled = false)
     }
 }
 

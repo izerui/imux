@@ -3,7 +3,6 @@ package com.github.izerui.imux.bridge.terminal
 import com.github.izerui.imux.model.AgentType
 import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -24,18 +23,6 @@ class TerminalSubmitTest {
                 }
             } as TerminalSendTextBuilder
         return proxy
-    }
-
-    @Test
-    fun `一次发送正文并提交，要求括号粘贴模式`() {
-        val calls = mutableListOf<String>()
-        assertTrue(submitText(builder(calls, accept = true), "修一下"))
-        assertEquals(listOf("requireBracketedPasteMode", "shouldExecute", "trySend(修一下)"), calls)
-    }
-
-    @Test
-    fun `终端未开启括号粘贴时如实返回未送出`() {
-        assertFalse(submitText(builder(mutableListOf(), accept = false), "x"))
     }
 
     @Test

@@ -1,9 +1,9 @@
 package com.github.izerui.imux.lsp
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.dialectOf
-import com.github.izerui.imux.terminal.shellArgs
-import com.github.izerui.imux.terminal.terminalShellCommand
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.terminalShellCommand
 
 // Pure policy for deciding whether an LSP remedy is executable and which command chain it needs.
 // Platform state and binary availability are injected so every branch remains testable without IntelliJ classes.
@@ -250,7 +250,7 @@ internal fun runRowKey(
 /**
  * 丢给终端标签的完整命令行。
  *
- * `-l` 与 `-i` 缺一不可，理由与 [com.github.izerui.imux.terminal.launchCommand]、
+ * `-l` 与 `-i` 缺一不可，理由与 [com.github.izerui.imux.launch.launchCommand]、
  * [ShellBinaryProbe] 完全相同，这个坑项目里踩过两次：
  *
  * - `-l` 读 profile。从 Dock/Finder 启动的 IDE 只有系统默认 PATH

@@ -1,14 +1,11 @@
-package com.github.izerui.imux.peer.mcp
+package com.github.izerui.imux.peer
 
+import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.PeerCoordinator
-import com.github.izerui.imux.peer.PeerScheduleResult
 import com.github.izerui.imux.settings.ImuxSettings
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
-/** 一次工具调用的结果；[failed] 对应 MCP 的 isError。 */
-data class PeerToolResult(val value: JsonObject, val failed: Boolean = false)
 
 /**
  * 未指定伙伴时的默认伙伴，MCP 与「审查一次」弹窗共用：设置里配置且已启用的优先；
@@ -36,18 +33,21 @@ internal class PeerSessionTools(
     /** 预约了单次审查后以审查者调用。 */
     private val onScheduled: (reviewer: AgentType) -> Unit = {},
 ) {
-    fun status(): PeerToolResult {
+    fun status(): McpToolResult {
         val (key, peer) = session() ?: return closed()
         val status = peer.status(key)
-        return PeerToolResult(JsonObject().apply {
-            addProperty("enabled", status != null)
+        // 单次审查内部也靠绑定实现：它进行中时持续结对并没有开着，如实区分开
+        val oneTime = status != null && peer.isOneTimeReview(key)
+        return McpToolResult(JsonObject().apply {
+            addProperty("enabled", status != null && !oneTime)
+            addProperty("one_time_review", oneTime)
             addProperty("partner", status?.targetAgentType?.cli)
             addProperty("reviewing", status?.running == true)
             addProperty("scheduled_reviewer", peer.scheduledReview(key)?.cli)
         })
     }
 
-    fun enable(agent: String?): PeerToolResult {
+    fun enable(agent: String?): McpToolResult {
         val (key, peer) = session() ?: return closed()
         val target = partner(agent) ?: return notEnabled()
         val previous = peer.boundTarget(key)
@@ -63,7 +63,7 @@ internal class PeerSessionTools(
         if (previous != target || keptPairing) {
             onSwitched(target)
         }
-        return PeerToolResult(JsonObject().apply { addProperty("outcome", outcome); addProperty("partner", target.cli) })
+        return McpToolResult(JsonObject().apply { addProperty("outcome", outcome); addProperty("partner", target.cli) })
     }
 
     /**
@@ -71,11 +71,11 @@ internal class PeerSessionTools(
      * 正在处理单次审查意见的这一轮不再预约，返回 `skipped_feedback_turn`。
      * [instruction] 是给审查者的额外要求，只用于这一次。
      */
-    fun reviewOnce(agent: String?, instruction: String?): PeerToolResult {
+    fun reviewOnce(agent: String?, instruction: String?): McpToolResult {
         val (key, peer) = session() ?: return closed()
         val target = partner(agent) ?: return notEnabled()
         return when (peer.scheduleReviewOnce(key, target, instruction?.trim()?.takeIf(String::isNotEmpty))) {
-            PeerScheduleResult.ALREADY_PAIRED -> PeerToolResult(JsonObject().apply {
+            PeerScheduleResult.ALREADY_PAIRED -> McpToolResult(JsonObject().apply {
                 addProperty("outcome", "already_paired")
                 addProperty("partner", peer.boundTarget(key)?.cli)
             })
@@ -83,12 +83,12 @@ internal class PeerSessionTools(
             PeerScheduleResult.CLOSED -> closed()
             PeerScheduleResult.SCHEDULED -> {
                 onScheduled(target)
-                PeerToolResult(JsonObject().apply { addProperty("outcome", "scheduled"); addProperty("partner", target.cli) })
+                McpToolResult(JsonObject().apply { addProperty("outcome", "scheduled"); addProperty("partner", target.cli) })
             }
         }
     }
 
-    fun disable(): PeerToolResult {
+    fun disable(): McpToolResult {
         val (key, peer) = session() ?: return closed()
         // 还没开始的单次审查预约一并撤销
         val cancelled = peer.cancelScheduledReview(key)
@@ -103,7 +103,7 @@ internal class PeerSessionTools(
         return if (agent == null) defaultPeerPartner(currentAgent, enabled, configuredPartner()) else enabled.firstOrNull { it.cli == agent }
     }
 
-    private fun notEnabled() = PeerToolResult(JsonObject().apply {
+    private fun notEnabled() = McpToolResult(JsonObject().apply {
         addProperty("reason", "agent_not_enabled")
         add("available", JsonArray().apply { enabledAgents().forEach { add(it.cli) } })
     }, failed = true)
@@ -113,7 +113,7 @@ internal class PeerSessionTools(
         return key to (coordinator() ?: return null)
     }
 
-    private fun outcome(value: String) = PeerToolResult(JsonObject().apply { addProperty("outcome", value) })
+    private fun outcome(value: String) = McpToolResult(JsonObject().apply { addProperty("outcome", value) })
 
-    private fun closed() = PeerToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true)
+    private fun closed() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true)
 }

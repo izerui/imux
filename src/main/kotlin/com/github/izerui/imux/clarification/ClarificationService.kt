@@ -7,10 +7,10 @@ import com.github.izerui.imux.agent.UnexitedProcesses
 import com.github.izerui.imux.agent.agentConversation
 import com.github.izerui.imux.agent.conversationInvocation
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.trySendPeerFeedback
+import com.github.izerui.imux.terminal.submitPromptText
 import com.github.izerui.imux.settings.PluginLanguage
+import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.resolveShell
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -21,8 +21,8 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
-import com.intellij.util.EventDispatcher
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.util.EventDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -211,7 +211,7 @@ class ClarificationService(
                         notifyUndelivered(text)
                         return@launch
                     }
-                    if (trySendPeerFeedback(view.createSendTextBuilder(), text)) {
+                    if (submitPromptText(view.createSendTextBuilder(), text)) {
                         discard(key)
                         return@launch
                     }

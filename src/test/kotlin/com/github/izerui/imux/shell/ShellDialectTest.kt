@@ -1,6 +1,5 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.shell
 
-import com.github.izerui.imux.lsp.buildProbeScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

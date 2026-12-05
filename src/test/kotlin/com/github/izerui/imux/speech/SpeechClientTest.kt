@@ -1,6 +1,6 @@
 package com.github.izerui.imux.speech
 
-import com.github.izerui.imux.settings.parseSpeed
+import com.github.izerui.imux.settings.ui.parseSpeed
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
