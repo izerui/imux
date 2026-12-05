@@ -2,6 +2,7 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.overview.ProgressOverviewService
+import com.github.izerui.imux.overview.TrailState
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.project.DumbAwareAction
@@ -14,16 +15,38 @@ class ToggleSessionTrailAction : DumbAwareAction() {
     override fun update(event: AnActionEvent) {
         event.presentation.text = ImuxBundle.message("action.overview.toggle.text")
         event.presentation.description = ImuxBundle.message("action.overview.toggle.description")
-        event.presentation.isEnabledAndVisible = trailSessionFile(event) != null
+        val file = trailSessionFile(event)
+        val project = event.project
+        event.presentation.isVisible = file != null
+        if (file == null || project == null) {
+            event.presentation.isEnabled = false
+            return
+        }
+        event.presentation.isEnabled = trailToggleAllowed(file.trailExpanded, trailStateOf(project, file))
     }
 
     override fun actionPerformed(event: AnActionEvent) {
         val file = trailSessionFile(event) ?: return
         val project = event.project ?: return
+        if (!trailToggleAllowed(file.trailExpanded, trailStateOf(project, file))) return
         file.trailExpanded = !file.trailExpanded
         ProgressOverviewService.getInstance(project).trailStore.notifyChanged(file.sessionKey)
     }
 }
+
+/**
+ * 快捷键能不能切换轨迹面板：与右上角按钮一致，轨迹还不可用（会话尚未落盘）时不能展开；
+ * 已经展开的总能收起，免得卡片收不回去。
+ */
+internal fun trailToggleAllowed(
+    expanded: Boolean,
+    state: TrailState,
+): Boolean = expanded || state !is TrailState.Unavailable
+
+private fun trailStateOf(
+    project: com.intellij.openapi.project.Project,
+    file: AgentTerminalVirtualFile,
+): TrailState = ProgressOverviewService.getInstance(project).trailStore.state(file.sessionKey)
 
 private fun trailSessionFile(event: AnActionEvent): AgentTerminalVirtualFile? {
     val project = event.project ?: return null
