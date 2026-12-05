@@ -320,4 +320,21 @@ class RuntimeStatusTrackerTest {
 
         assertEquals(Duration.ofSeconds(45), tracker.lastDuration("s1"))
     }
+
+    /** 每跑完一轮都记一笔耗时，此前从不清理：进程退出、会话消失后记录还在，开得越久越多。 */
+    @Test
+    fun `会话从运行态里消失后它的耗时记录一并清掉，仍在的不受影响`() {
+        val start = Instant.parse("2026-10-29T00:00:00Z")
+        var now = start
+        val tracker = RuntimeStatusTracker { now }
+        tracker.completedSince(snapshot("s1" to "idle", "s2" to "idle"))
+        tracker.completedSince(snapshot("s1" to "busy", "s2" to "busy"))
+        now = start.plusSeconds(5)
+        tracker.completedSince(snapshot("s1" to "idle", "s2" to "idle"))
+        assertEquals(Duration.ofSeconds(5), tracker.lastDuration("s1"))
+
+        tracker.completedSince(snapshot("s2" to "idle"))
+        assertNull("进程退出后不再保留", tracker.lastDuration("s1"))
+        assertEquals("仍在运行态里的照旧保留", Duration.ofSeconds(5), tracker.lastDuration("s2"))
+    }
 }

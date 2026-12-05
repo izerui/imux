@@ -110,6 +110,8 @@ internal fun runPeerCli(
         onProcess(started)
 
         val fallbackOutput = StringBuffer()
+        val fallbackOverflowed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val writeFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
         val stderr = StringBuffer()
         val parser = PeerJsonEventParser(agentType, onProgress).also { parser = it }
         val finishedWriting = CountDownLatch(1)
@@ -118,7 +120,7 @@ internal fun runPeerCli(
         Thread {
             runCatching {
                 started.outputStream.bufferedWriter().use { it.write(prompt) }
-            }
+            }.onFailure(writeFailure::set)
             finishedWriting.countDown()
         }.apply {
             isDaemon = true
@@ -134,7 +136,7 @@ internal fun runPeerCli(
                             markerFound = line.contains(PEER_OUTPUT_MARKER)
                             continue
                         }
-                        if (!parser.accept(line)) appendCappedLine(fallbackOutput, line)
+                        if (!parser.accept(line) && !appendCappedLine(fallbackOutput, line)) fallbackOverflowed.set(true)
                     }
                 }
             }
@@ -164,7 +166,7 @@ internal fun runPeerCli(
         if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             throw PeerCliException("CLI timed out after ${timeoutSeconds}s")
         }
-        finishedWriting.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val promptWritten = finishedWriting.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         awaitPeerCliDrain(finishedReading, "output", READ_DRAIN_TIMEOUT_SECONDS)
         finishedStderr.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val jsonError = parser.failureDetail()
@@ -176,8 +178,16 @@ internal fun runPeerCli(
             ).joinToString("; ").ifEmpty { "exit code ${started.exitValue()}" }
             throw PeerCliException(detail)
         }
+        // CLI 没拿到完整的提示词，审的就不是我们要它审的东西：不能把这样的结论当正常审查展示
+        if (!promptWritten) throw PeerCliException("CLI did not finish receiving the prompt")
+        writeFailure.get()?.let { throw PeerCliException("CLI did not receive the whole prompt: ${it.message}") }
         parser.finalText()
-            ?: fallbackOutput.toString().trim().takeIf(String::isNotEmpty)
+            ?: run {
+                if (fallbackOverflowed.get()) {
+                    throw PeerCliException("CLI output exceeded $MAX_PEER_OUTPUT_CHARS characters and would be truncated")
+                }
+                fallbackOutput.toString().trim().takeIf(String::isNotEmpty)
+            }
     } finally {
         onProcess(null)
         tracked?.let { destroyAndAwait(it) } ?: process?.let(::destroyProcessTree)
@@ -197,11 +207,14 @@ internal fun awaitPeerCliDrain(
     }
 }
 
-private fun appendCappedLine(output: StringBuffer, line: String) {
+/** 追加一行，超出上限的部分丢掉；有内容被丢掉时返回 false，调用方据此报错而不是展示截断的结论。 */
+private fun appendCappedLine(output: StringBuffer, line: String): Boolean {
     val room = MAX_PEER_OUTPUT_CHARS - output.length
-    if (room <= 0) return
+    if (room <= 0) return line.isEmpty()
     if (output.isNotEmpty()) output.append('\n')
-    output.append(line, 0, minOf(line.length, MAX_PEER_OUTPUT_CHARS - output.length))
+    val keep = minOf(line.length, MAX_PEER_OUTPUT_CHARS - output.length)
+    output.append(line, 0, keep)
+    return keep == line.length
 }
 
 internal class PeerCliException(message: String) : RuntimeException(message)

@@ -92,8 +92,17 @@ class NoticeStack(private val ttlMillis: Long = DEFAULT_TTL_MILLIS) {
 
     private val persistent = EnumMap<NoticeSource, Notice>(NoticeSource::class.java)
     private val flashes = EnumMap<NoticeSource, Flash>(NoticeSource::class.java)
-    private val dismissed = EnumMap<NoticeSource, String>(NoticeSource::class.java)
+    private var dismissed: MutableMap<NoticeSource, String> = EnumMap(NoticeSource::class.java)
     private var sequence = 0L
+
+    /**
+     * 收起记录改放在 [store] 里（会话上的那份）：拖动、移动标签会重建编辑器和提示条，
+     * 记录只在提示条里的话，用户收起的提示会重新出现。本条已有的记录并入 [store]。
+     */
+    fun useDismissalStore(store: MutableMap<NoticeSource, String>) {
+        dismissed.forEach { (source, key) -> store.putIfAbsent(source, key) }
+        dismissed = store
+    }
 
     fun setPersistent(
         source: NoticeSource,

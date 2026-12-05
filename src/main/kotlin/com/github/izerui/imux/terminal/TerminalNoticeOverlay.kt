@@ -134,6 +134,9 @@ internal class TerminalNoticeOverlay(
     private val viewFactory: (NoticeTone) -> NoticeView = ::platformNoticeView,
 ) : Disposable {
     private val stack = NoticeStack()
+
+    /** 见 [NoticeStack.useDismissalStore]。 */
+    fun useDismissalStore(store: MutableMap<NoticeSource, String>) = stack.useDismissalStore(store)
     private var rows: List<NoticeRow> = emptyList()
     private var lastTick = 0L
     private var started = false

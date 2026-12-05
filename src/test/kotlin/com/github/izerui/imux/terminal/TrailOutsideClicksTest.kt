@@ -89,4 +89,25 @@ class TrailOutsideClicksTest {
         press(bar)
         assertEquals(0, collapses)
     }
+
+    /**
+     * 提示条是先挂监听、后放内容的：提示行（文字、链接）是之后才加进容器的。此前只给挂监听那一刻已有的
+     * 子组件挂上，之后加进来的文字会自己吃掉鼠标事件，点上去面板不收起。
+     */
+    @Test
+    fun `挂监听之后才加进来的子组件也算，移走后不再算`() = onEdt {
+        val notices = JPanel()
+        clicks.attach(notices)
+        val row = JPanel()
+        val text = javax.swing.JLabel("审查失败")
+        row.add(text)
+        notices.add(row)
+
+        press(text)
+        assertEquals("后加进来的提示文字", 1, collapses)
+
+        notices.remove(row)
+        press(text)
+        assertEquals("移出提示条的组件不再算", 1, collapses)
+    }
 }

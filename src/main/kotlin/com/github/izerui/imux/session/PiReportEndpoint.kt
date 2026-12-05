@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.ide.BuiltInServerManager
 import java.util.UUID
 
@@ -51,21 +53,8 @@ data class PiReportEndpoint(
 class PiReportEndpointCache(
     scope: CoroutineScope,
 ) {
-    /**
-     * 算好的端点；还没算好时为 null。
-     *
-     * 后台协程写、EDT 读，故必须 volatile。普通打开路径只读这个字段，确保任何线程
-     * 都不阻塞；只有启动恢复 Pi 标签时才显式等待 [computation]。
-     */
-    @Volatile
-    private var cached: PiReportEndpoint? = null
-
-    // 服务一被实例化就在后台开算，不等第一次调用。服务构造可能发生在 EDT，
-    // 因此这里只排期；恢复 Pi 标签时可等待同一个 Deferred，而不是重复计算。
-    private val computation: Deferred<PiReportEndpoint?> =
-        scope.async(Dispatchers.IO) {
-            compute().also { cached = it }
-        }
+    // 计算与重试放在可单测的 [RetryingEndpoint] 里；服务只保留平台要求的单一构造函数。
+    private val retrying = RetryingEndpoint(scope, ::computeEndpoint, RETRY_DELAY_MILLIS)
 
     /**
      * 已经算好就返回，还没算好则返回 null——**绝不等待**。
@@ -77,19 +66,8 @@ class PiReportEndpointCache(
 
     internal suspend fun awaitEndpoint(): PiReportEndpoint? = computation.await()
 
-    private fun compute(): PiReportEndpoint? =
-        runCatching {
-            val port = BuiltInServerManager.getInstance().waitForStart().port
-            if (port <= 0) return@runCatching null
-            PiReportEndpoint(
-                url = "http://127.0.0.1:$port$PI_REPORT_PATH",
-                token =
-                    ApplicationManager
-                        .getApplication()
-                        .getService(PiReportTokenHolder::class.java)
-                        .token,
-            )
-        }.getOrNull()
+    private val cached: PiReportEndpoint? get() = retrying.latest
+    private val computation: Deferred<PiReportEndpoint?> get() = retrying.computation
 
     companion object {
         /**
@@ -110,6 +88,63 @@ class PiReportEndpointCache(
                 .awaitEndpoint()
     }
 }
+
+private fun computeEndpoint(): PiReportEndpoint? =
+    runCatching {
+        val port = BuiltInServerManager.getInstance().waitForStart().port
+        if (port <= 0) return@runCatching null
+        PiReportEndpoint(
+            url = "http://127.0.0.1:$port$PI_REPORT_PATH",
+            token =
+                ApplicationManager
+                    .getApplication()
+                    .getService(PiReportTokenHolder::class.java)
+                    .token,
+        )
+    }.getOrNull()
+
+/** 上报端点的计算与失败后的后台重试；见 [PiReportEndpointCache]。 */
+internal class RetryingEndpoint(
+    scope: CoroutineScope,
+    private val compute: () -> PiReportEndpoint?,
+    retryDelayMillis: Long,
+) {
+    /**
+     * 算好的端点；还没算好时为 null。
+     *
+     * 后台协程写、EDT 读，故必须 volatile。普通打开路径只读这个字段，确保任何线程
+     * 都不阻塞；只有启动恢复 Pi 标签时才显式等待 [computation]。
+     */
+    @Volatile
+    private var cached: PiReportEndpoint? = null
+
+    /** 已算好的端点，没算好时为 null；纯字段读，绝不等待。 */
+    val latest: PiReportEndpoint? get() = cached
+
+    // 服务一被实例化就在后台开算，不等第一次调用。服务构造可能发生在 EDT，
+    // 因此这里只排期；恢复 Pi 标签时可等待同一个 Deferred，而不是重复计算。
+    val computation: Deferred<PiReportEndpoint?> =
+        scope.async(Dispatchers.IO) {
+            compute().also { cached = it }
+        }
+
+    init {
+        // 第一次没算出来（内置服务那一刻还没起来、端口异常）不能就此作罢：缓存永久为 null 的话，之后打开的
+        // Pi 标签一律拿不到上报凭据，而且没有任何提示。后台隔一段时间再试；启动恢复仍只等第一次，不被拖住。
+        scope.launch(Dispatchers.IO) {
+            if (computation.await() != null) return@launch
+            repeat(MAX_RETRIES) {
+                delay(retryDelayMillis)
+                compute()?.let { cached = it; return@launch }
+            }
+            LOG.warn("Pi 上报端点重试 $MAX_RETRIES 次仍未就绪，本次运行中打开的 Pi 标签不会上报会话")
+        }
+    }
+}
+
+private const val RETRY_DELAY_MILLIS = 10_000L
+private const val MAX_RETRIES = 30
+private val LOG = com.intellij.openapi.diagnostic.logger<PiReportEndpointCache>()
 
 /**
  * 本次 IDE 运行期的上报令牌。

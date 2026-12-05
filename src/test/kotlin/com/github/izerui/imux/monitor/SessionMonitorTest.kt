@@ -246,4 +246,10 @@ class SessionMonitorTest {
             java.lang.Character.TYPE -> '\u0000'
             else -> null
         }
+
+    @Test
+    fun `会话换编号时清掉旧编号的记录代数，不留残余`() {
+        val source = SourceCode("src/main/kotlin/com/github/izerui/imux/monitor/SessionMonitor.kt").normalized
+        assertTrue(source.contains("peerCoordinator.migrateSessionKey(from, to) transcriptGenerations.remove(from)"))
+    }
 }

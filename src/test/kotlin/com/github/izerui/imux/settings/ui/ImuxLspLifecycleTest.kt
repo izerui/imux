@@ -1,7 +1,6 @@
-package com.github.izerui.imux.settings
+package com.github.izerui.imux.settings.ui
 
 import com.github.izerui.imux.lsp.LspReport
-import com.github.izerui.imux.settings.ui.ImuxLspConfigurable
 import com.intellij.ide.ui.laf.darcula.DarculaLaf
 import com.intellij.mock.MockApplication
 import com.intellij.openapi.Disposable

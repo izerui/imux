@@ -324,6 +324,9 @@ class AgentTerminalFileEditor(
 
         // 必须是 init 的最后一步：上面以及各字段初始化时发出的提示（例如轨迹已是失败状态）
         // 到这里才画出来，回调里用到的 resultChip、toolStrip 此时都已初始化
+        // 收起记录放在会话上：拖动、移动标签重建编辑器后，用户收起的提示不再冒出来
+        noticeOverlay.useDismissalStore(virtualFile.dismissedNotices)
+        voiceNoticeOverlay.useDismissalStore(virtualFile.dismissedNotices)
         voiceNoticeOverlay.start()
         noticeOverlay.start()
     }

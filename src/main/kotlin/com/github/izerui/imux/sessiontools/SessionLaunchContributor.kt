@@ -11,7 +11,7 @@ import kotlinx.coroutines.runInterruptible
 import org.jetbrains.ide.BuiltInServerManager
 
 class SessionLaunchContributor : NamedLaunchContributor {
-    override val toolLabelKey = "terminal.tools.peer"
+    override val toolLabelKey = "terminal.tools.session"
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }
         check(port > 0)

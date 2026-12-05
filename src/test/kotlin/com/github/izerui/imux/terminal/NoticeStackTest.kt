@@ -133,4 +133,31 @@ class NoticeStackTest {
         stack.flash(NoticeSource.PAIR, notice("passed", NoticeTone.SUCCESS))
         assertTrue(first != stack.visible().single().id)
     }
+
+    /**
+     * 拖动、移动标签会销毁旧编辑器再建新的，提示条跟着重建。收起记录若只记在编辑器里，用户按 × 收起的
+     * 「审查失败」「轨迹失败」等提示就会重新冒出来。收起记录要放在会话上，新旧提示条共用。
+     */
+    @Test
+    fun `重建后的提示条沿用会话上的收起记录，状态变了才重新提示`() {
+        val store = java.util.EnumMap<NoticeSource, String>(NoticeSource::class.java)
+        val before = NoticeStack().apply { useDismissalStore(store) }
+        before.setPersistent(NoticeSource.TRAIL, notice("trail-failed", NoticeTone.WARNING))
+        before.dismiss(NoticeSource.TRAIL)
+
+        val after = NoticeStack().apply { useDismissalStore(store) }
+        after.setPersistent(NoticeSource.TRAIL, notice("trail-failed", NoticeTone.WARNING))
+        assertTrue("同一个问题用户收起过，重建后不再出现", after.visible().isEmpty())
+
+        after.setPersistent(NoticeSource.TRAIL, null)
+        after.setPersistent(NoticeSource.TRAIL, notice("trail-failed", NoticeTone.WARNING))
+        assertEquals("状态离开后又出现同样的问题，要重新提示", listOf("trail-failed"), after.visible().map { it.notice.key })
+    }
+
+    @Test
+    fun `编辑器把两条提示层的收起记录都放在会话上`() {
+        val editor = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt").normalized
+        assertTrue(editor.contains("noticeOverlay.useDismissalStore(virtualFile.dismissedNotices)"))
+        assertTrue(editor.contains("voiceNoticeOverlay.useDismissalStore(virtualFile.dismissedNotices)"))
+    }
 }
