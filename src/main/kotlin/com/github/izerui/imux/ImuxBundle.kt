@@ -40,3 +40,8 @@ internal object ImuxBundle {
 
     internal fun currentLanguage(): PluginLanguage = ImuxSettings.getInstanceOrNull()?.language ?: PluginLanguage.ENGLISH
 }
+
+/** 取文案。生产用插件当前语言；测试传固定语言，不依赖插件设置服务。 */
+internal typealias PairMessages = (key: String, args: List<Any>) -> String
+
+internal val pluginMessages: PairMessages = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) }

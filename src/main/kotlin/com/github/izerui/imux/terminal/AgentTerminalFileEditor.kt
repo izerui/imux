@@ -11,8 +11,15 @@ import com.github.izerui.imux.peer.PeerOutcomeKind
 import com.github.izerui.imux.peer.PeerProgressEvent
 import com.github.izerui.imux.peer.PeerProgressKind
 import com.github.izerui.imux.peer.PeerProgressSnapshot
+import com.github.izerui.imux.peer.PeerSegmentKind
+import com.github.izerui.imux.peer.PeerSegmentModel
 import com.github.izerui.imux.peer.collapseWhitespace
 import com.github.izerui.imux.peer.defaultPeerPartner
+import com.github.izerui.imux.peer.lastResultLine
+import com.github.izerui.imux.peer.pairToolState
+import com.github.izerui.imux.peer.peerProgrammingActions
+import com.github.izerui.imux.peer.peerSegmentModel
+import com.github.izerui.imux.peer.resultTime
 import com.github.izerui.imux.settings.ImuxSettings
 import com.intellij.icons.AllIcons
 import com.intellij.ide.DataManager

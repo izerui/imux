@@ -42,8 +42,6 @@ class PackageLayeringSourceTest {
         "terminal/AgentTerminalFileEditor.kt -> peer" to "结对按钮与提示挂在编辑器上",
         "terminal/AgentTerminalFileEditor.kt -> overview" to "总览浮层挂在编辑器上",
         "terminal/AgentTerminalFileEditor.kt -> clarification" to "先聊再做挂在编辑器上",
-        "terminal/PairTool.kt -> peer" to "结对按钮",
-        "terminal/PeerSegment.kt -> peer" to "结对状态段",
         "terminal/SessionMessageNavigator.kt -> peer" to "消息导航标出审查意见",
         "terminal/SessionTrailOverlay.kt -> overview" to "总览浮层",
         "terminal/SessionTrailOverlay.kt -> overview.report" to "总览浮层里的会话报告",

@@ -64,7 +64,7 @@ class PeerCoordinatorSourceTest {
 
     @Test
     fun `结对编程按钮开着时显示伙伴名，审查中显示秒数，失败显示黄色`() {
-        val pairTool = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/PairTool.kt").bodyAfter("internal fun pairToolState(", '{')
+        val pairTool = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PairTool.kt").bodyAfter("internal fun pairToolState(", '{')
         assertTrue("审查中显示秒数", pairTool.contains("busyIcon, title, runningText, label = message(\"action.peer.tool.running\", listOf(model.elapsedSeconds)), tone = NoticeTone.INFO"))
         assertTrue("失败显示黄色短字", pairTool.contains("message(\"action.peer.tool.failed\", emptyList()), NoticeTone.WARNING"))
         assertTrue("空闲只是图标，但附上一轮结果", pairTool.contains("ToolState(AgentIcons.pair, title, withResult(message(\"action.peer.segment.hint\", emptyList())))"))

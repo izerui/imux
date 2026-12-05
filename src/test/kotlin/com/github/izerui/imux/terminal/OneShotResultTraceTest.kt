@@ -1,6 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
@@ -9,6 +10,12 @@ import com.github.izerui.imux.peer.PeerCoordinator
 import com.github.izerui.imux.peer.PeerMcpConfig
 import com.github.izerui.imux.peer.PeerOutcome
 import com.github.izerui.imux.peer.PeerOutcomeKind
+import com.github.izerui.imux.peer.PeerSegmentKind
+import com.github.izerui.imux.peer.PeerSegmentModel
+import com.github.izerui.imux.peer.lastResultLine
+import com.github.izerui.imux.peer.pairToolState
+import com.github.izerui.imux.peer.peerSegmentModel
+import com.github.izerui.imux.peer.resultTime
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.settings.PluginLanguage
 import com.intellij.icons.AllIcons

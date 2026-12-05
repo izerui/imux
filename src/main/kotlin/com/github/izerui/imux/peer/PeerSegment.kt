@@ -1,4 +1,4 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.peer.PeerStatus

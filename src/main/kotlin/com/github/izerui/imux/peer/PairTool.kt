@@ -1,20 +1,18 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.peer
 
-import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.peer.PeerOutcome
 import com.github.izerui.imux.peer.PeerOutcomeKind
+import com.github.izerui.imux.pluginMessages
+import com.github.izerui.imux.terminal.ToolState
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.swing.Icon
 
-/** 取文案。生产用插件当前语言；测试传固定语言，不依赖插件设置服务。 */
-internal typealias PairMessages = (key: String, args: List<Any>) -> String
-
-internal val pluginMessages: PairMessages = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) }
 
 private val RESULT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 

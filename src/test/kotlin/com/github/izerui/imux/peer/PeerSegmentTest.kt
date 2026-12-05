@@ -1,10 +1,6 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.peer.PeerProgressEvent
-import com.github.izerui.imux.peer.PeerProgressKind
-import com.github.izerui.imux.peer.PeerProgressSnapshot
-import com.github.izerui.imux.peer.PeerStatus
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
