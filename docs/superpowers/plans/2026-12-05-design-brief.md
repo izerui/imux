@@ -406,14 +406,14 @@ fun register(project: Project, tabId: String, agentType: AgentType, codeTools: B
 settings.code.tools.group=看大纲、查调用链、设计交底
 settings.code.tools.inject=给 Imux 会话添加看大纲、查用法、查调用链、查继承、设计交底工具
 settings.design.brief.nudge.enable=AI 改代码前没看设计交底时提醒它
-settings.design.brief.nudge.comment=AI 修改了属于某套设计的文件、却还没看过这块的设计交底时，悄悄提醒它先看再继续，对话里不显示。每个文件只提醒一次。立即生效，正在运行的会话也一样。Codex 不支持（它的外部钩子需要用户授权信任）。
+settings.design.brief.nudge.comment=AI 修改了属于某套设计的文件、却还没看过这块的设计交底时，悄悄提醒它先看再继续，对话里不显示。每套设计只提醒一次。立即生效，正在运行的会话也一样。Codex 不支持（它的外部钩子需要用户授权信任）。
 ```
 英文（`ImuxBundle.properties`）：
 ```
 settings.code.tools.group=Outline, Call Chains, Design Brief
 settings.code.tools.inject=Add outline, references, call chain, inheritance and design brief tools to Imux sessions
 settings.design.brief.nudge.enable=Remind the AI when it edits code without reading the design brief
-settings.design.brief.nudge.comment=When the AI edits a file that belongs to an existing design without having read that design's brief, quietly remind it to read the brief before continuing. Not shown in the conversation. Once per file. Takes effect immediately, including running sessions. Not supported for Codex (its external hooks require the user to trust them).
+settings.design.brief.nudge.comment=When the AI edits a file that belongs to an existing design without having read that design's brief, quietly remind it to read the brief before continuing. Not shown in the conversation. Once per design. Takes effect immediately, including running sessions. Not supported for Codex (its external hooks require the user to trust them).
 ```
 繁中、日、韩、德、法、西、葡、俄照此翻译。
 
