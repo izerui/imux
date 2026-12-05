@@ -35,6 +35,8 @@ internal class SessionDriftApplier(
     private val rebindKey: (from: String, to: String, title: String) -> Boolean,
     private val startWatching: (AgentSession) -> Unit,
     private val clearUnread: (String) -> Unit,
+    /** 单调时钟（纳秒），重试窗口按它计时；测试注入。 */
+    private val now: () -> Long = System::nanoTime,
 ) {
     /**
      * 已经迁过去、但当时还查不到文件路径的会话 id。
@@ -83,13 +85,14 @@ internal class SessionDriftApplier(
     }
 
     private fun rememberFailedRebind(drift: KeyDrift) {
-        val attempts = (awaitingRebind[drift.tabId]?.takeIf { it.drift == drift }?.attempts ?: 0) + 1
+        val firstFailedAt = awaitingRebind[drift.tabId]?.takeIf { it.drift == drift }?.firstFailedAt ?: now()
         // 有上限是必须的：目标 key 若被一个长期存在的终端占着，重试永远不会成功，
-        // 不封顶就是每轮扫描都白跑一遍并刷一条 WARN
-        if (attempts > MAX_REBIND_ATTEMPTS) {
+        // 不封顶就是每轮扫描都白跑一遍并刷一条 WARN。上限按时间算，不按次数：
+        // 有标签开着时轮询 1 秒一拍，按次数封顶会比预期早得多放弃。
+        if (now() - firstFailedAt > REBIND_RETRY_WINDOW_NANOS) {
             awaitingRebind.remove(drift.tabId)
         } else {
-            awaitingRebind[drift.tabId] = RetriedDrift(drift, attempts)
+            awaitingRebind[drift.tabId] = RetriedDrift(drift, firstFailedAt)
         }
     }
 
@@ -128,15 +131,15 @@ internal class SessionDriftApplier(
 
     private data class RetriedDrift(
         val drift: KeyDrift,
-        val attempts: Int,
+        val firstFailedAt: Long,
     )
 
     private companion object {
         /**
-         * 一笔迁移最多重试几轮。重试由扫描推进（约 3 秒一轮），5 次约合 15 秒——
-         * 与 [SessionMonitor.DRIFT_PROBE_ATTEMPTS] 同源同理。
+         * 一笔迁移从第一次失败起最多重试多久。重试由轮询推进（有标签开着时 1 秒一拍，否则 3 秒），
+         * 与 [DriftCoordinator] 的探测窗口同源同理。
          */
-        const val MAX_REBIND_ATTEMPTS = 5
+        val REBIND_RETRY_WINDOW_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(15)
     }
 }
 

@@ -156,7 +156,8 @@ class SessionKeyMigrationTest {
         assertTrue(
             "/clear 只产生一次无主会话，触发器被一次性消费掉就再没有下一次了，" +
                 "终端会永久停在旧 id 上而且失败是静默的",
-            coordinator.contains("if (migrated) driftProbeAttempts.set(0) else driftProbeAttempts.decrementAndGet()"),
+            coordinator.contains("if (migrated) driftProbeWindow.close()") &&
+                !coordinator.contains("else driftProbeWindow.close()"),
         )
         assertTrue(
             "正在探测时必须原样保留重试次数，不能先 drain 再发现走不下去",

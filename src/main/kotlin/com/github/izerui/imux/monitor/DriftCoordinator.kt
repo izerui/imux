@@ -48,8 +48,8 @@ internal class DriftCoordinator(
 ) {
     private val probing = AtomicBoolean(false)
 
-    /** 还允许尝试几次会话漂移探测，见 [requestDriftProbe]。 */
-    private val driftProbeAttempts = AtomicInteger(0)
+    /** 会话漂移探测还允许重试到什么时候，见 [requestDriftProbe]。 */
+    private val driftProbeWindow = RetryWindow(DRIFT_PROBE_WINDOW_NANOS)
 
     /** 每次出现新的无主会话都会递增，用于区分探测期间到达的新触发器。 */
     private val driftProbeGeneration = AtomicInteger(0)
@@ -109,7 +109,7 @@ internal class DriftCoordinator(
     fun requestDriftProbe() {
         if (model.drainUnclaimedSessions().isEmpty()) return
         driftProbeGeneration.incrementAndGet()
-        driftProbeAttempts.set(DRIFT_PROBE_ATTEMPTS)
+        driftProbeWindow.open()
         probeSessionDrift()
     }
 
@@ -127,7 +127,7 @@ internal class DriftCoordinator(
      */
     fun probeSessionDrift() {
         if (project.isDisposed) return
-        if (driftProbeAttempts.get() <= 0) return
+        if (!driftProbeWindow.isOpen()) return
         if (!probing.compareAndSet(false, true)) return
         val generation = driftProbeGeneration.get()
 
@@ -162,7 +162,8 @@ internal class DriftCoordinator(
                 withContext(Dispatchers.EDT) { migrated = applyDrifts(drifts) }
             } finally {
                 if (driftProbeGeneration.get() == generation) {
-                    if (migrated) driftProbeAttempts.set(0) else driftProbeAttempts.decrementAndGet()
+                    // 没迁成就让窗口开着，由后续轮询接着试，到期自然停
+                    if (migrated) driftProbeWindow.close()
                 }
                 probing.set(false)
                 if (driftProbeGeneration.get() != generation) probeSessionDrift()
@@ -190,14 +191,31 @@ internal class DriftCoordinator(
 
     companion object {
         /**
-         * 一次换 id 最多探测几轮。
+         * 一次换 id 允许探测多久。
          *
-         * 重试由既有的运行态轮询推进（约 3 秒一轮），因此这个数字就是「给 CLI 多久
-         * 把运行态或文件句柄更新到位」。取 5 约合 15 秒：本机实测 claude 换 id 后
-         * 运行态文件几乎立刻更新，留这么多是给 codex 的 `lsof` 与慢盘兜底。
-         * 有上限是必须的——用户在 IDE 外面自己开的会话永远是无主的，
-         * 不封顶就会每轮都去翻一遍进程表。
+         * 重试由既有的运行态轮询推进（有标签开着时 1 秒一拍，否则 3 秒），这个时长就是「给 CLI 多久
+         * 把运行态或文件句柄更新到位」。按时间而不按次数：按次数封顶时，1 秒一拍的节奏下 5 次只有约 5 秒。
+         * 本机实测 claude 换 id 后运行态文件几乎立刻更新，留 15 秒是给 codex 的 `lsof` 与慢盘兜底。
+         * 有上限是必须的——用户在 IDE 外面自己开的会话永远是无主的，不封顶就会每轮都去翻一遍进程表。
          */
-        private const val DRIFT_PROBE_ATTEMPTS = 5
+        private val DRIFT_PROBE_WINDOW_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(15)
     }
+}
+
+/** 一段从 [open] 起算、长 [windowNanos] 的重试窗口；[close] 提前结束。按单调时钟计时，测试注入 [now]。 */
+internal class RetryWindow(
+    private val windowNanos: Long,
+    private val now: () -> Long = System::nanoTime,
+) {
+    @Volatile private var deadline: Long? = null
+
+    fun open() {
+        deadline = now() + windowNanos
+    }
+
+    fun close() {
+        deadline = null
+    }
+
+    fun isOpen(): Boolean = deadline?.let { now() - it < 0 } ?: false
 }
