@@ -69,4 +69,30 @@ class PeerCliCleanupTest {
         fromResult.accept("""{"type":"result","result":"x","session_id":"b"}""")
         assertEquals("b", fromResult.claudeSessionId)
     }
+
+    /**
+     * 副驾驶此前把「提示词没写全」和「输出超长被截断」都静默吞掉，CLI 可能只拿到半截提示词，或结果被截断，
+     * 却当正常审查展示。单次 agent 在这两种情况下都报错，副驾驶要一致。
+     */
+    @Test
+    fun `CLI 没读完提示词就退出时报错，不当成正常审查`() {
+        assumeFalse("用 /bin/sh 模拟 CLI，只在 POSIX 上跑", System.getProperty("os.name").startsWith("Windows"))
+        val script = "exec 0<&-; echo $PEER_OUTPUT_MARKER; echo 看起来正常的结论"
+        val error = runCatching {
+            runPeerCli(AgentType.PI, listOf("/bin/sh", "-c", script), temp.root.toPath(), "x".repeat(4_000_000), emptyMap(), 10, {}, {})
+        }.exceptionOrNull()
+        assertTrue("应报 PeerCliException：$error", error is PeerCliException)
+        assertTrue(error!!.message!!.contains("prompt"))
+    }
+
+    @Test
+    fun `输出超出上限时报错，不展示被截断的结论`() {
+        assumeFalse("用 /bin/sh 模拟 CLI，只在 POSIX 上跑", System.getProperty("os.name").startsWith("Windows"))
+        val script = "cat >/dev/null; echo $PEER_OUTPUT_MARKER; head -c ${MAX_PEER_OUTPUT_CHARS + 100} /dev/zero | tr '\\0' 'a'; echo"
+        val error = runCatching {
+            runPeerCli(AgentType.PI, listOf("/bin/sh", "-c", script), temp.root.toPath(), "prompt", emptyMap(), 10, {}, {})
+        }.exceptionOrNull()
+        assertTrue("应报 PeerCliException：$error", error is PeerCliException)
+        assertTrue(error!!.message!!.contains("exceeded"))
+    }
 }
