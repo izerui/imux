@@ -108,8 +108,8 @@
 - [x] 换编号时进度清零 — `TurnProgressStore.migrate`
 - [x] 设置页开着时外部改持续听写被写回 — 复选框跟随偏好
 - [x] 「审查一次」取消路径写进工具说明
-- [ ] 漂移重试窗口实际约 5 秒（已核实：有标签开着时每秒一拍、每拍消耗一次）。`DriftCoordinator` 与 `SessionDriftApplier` 两个计数要一起改成按时间计，且要更新 `SessionKeyMigrationTest` 钉住的写法，单独做。
-- [ ] 续聊几天前的 Codex 会话列表不刷新（`SessionStoreWatcher` 只盯今天、昨天的目录），涉及监听范围设计，单独做。
-- [ ] 单次审查进行中 `get_pair_status` 返回 `enabled=true`，需要在协调器暴露「是否单次审查」，单独做。
+- [x] 漂移重试窗口实际约 5 秒 — 探测与迁移重试都改为 15 秒时间窗口（`RetryWindow`）。原记录：漂移重试窗口实际约 5 秒（已核实：有标签开着时每秒一拍、每拍消耗一次）。`DriftCoordinator` 与 `SessionDriftApplier` 两个计数要一起改成按时间计，且要更新 `SessionKeyMigrationTest` 钉住的写法，单独做。
+- [x] 续聊几天前的 Codex 会话列表不刷新 — 开着标签的 Codex 会话文件单独纳入比对。原记录：续聊几天前的 Codex 会话列表不刷新（`SessionStoreWatcher` 只盯今天、昨天的目录），涉及监听范围设计，单独做。
+- [x] 单次审查进行中 `get_pair_status` 返回 `enabled=true` — 新增 `one_time_review`，单次审查时 `enabled=false`。原记录：单次审查进行中 `get_pair_status` 返回 `enabled=true`，需要在协调器暴露「是否单次审查」，单独做。
 
 第三档：未动。
