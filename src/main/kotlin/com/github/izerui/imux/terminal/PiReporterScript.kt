@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.shell.ShellDialect
 import com.intellij.openapi.application.PathManager
 import java.nio.file.Files
 import java.nio.file.Path

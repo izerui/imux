@@ -614,7 +614,7 @@ class ImuxLspUiSourceTest {
             "com.github.izerui.imux.lsp.runTabTarget",
             "com.github.izerui.imux.lsp.statusIconKind",
             "com.github.izerui.imux.lsp.statusMessageKey",
-            "com.github.izerui.imux.terminal.resolveShell",
+            "com.github.izerui.imux.shell.resolveShell",
             "com.intellij.icons.AllIcons",
             // 显示终端工具窗口这件事只能走平台的 ToolWindowManager：本文件里补一个同名
             // object，`activate` 就成了一句什么都不做的桩，工具窗口不显示、组件不具象化，

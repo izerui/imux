@@ -1,13 +1,13 @@
 package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.shellArgs
 import com.github.izerui.imux.terminal.IdeaMcpEndpoint
 import com.github.izerui.imux.terminal.TerminalMcpServer
-import com.github.izerui.imux.terminal.dialectOf
 import com.github.izerui.imux.terminal.ideaMcpCliArgument
 import com.github.izerui.imux.terminal.ideaMcpEnvironment
-import com.github.izerui.imux.terminal.quote
-import com.github.izerui.imux.terminal.shellArgs
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -50,10 +50,10 @@ internal fun peerCliCommand(
         }
     val marker =
         when (dialect) {
-            com.github.izerui.imux.terminal.ShellDialect.POSIX ->
+            com.github.izerui.imux.shell.ShellDialect.POSIX ->
                 "printf '%s\\n' ${quote(dialect, PEER_OUTPUT_MARKER)}"
 
-            com.github.izerui.imux.terminal.ShellDialect.POWERSHELL ->
+            com.github.izerui.imux.shell.ShellDialect.POWERSHELL ->
                 "Write-Output ${quote(dialect, PEER_OUTPUT_MARKER)}"
         }
     val script = "$marker; $cli"

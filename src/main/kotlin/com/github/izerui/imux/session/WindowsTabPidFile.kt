@@ -13,7 +13,7 @@ import java.nio.file.Path
 // （ProcessHandle.Info.arguments() 在 Windows 上恒为空）。
 //
 // 替代通道：启动命令本来就由 imux 全权拼接，让 shell 把自己的 pid 写进一个文件
-// （见 terminal/ShellDialect.kt 的 pidFileRecordCommand），之后从 CLI 进程沿父链
+// （见 shell/ShellDialect.kt 的 pidFileRecordCommand），之后从 CLI 进程沿父链
 // 上溯撞到它即可对号入座。
 //
 // 全部做成纯函数并注入 IO，理由与 lsp/LspRemedyRun.kt 相同：这一层的正确性

@@ -1,6 +1,4 @@
-package com.github.izerui.imux.terminal
-
-import com.github.izerui.imux.lsp.buildProbeScript
+package com.github.izerui.imux.shell
 
 // shell 方言：参数形状、引号规则、探测脚本写法。
 //

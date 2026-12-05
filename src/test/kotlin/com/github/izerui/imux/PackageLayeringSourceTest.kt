@@ -52,9 +52,6 @@ class PackageLayeringSourceTest {
 
     /** 技改过程中尚未处理的现状。每完成一步删去对应条目，最终应为空。 */
     private val pending = setOf(
-        // 第 1 步：shell 工具单独成包
-        "session/SessionTitleRegenerator.kt -> terminal",
-        "terminal/ShellDialect.kt -> lsp",
         // 第 4 步：会话工具服务搬出结对包
         "terminal/AgentTerminalFileEditor.kt -> peer.mcp",
         // 第 5 步：零散反向引用
@@ -64,7 +61,6 @@ class PackageLayeringSourceTest {
         "settings/ImuxIdeaMcpConfigurable.kt -> terminal",
         "settings/ImuxLspConfigurable.kt -> lsp",
         "settings/ImuxLspConfigurable.kt -> session",
-        "settings/ImuxLspConfigurable.kt -> terminal",
         "settings/ImuxSettingsConfigurable.kt -> peer",
         "settings/ImuxSpeechConfigurable.kt -> speech",
         "settings/ImuxVoiceConfigurable.kt -> voice",

@@ -1,9 +1,9 @@
 package com.github.izerui.imux.lsp
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.dialectOf
-import com.github.izerui.imux.terminal.shellArgs
-import com.github.izerui.imux.terminal.terminalShellCommand
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.terminalShellCommand
 
 // Pure policy for deciding whether an LSP remedy is executable and which command chain it needs.
 // Platform state and binary availability are injected so every branch remains testable without IntelliJ classes.

@@ -1,7 +1,7 @@
 package com.github.izerui.imux.lsp
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.singleQuote
+import com.github.izerui.imux.shell.singleQuote
 import java.nio.file.Files
 import java.nio.file.Path
 

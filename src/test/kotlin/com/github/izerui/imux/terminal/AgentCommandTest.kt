@@ -4,6 +4,10 @@ import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.IMUX_TAB_ENV
 import com.github.izerui.imux.session.PiReportEndpoint
+import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.resolveShell
+import com.github.izerui.imux.shell.shellExecutableOf
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

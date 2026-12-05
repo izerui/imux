@@ -21,9 +21,9 @@ import com.github.izerui.imux.session.normalizeManualTitle
 import com.github.izerui.imux.session.storedTitle
 import com.github.izerui.imux.session.writeSessionTitle
 import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.resolveShell
 import com.github.izerui.imux.turn.RunningSessions
 import com.github.izerui.imux.turn.RuntimeStatusTracker
 import com.github.izerui.imux.turn.TurnNotifier
@@ -54,12 +54,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
 import java.time.Instant
 import java.util.EventListener

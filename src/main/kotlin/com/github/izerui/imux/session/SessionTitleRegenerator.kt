@@ -2,9 +2,9 @@ package com.github.izerui.imux.session
 
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.dialectOf
-import com.github.izerui.imux.terminal.quote
-import com.github.izerui.imux.terminal.shellArgs
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.shellArgs
 import com.google.gson.JsonObject
 import org.sqlite.SQLiteConfig
 import org.sqlite.SQLiteDataSource

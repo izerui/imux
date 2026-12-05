@@ -19,9 +19,9 @@ import com.github.izerui.imux.lsp.runTabName
 import com.github.izerui.imux.lsp.runTabTarget
 import com.github.izerui.imux.lsp.statusIconKind
 import com.github.izerui.imux.lsp.statusMessageKey
-import com.github.izerui.imux.session.AgentHomes
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.resolveShell
+import com.github.izerui.imux.session.AgentHomes
+import com.github.izerui.imux.shell.resolveShell
 import com.intellij.icons.AllIcons
 import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.CommonDataKeys

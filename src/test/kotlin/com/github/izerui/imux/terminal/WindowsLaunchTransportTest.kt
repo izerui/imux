@@ -1,6 +1,8 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.dialectOf
 import com.google.gson.JsonParser
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
