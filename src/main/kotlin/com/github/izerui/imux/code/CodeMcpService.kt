@@ -46,11 +46,11 @@ class CodeMcpService(val scope: CoroutineScope) : Disposable {
  *
  * 智能体刚用自己的工具写完文件就会来查：IDE 的文件监听是异步的，这时 IDE 手里可能还是旧内容
  * （新文件「找不到」，改过的文件行号错位、查出错误结果）。读锁里不能刷新磁盘，所以在锁外先
- * 同步被查的文件和已上报的磁盘变化（见 [syncFromDisk]）；读锁再要求文档已提交、索引已就绪。
+ * 同步被查的文件和已上报的磁盘变化（见 [ProjectDiskSync]）；读锁再要求文档已提交、索引已就绪。
  * 索引迟迟不就绪时如实告诉智能体「IDE 还在建索引」，而不是返回空结果让它误以为没人调用。
  */
 private class ProjectCodeBackend(private val project: Project) : CodeToolsBackend {
-    @Volatile private var lastGlobalRefresh = 0L
+    private val diskSync = ProjectDiskSync(project)
 
     override suspend fun references(query: CodeQuery) = run(query) { CodeNavigator(project).references(query) }
     override suspend fun callHierarchy(query: CodeQuery, direction: CallDirection, depth: Int) =
@@ -76,7 +76,7 @@ private class ProjectCodeBackend(private val project: Project) : CodeToolsBacken
                 }
             } ?: return codeFailure("indexing", "The IDE is still indexing this project. Retry in a minute or so.")
             withTimeoutOrNull(TIMEOUT_MS) {
-                syncFromDisk(file)
+                diskSync.sync(file)
                 val committed = ReadConstraint.withDocumentsCommitted(project)
                 if (needsIndex) constrainedReadAction(ReadConstraint.inSmartMode(project), committed) { block() }
                 else constrainedReadAction(committed) { block() }
@@ -91,13 +91,27 @@ private class ProjectCodeBackend(private val project: Project) : CodeToolsBacken
         }
     }
 
+    companion object {
+        private const val TIMEOUT_MS = 120_000L
+        private const val INDEX_WAIT_MS = 15_000L
+        private val LOG = logger<ProjectCodeBackend>()
+    }
+}
+
+/**
+ * 查询前把磁盘上的改动同步进 IDE；`imux_code` 查询与会话的设计交底提醒共用。
+ * 一个实例自己节流全局刷新，调用方按查询来源（一个后端、一个终端）各持一份。
+ */
+internal class ProjectDiskSync(private val project: Project) {
+    @Volatile private var lastGlobalRefresh = 0L
+
     /**
      * 同步刷新（`syncRefresh`、`refreshAndFindFileByPath`）要求在主线程持写意图锁，后台调用会被平台断言拦下，
      * 所以走异步刷新、等它完成：先刷新被查的文件（还不在 VFS 里就刷新它最近的已知上级目录，
      * 让新建的文件出现），再处理文件监听已上报的其它改动。刷新完成时 VFS 事件和文档重载都已应用。
      * 最多等 [REFRESH_WAIT_MS]，刷不完也照常查询，只是可能读到稍旧的内容。
      */
-    private suspend fun syncFromDisk(file: String) {
+    suspend fun sync(file: String) {
         // 库文件（jar、jrt 里的）不在本地磁盘上，不用刷新。
         val path = resolveQueryPath(project, file)?.takeUnless { "!/" in it }
         withTimeoutOrNull(REFRESH_WAIT_MS) {
@@ -132,11 +146,8 @@ private class ProjectCodeBackend(private val project: Project) : CodeToolsBacken
         start(Runnable { if (continuation.isActive) continuation.resume(Unit) })
     }
 
-    companion object {
-        private const val TIMEOUT_MS = 120_000L
-        private const val INDEX_WAIT_MS = 15_000L
-        private const val REFRESH_WAIT_MS = 10_000L
-        private const val GLOBAL_REFRESH_INTERVAL_MS = 5_000L
-        private val LOG = logger<ProjectCodeBackend>()
+    private companion object {
+        const val REFRESH_WAIT_MS = 10_000L
+        const val GLOBAL_REFRESH_INTERVAL_MS = 5_000L
     }
 }

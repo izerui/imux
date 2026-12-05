@@ -21,7 +21,9 @@ import com.intellij.openapi.project.Project
 import com.github.izerui.imux.code.CodeNavigator
 import com.github.izerui.imux.code.design.DesignNudgeTracker
 import com.github.izerui.imux.settings.ImuxSettings
-import com.intellij.openapi.application.smartReadAction
+import com.github.izerui.imux.code.ProjectDiskSync
+import com.intellij.openapi.application.ReadConstraint
+import com.intellij.openapi.application.constrainedReadAction
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -64,13 +66,15 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
         )
         val designJob = SupervisorJob(scope.coroutineContext.job)
         val settings = ImuxSettings.getInstance()
+        // 一个终端一份：全局刷新按终端节流，与 imux_code 后端各自独立。
+        val diskSync = ProjectDiskSync(project)
         val design = DesignNudgeTracker(
             CoroutineScope(scope.coroutineContext + designJob),
             // Codex 的钩子要用户先信任工程才生效，imux 不注册，不会走到这里；这里不另按 CLI 过滤。
             enabled = { codeTools && settings.state.designBriefNudgeEnabled },
             chinese = { settings.language.isChinese() },
-            resolveFile = { path -> designQuery(project) { CodeNavigator(project).designHitsOfFile(path) } },
-            resolveBrief = { query -> designQuery(project) { CodeNavigator(project).designKeysAt(query) } },
+            resolveFile = { path -> designQuery(project, diskSync, path) { CodeNavigator(project).designHitsOfFile(path) } },
+            resolveBrief = { query -> designQuery(project, diskSync, query.file) { CodeNavigator(project).designKeysAt(query) } },
         )
         val token = protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
@@ -173,11 +177,18 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
         designJobs.remove(token)?.cancel()
     }
 
-    /** 设计识别要读 PSI、要索引：放进 smartReadAction，最多 5 秒；出错、超时、工程已关都只当「没认出」。 */
-    private suspend fun <T> designQuery(project: Project, block: () -> List<T>): List<T> {
+    /**
+     * 设计识别：智能体刚用自己的工具写完 [file]，IDE 的文件监听可能还没跟上（新文件找不到、内容是旧的），
+     * 所以与 imux_code 查询一样先在读锁外 [ProjectDiskSync.sync]（后台跑，不占钩子的回复时间，自带上限），
+     * 再在要求索引就绪、文档已提交的读锁里识别，读这一步最多 5 秒。出错、超时、工程已关都只当「没认出」。
+     */
+    private suspend fun <T> designQuery(project: Project, diskSync: ProjectDiskSync, file: String, block: () -> List<T>): List<T> {
         if (project.isDisposed) return emptyList()
         return try {
-            withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS) { smartReadAction(project) { block() } } ?: emptyList()
+            diskSync.sync(file)
+            withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS) {
+                constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) { block() }
+            } ?: emptyList()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

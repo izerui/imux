@@ -58,7 +58,7 @@ class DesignNudgeTrackerTest {
         assertNull("只提醒一次", f.tracker.toolCompleted(MAIN_AGENT, "Read", null, false))
     }
 
-    @Test fun `编辑非代码文件不触发识别`() = runBlocking {
+    @Test fun `编辑后识别无结果时不提醒`() = runBlocking {
         val f = Fixture(this)
         f.tracker.toolCompleted(MAIN_AGENT, "Write", edit("/p/README.md"), false)
         f.settle()

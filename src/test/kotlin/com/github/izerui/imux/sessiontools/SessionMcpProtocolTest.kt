@@ -12,7 +12,11 @@ class SessionMcpProtocolTest {
     private class Backend : SessionToolsBackend {
         val calls = mutableListOf<String>()
         override suspend fun progress(args: JsonObject) = result("progress")
-        override suspend fun lifecycle(event: String, sessionId: String) { calls += "$event:$sessionId" }
+        var lifecycleError = false
+        override suspend fun lifecycle(event: String, sessionId: String) {
+            calls += "$event:$sessionId"
+            if (lifecycleError) error("boom")
+        }
         override suspend fun status() = result("status")
         override suspend fun enable(agent: String?) = result("enable:$agent")
         override suspend fun reviewOnce(agent: String?, instruction: String?) = result("review:$agent:$instruction")
@@ -303,6 +307,15 @@ class SessionMcpProtocolTest {
         protocol.receive(hook("""{"hook_event_name":"Stop","session_id":"main","agent_id":"c"}""")).body!!.await()
         protocol.receive(hook("""{"hook_event_name":"UserPromptSubmit","session_id":"main"}""")).body!!.await()
         assertEquals("子代理与开始不算", 2, backend.designCalls.size)
+    }
+
+    @Test fun `进度生命周期出错时设计提醒照常随轮次结束作废`() = runBlocking {
+        val backend = Backend().apply { lifecycleError = true }
+        val reply = SessionMcpProtocol(backend, this)
+            .receive(hook("""{"hook_event_name":"Stop","session_id":"main"}""")).body!!.await()
+        assertEquals(JsonObject(), reply)
+        assertEquals("生命周期确实被调用并抛错", listOf("Stop:main"), backend.calls)
+        assertEquals(listOf("turnEnded"), backend.designCalls)
     }
 
     @Test fun `工具参数只保留定位字段`() {

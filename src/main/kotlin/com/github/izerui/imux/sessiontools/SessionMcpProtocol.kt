@@ -56,8 +56,9 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 runCatching {
                     when (event) {
                         "UserPromptSubmit", "Stop", "StopFailure" -> {
-                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event, sessionId)
-                            if (event != "UserPromptSubmit" && main) backend.turnEnded()
+                            // 两件事分开兜底：进度生命周期出错，挂起的设计提醒也得随轮次结束作废，不能漏到下一轮。
+                            if (!sessionId.isNullOrBlank() && main) runCatching { backend.lifecycle(event, sessionId) }
+                            if (event != "UserPromptSubmit" && main) runCatching { backend.turnEnded() }
                             JsonObject()
                         }
                         "PostToolUse", "PostToolUseFailure" -> {
