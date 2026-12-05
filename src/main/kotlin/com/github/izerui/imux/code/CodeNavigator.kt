@@ -63,17 +63,21 @@ import java.nio.file.Path
  *
  * 全部函数都要求调用方已持有读锁（见 [CodeMcpService] 的 smartReadAction）。
  */
-internal class CodeNavigator(private val project: Project) {
+internal class CodeNavigator(
+    private val project: Project,
+    /**
+     * 整次查询共用的扫描时限（`System.nanoTime()` 的时刻）：按名字找重写对象、扫「分析不了的文件」都按名字走单词索引，调用链上每个节点各扫一次，
+     * 节点一多就会把整次查询拖过总超时、一点结果都拿不到。超过这个时限后不再扫，结果里如实标出没查的地方。
+     * 默认按工具查询的预算；设计提醒的后台识别外层只等 5 秒，传入更早的时限，让识别器到点自己截断、交回已认出的部分，
+     * 而不是被外层超时整个取消、什么都拿不到。
+     */
+    private val scanDeadline: Long = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS,
+) {
     private val outlines = HashMap<PsiFile, List<PsiElement>>()
     private val superCache = HashMap<Pair<PsiElement, Boolean>, List<PsiElement>>()
     /** 按名字扫同名候选时撞上限、上层可能没找全的元素；结果里标 `overrides_incomplete`。 */
     private val supersIncomplete = HashSet<PsiElement>()
     private val unanalyzedCache = HashMap<String, Pair<JsonArray, Boolean>>()
-    /**
-     * 整次查询共用的扫描时限：按名字找重写对象、扫「分析不了的文件」都按名字走单词索引，调用链上每个节点各扫一次，
-     * 节点一多就会把整次查询拖过总超时、一点结果都拿不到。超过这个时限后不再扫，结果里如实标出没查的地方。
-     */
-    private val scanDeadline = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS
     private fun scanTimeLeft() = System.nanoTime() < scanDeadline
     private val fileIndex = ProjectFileIndex.getInstance(project)
 

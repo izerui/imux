@@ -17,6 +17,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.github.izerui.imux.code.CodeNavigator
 import com.github.izerui.imux.code.design.DesignNudgeTracker
@@ -73,8 +74,8 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             // Codex 的钩子要用户先信任工程才生效，imux 不注册，不会走到这里；这里不另按 CLI 过滤。
             enabled = { codeTools && settings.state.designBriefNudgeEnabled },
             chinese = { settings.language.isChinese() },
-            resolveFile = { path -> designQuery(project, diskSync, path) { CodeNavigator(project).designHitsOfFile(path) } },
-            resolveBrief = { query -> designQuery(project, diskSync, query.file) { CodeNavigator(project).designKeysAt(query) } },
+            resolveFile = { path -> designQuery(project, diskSync, path) { deadline -> CodeNavigator(project, deadline).designHitsOfFile(path) } },
+            resolveBrief = { query -> designQuery(project, diskSync, query.file) { deadline -> CodeNavigator(project, deadline).designKeysAt(query) } },
         )
         val token = protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
@@ -180,18 +181,23 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
     /**
      * 设计识别：智能体刚用自己的工具写完 [file]，IDE 的文件监听可能还没跟上（新文件找不到、内容是旧的），
      * 所以与 imux_code 查询一样先在读锁外 [ProjectDiskSync.sync]（后台跑，不占钩子的回复时间，自带上限），
-     * 再在要求索引就绪、文档已提交的读锁里识别，读这一步最多 5 秒。出错、超时、工程已关都只当「没认出」。
+     * 再在要求索引就绪、文档已提交的读锁里识别。读这一步外层最多等 [DESIGN_QUERY_TIMEOUT_MS]；
+     * 交给识别器的扫描时限（[block] 的参数）早于外层，识别器到点按 timeLeft 自己截断并交回已认出的部分——
+     * 外层超时会整个取消、结果为空，编辑侧就不提醒，领单侧也记不上「已领」，所以外层只作兜底。
+     * 时限在等读锁之前就定下，读锁被写操作打断重跑时也不往后顺延。出错、超时、工程已关都只当「没认出」。
      */
-    private suspend fun <T> designQuery(project: Project, diskSync: ProjectDiskSync, file: String, block: () -> List<T>): List<T> {
+    private suspend fun <T> designQuery(project: Project, diskSync: ProjectDiskSync, file: String, block: (Long) -> List<T>): List<T> {
         if (project.isDisposed) return emptyList()
         return try {
             diskSync.sync(file)
+            val deadline = System.nanoTime() + DESIGN_SCAN_BUDGET_MS * 1_000_000
             withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS) {
-                constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) { block() }
+                constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) { block(deadline) }
             } ?: emptyList()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            LOG.debug("design recognition query failed for $file", e)
             emptyList()
         }
     }
@@ -224,6 +230,9 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
     companion object {
         private const val NOTIFICATION_GROUP = "imux.turnCompleted"
         private const val DESIGN_QUERY_TIMEOUT_MS = 5_000L
+        /** 识别器自己的扫描预算，须短于 [DESIGN_QUERY_TIMEOUT_MS]，留出收尾和交回部分结果的余量。 */
+        private const val DESIGN_SCAN_BUDGET_MS = 4_000L
+        private val LOG = logger<SessionMcpService>()
         fun getInstance(): SessionMcpService = ApplicationManager.getApplication().getService(SessionMcpService::class.java)
     }
 }

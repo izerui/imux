@@ -11,6 +11,7 @@ import org.junit.Test
 class PsiDesignIndexSourceTest {
     private val index = SourceCode("src/main/kotlin/com/github/izerui/imux/code/design/PsiDesignIndex.kt")
     private val navigator = SourceCode("src/main/kotlin/com/github/izerui/imux/code/CodeNavigator.kt")
+    private val session = SourceCode("src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt")
     private fun SourceCode.wired(fragment: String) = assertTrue(fragment, compact(normalized).contains(compact(fragment)))
     private fun SourceCode.count(fragment: String) = compact(normalized).split(compact(fragment)).size - 1
 
@@ -32,6 +33,26 @@ class PsiDesignIndexSourceTest {
         assertTrue("交底", navigator.bodyAfter("fun designBrief(query: CodeQuery): CodeToolResult", '{').contains("designBriefOf("))
         assertTrue("设计键", navigator.bodyAfter("fun designKeysAt(query: CodeQuery): List<String>", '{').contains("designBriefOf("))
         assertTrue("文件提醒", navigator.bodyAfter("fun designHitsOfFile(path: String): List<DesignHit>", '{').contains("designBriefOf("))
+    }
+
+    /**
+     * 外层超时会整个取消识别、结果为空（编辑侧不提醒、领单侧记不上「已领」）；识别器自己的时限更早，
+     * 才能到点截断、交回已认出的部分。两个提醒入口都要把这个时限传给 CodeNavigator，而不是用它默认的 40 秒。
+     */
+    @Test fun `提醒识别交给识别器的时限短于外层超时且两个入口都传了`() {
+        fun millis(name: String) = Regex("""const val $name = ([\d_]+)L""").find(session.normalized)!!
+            .groupValues[1].replace("_", "").toLong()
+        val scan = millis("DESIGN_SCAN_BUDGET_MS")
+        val outer = millis("DESIGN_QUERY_TIMEOUT_MS")
+        assertTrue("识别器时限 $scan ms 须短于外层 $outer ms", scan < outer)
+        val query = session.compact(session.bodyAfter("private suspend fun <T> designQuery(", '{'))
+        assertTrue("时限按识别器预算计算", query.contains(session.compact("val deadline = System.nanoTime() + DESIGN_SCAN_BUDGET_MS * 1_000_000")))
+        assertTrue("外层用另一个超时兜底", query.contains(session.compact("withTimeoutOrNull(DESIGN_QUERY_TIMEOUT_MS)")))
+        assertTrue("读锁里把时限交给识别", query.contains(session.compact("{ block(deadline) }")))
+        session.wired("CodeNavigator(project, deadline).designHitsOfFile(path)")
+        session.wired("CodeNavigator(project, deadline).designKeysAt(query)")
+        assertEquals("提醒路径不能再用默认时限新建 CodeNavigator", 0, session.count("CodeNavigator(project)"))
+        navigator.wired("private val scanDeadline: Long = System.nanoTime() + QUERY_SCAN_BUDGET_NANOS")
     }
 
     @Test fun `交底按请求的上限列同类并封顶`() {
