@@ -12,7 +12,7 @@ class TerminalLaunchContributionsTest {
     @Test
     fun `Pi 上报只更新本标签已注入工具的注册状态，启动时的告警继续保留`() {
         val tab = TerminalLaunchContribution(listOf(server("imux_mobile"), server("imux_code"))).apply {
-            unavailableTools = setOf("terminal.tools.peer")
+            unavailableTools = setOf("terminal.tools.session")
             serverLabels = mapOf("imux_mobile" to "terminal.tools.mobile", "imux_code" to "settings.code.tools.group")
         }
         fun receive(names: String) {
@@ -24,7 +24,7 @@ class TerminalLaunchContributionsTest {
         assertEquals(setOf("settings.code.tools.group"), tab.piRegistrationFailures)
         receive("")
         assertEquals(emptySet<String>(), tab.piRegistrationFailures)
-        assertEquals(setOf("terminal.tools.peer"), tab.unavailableTools)
+        assertEquals(setOf("terminal.tools.session"), tab.unavailableTools)
     }
     @Test
     fun `手机超时与查代码失败按标签汇总，结对可用且重开成功后告警清空`() = kotlinx.coroutines.runBlocking {
@@ -41,7 +41,7 @@ class TerminalLaunchContributionsTest {
         }
         assertEquals(setOf("terminal.tools.mobile", "settings.code.tools.group"), first.unavailableTools)
         assertEquals(listOf("imux_session"), first.servers.map { it.name })
-        assertEquals(mapOf("imux_session" to "terminal.tools.peer"), first.serverLabels)
+        assertEquals(mapOf("imux_session" to "terminal.tools.session"), first.serverLabels)
         val second = TerminalLaunchContributions.prepareEach(providers, 200) {
             TerminalLaunchContribution()
         }
