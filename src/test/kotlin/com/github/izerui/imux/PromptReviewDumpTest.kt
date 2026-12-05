@@ -20,7 +20,7 @@ import com.github.izerui.imux.session.titleGenerationPrompt
 import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.agentGuidance
-import com.github.izerui.imux.settings.defaultPeerPromptForLanguage
+import com.github.izerui.imux.peer.defaultPeerPromptForLanguage
 import com.github.izerui.imux.settings.defaultPlainReplyGuidanceForLanguage
 import com.github.izerui.imux.terminal.handoffPrompt
 import com.google.gson.GsonBuilder

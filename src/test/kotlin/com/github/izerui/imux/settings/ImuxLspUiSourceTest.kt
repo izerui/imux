@@ -28,7 +28,7 @@ class ImuxLspUiSourceTest {
      * 需要同样的东西。抄一份过去就是两套会漂移的判据，所以搬进公共类、两边共用；
      * 下面几个 private 成员只是转发，KDoc 留在 [SourceCode] 那一侧。
      */
-    private val code = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxLspConfigurable.kt")
+    private val code = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxLspConfigurable.kt")
 
     private val source: String get() = code.source
 

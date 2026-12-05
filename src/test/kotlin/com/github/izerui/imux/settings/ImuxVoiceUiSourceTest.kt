@@ -1,6 +1,7 @@
 package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.SourceCode
+import com.github.izerui.imux.settings.ui.sogouDownloadUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,7 +10,7 @@ import org.junit.Test
 /** 语音听写设置页的源结构断言：页面与其它设置页同在 `settings` 包，入口和折行规则一起守住。 */
 class ImuxVoiceUiSourceTest {
     private val source =
-        SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxVoiceConfigurable.kt").normalized
+        SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxVoiceConfigurable.kt").normalized
 
     @Test
     fun `自定义快捷键在当前设置窗口定位听写动作`() {
@@ -24,7 +25,7 @@ class ImuxVoiceUiSourceTest {
 
     @Test
     fun `定位听写动作前关闭平台原生的系统冲突筛选`() {
-        val body = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxVoiceConfigurable.kt")
+        val body = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxVoiceConfigurable.kt")
             .bodyAfter("private fun clearVoiceKeymapFilters(keymap: KeymapPanel)", '{')
         assertTrue(body.contains("filter(ActionToolbar::class.java)"))
         assertTrue(body.contains("""it.place == "KeymapEdit""""))

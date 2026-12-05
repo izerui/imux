@@ -3,7 +3,6 @@ package com.github.izerui.imux.bridge.terminal
 import com.github.izerui.imux.model.AgentType
 import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy

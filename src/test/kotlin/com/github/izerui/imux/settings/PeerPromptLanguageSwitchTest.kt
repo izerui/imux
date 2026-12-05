@@ -1,6 +1,7 @@
 package com.github.izerui.imux.settings
 
 import com.github.izerui.imux.peer.PeerCoordinator
+import com.github.izerui.imux.peer.defaultPeerPromptForLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

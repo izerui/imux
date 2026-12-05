@@ -48,22 +48,14 @@ class PackageLayeringSourceTest {
         "terminal/SessionTrailOverlay.kt -> overview" to "总览浮层",
         "terminal/SessionTrailOverlay.kt -> overview.report" to "总览浮层里的会话报告",
         "terminal/ToggleSessionTrailAction.kt -> overview" to "总览浮层开关",
+        // 按钮配色按提示色调取：色调（NoticeTone）是终端挂件接口的一部分，上色缓存放在图标包里统一管理。
+        "icons/AgentIcons.kt -> terminal" to "按提示色调给图标上色",
+        // 平台打开设置页按页面类定位，听写的右键菜单要直接跳到听写设置页。
+        "voice/ui/ContinuousDictationAction.kt -> settings.ui" to "右键菜单直接打开听写设置页",
     )
 
-    /** 技改过程中尚未处理的现状。每完成一步删去对应条目，最终应为空。 */
-    private val pending = setOf(
-        // 第 5 步：零散反向引用
-        "icons/AgentIcons.kt -> terminal",
-        "session/PiSessionReportHandler.kt -> monitor",
-        "terminal/CloseNonSessionEditorsAction.kt -> toolwindow",
-        "settings/ImuxIdeaMcpConfigurable.kt -> launch",
-        "settings/ImuxLspConfigurable.kt -> lsp",
-        "settings/ImuxLspConfigurable.kt -> session",
-        "settings/ImuxSettingsConfigurable.kt -> peer",
-        "settings/ImuxSpeechConfigurable.kt -> speech",
-        "settings/ImuxVoiceConfigurable.kt -> voice",
-        "settings/ImuxVoiceConfigurable.kt -> voice.engine",
-    )
+    /** 技改过程中尚未处理的现状。每完成一步删去对应条目；技改已完成，保持为空，新的例外要么修掉要么写明理由放进上面。 */
+    private val pending = emptySet<String>()
 
     private val sources: List<File> by lazy {
         root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()

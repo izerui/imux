@@ -18,7 +18,6 @@ import com.github.izerui.imux.session.transcriptMessage
 import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
-import com.github.izerui.imux.settings.defaultPeerPromptForLanguage
 import com.github.izerui.imux.settings.isChinese
 import com.github.izerui.imux.terminal.submitPromptText
 import com.intellij.notification.NotificationAction

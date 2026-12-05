@@ -1,6 +1,8 @@
 package com.github.izerui.imux.toolwindow
 
 import com.github.izerui.imux.SourceCode
+import com.github.izerui.imux.terminal.closeNonSessionEditors
+import com.github.izerui.imux.terminal.hasClosableEditors
 import com.intellij.testFramework.LightVirtualFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

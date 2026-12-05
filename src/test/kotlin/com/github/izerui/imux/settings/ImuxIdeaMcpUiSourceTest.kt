@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImuxIdeaMcpUiSourceTest {
-    private val source = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxIdeaMcpConfigurable.kt")
+    private val source = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxIdeaMcpConfigurable.kt")
 
     @Test
     fun `IDEA MCP 页面包含连接设置和检测操作`() {
@@ -32,14 +32,14 @@ class ImuxIdeaMcpUiSourceTest {
 
     @Test
     fun `IDEA MCP 设置不再混在主设置页`() {
-        val main = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxSettingsConfigurable.kt")
+        val main = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt")
 
         assertFalse(main.normalized.contains("settings.group.idea.mcp"))
     }
 
     @Test
     fun `主设置页切语言时设置 previewLanguage 并在 dispose 和 reset 时清除`() {
-        val main = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ImuxSettingsConfigurable.kt")
+        val main = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt")
         val text = main.normalized
 
         assertTrue(text.contains("setPreviewLanguage"))

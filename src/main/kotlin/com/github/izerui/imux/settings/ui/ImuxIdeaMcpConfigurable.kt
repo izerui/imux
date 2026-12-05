@@ -1,7 +1,9 @@
-package com.github.izerui.imux.settings
+package com.github.izerui.imux.settings.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.launch.canConnectToIdeaMcp
+import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.settings.readIdeaMcpPlatformPort
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.options.BoundConfigurable

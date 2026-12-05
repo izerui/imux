@@ -1,13 +1,14 @@
-package com.github.izerui.imux.settings
+package com.github.izerui.imux.settings.ui
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.settings.PluginLanguage
 import com.intellij.ide.DataManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.ui.components.JBCheckBox
-import com.github.izerui.imux.peer.PeerCoordinator
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.MutableProperty
 import com.intellij.ui.dsl.builder.bindIntText
@@ -150,10 +151,3 @@ internal fun applyLanguageSelection(
 private fun selectedAgentTypes(agentCheckBoxes: Map<AgentType, JBCheckBox>): Set<AgentType> =
     agentCheckBoxes.filterValues(JBCheckBox::isSelected).keys
 
-/** 根据语言返回对应的默认提示词。 */
-internal fun defaultPeerPromptForLanguage(language: PluginLanguage): String =
-    if (language in setOf(PluginLanguage.SIMPLIFIED_CHINESE, PluginLanguage.TRADITIONAL_CHINESE)) {
-        PeerCoordinator.DEFAULT_PROMPT_ZH
-    } else {
-        PeerCoordinator.DEFAULT_PROMPT_EN
-    }
