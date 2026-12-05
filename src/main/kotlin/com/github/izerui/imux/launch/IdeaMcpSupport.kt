@@ -67,6 +67,16 @@ internal fun configuredAgentGuidance(
 ): String? = ImuxSettings.getInstance().agentGuidance(ideaMcp, capabilities, role)
 
 /**
+ * 这次启动 IDEA 工具是否真的挂得上：关了注入（[endpoint] 为 null）就没有；Pi 还要插件里的扩展脚本在，
+ * 脚本缺失时工具挂不上，引导词也不能再讲 IDEA 工具。Claude、Codex 由启动参数直接挂上，只看端点。
+ */
+internal fun ideaMcpAttached(
+    agentType: com.github.izerui.imux.model.AgentType,
+    endpoint: IdeaMcpEndpoint?,
+    piScript: () -> java.nio.file.Path? = ::piIdeaMcpScript,
+): Boolean = endpoint != null && (agentType != com.github.izerui.imux.model.AgentType.PI || piScript() != null)
+
+/**
  * 「最终回复说人话」引导词；关闭或内容为空时返回 null。
  *
  * 与 IDEA MCP 无关：关掉 MCP 注入照样生效。只给 imux 打开的会话终端用——

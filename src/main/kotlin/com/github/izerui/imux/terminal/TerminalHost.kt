@@ -3,6 +3,7 @@ package com.github.izerui.imux.terminal
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
+import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredPlainReplyGuidance
 import com.github.izerui.imux.launch.launchCommand
@@ -779,7 +780,7 @@ class TerminalHost(
         tabId: String,
     ): TerminalView {
         val ideaMcp = ideaMcpEndpoint()
-        val ideaMcpGuidance = agentGuidanceFor(ideaMcp, tabId)
+        val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val replyGuidance = configuredPlainReplyGuidance()
         val contribution = launchContributions[tabId]
         val manager = TerminalToolWindowTabsManager.getInstance(project)
@@ -834,7 +835,7 @@ class TerminalHost(
         tabId: String,
     ): List<String> {
         val ideaMcp = ideaMcpEndpoint()
-        val ideaMcpGuidance = agentGuidanceFor(ideaMcp, tabId)
+        val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val replyGuidance = configuredPlainReplyGuidance()
         return launchCommand(
             resolveShell(
@@ -862,7 +863,7 @@ class TerminalHost(
         tabId: String,
     ): List<String> {
         val ideaMcp = ideaMcpEndpoint()
-        val ideaMcpGuidance = agentGuidanceFor(ideaMcp, tabId)
+        val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val replyGuidance = configuredPlainReplyGuidance()
         return launchCommand(
             resolveShell(
@@ -932,9 +933,9 @@ class TerminalHost(
     }
 
     /** 按这个标签实际挂上的工具拼引导词：IDEA MCP 看设置，其余由各附加功能在启动配置里声明。 */
-    private fun agentGuidanceFor(endpoint: IdeaMcpEndpoint?, tabId: String): String? =
+    private fun agentGuidanceFor(agentType: AgentType, endpoint: IdeaMcpEndpoint?, tabId: String): String? =
         configuredAgentGuidance(
-            ideaMcp = endpoint != null,
+            ideaMcp = ideaMcpAttached(agentType, endpoint),
             capabilities = launchContributions[tabId]?.guidance.orEmpty(),
         )
 

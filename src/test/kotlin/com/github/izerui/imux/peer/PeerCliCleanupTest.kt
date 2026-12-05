@@ -95,4 +95,20 @@ class PeerCliCleanupTest {
         assertTrue("应报 PeerCliException：$error", error is PeerCliException)
         assertTrue(error!!.message!!.contains("exceeded"))
     }
+
+    /**
+     * 审查中起的后台进程（开发服务器、Bash 后台任务）会继承 CLI 的输出管道。CLI 已经正常给出结论并退出，
+     * 后台进程却一直占着管道，此前读输出要等到管道关闭，2 秒后报「输出流没读完」，整轮审查算失败。
+     * CLI 退出后读不完输出时，先结束它记下的后台进程再接着读。
+     */
+    @Test
+    fun `后台进程占着输出管道时，CLI 正常退出后照常拿到结论`() {
+        assumeFalse("用 /bin/sh 起后台进程，只在 POSIX 上跑", System.getProperty("os.name").startsWith("Windows"))
+        val pidFile = temp.root.toPath().resolve("holder.pid")
+        val script = "cat >/dev/null; sleep 60 & echo \$! > '$pidFile'; sleep 1; echo $PEER_OUTPUT_MARKER; echo 结论"
+        val output = runPeerCli(AgentType.PI, listOf("/bin/sh", "-c", script), temp.root.toPath(), "prompt", emptyMap(), 20, {}, {})
+        assertEquals("结论", output)
+        val child = ProcessHandle.of(Files.readString(pidFile).trim().toLong())
+        assertFalse("占着管道的后台进程已结束", child.map { it.isAlive }.orElse(false))
+    }
 }

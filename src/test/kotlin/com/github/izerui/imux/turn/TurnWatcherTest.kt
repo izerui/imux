@@ -667,4 +667,54 @@ class TurnWatcherTest {
 
         assertEquals(setOf("s1"), watcher.workingIds(AgentType.CODEX))
     }
+
+    /**
+     * CLI 写一行可能分几次落盘（长行尤其如此，Pi 的回复行带着整段正文）。此前每次读到文件末尾就整段解析，
+     * 写到一半的行前后两半都解析不出来：恰好是「完成」信号时，会话会一直显示执行中、完成提醒不来。
+     */
+    @Test
+    fun `一行分两次写入时等写完再解析，完成信号不丢`() {
+        val file = newFile("split.jsonl")
+        val watcher = TurnWatcher()
+        watcher.watch("s1", AgentType.CODEX, file.toPath())
+        file.append(started)
+        watcher.poll()
+        assertEquals(setOf("s1"), watcher.workingIds())
+
+        file.appendText(done.substring(0, 20))
+        assertTrue("半行不产出事件", watcher.poll().isEmpty())
+        file.appendText(done.substring(20) + "\n")
+        assertEquals("写完后完成信号照常提醒", listOf("s1"), watcher.poll())
+        assertTrue(watcher.workingIds().isEmpty())
+    }
+
+    @Test
+    fun `最后一行一直没有换行符时，两次轮询都不再增长就照常解析`() {
+        val file = newFile("no-newline.jsonl")
+        val watcher = TurnWatcher()
+        watcher.watch("s1", AgentType.CODEX, file.toPath())
+        file.append(started)
+        watcher.poll()
+
+        file.appendText(done)
+        assertTrue("刚出现时先等一拍，可能还在写", watcher.poll().isEmpty())
+        assertEquals("下一拍没再增长：当作完整的一行", listOf("s1"), watcher.poll())
+    }
+
+    @Test
+    fun `半行里的多字节字符被切开时不出乱码，写完后正常解析`() {
+        val file = newFile("utf8.jsonl")
+        val watcher = TurnWatcher()
+        watcher.watch("s1", AgentType.CODEX, file.toPath())
+        file.append(started)
+        watcher.poll()
+
+        val line = """{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"完成了"}}""" + "\n"
+        val bytes = line.toByteArray(Charsets.UTF_8)
+        val cut = line.indexOf("完") .let { line.substring(0, it).toByteArray(Charsets.UTF_8).size + 1 }
+        file.appendBytes(bytes.copyOfRange(0, cut))
+        assertTrue(watcher.poll().isEmpty())
+        file.appendBytes(bytes.copyOfRange(cut, bytes.size))
+        assertEquals(listOf("s1"), watcher.poll())
+    }
 }

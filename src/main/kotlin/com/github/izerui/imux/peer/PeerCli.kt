@@ -167,7 +167,12 @@ internal fun runPeerCli(
             throw PeerCliException("CLI timed out after ${timeoutSeconds}s")
         }
         val promptWritten = finishedWriting.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        awaitPeerCliDrain(finishedReading, "output", READ_DRAIN_TIMEOUT_SECONDS)
+        if (!finishedReading.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            // CLI 已经退出，输出却读不完：多半是它起的后台进程继承了输出管道还占着。结束记下的后台进程再接着读，
+            // 不能因此把已经给出结论的这一轮算作失败（结束时本来也要清理它们）。
+            tracked?.let { destroyAndAwait(it) }
+            awaitPeerCliDrain(finishedReading, "output", READ_DRAIN_TIMEOUT_SECONDS)
+        }
         finishedStderr.await(READ_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val jsonError = parser.failureDetail()
         if (jsonError != null || started.exitValue() != 0) {

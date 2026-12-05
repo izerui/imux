@@ -56,7 +56,7 @@ class TerminalDecouplingSourceTest {
         val peer = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt").normalized
         assertTrue(peer.contains("capabilities = codeTools?.guidance.orEmpty(), role = GuidanceRole.INVESTIGATOR"))
         val oneShot = SourceCode("src/main/kotlin/com/github/izerui/imux/agent/OneShotAgentCommand.kt").normalized
-        assertTrue(oneShot.contains("configuredAgentGuidance(endpoint != null, codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR)"))
+        assertTrue(oneShot.contains("configuredAgentGuidance(ideaMcpAttached(agentType, endpoint), codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR)"))
         val clarify =
             SourceCode("src/main/kotlin/com/github/izerui/imux/clarification/ClarificationService.kt").normalized
         assertTrue(clarify.contains("AgentMcpConfig.investigator(project, projectPath, agentType)"))
