@@ -27,23 +27,49 @@ class ProgressNudgePolicyTest {
         assertNull(policy.toolCompleted("Read", false, 2 * sec))
     }
 
-    @Test fun `久未上报要次数和时长同时满足`() {
+    @Test fun `满三分钟后下一次成功工具完成就提醒`() {
         policy.turnStarted(0)
         policy.reported(0)
-        assertEquals(emptyList<Pair<Int, NudgeReason>>(), run(15, 0, 4 * sec))
-        val other = ProgressNudgePolicy().apply { turnStarted(0); reported(0) }
-        val results = (1..15).map { other.toolCompleted("Read", false, it * 12 * sec) }
-        assertEquals(List(14) { null } + NudgeReason.STALE, results)
+        assertNull(policy.toolCompleted("Read", false, 179_999))
+        assertEquals(NudgeReason.STALE, policy.toolCompleted("Read", false, 180_000))
     }
 
-    @Test fun `久未上报每轮最多两次`() {
+    @Test fun `长命令结束后不必凑够十五次工具调用`() {
+        policy.turnStarted(0)
+        policy.reported(0)
+        assertEquals(NudgeReason.STALE, policy.toolCompleted("Bash", false, 600 * sec))
+    }
+
+    @Test fun `成功上报后恢复额度让长任务后半段继续收到提醒`() {
+        policy.turnStarted(0)
+        var at = 0L
+        repeat(6) {
+            policy.reported(at)
+            assertEquals("第 ${it + 1} 段仍能提醒",
+                listOf(15 to NudgeReason.STALE), run(15, at, 12 * sec))
+            at += 180 * sec
+            assertEquals(listOf(6 to NudgeReason.STALE), run(6, at, 20 * sec))
+            at += 120 * sec
+            assertEquals(emptyList<Pair<Int, NudgeReason>>(), run(20, at, 20 * sec))
+            at += 400 * sec
+        }
+    }
+
+    @Test fun `尚未收到开始信号时先上报也保留上报计时`() {
+        policy.reported(0)
+        assertNull(policy.toolCompleted("Read", false, 1 * sec))
+        assertNull(policy.toolCompleted("Read", false, 2 * sec))
+        assertEquals(NudgeReason.STALE, policy.toolCompleted("Read", false, 180 * sec))
+    }
+
+    @Test fun `连续未响应久未上报提醒最多两次`() {
         policy.turnStarted(0)
         policy.reported(0)
         val nudges = run(200, 0, 20 * sec)
         assertEquals(listOf(NudgeReason.STALE, NudgeReason.STALE), nudges.map { it.second })
     }
 
-    @Test fun `每轮总共最多三次`() {
+    @Test fun `连续未上报总共最多两次且后台返回不绕过上限`() {
         policy.turnStarted(0)
         val got = mutableListOf<NudgeReason>()
         var t = 0L
@@ -52,8 +78,11 @@ class ProgressNudgePolicyTest {
         repeat(6) { tool() }
         policy.backgroundReturned()
         tool()                                    // BACKGROUND
-        repeat(300) { tool() }                    // STALE 至多再一次（总数 3）
-        assertEquals(listOf(NudgeReason.START, NudgeReason.BACKGROUND, NudgeReason.STALE), got)
+        repeat(300) { tool() }
+        assertEquals(listOf(NudgeReason.START, NudgeReason.BACKGROUND), got)
+        policy.backgroundReturned()
+        tool()
+        assertEquals(listOf(NudgeReason.START, NudgeReason.BACKGROUND), got)
     }
 
     @Test fun `两次提醒之间至少隔六次且九十秒`() {

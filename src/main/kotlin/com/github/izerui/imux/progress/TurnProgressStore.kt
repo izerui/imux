@@ -54,7 +54,8 @@ internal class TurnProgressStore : Disposable {
         update(sessionId) {
             if (it.acceptExternalSequence(sequence)) {
                 it.start(at)
-                nudge(sessionId).turnStarted(at)
+                // 迟到的开始信号若保留了较新的上报，提醒计时和连续额度也必须保留。
+                if (it.snapshot().reportedAt == null) nudge(sessionId).turnStarted(at)
             }
         }
 
@@ -85,7 +86,7 @@ internal class TurnProgressStore : Disposable {
     ): NudgeReason? {
         var reason: NudgeReason? = null
         update(sessionId) {
-            // 等用户确认时、设置里关了提醒时、或最近 10 秒内刚上报过（含正在上报）：只计数，不提醒，也不占本轮的提醒额度。
+            // 等用户确认、设置关闭或最近 10 秒内刚上报过（含正在上报）：只计数，不占连续提醒额度。
             val lastReport = listOfNotNull(it.snapshot().reportedAt, reportStarts[sessionId]).maxOrNull()
             val justReported = lastReport != null && at - lastReport < RECENT_REPORT_MILLIS
             val quiet = !allowNudge || it.snapshot().waiting || justReported
