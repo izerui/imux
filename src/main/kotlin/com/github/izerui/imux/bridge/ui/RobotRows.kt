@@ -10,7 +10,7 @@ import com.github.izerui.imux.model.AgentType
 
 /**
  * 状态圆点：绿点表示可用，黄点表示需要处理（待配对、连接中、失败、被接管）。
- * 已停止只在远程控制开着时算异常；关着时全部停止是正常的，不画。终端横幅也按这个判断。
+ * 已停止只在远程控制开着时算异常；关着时全部停止是正常的，不画。标签右上角图标组也按这个判断。
  */
 enum class RobotHealth { OK, ATTENTION, NONE }
 
@@ -56,7 +56,7 @@ fun robotHealth(
 fun canReconnect(status: ConnectionStatus?): Boolean =
     status != ConnectionStatus.Online && status != ConnectionStatus.NoCredentials && status !is ConnectionStatus.SendFailing
 
-/** 连着会话的机器人是否需要处理（横幅、状态栏用）：与设置页的黄点同一判断。 */
+/** 连着会话的机器人是否需要处理（图标组、状态栏用）：与设置页的黄点同一判断。 */
 fun needsAttention(status: ConnectionStatus?): Boolean = robotHealth(status, paired = true, bridgeEnabled = true) == RobotHealth.ATTENTION
 
 fun robotRows(

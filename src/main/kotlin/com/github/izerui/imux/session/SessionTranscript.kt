@@ -44,28 +44,6 @@ internal data class SessionExchange(
 )
 
 /**
- * 会话尾部的若干轮「用户提问 + 助手回复」，供会话内导航的悬停卡片展示。
- *
- * 只带上助手回复的开头：导航时用户是靠「那一轮聊出了什么」认路的，
- * 只列提问的话，他得先回忆自己当时怎么问。
- */
-internal fun recentExchanges(
-    session: AgentSession,
-    maxExchanges: Int = MAX_NAVIGATOR_MESSAGES,
-): List<SessionExchange> =
-    scanTail(
-        session.filePath,
-        initialTailBytes = NAVIGATOR_TAIL_BYTES,
-        maxTailBytes = NAVIGATOR_TAIL_BYTES,
-    ) { lines ->
-        pairExchanges(
-            lines.mapNotNull {
-                parseNavigatorTranscriptMessage(it, session.agentType, MAX_NAVIGATOR_MESSAGE_CHARS)
-            },
-        ).takeLast(maxExchanges)
-    }.orEmpty()
-
-/**
  * 一条 user 开一轮，其后**第一条** assistant 作为该轮回复。
  *
  * 只取第一条：一轮里 CLI 常连发多条消息，后面的多是工具汇报和收尾语，
@@ -400,9 +378,6 @@ private fun JsonObject.string(key: String): String? =
         ?.asString
 
 private const val MAX_JSON_LINE_CHARS = 128_000
-private const val MAX_NAVIGATOR_MESSAGES = 200
-private const val MAX_NAVIGATOR_MESSAGE_CHARS = 1_000
-private const val NAVIGATOR_TAIL_BYTES = 4L * 1024 * 1024
 private const val DATA_KEY = "\"data\""
 private const val IMAGE_URL_KEY = "\"image_url\""
 private const val REDACTED_IMAGE_PAYLOAD = "<image-payload>"

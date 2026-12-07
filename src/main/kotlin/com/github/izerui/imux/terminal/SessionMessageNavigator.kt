@@ -154,15 +154,6 @@ private data class NormalizedText(
  *
  * 不认识任何渲染符号，因此换一版 TUI 前缀不会让整轮消息从 fallback 轨道上消失。
  */
-internal fun locateUserMessageAnchors(
-    documentText: String,
-    exchanges: List<SessionExchange>,
-    documentStartOffset: Long = 0L,
-    preferredRanges: List<PreferredTextRange> = emptyList(),
-): List<UserMessageAnchor> =
-    locateUserMessageAnchorsIndexed(documentText, exchanges, documentStartOffset, preferredRanges)
-        .map(IndexedUserMessageAnchor::anchor)
-
 internal fun locateUserMessageAnchorsIndexed(
     documentText: String,
     exchanges: List<SessionExchange>,
@@ -278,12 +269,6 @@ private fun userInputStart(
     }
     return listOf(complete, preferred, latest).firstOrNull { it >= 0 } ?: -1
 }
-
-internal fun changeCanMoveAnchors(
-    changeOffset: Int,
-    anchors: List<UserMessageAnchor>,
-    outputStartOffset: Long,
-): Boolean = anchors.any { it.absoluteOffset - outputStartOffset >= changeOffset }
 
 internal fun latestExchangeResolved(
     exchanges: List<SessionExchange>,

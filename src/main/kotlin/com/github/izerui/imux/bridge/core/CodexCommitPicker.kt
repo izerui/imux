@@ -38,10 +38,6 @@ internal fun reviewPickerTitle(screen: String): String? {
     return lines.getOrNull(reviewHeader(lines, lines.indexOfLast(String::isNotBlank)))?.trimStart()
 }
 
-/** Convert the visible commit picker to the one-row-per-option format used by CodexReviewMenu. */
-fun normalizeCommitPickerScreen(screen: String, subjects: List<String>): String =
-    if (reviewPickerTitle(screen) == commitTitle) normalizeGitPickerScreen(screen, subjects) else screen
-
 internal fun normalizeGitPickerScreen(screen: String, entries: List<String>): String {
     val raw = screen.lines()
     val lines = raw.map { commitStyle.replace(it, "").trimEnd() }

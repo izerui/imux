@@ -304,7 +304,7 @@ class TerminalNoticeOverlayTest {
             org.junit.Assert.assertNotEquals("原生通知不能盖住底部进度线",
                 image.getRGB(2, row.height - 1), image.getRGB(width - 2, row.height - 1))
             // 与「已连接手机」同一种绿色提示条：底色取平台 Success 横幅，进度线与手机提示条倒数线同色
-            val expectedLine = BannerColors.ONLINE.rgb and 0xFFFFFF
+            val expectedLine = StatusColors.ONLINE.rgb and 0xFFFFFF
             val expectedBackground = com.intellij.util.ui.JBUI.CurrentTheme.Banner.SUCCESS_BACKGROUND.rgb and 0xFFFFFF
             val progressEnd = (width * 0.65).toInt()
             assertEquals("完整提示条中的绿线颜色", expectedLine,

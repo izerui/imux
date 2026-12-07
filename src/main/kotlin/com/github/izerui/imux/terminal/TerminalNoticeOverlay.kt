@@ -300,7 +300,7 @@ internal class TerminalNoticeOverlay(
             // 一次性提示的自动收起倒数用实色；常驻提示自带的倒计时（如听写放入前的等待）用户一直盯着文字看，再调成半透明。
             if (!flash && countdown == null) return
             val subtle = !flash
-            g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE
+            g.color = if (subtle) ColorUtil.withAlpha(StatusColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else StatusColors.ONLINE
             val thickness = JBUI.scale(COUNTDOWN_THICKNESS)
             g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)
         }

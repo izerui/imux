@@ -192,7 +192,7 @@ class VoiceWiringSourceTest {
         assertTrue(o.contains("g.fillRect(0, height - thickness, (width * remaining).toInt(), thickness)"))
         // 一次性提示与常驻提示的倒数线都画 2 像素（同一行粗细、不分支）；常驻提示另外半透明、一次性提示实色
         assertTrue(o.contains("val subtle = !flash"))
-        assertTrue(o.contains("g.color = if (subtle) ColorUtil.withAlpha(BannerColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else BannerColors.ONLINE"))
+        assertTrue(o.contains("g.color = if (subtle) ColorUtil.withAlpha(StatusColors.ONLINE, SUBTLE_COUNTDOWN_ALPHA) else StatusColors.ONLINE"))
         assertTrue(o.contains("val thickness = JBUI.scale(COUNTDOWN_THICKNESS)"))
         assertTrue(o.contains("const val COUNTDOWN_THICKNESS = 2"))
         // 上报进度的线同为 2 像素

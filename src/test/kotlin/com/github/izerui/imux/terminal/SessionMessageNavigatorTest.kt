@@ -601,18 +601,6 @@ class SessionMessageNavigatorTest {
     }
 
     @Test
-    fun `锚点之后追加输出不要求重定位而前方改写会要求`() {
-        val anchors =
-            listOf(
-                UserMessageAnchor(10, "问题一", "", absoluteOffset = 1_010L),
-                UserMessageAnchor(20, "问题二", "", absoluteOffset = 1_020L),
-            )
-
-        assertFalse(changeCanMoveAnchors(changeOffset = 30, anchors, outputStartOffset = 1_000L))
-        assertTrue(changeCanMoveAnchors(changeOffset = 15, anchors, outputStartOffset = 1_000L))
-    }
-
-    @Test
     fun `最新用户轮次出现后停止待定位重试`() {
         val exchanges = asked("较早问题", "最新问题")
         val earlierOnly = listOf(IndexedUserMessageAnchor(0, UserMessageAnchor(10, "较早问题", "")))
@@ -1075,3 +1063,13 @@ class OutputModelBindingTest {
         assertEquals("A 不应收到 addListener", 0, fakeA.addListenerCount)
     }
 }
+
+/** 测试入口：只要锚点本身，不要轮次下标。正式代码直接用 [locateUserMessageAnchorsIndexed]。 */
+private fun locateUserMessageAnchors(
+    documentText: String,
+    exchanges: List<SessionExchange>,
+    documentStartOffset: Long = 0L,
+    preferredRanges: List<PreferredTextRange> = emptyList(),
+): List<UserMessageAnchor> =
+    locateUserMessageAnchorsIndexed(documentText, exchanges, documentStartOffset, preferredRanges)
+        .map(IndexedUserMessageAnchor::anchor)

@@ -65,7 +65,7 @@ private class PhoneStatusWidget(
         val manager = RobotManager.getInstance()
         // 标签开着但 CLI 已退出的会话离线，不算已连接
         val bound = BridgeHub.getInstance().bindings.snapshot().filter { it.target.tabId in openTabIds && bindingSessionAvailable(it) }
-        // 与横幅、设置页同一判断
+        // 与标签右上角图标组、设置页同一判断
         val attentionCount = bound.count { needsAttention(manager.statusOf(it.robotId)) }
         return statusBarText(
             true,

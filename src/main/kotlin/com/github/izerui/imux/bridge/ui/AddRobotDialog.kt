@@ -10,7 +10,7 @@ import com.github.izerui.imux.bridge.channel.OnboardingStep
 import com.github.izerui.imux.bridge.channel.isWorking
 import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.robot.RobotRecord
-import com.github.izerui.imux.terminal.BannerColors
+import com.github.izerui.imux.terminal.StatusColors
 import com.github.izerui.imux.terminal.StatusDotIcon
 import com.intellij.CommonBundle
 import com.intellij.openapi.application.ApplicationManager
@@ -239,8 +239,8 @@ class AddRobotDialog(
         /** 渠道按推荐顺序排列，打开时选中第一个（用户 2026-10-30 决定）。 */
         val CHANNELS = listOf(ChannelKind.FEISHU, ChannelKind.WECOM, ChannelKind.DINGTALK, ChannelKind.WEIXIN)
 
-        val ONLINE_DOT = StatusDotIcon(BannerColors.ONLINE)
-        val PROBLEM_DOT = StatusDotIcon(BannerColors.PROBLEM)
+        val ONLINE_DOT = StatusDotIcon(StatusColors.ONLINE)
+        val PROBLEM_DOT = StatusDotIcon(StatusColors.PROBLEM)
     }
 
     init {

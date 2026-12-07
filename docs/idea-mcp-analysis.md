@@ -123,10 +123,12 @@ IDEA MCP 暴露了 **14 个数据库工具**，可以直接使用 IDE 中已保�
 
 | | Claude Code | Codex | Pi |
 |---|---|---|---|
-| 注入方式 | `--mcp-config` | `-c mcp_servers.idea.url=...` | `idea_mcp` 路由工具 |
-| AI 看到什么 | 58 个 `mcp__idea__*` 工具 | 58 个工具 | 1 个路由工具（内部转发 58 个） |
-| 优点 | 模型直接选工具，最直观 | 同左，且有沙箱审批 | 上下文只常驻 1 个 schema，最省 |
-| 代价 | 58 个 schema 占上下文 | 同左 | 多一次发现步骤，选工具不如直接暴露直观 |
+| 注入方式 | `--mcp-config`（`alwaysLoad: true`） | `-c mcp_servers.idea.url=...`（`omit_tools_from = ["deferred"]`） | 扩展 `pi-imux-idea-mcp.js` 注册 MCP 服务（`exposure: "direct"`） |
+| AI 看到什么 | 58 个 `mcp__idea__*` 工具 | 58 个工具 | 58 个工具 |
+| 优点 | 模型直接选工具，最直观 | 同左，且有沙箱审批 | 同左 |
+| 代价 | 58 个 schema 占上下文 | 同左 | 同左 |
+
+> 2026-12-07 更正：Pi 早期通过一个 `idea_mcp` 路由工具转发全部 58 个工具；2026-11-30 起三个 CLI 都改为一开始就直接暴露全部工具（模型要先搜索时常常不去搜，转头用文字搜索或不做检查）。
 
 ---
 

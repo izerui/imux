@@ -103,7 +103,7 @@ internal fun enableCommands(
  * `brew` 是最典型的一个：不能用 brew 装 brew。`go` / `npm` / `gem` 同理，它们的安装
  * 牵扯到版本管理器与系统包管理器，编一条命令跑下去坏的是用户的开发环境。
  *
- * 此时 [enableCommands] 返回空（不给按钮），UI 改显示「需要先安装 &lt;工具&gt;」加上
+ * 此时修复计划不给命令（不给按钮），[remedyFor] 让界面改显示「需要先安装 &lt;工具&gt;」加上
  * 该工具的官网链接。这比给一个点下去必然 `command not found` 的按钮诚实，也比什么都
  * 不说有用——用户缺的正是「到底该先装什么」这一句。
  */
@@ -163,7 +163,10 @@ internal fun remedyFor(
  */
 private fun isActionableGap(status: LspStatus): Boolean = status == LspStatus.MISSING_CONFIG || status == LspStatus.MISSING_BINARY
 
-/** [enableCommands] 与 [enableBlocker] 的共同实现——两个出口，一份逻辑，不会漂移。 */
+/**
+ * [remedyFor]（界面用）与 [enableCommands]、[enableBlocker]（测试入口，逐项断言每一层的加入/略过）的共同实现：
+ * 三个出口，一份逻辑，不会漂移。
+ */
 private class EnablePlan(
     val commands: List<String>,
     val blocker: LspTool?,

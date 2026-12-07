@@ -8,7 +8,6 @@ import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.bridge.robot.RobotRecord
 import com.github.izerui.imux.model.AgentType
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,11 +21,11 @@ class PhoneToolTest {
         binding: Binding? = this.binding,
         robot: RobotRecord? = this.robot,
         status: ConnectionStatus? = ConnectionStatus.Online,
-    ) = phoneBannerModel(enabled, binding, robot, status, channel = { it.id }, statusText = { "S:$it" })
+    ) = phoneBindingModel(enabled, binding, robot, status, channel = { it.id }, statusText = { "S:$it" })
 
     @Test
     fun `在线时只显示渠道与名称`() {
-        assertEquals(PhoneBannerModel(RobotId("r"), "wecom", "开发助手 1", null), model())
+        assertEquals(PhoneBindingModel(RobotId("r"), "wecom", "开发助手 1", null), model())
     }
 
     @Test

@@ -50,7 +50,7 @@ class SessionProgressBarTest {
             val bar = barWithBanner()
             bar.value = 40
             val image = render(bar, 200)
-            val fill = BannerColors.ONLINE.rgb
+            val fill = StatusColors.ONLINE.rgb
             val track = bannerBackground.rgb
             val lineTop = 32 - JBUI.scale(2)
             for (y in 0 until lineTop) {
@@ -76,7 +76,7 @@ class SessionProgressBarTest {
         SwingUtilities.invokeAndWait {
             val bar = barWithBanner()
             bar.value = 100
-            val fill = BannerColors.ONLINE.rgb
+            val fill = StatusColors.ONLINE.rgb
             val track = bannerBackground.rgb
             assertEquals(fill, render(bar, 200).getRGB(100, 31))
             bar.isIndeterminate = true

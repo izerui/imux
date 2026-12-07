@@ -38,8 +38,8 @@ jobs:
           --tests "com.github.izerui.imux.voice.VoiceSettingsTest"
           --tests "com.github.izerui.imux.voice.VoiceShortcutRegistrationTest"
           --tests "com.github.izerui.imux.watch.SessionStoreWatcherTest"
-          --tests "com.github.izerui.imux.terminal.AgentCommandTest"
-          --tests "com.github.izerui.imux.terminal.ShellDialectTest"
+          --tests "com.github.izerui.imux.launch.AgentCommandTest"
+          --tests "com.github.izerui.imux.shell.ShellDialectTest"
           --tests "com.github.izerui.imux.terminal.MobileMcpLaunchTest"
           --tests "com.github.izerui.imux.terminal.TerminalLaunchContributionsTest"
 

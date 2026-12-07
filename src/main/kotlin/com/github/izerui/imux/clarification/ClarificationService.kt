@@ -58,7 +58,7 @@ class ClarificationService(
         TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { from, to -> migrate(from, to) }
     }
 
-    /** 该会话的讨论窗口是否开着；横幅据此显示「讨论中」。 */
+    /** 该会话的讨论窗口是否开着；标签右上角图标组据此显示「讨论中」。 */
     internal fun isOpen(sessionKey: String): Boolean = dialogs.containsKey(sessionKey)
 
     /** 讨论窗口打开或关闭时通知；回调可能不在 EDT 上。 */

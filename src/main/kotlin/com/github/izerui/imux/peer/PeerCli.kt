@@ -13,8 +13,6 @@ import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
 import com.github.izerui.imux.shell.shellArgs
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 internal fun peerCliCommand(
     shell: String,
@@ -143,14 +141,6 @@ internal fun runPeerCli(
             parser?.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
     }
-}
-
-internal fun awaitPeerCliDrain(
-    finished: CountDownLatch,
-    streamName: String,
-    timeoutSeconds: Long,
-) {
-    if (!finished.await(timeoutSeconds, TimeUnit.SECONDS)) throw drainFailure(streamName, timeoutSeconds)
 }
 
 private fun drainFailure(streamName: String, timeoutSeconds: Long) =

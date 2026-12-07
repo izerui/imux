@@ -3,41 +3,27 @@ package com.github.izerui.imux.terminal
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import java.awt.Component
-import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
 import javax.swing.Icon
-import javax.swing.JPanel
 
-/** 终端顶部横幅各段共用的颜色：段间分隔线与状态圆点。 */
-object BannerColors {
+/**
+ * 状态颜色：在线（绿）、出问题（黄）、离线（灰）。手机与机器人菜单、设置页的状态圆点，以及会话进度条、提示条倒计时共用。
+ * （早期还用于终端顶部横幅的分隔线；横幅已移除。）
+ */
+object StatusColors {
     val ONLINE = JBColor(0x369650, 0x5FB865)
     val PROBLEM = JBColor(0xC27D04, 0xE0B153)
     val OFFLINE = JBColor(0x9AA0A6, 0x7A7E85)
-    val DIVIDER = JBColor(0xA8BFE8, 0x35538F)
-}
-
-/** 横幅里段与段之间的细竖线。 */
-class BannerDivider : JPanel() {
-    init {
-        isOpaque = true
-        background = BannerColors.DIVIDER
-    }
-
-    override fun getPreferredSize() = Dimension(JBUI.scale(1), JBUI.scale(14))
-
-    override fun getMinimumSize() = preferredSize
-
-    override fun getMaximumSize() = preferredSize
 }
 
 /**
- * 段内状态圆点：绿色表示在进行，黄色表示出了问题。
+ * 状态圆点：绿色表示在进行，黄色表示出了问题。
  * [filled] 为 false 时画空心圈；[slotWidth] 是占位宽度，菜单里与其它 16px 图标对齐时加宽。
  */
 class StatusDotIcon(
-    var color: JBColor = BannerColors.ONLINE,
+    var color: JBColor = StatusColors.ONLINE,
     private val filled: Boolean = true,
     private val slotWidth: Int = 12,
 ) : Icon {

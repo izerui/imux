@@ -15,3 +15,8 @@ __pycache__/
 .verify/
 # 朗读的默认语音服务地址与 Key，打包时注入，不进公开仓库（见 build.gradle.kts generateSpeechDefaults）
 speech-defaults.properties
+
+# Eclipse / jdtls 在本机自动生成的工程文件，本项目用 Gradle + IntelliJ，不进仓库
+.classpath
+.project
+.settings/

@@ -36,7 +36,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 private val LOG = logger<PhoneTool>()
 
-data class PhoneBannerModel(
+data class PhoneBindingModel(
     val robotId: RobotId,
     val channel: String,
     val robotName: String,
@@ -50,19 +50,19 @@ data class PhoneBannerModel(
     val problemKind: String? = null,
 )
 
-fun phoneBannerModel(
+fun phoneBindingModel(
     enabled: Boolean,
     binding: Binding?,
     robot: RobotRecord?,
     status: ConnectionStatus?,
     channel: (ChannelKind) -> String,
     statusText: (ConnectionStatus?) -> String,
-): PhoneBannerModel? {
+): PhoneBindingModel? {
     if (!enabled || binding == null || robot == null) return null
     // 与设置页状态圆点同一判断：黄点即异常；连接中单独算，它会自己好
     val connecting = status == ConnectionStatus.Connecting
     val problem = if (!connecting && needsAttention(status)) statusText(status) else null
-    return PhoneBannerModel(
+    return PhoneBindingModel(
         robot.id,
         channel(robot.kind),
         robot.name,
@@ -75,12 +75,12 @@ fun phoneBannerModel(
 sealed interface PhoneSegmentState {
     data class Unbound(val bridgeEnabled: Boolean) : PhoneSegmentState
 
-    data class Bound(val model: PhoneBannerModel) : PhoneSegmentState
+    data class Bound(val model: PhoneBindingModel) : PhoneSegmentState
 }
 
 fun phoneSegmentState(
     bridgeEnabled: Boolean,
-    model: PhoneBannerModel?,
+    model: PhoneBindingModel?,
 ): PhoneSegmentState =
     if (bridgeEnabled && model != null) PhoneSegmentState.Bound(model) else PhoneSegmentState.Unbound(bridgeEnabled)
 
@@ -88,11 +88,11 @@ fun phoneSegmentState(
 sealed interface PhoneNoticeState {
     data object None : PhoneNoticeState
 
-    data class Connecting(val model: PhoneBannerModel) : PhoneNoticeState
+    data class Connecting(val model: PhoneBindingModel) : PhoneNoticeState
 
-    data class Problem(val model: PhoneBannerModel, val problem: String) : PhoneNoticeState
+    data class Problem(val model: PhoneBindingModel, val problem: String) : PhoneNoticeState
 
-    data class Online(val model: PhoneBannerModel) : PhoneNoticeState
+    data class Online(val model: PhoneBindingModel) : PhoneNoticeState
 }
 
 fun phoneNoticeState(state: PhoneSegmentState): PhoneNoticeState {
@@ -178,7 +178,7 @@ class PhoneTool(
         val binding = BridgeHub.getInstance().bindings.bindingForTab(file.tabId)
         val manager = RobotManager.getInstance()
         val robot = binding?.let { manager.robot(it.robotId) }
-        val model = phoneBannerModel(
+        val model = phoneBindingModel(
             true,
             binding,
             robot,
@@ -224,11 +224,11 @@ class PhoneTool(
         )
     }
 
-    private fun robotLabel(model: PhoneBannerModel): String =
+    private fun robotLabel(model: PhoneBindingModel): String =
         ImuxBundle.message("bridge.banner.robot", model.channel, model.robotName)
 
     private fun showMenu(
-        current: PhoneBannerModel,
+        current: PhoneBindingModel,
         anchor: JComponent,
     ) {
         val group = DefaultActionGroup()

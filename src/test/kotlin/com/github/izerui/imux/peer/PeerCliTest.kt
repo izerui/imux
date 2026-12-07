@@ -7,7 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 import kotlin.time.measureTime
 
@@ -290,20 +289,6 @@ class PeerCliTest {
             PeerCliTest::class.java.name, "json-recovery", exitCode.toString(),
         )
         return runPeerCli(AgentType.CODEX, command, Path.of("."), "prompt", emptyMap(), 5, {}, {})
-    }
-
-    @Test
-    fun `输出流耗尽超时会抛出异常`() {
-        var thrown: PeerCliException? = null
-
-        try {
-            awaitPeerCliDrain(CountDownLatch(1), "output", 0)
-        } catch (e: PeerCliException) {
-            thrown = e
-        }
-
-        assertTrue("超时应抛出 PeerCliException", thrown != null)
-        assertTrue("异常消息应说明输出流未耗尽", thrown!!.message!!.contains("output did not finish draining"))
     }
 
     @Test

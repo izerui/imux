@@ -8,7 +8,7 @@ class CodexCommitPickerTest {
     private val footer = "\n\n  enter select · esc back\n"
     private fun screen(rows: String) = header + rows + footer
     private fun normalize(rows: String, vararg subjects: String) =
-        normalizeCommitPickerScreen(screen(rows), subjects.toList())
+        normalizeGitPickerScreen(screen(rows), subjects.toList())
 
     @Test fun `提交标题与审查范围菜单同名时仍可选中对应提交`() {
         val names = listOf("update details", "Select a review preset", "Select a commit to review", "Custom review instructions", "Select a base branch")
@@ -72,8 +72,9 @@ class CodexCommitPickerTest {
         assertEquals(screen("no matches"), normalize("› abc\n  def", "abcdef", "abc def"))
     }
 
-    @Test fun `其他菜单保留原屏`() {
-        val branch = screen("› main").replace("Select a commit to review", "Select a base branch")
-        assertEquals(branch, normalizeCommitPickerScreen(branch, emptyList()))
+    /** 只规范化选提交、选分支两种列表；审查预设等其他菜单原样返回。 */
+    @Test fun `选提交与选分支以外的菜单保留原屏`() {
+        val preset = screen("› Review uncommitted changes").replace("Select a commit to review", "Select a review preset")
+        assertEquals(preset, normalizeGitPickerScreen(preset, emptyList()))
     }
 }

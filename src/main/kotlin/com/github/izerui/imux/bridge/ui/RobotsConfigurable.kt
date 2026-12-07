@@ -8,7 +8,7 @@ import com.github.izerui.imux.bridge.SessionTitles
 import com.github.izerui.imux.bridge.terminal.bindingSessionAvailable
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.monitor.SessionMonitor
-import com.github.izerui.imux.terminal.BannerColors
+import com.github.izerui.imux.terminal.StatusColors
 import com.github.izerui.imux.terminal.SessionDecorationsListener
 import com.github.izerui.imux.terminal.StatusDotIcon
 import com.intellij.icons.AllIcons
@@ -127,7 +127,7 @@ class RobotsConfigurable : BoundConfigurable(ImuxBundle.message("bridge.settings
                 ).createPanel()
         refresh()
         // 设置页可能多次创建面板：先停掉旧定时器，避免泄漏
-        // 不定时轮询，按事件刷新：机器人、连接状态或绑定变化（与终端横幅、状态栏同一信号），
+        // 不定时轮询，按事件刷新：机器人、连接状态或绑定变化（与标签右上角图标组、状态栏同一信号），
         // 以及会话列表变化（“当前连接的会话”一列显示会话标题，改名后要跟着变）
         uiDisposable?.let(Disposer::dispose)
         uiDisposable =
@@ -222,11 +222,11 @@ class RobotsConfigurable : BoundConfigurable(ImuxBundle.message("bridge.settings
         refresh()
     }
 
-    /** 状态列前加圆点，与横幅、原型一致。 */
+    /** 状态列前加圆点，与图标组、原型一致。 */
     private inner class StatusRenderer : ColoredTableCellRenderer() {
         // 每秒刷新、每行都画，图标只建两份复用
-        private val okDot = StatusDotIcon(BannerColors.ONLINE)
-        private val attentionDot = StatusDotIcon(BannerColors.PROBLEM)
+        private val okDot = StatusDotIcon(StatusColors.ONLINE)
+        private val attentionDot = StatusDotIcon(StatusColors.PROBLEM)
 
         override fun customizeCellRenderer(
             table: JTable,

@@ -305,7 +305,7 @@ internal fun latestVersionedDb(
  * `log_dir` 管的是 `codex-tui.log` 文本日志——两者无关。
  *
  * **只认顶层键**：`[某段]` 之后出现的同名键是那个段落的属性，不是库目录。
- * 与 `lsp/TomlSectionScanner.kt` 一样，这不是通用 TOML 解析器，只回答一个问题。
+ * 这不是通用 TOML 解析器，只回答这一个问题。
  */
 internal fun codexSqliteHomeFrom(configToml: String?): String? {
     if (configToml.isNullOrBlank()) return null

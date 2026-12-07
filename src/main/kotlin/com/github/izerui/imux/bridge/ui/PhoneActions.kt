@@ -11,7 +11,7 @@ import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
-import com.github.izerui.imux.terminal.BannerColors
+import com.github.izerui.imux.terminal.StatusColors
 import com.github.izerui.imux.terminal.StatusDotIcon
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -144,16 +144,16 @@ internal fun robotAction(
         run,
     )
 
-private val connectedDot = StatusDotIcon(BannerColors.ONLINE, slotWidth = 16)
-private val offlineDot = StatusDotIcon(BannerColors.OFFLINE, slotWidth = 16)
-private val problemDot = StatusDotIcon(BannerColors.PROBLEM, slotWidth = 16)
-private val idleDot = StatusDotIcon(BannerColors.OFFLINE, filled = false, slotWidth = 16)
+private val connectedDot = StatusDotIcon(StatusColors.ONLINE, slotWidth = 16)
+private val offlineDot = StatusDotIcon(StatusColors.OFFLINE, slotWidth = 16)
+private val problemDot = StatusDotIcon(StatusColors.PROBLEM, slotWidth = 16)
+private val idleDot = StatusDotIcon(StatusColors.OFFLINE, filled = false, slotWidth = 16)
 
 private fun stateColor(state: RobotMenuState): JBColor? =
     when (state) {
-        RobotMenuState.CONNECTED -> BannerColors.ONLINE
-        RobotMenuState.OFFLINE -> BannerColors.OFFLINE
-        RobotMenuState.PROBLEM -> BannerColors.PROBLEM
+        RobotMenuState.CONNECTED -> StatusColors.ONLINE
+        RobotMenuState.OFFLINE -> StatusColors.OFFLINE
+        RobotMenuState.PROBLEM -> StatusColors.PROBLEM
         RobotMenuState.IDLE, RobotMenuState.UNPAIRED -> null
     }
 

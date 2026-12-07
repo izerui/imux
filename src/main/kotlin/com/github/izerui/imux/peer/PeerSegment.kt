@@ -2,7 +2,7 @@ package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.model.AgentType
 
-/** 横幅上结对编程段的状态。 */
+/** 标签右上角图标组里结对编程图标的状态。 */
 enum class PeerSegmentKind { IDLE, SCHEDULED, READY, RUNNING, PASSED }
 
 data class PeerSegmentModel(

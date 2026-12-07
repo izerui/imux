@@ -69,7 +69,7 @@ internal fun sessionProgressBar(): JProgressBar = object : JProgressBar(0, 100) 
         super.paintChildren(g)
         if (isIndeterminate) return
         val thickness = JBUI.scale(2).coerceAtMost(height)
-        g.color = BannerColors.ONLINE
+        g.color = StatusColors.ONLINE
         g.fillRect(0, height - thickness, (width * (shown ?: percentComplete)).toInt(), thickness)
     }
 }.apply {
