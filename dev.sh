@@ -14,20 +14,90 @@ print_command() {
   printf '\n\n'
 }
 
-release_base() {
-  local current_version
-  current_version=$(plugin_version)
-  [[ -z "$current_version" ]] && return 1
+# 某个提交里的插件版本；提交不存在或没写版本时输出空。
+version_at() {
+  git show "$1:build.gradle.kts" 2>/dev/null |
+    awk -F '"' '/^version = "[^"]+"/ { print $2; exit }'
+}
 
-  local commit v
-  while IFS= read -r commit; do
-    v=$(git show "${commit}:build.gradle.kts" 2>/dev/null |
-      awk -F '"' '/^version = "[^"]+"/ { print $2; exit }')
-    if [[ -n "$v" && "$v" != "$current_version" ]]; then
-      echo "$commit"
-      return 0
+# 每次打包成功后记下「这一版打到了哪里」，存成本地引用 refs/imux-release/<版本>，
+# 不进分支、不随普通 push 上传。工作区有未提交改动时用 git stash create 拍一张快照
+# （不改动工作区和暂存区），这样随包发出去、之后才提交的改动不会被下一版重复写进日志。
+# 同一版本打多次包时以最后一次为准。
+record_release_point() {
+  local version=$1 snapshot
+  snapshot=$(git stash create "imux release $version" 2>/dev/null || true)
+  [[ -z "$snapshot" ]] && snapshot=$(git rev-parse HEAD)
+  git update-ref "refs/imux-release/$version" "$snapshot"
+}
+
+# 打包记录对应的提交：快照取它所基于的 HEAD，否则就是记录本身。
+release_point_commit() {
+  if git rev-parse --verify -q "$1^2" >/dev/null; then
+    git rev-parse "$1^1"
+  else
+    echo "$1"
+  fi
+}
+
+# 修改日志的起点：上一版最后一次打包的位置。
+# 当前版本的日志 = 那之后的全部提交 + 工作区改动，与版本号在哪个提交里改、是否单独提交无关。
+# 只看当前分支历史里的记录（版本号与当前不同），取其中最新的一个。
+# 没有任何打包记录时（第一次用、换了电脑）退回按版本号推断：上一版的版本号是哪个提交改的，
+# 就从那里算起；这样升完上一版版本号后补的提交会被重复算进来，所以会提示。
+release_base() {
+  local current
+  current=$(plugin_version)
+  [[ -z "$current" ]] && return 1
+
+  local ref name obj point best="" best_point="" best_name=""
+  while IFS=' ' read -r ref obj; do
+    [[ -z "$ref" ]] && continue
+    name=${ref#refs/imux-release/}
+    [[ "$name" == "$current" ]] && continue
+    point=$(release_point_commit "$obj")
+    git merge-base --is-ancestor "$point" HEAD 2>/dev/null || continue
+    if [[ -z "$best" ]] || git merge-base --is-ancestor "$best_point" "$point"; then
+      best=$obj
+      best_point=$point
+      best_name=$name
     fi
-  done < <(git log --format='%H' -- build.gradle.kts)
+  done < <(git for-each-ref --format='%(refname) %(objectname)' refs/imux-release/)
+
+  if [[ -n "$best" ]]; then
+    echo "▶ 从 ${best_name} 最后一次打包的位置（${best_point:0:8}）开始写修改日志。" >&2
+    echo "$best"
+    return 0
+  fi
+
+  local head_version
+  head_version=$(version_at HEAD)
+  [[ -z "$head_version" ]] && return 1
+
+  # 改过版本号的提交，新的在前。
+  local -a bumps=()
+  local commit
+  while IFS= read -r commit; do
+    bumps+=("$commit")
+  done < <(git log --format='%H' -G '^version = "' -- build.gradle.kts)
+
+  local i=0 intro=-1
+  while (( i < ${#bumps[@]} )); do
+    if [[ "$(version_at "${bumps[$i]}")" == "$head_version" ]]; then
+      intro=$i
+      break
+    fi
+    i=$((i + 1))
+  done
+  (( intro < 0 )) && return 1
+
+  if [[ "$current" == "$head_version" ]]; then
+    intro=$((intro + 1))
+    (( intro < ${#bumps[@]} )) || return 1
+  fi
+  echo "⚠ 没有找到上一版的打包记录，按版本号推断起点（${bumps[$intro]:0:8}）；" >&2
+  echo "  上一版升版本号之后补的提交可能被重复写进来。本次打包成功后会记下位置，下次就准了。" >&2
+  echo "${bumps[$intro]}"
 }
 
 plugin_version() {
@@ -99,7 +169,7 @@ generate_change_notes() {
     return 1
   }
 
-  base=$(release_base)
+  base=$(release_base) || true
   if [[ -z "$base" ]]; then
     echo "无法生成修改日志：Git 历史中找不到最近一次发布提交。" >&2
     return 1
@@ -307,6 +377,11 @@ choose_interactive_action() {
   printf '\n'
 }
 
+# 被 source 时只提供上面的函数（测试用），不进入交互菜单。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
 if [[ "$#" -ne 0 ]]; then
   echo "dev.sh 不接受参数，请直接运行 ./dev.sh" >&2
   exit 1
@@ -343,6 +418,7 @@ case "$action" in
     ./gradlew "${gradle_tasks[@]}" "-PchangeNotesFile=$CHANGE_NOTES_FILE"
     zip="build/distributions/$(basename "$PWD")-$(plugin_version).zip"
     verify_packaged_change_notes "$zip" build/generated/change-notes.txt
+    record_release_point "$(plugin_version)"
     echo
     echo "✔ 已打包并验证修改日志：$(pwd)/${zip#./}"
     echo

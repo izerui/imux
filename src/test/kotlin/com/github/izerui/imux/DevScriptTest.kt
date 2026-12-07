@@ -1,9 +1,11 @@
 package com.github.izerui.imux
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class DevScriptTest {
     @Test
@@ -129,5 +131,180 @@ class DevScriptTest {
             script.contains("unzip -p \"\$plugin_jar\" META-INF/plugin.xml"),
         )
         assertTrue(script.contains("xmllint --xpath 'string(/idea-plugin/change-notes)'"))
+    }
+
+    /**
+     * 临时仓库：v1.0.0 → 功能 A → 升 1.0.1 → 功能 B → 只改依赖不改版本 → 功能 C → 升 1.0.2。
+     * 返回各关键提交，供各情形断言 release_base 选中的起点。
+     */
+    private class ReleaseRepo {
+        val dir: File = Files.createTempDirectory("imux-release-base").toFile()
+        val commits = mutableMapOf<String, String>()
+
+        init {
+            git("init", "-q")
+            writeBuild("1.0.0", "a")
+            commit("v1.0.0")
+            write("a.txt", "A")
+            commit("feature-a")
+            writeBuild("1.0.1", "a")
+            commit("bump-1.0.1")
+            write("b.txt", "B")
+            commit("feature-b")
+            writeBuild("1.0.1", "b")
+            commit("deps-only")
+            write("c.txt", "C")
+            commit("feature-c")
+            writeBuild("1.0.2", "b")
+            commit("bump-1.0.2")
+        }
+
+        fun writeBuild(version: String, dep: String) =
+            write("build.gradle.kts", "group = \"x\"\nversion = \"$version\"\n// dep $dep\n")
+
+        fun write(name: String, text: String) = File(dir, name).writeText(text)
+
+        fun commit(name: String) {
+            git("add", "-A")
+            git("commit", "-q", "-m", name)
+            commits[name] = git("rev-parse", "HEAD")
+        }
+
+        fun git(vararg args: String): String {
+            val process =
+                ProcessBuilder(
+                    listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + args,
+                ).directory(dir).redirectErrorStream(true).start()
+            val out = process.inputStream.bufferedReader().readText().trim()
+            check(process.waitFor() == 0) { "git ${args.joinToString(" ")} 失败：$out" }
+            return out
+        }
+
+        fun releaseBase(): String = dev("release_base 2>/dev/null")
+
+        fun recordRelease(version: String) = dev("record_release_point $version")
+
+        /** source dev.sh 后在临时仓库里执行一段函数调用。 */
+        fun dev(call: String): String {
+            val process =
+                ProcessBuilder(
+                    "bash",
+                    "-c",
+                    "source \"$1\"; cd \"$2\"; $call",
+                    "bash",
+                    File("dev.sh").absolutePath,
+                    dir.absolutePath,
+                ).redirectErrorStream(true).start()
+            process.outputStream.close()
+            val out = process.inputStream.bufferedReader().readText().trim()
+            check(process.waitFor() == 0) { "$call 失败：$out" }
+            return out
+        }
+    }
+
+    @Test
+    fun `上一版升版本号后补的提交随上一版打了包，就不再写进这一版`() {
+        val repo = ReleaseRepo()
+        try {
+            // 1.0.1 的包是在补完 feature-b、deps-only、feature-c 之后才打的。
+            repo.git("checkout", "-q", repo.commits.getValue("feature-c"))
+            repo.recordRelease("1.0.1")
+            repo.git("checkout", "-q", "-")
+            assertEquals(repo.commits["feature-c"], repo.releaseBase())
+            val log = repo.git("log", "--format=%s", "${repo.releaseBase()}..HEAD")
+            assertEquals("bump-1.0.2", log)
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `同一版本重新打包时仍从上一版的打包位置算起，升版本号后补的提交都算进来`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.git("checkout", "-q", repo.commits.getValue("feature-c"))
+            repo.recordRelease("1.0.1")
+            repo.git("checkout", "-q", "-")
+            repo.recordRelease("1.0.2")
+            repo.write("d.txt", "D")
+            repo.commit("feature-d")
+            assertEquals(repo.commits["feature-c"], repo.releaseBase())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `打包时未提交的改动之后再提交，不会出现在下一版的差异里`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.write("c.txt", "packaged-but-uncommitted")
+            repo.recordRelease("1.0.2")
+            assertEquals("工作区不应被打包记录改动", "packaged-but-uncommitted", File(repo.dir, "c.txt").readText())
+            repo.commit("commit-packaged-change")
+            repo.write("d.txt", "D")
+            repo.writeBuild("1.0.3", "b")
+            repo.commit("feature-d-and-bump")
+            val diff = repo.git("diff", "--stat", repo.releaseBase(), "--", ".")
+            assertFalse("已随 1.0.2 发出的改动不应再出现", diff.contains("c.txt"))
+            assertTrue("1.0.2 之后的新改动应出现", diff.contains("d.txt"))
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `打包校验通过后才记下打包位置`() {
+        val branch = SourceCode("dev.sh").normalized.substringAfter("package|package-skip-tests)")
+        assertTrue(
+            branch.indexOf("verify_packaged_change_notes") < branch.indexOf("record_release_point \"\$(plugin_version)\""),
+        )
+        assertTrue(branch.contains("record_release_point \"\$(plugin_version)\""))
+    }
+
+    @Test
+    fun `改版本号是最后一个提交时从上一版的升版本提交算起，中途只改依赖不挪起点`() {
+        val repo = ReleaseRepo()
+        try {
+            assertEquals(repo.commits["bump-1.0.1"], repo.releaseBase())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `升版本号之后再补的提交也算进这一版`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.write("d.txt", "D")
+            repo.commit("feature-d")
+            assertEquals(repo.commits["bump-1.0.1"], repo.releaseBase())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `升版本号之后的未提交改动也算进这一版`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.write("c.txt", "C2")
+            assertEquals(repo.commits["bump-1.0.1"], repo.releaseBase())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `工作区里改了版本号还没提交时从上一版的升版本提交算起`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.write("d.txt", "D")
+            repo.commit("feature-d")
+            repo.writeBuild("1.0.3", "b")
+            assertEquals(repo.commits["bump-1.0.2"], repo.releaseBase())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
     }
 }
