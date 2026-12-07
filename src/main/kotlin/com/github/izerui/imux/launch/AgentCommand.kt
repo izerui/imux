@@ -66,7 +66,8 @@ internal fun launchCommand(
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, ideaMcp, null, additionalMcpServers)
     // MCP 引导只在真的注入了 MCP 时才有意义；回复风格与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
-    val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(mcpGuidance, replyGuidance))
+    // 回复引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
+    val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(replyGuidance, mcpGuidance))
     val cli = when (agentType) {
         AgentType.CLAUDE -> agentType.cli
         AgentType.CODEX -> cliWithSupportedOptions(

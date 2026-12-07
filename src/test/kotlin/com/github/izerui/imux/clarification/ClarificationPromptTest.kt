@@ -48,8 +48,8 @@ class ClarificationPromptTest {
         assertTrue(zh.contains("先聊，是因为想偏了的事交给主 Agent，只会被认真地做偏。"))
         assertTrue(zh.contains("该不该继续，看再聊下去还会不会改变要做的事——还会，就值得继续；不会了，就该交付。"))
         val en = loadGuidance(false)
-        assertTrue(en.contains("the reason to talk first is that\na mistaken idea handed to the main agent only gets carried out carefully in the wrong direction."))
-        assertTrue(en.contains("Whether to go on depends on whether more talk would still change what gets done — if it would, it is worth continuing;\nonce it would not, hand off."))
+        assertTrue(en.contains("The reason to talk first is that a mistaken idea handed to the main agent only gets carried out carefully in the wrong direction."))
+        assertTrue(en.contains("Whether to go on depends on whether more talk would still change what gets done — if it would, it is worth continuing; once it would not, hand off."))
     }
 
     @Test
@@ -76,7 +76,7 @@ class ClarificationPromptTest {
             assertTrue(
                 "$chinese：具体建议前主动用工具调查",
                 opening.contains(
-                    if (chinese) "在提出具体判断和建议前，\n主动用工具查阅"
+                    if (chinese) "在提出具体判断和建议前，主动用工具查阅"
                     else "actively use tools to inspect enough relevant code, documents and conventions before offering concrete judgments or recommendations",
                 ),
             )
@@ -87,6 +87,10 @@ class ClarificationPromptTest {
             assertTrue(
                 "$chinese：缺乏证据不能冒充事实",
                 opening.contains(if (chinese) "无法查证的判断明确作为假设" else "label unverified judgments as assumptions"),
+            )
+            assertTrue(
+                "$chinese：目标不清时可以先澄清",
+                opening.contains(if (chinese) "目标不清时可以先澄清" else "clarify an unclear goal first when needed"),
             )
         }
     }
@@ -113,7 +117,7 @@ class ClarificationPromptTest {
                 )
                 assertTrue(
                     "$chinese $phase：保留用户表达角度",
-                    message.contains(if (chinese) "沿用用户原来的人称、语气和表达角度" else "keep the user's grammatical person, tone and perspective"),
+                    message.contains(if (chinese) "沿用用户原来的人称、语气和表达角度" else "Keep the user's grammatical person, tone and perspective"),
                 )
                 assertTrue(
                     "$chinese $phase：不强制第一人称",

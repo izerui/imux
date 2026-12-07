@@ -162,8 +162,7 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
     ): String? = listOfNotNull(
         agentGuidanceForLanguage(language, ideaMcp, codeTools = GuidanceCapability.CODE_TOOLS in capabilities, role),
         if (GuidanceCapability.TURN_PROGRESS in capabilities && role == GuidanceRole.WORKER) {
-            if (language.isChinese()) "必须通过 imux_session.report_progress 持续上报进度，让用户知道当前做到哪里、正在做什么。开始任务时先上报一次，取得实质进展、开始耗时操作或收到子任务结果时及时更新，任务完成时上报 100。使用 percent（0–100 整数）表示估计进度，message 简要说明当前动作；如实反映工作情况，不按时间编造增长。工具尚未加载时先搜索加载，仅由主会话统一上报；调用失败则继续工作。"
-            else "You must keep reporting progress through imux_session.report_progress so the user knows how far the work has progressed and what you are doing. Report once when starting a task, update promptly when meaningful progress occurs, a time-consuming operation begins, or subtask results arrive, and report 100 when the task is complete. Use percent (integer 0–100) for estimated progress and message for a brief description of the current action; reflect actual work and do not invent increases based on elapsed time. If the tool is not loaded, search for and load it first. Only the main conversation reports progress; if a call fails, continue working."
+            turnProgressGuidance(language.isChinese())
         } else null,
     ).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
 
@@ -243,6 +242,22 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         }
     }
 }
+
+/**
+ * 挂了进度上报工具时，给干活的主会话的那一段：只讲什么时候报、为什么报，参数怎么填留给工具说明（同 [agentGuidance] 的分工）。
+ *
+ * 不写「先搜索加载」：三个 CLI 上 `imux_session` 都是一开始就加载的（Claude `alwaysLoad`、Codex `omit_tools_from`、
+ * Pi `exposure: "direct"`）。旧版写了「工具尚未加载时先搜索加载」，实测 Claude 读成「得先搜一次」，工具明明在列表里
+ * 还是多走一轮工具搜索。只在列表里确实没有（用户配置改掉了提前加载）时才搜。
+ */
+internal fun turnProgressGuidance(chinese: Boolean): String =
+    if (chinese) {
+        "## 进度\n\n用 imux_session 的 report_progress 让用户在 IDE 里看到你做到哪里：开始任务时报一次，有实质进展、开始耗时操作或收到子任务结果时更新，完成时报 100。" +
+            "可以简短，但别一直不报；如实估计，没有变化不重复报。它已在你的工具列表里，直接调用；调用失败就继续工作。"
+    } else {
+        "## Progress\n\nUse report_progress from imux_session so the user can see in the IDE how far you have got: report once when you start a task, update on meaningful progress, a long operation, or subtask results, and report 100 when done. " +
+            "Brief is fine; silent is not. Estimate honestly and skip it when nothing has changed. It is already in your tool list, so call it directly; if a call fails, keep working."
+    }
 
 internal fun defaultPlainReplyGuidanceForLanguage(language: PluginLanguage): String =
     if (language in setOf(PluginLanguage.SIMPLIFIED_CHINESE, PluginLanguage.TRADITIONAL_CHINESE)) {

@@ -80,15 +80,12 @@ internal fun titleGenerationPrompt(session: AgentSession): String {
             excerpt.latestAssistantReply?.let { add("<latest_assistant_reply>\n$it\n</latest_assistant_reply>") }
         }.ifEmpty { listOf("<current_title>${session.title}</current_title>") }
     return """
-        |Generate a concise title for this coding-agent session. The title's job is to let the user pick this session out of a list of many, so name the specific subject of the work, not the kind of activity ("Fix login redirect loop", not "Bug fixing").
+        |Write a short title for this coding-agent session. It lets the user pick this session out of a long list, so name the specific subject of the work, not the kind of activity ("Fix login redirect loop", not "Bug fixing").
         |
-        |Rules:
-        |- Name what the session is CURRENTLY about, judged mainly by the most recent user messages.
-        |- The first user message is background only; if the topic has shifted since then, name the new topic.
+        |- Name what the session is about now, judged mainly by the most recent user messages; the first user message is background only.
         |- The current title may be outdated; do not just rephrase it.
-        |- Use the same language as the user messages.
-        |- Prefer 4-10 words and never exceed $MAX_TITLE_CHARS characters.
-        |- Return only the title, with no quotes, prefix, markdown, or explanation.
+        |- Use the language of the user messages, ideally 4-10 words, never more than $MAX_TITLE_CHARS characters.
+        |- Return only the title: no quotes, prefix, markdown or explanation.
         |
         |Current title (may be outdated): ${session.title}
         """.trimMargin() + "\n\n" + sections.joinToString("\n\n")

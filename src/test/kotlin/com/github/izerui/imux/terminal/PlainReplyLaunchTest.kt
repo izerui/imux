@@ -55,9 +55,21 @@ class PlainReplyLaunchTest {
             launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = "Prefer IDEA", replyGuidance = REPLY).last()
 
         assertEquals(1, Regex("--append-system-prompt").findAll(claude).count())
-        assertTrue(claude, claude.contains("--append-system-prompt 'Prefer IDEA\n\nExplain plainly'"))
+        assertTrue(claude, claude.contains("--append-system-prompt 'Explain plainly\n\nPrefer IDEA'"))
         assertEquals(1, Regex("developer_instructions").findAll(codex).count())
-        assertTrue(codex, codex.contains("""-c 'developer_instructions="Prefer IDEA\n\nExplain plainly"'"""))
+        assertTrue(codex, codex.contains("""-c 'developer_instructions="Explain plainly\n\nPrefer IDEA"'"""))
+    }
+
+    /** MCP 引导以「## 进度」这类小节结尾；回复引导若接在后面，会被模型读成最后一节的内容。 */
+    @Test
+    fun `Claude 与 Codex 都把回复引导放在 MCP 引导的第一个小节标题之前`() {
+        val sectioned = "Intro\n\n## Progress\n\nReport progress"
+        for (agent in listOf(AgentType.CLAUDE, AgentType.CODEX)) {
+            val command = launchCommand("/bin/zsh", agent, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = sectioned, replyGuidance = REPLY).last()
+            val reply = command.indexOf("Explain plainly")
+            val header = command.indexOf("## Progress")
+            assertTrue("$agent: $command", reply >= 0 && header > reply)
+        }
     }
 
     @Test

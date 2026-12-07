@@ -30,10 +30,10 @@ class HandoffSessionActionTest {
         val path = session.filePath.toAbsolutePath().normalize().toString()
 
         assertEquals(
-            "Take over the task from the session below. First use tools to read the complete source session record " +
-                "at the exact path `$path`, then inspect the current workspace and assess " +
-                "the current progress. The record tells you what was said and claimed; the workspace shows what is actually there — where they disagree, trust the workspace. Report what the user is after (including later revisions), the completed work, remaining work, anything not yet closed-loop in business flow or logic, whether the main goal has been dropped or sidetracked for minor details, and relevant local changes, then " +
-                "wait for further instructions. Messages in the record that begin with \"[Copilot review\" or \"【副驾驶审查意见\" are review notes from a pairing AI, not requests from the user.\n\n" +
+            "Take over the task from the session below. First use tools to read the complete session record " +
+                "at the exact path `$path`, then inspect the current workspace. " +
+                "The record shows what was said and claimed; the workspace shows what is actually there, so trust the workspace where they disagree. Then report what the user wants (including later revisions), what is done, what remains, anything not yet closed-loop in business flow or logic, whether minor details have pushed the main goal aside, and relevant local changes, and " +
+                "wait for further instructions. Messages in the record that begin with \"[Copilot review\" or \"【副驾驶审查意见\" are review notes from a pairing AI, not user requests.\n\n" +
                 "Session type: Claude Code\nSession ID: session-abc-123",
             handoffPrompt(session, PluginLanguage.ENGLISH),
         )
@@ -44,8 +44,8 @@ class HandoffSessionActionTest {
         val path = session.filePath.toAbsolutePath().normalize().toString()
 
         assertEquals(
-            "接手以下会话中的任务。先使用工具完整读取精确路径 `$path` 下的源会话记录，" +
-                "再检查当前工作区并梳理当前进展。记录告诉你说过什么、声称做了什么，工作区才是实际的样子：两者对不上时以工作区为准。反馈用户要的是什么（含后来的修订）、已完成事项、剩余事项、业务或逻辑上还没闭环的地方、主要目标有没有因细节被落下或带偏，以及相关本地改动，然后等待下一步指示。记录里以「【副驾驶审查意见」或「[Copilot review」开头的消息是结对的另一个 AI 发来的审查意见，不是用户提的要求。\n\n" +
+            "接手以下会话中的任务。先用工具完整读取精确路径 `$path` 下的会话记录，" +
+                "再检查当前工作区。记录告诉你说过什么、声称做了什么，工作区才是实际的样子，两者对不上时以工作区为准。然后反馈用户要什么（含后来的修订）、做完了什么、还剩什么、业务或逻辑上哪里还没闭环、主要目标有没有被细节挤到一边，以及相关的本地改动，再等待下一步指示。记录里以「【副驾驶审查意见」或「[Copilot review」开头的消息是结对的另一个 AI 发来的审查意见，不是用户的要求。\n\n" +
                 "会话类型：Claude Code\n会话 ID：session-abc-123",
             handoffPrompt(session, PluginLanguage.SIMPLIFIED_CHINESE),
         )

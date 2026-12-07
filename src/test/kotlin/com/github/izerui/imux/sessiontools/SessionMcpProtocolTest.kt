@@ -349,6 +349,7 @@ class SessionMcpProtocolTest {
         val tools = SessionMcpProtocol.tools()
         fun description(name: String) = tools.map { it.asJsonObject }.single { it["name"].asString == name }["description"].asString
         assertTrue(description("review_once").contains("call disable_pair_programming to cancel the scheduled review"))
+        assertTrue("审查一次不会打开持续结对", description("review_once").contains("It does not turn on continuous pair programming"))
         assertTrue(description("disable_pair_programming").contains("one-time review scheduled with review_once that has not started yet"))
     }
 }

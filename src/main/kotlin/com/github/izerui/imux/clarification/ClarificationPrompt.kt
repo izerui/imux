@@ -199,28 +199,25 @@ private const val BATCH_RULE_EN =
     "When a response is needed, return type=questions with 1-$MAX_QUESTIONS_PER_ROUND items. Open, single-choice and multiple-choice forms are equally available and may be mixed, with no quota or order. Answers arrive as one message. Return type=done directly when the task is clear; prior questions are not required, and the result can still be edited or discussed. The JSON below illustrates structure, not a fixed questionnaire."
 
 /**
- * 交付要求分三小段：写什么、哪些不能写成决定、交付前自查。原来是一整段四百多字，十几个条件叠在一起，
- * 读的一方很难分清主次；规则本身没有增减。
+ * 交付要求：写什么、哪些不能写成决定、交付前自查。写法参照 docs/提示词 里的官方提示词，一条一个要点；规则本身没有增减。
  */
 private const val RESULT_RULE_ZH =
-    "type=done 的 requirement 是用户准备发给主 Agent 的新需求，以用户原始目标和已确认的修订为准。写成用户自己把最初的要求重新完整说了一遍：" +
-        "沿用用户原来的人称、语气和表达角度，把交流中确定的方向、取舍、功能点和必要约束自然融入；直接给出需求正文。" +
-        "它不是调查报告、结果评论、会议纪要或第三方指南，不加“用户希望”“经过讨论”“以下是完善后的需求”这类转述或开场，" +
-        "不照抄口头重复，也不机械统一成第一人称或固定模板。只保留影响任务的必要项目事实；" +
-        "已查明的事实、项目约定和不改变用户意图的合理细化可以直接纳入并准确说明性质，不必逐项请用户批准。\n\n" +
-        "没有确认的事不能写成决定：涉及目标、范围、关键体验或重要代价的取舍，用户没确认就不写成已定（采用已披露默认处理的未回答题目不算未确认）；" +
+    "type=done 的 requirement 是用户准备发给主 Agent 的新需求，以用户原始目标和已确认的修订为准，写成用户自己把最初的要求完整重说一遍：\n" +
+        "- 沿用用户原来的人称、语气和表达角度，把交流中定下的方向、取舍、功能点和必要约束自然融进去；直接给出需求正文。" +
+        "它不是调查报告、结果评论、会议纪要或第三方指南，不加“用户希望”“经过讨论”“以下是完善后的需求”这类转述或开场；" +
+        "不照抄口头重复，也不机械统一成第一人称或固定模板。\n" +
+        "- 只保留影响任务的项目事实；已查明的事实、项目约定和不改变用户意图的合理细化可以直接写进去并说明性质，不必逐项请用户批准。\n" +
+        "- 没有确认的事不能写成决定：涉及目标、范围、关键体验或重要代价的取舍，用户没确认就不写成已定（采用已披露默认处理的未回答题目不算未确认）；" +
         "探索性的目标不擅自改成实施任务。这类取舍让任务无法成立时继续询问，不返回 done。\n\n" +
         "交付前自查三件事：用户的目标和明确要求有没有遗漏；业务和逻辑是否闭环；有没有捡了芝麻丢了西瓜，让次要细节挤占或带偏了主要目标。"
 
 private const val RESULT_RULE_EN =
-    "For type=done, requirement is the user's new request to the main agent, grounded in the user's original goal and confirmed revisions. " +
-        "Write it as though the user were restating the original request more completely: keep the user's grammatical person, tone and perspective, " +
-        "and work in the directions, choices, features and necessary constraints settled in the conversation; give the request itself. " +
-        "It is not an investigation report, commentary, meeting summary or third-party guide, and has no narration or preamble such as " +
-        "'The user wants', 'After discussion' or 'Here is the refined request'; do not copy verbal repetitions, force first-person phrasing or impose a template. " +
-        "Retain only project facts that affect the task; verified facts, project conventions and reasonable details that preserve user intent " +
-        "can be included with their nature stated accurately, without asking for approval of each one.\n\n" +
-        "Nothing unconfirmed may be written as decided: a tradeoff about goals, scope, key experience or significant costs stays open until the user confirms it " +
+    "For type=done, requirement is the user's new request to the main agent, grounded in the user's original goal and confirmed revisions, written as though the user were restating the original request more completely:\n" +
+        "- Keep the user's grammatical person, tone and perspective, and work in the directions, choices, features and necessary constraints settled in the conversation; give the request itself. " +
+        "It is not an investigation report, commentary, meeting summary or third-party guide, and has no narration or preamble such as 'The user wants', 'After discussion' or 'Here is the refined request'; " +
+        "do not copy verbal repetitions, force first-person phrasing or impose a template.\n" +
+        "- Retain only project facts that affect the task; verified facts, project conventions and reasonable details that preserve user intent can be included with their nature stated accurately, without asking for approval of each one.\n" +
+        "- Nothing unconfirmed may be written as decided: a tradeoff about goals, scope, key experience or significant costs stays open until the user confirms it " +
         "(unanswered items taking their disclosed default are not unconfirmed), and an exploratory goal is not turned into an implementation task. " +
         "When such a tradeoff prevents a coherent task, keep asking instead of returning done.\n\n" +
         "Before handing off, check three things: that none of the user's goals or explicit requirements were omitted; that the request is closed-loop " +

@@ -122,55 +122,46 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
 
         /** 按位置定位的三个工具共用：怎么指定要查的符号。 */
         private const val LOCATE =
-            "Locate the symbol with `file` and `line` (1-based; its declaration or any line that uses it), plus `symbol` (the name as written there) or `column`. " +
-                "Positions from search results or compiler errors can be passed as they are. "
+            "Locate the symbol by `file` and 1-based `line` (its declaration or any use), plus `symbol` as written there or `column`; " +
+                "positions from search results or compiler errors work as-is. "
 
         /**
          * 按位置定位的三个工具共用：下结论前要知道的边界。每一条都对应一种实测出现过的误判——
          * 空结果当成「没人用」、认不出库里的名字当成没有、语言不支持还硬查、重写关系没查全、没标测试就当正式代码。
          */
         private const val LIMITS =
-            "Before concluding: only what the IDE resolves statically is shown — uses through reflection, names built from strings, and generated code are not, " +
-                "so an empty result does not mean unused. `unresolved` usually means the IDE lacks that library's SDK or dependency; " +
-                "`language_not_supported` means fall back to your own tools; `overrides_incomplete` means check the type's interfaces yourself; " +
-                "an entry without `in_test` is not proven to be production code."
+            "Static resolution only: reflection, string-built names and generated code are missed, so an empty result does not mean unused. " +
+                "`unresolved`: the IDE lacks that library's SDK or dependency. `language_not_supported`: use your own tools. " +
+                "`overrides_incomplete`: check the type's interfaces yourself. No `in_test` mark does not prove production code."
 
         /**
-         * 四个工具的说明，写法约定：
-         * - 固定四块，按顺序：什么时候用、比自带的办法强在哪 → 怎么定位 → 能拿到什么（只点 AI 要据此行动的标记，
-         *   字段名一看就懂的不解释）→ 下结论前注意什么（只留防误判的要点）。实测里模型读完只讲结果格式的长说明，
-         *   知道它能干什么，却想不起在哪个时刻该用它，转头就用了文字搜索；所以触发时刻和理由放最前，篇幅压短。
-         * - 「强在哪」写实测里真正赢的地方：走 IDE 自己的索引，CLI 那边不用装语言服务器（CLI 自带的语言服务器
-         *   工具在 Kotlin 等语言上常常起不来）、认得出每处指的是谁、标出注释和测试里的用法。
-         * - 三个 CLI（Claude Code、Codex、Pi）共用同一份说明：只说「文字搜索」「从头读文件」这类通用办法，
-         *   不点任何一家自带工具或扩展的名字；也不提别的 MCP 服务的工具（见 `CodeMcpProtocolTest`）。
+         * 四个工具的说明，写法参照 Claude Code、Codex、Pi、FreeHand 的官方提示词（见 docs/提示词）：精简、直接对模型说话。
+         * - 第一句说它查什么、什么时候用：实测里模型读完只讲结果格式的说明，想不起在哪个时刻该用它，转头就用了文字搜索。
+         * - 接着一句说比文字搜索可靠在哪、你那边不用另装东西（CLI 自带的语言服务器工具在 Kotlin 等语言上常常起不来）。
+         * - 再是怎么定位、结果里要据此行动的标记、下结论前的边界；字段名一看就懂的不解释。
+         * - 三个 CLI 共用同一份：不点任何一家自带工具或扩展的名字；也不提别的 MCP 服务的工具（见 `CodeMcpProtocolTest`）。
          */
         fun tools(): JsonArray = JsonArray().apply {
             add(tool(
                 FIND_REFERENCES,
-                "Use it before changing a function, method, type, field, variable, or constant, and when reviewing or debugging code that uses it. " +
-                    "Unlike text search, which only matches names that look alike, it resolves each usage to the symbol it really means through the IDE's Find Usages index; " +
-                    "nothing needs to be installed on your side. " +
+                "Who uses a function, method, type, field, variable or constant: call it before changing one, and when reviewing or debugging code that uses it. " +
+                    "It resolves each usage through the IDE's Find Usages index instead of matching text, and needs nothing installed on your side. " +
                     LOCATE +
-                    "Returns each usage with its line text and the function or class it sits in, plus the related `tests` (and `tested_code` when it is itself a test). " +
-                    "Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (through a renaming import), and `references_via_overridden` " +
-                    "(calls through an interface or base method it implements, which may run this code too). " +
-                    "Framework calls are marked `implicit_usage` only where the IDE recognizes them, so a missing mark proves nothing. " +
-                    "Mentions in files the IDE cannot analyze are listed as `unanalyzed_mentions`; check those yourself. " +
+                    "Returns each usage with its line and enclosing function or class, plus related `tests` (`tested_code` when the symbol is itself a test). " +
+                    "Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (renaming import), `references_via_overridden` (called through an interface or base method it implements), " +
+                    "`implicit_usage` (a framework call the IDE recognizes; a missing mark proves nothing). " +
+                    "`unanalyzed_mentions` are in files the IDE cannot analyze; check them yourself. " +
                     LIMITS,
             ))
             add(tool(
                 CALL_HIERARCHY,
-                "Use it before changing a function or method, and when tracing how a behavior is reached. " +
-                    "Unlike text search, which only finds lines that mention the name, it follows real calls up (`direction: callers`, default 3 levels) " +
-                    "or down (`callees`, default 1), including calls through interfaces, base methods, and renaming imports; nothing needs to be installed on your side. " +
+                "Real calls up (`direction: callers`, default 3 levels) or down (`callees`, default 1): call it before changing a function or method, and when tracing how a behavior is reached. " +
+                    "Unlike text search it follows interfaces, base methods and renaming imports; needs nothing installed on your side. " +
                     LOCATE +
-                    "Every node carries its file, line, and column, so any node can be queried again. " +
-                    "Marks: `via` (called through an interface or base method — check which object is actually passed), " +
-                    "`referenced_without_calling` (only passed as a value, such as a callback; not walked further), " +
-                    "and `implicit_usage` (a framework calls it, so the chain may end there and still be in use). " +
-                    "Callers in files the IDE cannot analyze are listed as `unanalyzed_mentions`; nodes marked `not_expanded` or `unanalyzed_not_checked` " +
-                    "were cut off by time or size — query them again if they matter. " +
+                    "Each node carries file, line and column for a follow-up query. " +
+                    "Marks: `via` (through an interface or base method; check which object is passed), `referenced_without_calling` (passed as a value, e.g. a callback; not walked), " +
+                    "`implicit_usage` (called by a framework; the chain may end there yet be live). " +
+                    "`unanalyzed_mentions`: callers in files the IDE cannot analyze; `not_expanded` and `unanalyzed_not_checked` nodes were cut off by time or size; re-query them if they matter. " +
                     LIMITS,
             ) {
                 add("direction", JsonObject().apply {
@@ -185,10 +176,9 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             })
             add(tool(
                 TYPE_HIERARCHY,
-                "Use it before changing a method signature, an interface, or a base class, and to find which implementation can actually run. " +
-                    "A declaration names only its direct parents; this walks the whole inheritance through the IDE's index, " +
-                    "up (`direction: supers`: what it overrides, implements, or extends) or down (`implementations`: what overrides, implements, or extends it). " +
-                    "Members that override or implement each other must change together. " +
+                "The whole inheritance, up (`direction: supers`: what it overrides, implements or extends) or down (`implementations`: what overrides, implements or extends it): " +
+                    "call it before changing a method signature, an interface or a base class, and to find which implementation can actually run. " +
+                    "A declaration names only its direct parents; this walks the rest through the IDE's index. Members that override or implement each other must change together. " +
                     LOCATE +
                     LIMITS,
             ) {
@@ -201,23 +191,18 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             add(outlineTool())
         }
 
-        /**
-         * 文件大纲：先纵观一个文件、决定从哪下手的第一层。写法同上面四块的约定；它不替代阅读——要改、要下结论的代码
-         * 照样完整读（用户定的），说明里写明这一点，免得智能体看完大纲就跳过细读。和另外三个工具不同，它不定位符号，
-         * 所以参数只有文件和条数上限，不带位置说明和「分析不了的文件」那一栏。
-         */
+        /** 文件大纲：先纵观一个文件、决定从哪下手的第一层；不替代阅读（用户定的），说明里写明这一点。它不定位符号，参数只有文件和条数上限。 */
         private fun outlineTool() = JsonObject().apply {
             addProperty("name", FILE_OUTLINE)
             addProperty(
                 "description",
-                "Use it first when you open an unfamiliar or long file, instead of reading it top to bottom, to decide where to look. " +
-                    "It comes from the IDE's structure view: nothing needs to be installed on your side, and it works while the IDE is still indexing " +
-                    "(then without parents, marked `supers_skipped`). " +
-                    "Returns each declaration as a tree with its signature, kind, line, column, and end line; types also list the parents they declare (`supers`) with file and line. " +
-                    "Pass any entry's `line`, `column`, and plain name as `symbol` to `find_references`, `call_hierarchy`, or `type_hierarchy`. " +
+                "A file's declarations as a tree: call it first on an unfamiliar or long file to decide what to read. " +
+                    "It comes from the IDE's structure view, needs nothing installed on your side, and works while the IDE is still indexing (then without parents, marked `supers_skipped`). " +
+                    "Each entry has its signature, kind, line, column and end line; types also list the parents they declare (`supers`). " +
+                    "Pass an entry's `line`, `column` and plain name as `symbol` to `find_references`, `call_hierarchy` or `type_hierarchy`. " +
                     "It is an overview, not the code: read in full whatever you will change or draw a conclusion about. " +
-                    "Inherited members and local variables are not listed, and missing `supers` does not mean there are no parents. " +
-                    "Answers `language_not_supported` for file types without a structure view.",
+                    "Inherited members and local variables are not listed; missing `supers` does not mean there are no parents. " +
+                    "`language_not_supported` for files without a structure view.",
             )
             add("inputSchema", JsonObject().apply {
                 addProperty("type", "object"); addProperty("additionalProperties", false)

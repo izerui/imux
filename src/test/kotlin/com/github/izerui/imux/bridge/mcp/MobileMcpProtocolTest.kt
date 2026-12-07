@@ -123,9 +123,10 @@ class MobileMcpProtocolTest {
         val tools = MobileMcpProtocol.tools().map { it.asJsonObject }.associateBy { it["name"].asString }
         for (name in listOf("send_image", "send_video", "send_file")) {
             val description = tools.getValue(name)["description"].asString
-            assertTrue(name, description.contains("Use only when the user requests delivery: it sends to a real person's chat and cannot be taken back."))
-            assertTrue(name, description.contains("accepted only means the platform took the message, not that anyone read it."))
-            assertTrue(name, description.contains("Never retry when the outcome is unknown — the first attempt may have gone through, and a retry would send it twice"))
+            assertTrue(name, description.contains("Only when the user asks: it goes to a real person's chat and cannot be taken back."))
+            assertTrue(name, description.contains("accepted means the platform took it, not that anyone read it."))
+            assertTrue(name, description.contains("Never retry when the outcome is unknown: the first attempt may have gone through, and a retry would send it twice"))
+            assertTrue(name, description.contains("after a successful file fallback, do not send it again"))
         }
         assertFalse("查询状态不发送，不带这些提醒", tools.getValue("get_mobile_status")["description"].asString.contains("Never retry"))
     }

@@ -233,7 +233,7 @@ class SessionTitleRegeneratorTest {
         val file = temp.newFile("claude-purpose.jsonl").toPath()
         Files.writeString(file, """{"type":"user","message":{"role":"user","content":"修复登录跳转"}}""")
         val prompt = titleGenerationPrompt(session(AgentType.CLAUDE, file))
-        assertTrue(prompt.contains("The title's job is to let the user pick this session out of a list of many, so name the specific subject of the work, not the kind of activity (\"Fix login redirect loop\", not \"Bug fixing\")."))
+        assertTrue(prompt.contains("It lets the user pick this session out of a long list, so name the specific subject of the work, not the kind of activity (\"Fix login redirect loop\", not \"Bug fixing\")."))
     }
 
     @Test

@@ -79,15 +79,15 @@ class MobileMcpProtocol(private val backend: MobileToolsBackend, private val sco
 
     companion object {
         fun tools(): JsonArray = JsonArray().apply {
-            add(tool("get_mobile_status", "Read this terminal's current mobile binding, connection and media limits. Binding can change at any time.", false, false))
-            add(tool("send_image", "Send an existing local image to this terminal's bound mobile chat as an image.", true, false))
-            add(tool("send_video", "Send an existing local video using the bound channel's delivery mode. DingTalk sends a file attachment directly, without duration or thumbnail. Check delivered_as; a file attachment is not a native video message.", true, true))
-            add(tool("send_file", "Send an existing local file, including audio, to this terminal's bound mobile chat as a file attachment.", true, false))
+            add(tool("get_mobile_status", "Read this terminal's mobile binding, connection and media limits; the binding can change at any time.", false, false))
+            add(tool("send_image", "Send a local image to the bound mobile chat.", true, false))
+            add(tool("send_video", "Send a local video to the bound mobile chat. DingTalk delivers it as a file, without duration or thumbnail; delivered_as says which.", true, true))
+            add(tool("send_file", "Send a local file, including audio, to the bound mobile chat as an attachment.", true, false))
         }
 
         private fun tool(name: String, description: String, sends: Boolean, video: Boolean) = JsonObject().apply {
             addProperty("name", name)
-            addProperty("description", description + if (sends) " Use only when the user requests delivery: it sends to a real person's chat and cannot be taken back. Media rejection automatically falls back to a file once when possible. Check outcome and delivered_as; accepted only means the platform took the message, not that anyone read it. Never retry when the outcome is unknown — the first attempt may have gone through, and a retry would send it twice — and do not repeat a successful file fallback. Recipients are determined by the plugin, not arguments." else "")
+            addProperty("description", description + if (sends) " Only when the user asks: it goes to a real person's chat and cannot be taken back. A rejected media type falls back to a file once on its own; check outcome and delivered_as. accepted means the platform took it, not that anyone read it. Never retry when the outcome is unknown: the first attempt may have gone through, and a retry would send it twice; after a successful file fallback, do not send it again. Recipients are set by the plugin, not arguments." else "")
             add("inputSchema", JsonObject().apply {
                 addProperty("type", "object"); addProperty("additionalProperties", false)
                 add("properties", JsonObject().apply {

@@ -22,6 +22,7 @@ import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.agentGuidance
 import com.github.izerui.imux.peer.defaultPeerPromptForLanguage
 import com.github.izerui.imux.settings.defaultPlainReplyGuidanceForLanguage
+import com.github.izerui.imux.settings.turnProgressGuidance
 import com.github.izerui.imux.terminal.handoffPrompt
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
@@ -69,7 +70,8 @@ class PromptReviewDumpTest {
         for ((name, combo) in combos) {
             section("只查不改（副驾驶审查、先聊再做）· $name", agentGuidance(chinese, combo.first, combo.second, GuidanceRole.INVESTIGATOR)!!)
         }
-        section("回复风格（主会话）", defaultPlainReplyGuidanceForLanguage(language))
+        section("进度上报（主会话，接在工具引导词之后）", turnProgressGuidance(chinese))
+        section("回复风格（主会话，Claude Code 与 Codex 上排在工具引导词之前）", defaultPlainReplyGuidanceForLanguage(language))
 
         section("结对与单次审查的副驾驶", defaultPeerPromptForLanguage(language))
         section("单次审查填写了额外要求时追加", (if (chinese) "## 本次审查要求" else "## Review Instructions") + "\n\n\${oneShotInstruction}")

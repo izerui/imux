@@ -460,7 +460,7 @@ $$('#ssetdlg .ui-set').forEach((d, i) => { d.style.position = i ? 'absolute' : '
   tabs.firstElementChild.classList.add('on'); tabs.firstElementChild.id = 'handOld';
   const body = $('#shandterm .body'); body.style.position = 'relative';
   body.insertAdjacentHTML('beforeend', `<div id="handNew" style="position:absolute;inset:0;background:#1e1f22;padding:30px 32px">
-    <div class="ln q" style="white-space:normal;line-height:1.5">❯ 接手以下会话中的任务。先使用工具完整读取源会话记录，再检查当前工作区并梳理当前进展。反馈已完成事项、剩余事项和相关本地改动，然后等待下一步指示。</div>
+    <div class="ln q" style="white-space:normal;line-height:1.5">❯ 接手以下会话中的任务。先用工具完整读取会话记录，再检查当前工作区。然后反馈用户要什么、做完了什么、还剩什么，以及相关的本地改动，再等待下一步指示。</div>
     <div class="ln" style="margin-top:14px"><span class="b" style="width:13px;height:13px;border-radius:50%;background:#8d9096"></span><span class="tool mono">Read(~/.claude/projects/imux/2f6c….jsonl)</span></div>
     <div class="ln w"><span class="b"></span>已读完原会话：限流已完成并有测试；剩下多实例部署的文档说明。等你下一步指示。</div></div>`); }
 // 消息导航（提交 0b4845b）：终端右侧一列短横线，右端对齐、向左伸长；悬停卡片在横线左侧弹出
