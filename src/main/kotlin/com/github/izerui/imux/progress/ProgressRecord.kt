@@ -73,6 +73,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         sampledAt: Long = clock(),
         sessionRunning: Boolean? = null,
     ) {
+        val wasActive = value.active
         var staleEnd = false
         for (transition in transitions) {
             staleEnd = false
@@ -112,6 +113,17 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             if (!value.active) value = ProgressSnapshot(active = true)
             value = value.copy(active = true, waiting = waiting ?: externalWaiting, endReason = null)
             runtimeSeenActive = true
+            return
+        }
+        // 前台轮次已结束（停止钩子、结束跃迁都算），但后台命令还在跑：Claude 运行态是 `shell`，
+        // 标签图标照转（sessionRunning 为真），进度条也得照常显示，并保留本轮最后一次上报。
+        // 以前这里直接按轮次结束收起，用户看到的就是「明明后台还在跑，进度条自己没了」。
+        // 只延续本来就开着的进度条：没有进行中的轮次时，后台命令不凭空打开它。
+        // codex/pi 的运行集合与轮次集合同源，active 为假时 sessionRunning 不会为真，不受影响。
+        if (sessionRunning == true && (wasActive || value.active)) {
+            value = value.copy(active = true, waiting = false, endReason = null)
+            runtimeSeenActive = false
+            finishRequestedAt = null
             return
         }
         // Reuse the tab's running state when a start/report never received a matching end.
