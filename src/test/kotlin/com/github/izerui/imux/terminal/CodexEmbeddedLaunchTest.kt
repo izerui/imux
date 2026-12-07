@@ -12,6 +12,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 @RunWith(Parameterized::class)
@@ -112,23 +113,36 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
         } else {
             if (powershell) "${quote(dialect, help)} -split '\\r?\\n'" else "printf '%s\\n' ${quote(dialect, help)}"
         }
-        val fake = if (powershell) {
-            "function codex { if (\$args[0] -eq '--help') { $helpOutput } else { \$args } }"
+        // PowerShell 下生产脚本按「交给原生程序」的规则预先转义参数（Windows PowerShell 5.1 走 Legacy，
+        // 原生程序会再按命令行规则解一次引号）。若直接用 PowerShell 函数回显 $args，看到的是转义中间态，
+        // 并不是真实 codex 收到的参数，所以这里把参数转交给一个真正的原生进程（node）再回显。
+        val receiver = if (powershell) Files.createTempFile("imux-codex-receiver", ".cjs").also {
+            Files.writeString(it, "process.argv.slice(2).forEach(a => console.log(a));")
         } else {
-            "codex() { if [ \"\$1\" = --help ]; then $helpOutput; else printf '%s\\n' \"\$@\"; fi; }"
+            null
         }
-        val command = launchCommand(
-            shell, AgentType.CODEX, resumeId, replyGuidance = guidance,
-            additionalMcpServers = servers, initialPrompt = "say hi",
-        ).last()
-        val process = ProcessBuilder(args + "$fake\n$command").redirectErrorStream(true).start()
         try {
-            assertEquals("Shell launch timed out", true, process.waitFor(15, TimeUnit.SECONDS))
-            val lines = process.inputStream.bufferedReader().use { it.readLines() }
-            assertEquals(lines.toString(), 0, process.exitValue())
-            return lines
+            val fake = if (receiver != null) {
+                "function codex { if (\$args[0] -eq '--help') { $helpOutput } else { " +
+                    "& node ${quote(dialect, receiver.toString())} @args } }"
+            } else {
+                "codex() { if [ \"\$1\" = --help ]; then $helpOutput; else printf '%s\\n' \"\$@\"; fi; }"
+            }
+            val command = launchCommand(
+                shell, AgentType.CODEX, resumeId, replyGuidance = guidance,
+                additionalMcpServers = servers, initialPrompt = "say hi",
+            ).last()
+            val process = ProcessBuilder(args + "$fake\n$command").redirectErrorStream(true).start()
+            try {
+                assertEquals("Shell launch timed out", true, process.waitFor(15, TimeUnit.SECONDS))
+                val lines = process.inputStream.bufferedReader().use { it.readLines() }
+                assertEquals(lines.toString(), 0, process.exitValue())
+                return lines
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+            }
         } finally {
-            if (process.isAlive) process.destroyForcibly()
+            receiver?.let(Files::deleteIfExists)
         }
     }
 }
