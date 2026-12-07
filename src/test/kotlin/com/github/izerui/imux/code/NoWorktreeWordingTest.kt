@@ -26,7 +26,9 @@ class NoWorktreeWordingTest {
         val directory = File("src/main/kotlin/com/github/izerui/imux/code")
         org.junit.Assert.assertTrue("源码目录必须存在", directory.isDirectory)
         // 只检查字符串，不把标识符或注释当成对外文案。
-        val literals = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"")
+        // 普通字符串用「展开循环」写法：`(?:\\.|[^"\\])*` 每个字符递归一层，长字符串会把栈撑爆（StackOverflowError）；
+        // `[^"\\]*(?:\\.[^"\\]*)*` 匹配的内容完全相同，但连续的普通字符走循环、不递归。
+        val literals = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"")
         for (file in directory.walkTopDown().filter { it.isFile && it.extension == "kt" }) {
             for (match in literals.findAll(SourceCode(file.path).normalized)) {
                 // 仅豁免这个内部 Git 管理目录匹配式，它是文件系统模式，绝不展示给智能体。

@@ -148,6 +148,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
                     "It resolves each usage through the IDE's Find Usages index instead of matching text, and needs nothing installed on your side. " +
                     LOCATE +
                     "Returns each usage with its line and enclosing function or class, plus related `tests` (`tested_code` when the symbol is itself a test). " +
+                    "`target` is the declaration the position resolves to, so querying a use also tells you where it is defined, through overloads and same-named symbols. " +
                     "Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (renaming import), `references_via_overridden` (called through an interface or base method it implements), " +
                     "`implicit_usage` (a framework call the IDE recognizes; a missing mark proves nothing). " +
                     "`unanalyzed_mentions` are in files the IDE cannot analyze; check them yourself. " +

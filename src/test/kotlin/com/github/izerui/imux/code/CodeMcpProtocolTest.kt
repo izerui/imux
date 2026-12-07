@@ -154,6 +154,12 @@ class CodeMcpProtocolTest {
         assertTrue(d.contains("Marks: `in_comment`, `in_test`, `access` (read or write), `via_alias` (renaming import), `references_via_overridden` (called through an interface or base method it implements)"))
     }
 
+    /** 后端拿一处用法去查时，结果里的 target 就是解析到的声明；说明里不讲，智能体想找定义时会改用文字搜索去猜。 */
+    @Test fun `查用法的说明讲明结果里的 target 就是定义位置，拿用法去查也能找到定义`() {
+        val d = descriptions().getValue("find_references")
+        assertTrue(d.contains("`target` is the declaration the position resolves to, so querying a use also tells you where it is defined, through overloads and same-named symbols."))
+    }
+
     @Test fun `查用法的说明写明框架调用没标不能说明什么，分析不了的文件要自己核对`() {
         val d = descriptions().getValue("find_references")
         assertTrue(d.contains("`implicit_usage` (a framework call the IDE recognizes; a missing mark proves nothing)"))
@@ -216,10 +222,13 @@ class CodeMcpProtocolTest {
         assertEquals(setOf("find_references", "call_hierarchy", "type_hierarchy", "file_outline"), descriptions().keys)
     }
 
-    /** 说明每轮都要发给模型；越写越长会把「什么时候用」淹掉。参照官方提示词的篇幅，每个设 1300 字符上限。 */
-    @Test fun `四个工具的说明各自不超过 1300 个字符`() {
+    /**
+     * 说明每轮都要发给模型；越写越长会把「什么时候用」淹掉。参照官方提示词的篇幅，每个设 1300 字符上限。
+     * 查用法例外放到 1450：它多一句「拿用法去查，target 就是定义位置」，原有内容都有用例钉着删不得（用户定的）。
+     */
+    @Test fun `四个工具的说明各自不超过上限：查用法 1450、其余 1300 个字符`() {
         val d = descriptions()
-        assertTrue("查用法 ${d.getValue("find_references").length}", d.getValue("find_references").length <= 1300)
+        assertTrue("查用法 ${d.getValue("find_references").length}", d.getValue("find_references").length <= 1450)
         assertTrue("调用链 ${d.getValue("call_hierarchy").length}", d.getValue("call_hierarchy").length <= 1300)
         assertTrue("继承 ${d.getValue("type_hierarchy").length}", d.getValue("type_hierarchy").length <= 1300)
         assertTrue("大纲 ${d.getValue("file_outline").length}", d.getValue("file_outline").length <= 1300)
