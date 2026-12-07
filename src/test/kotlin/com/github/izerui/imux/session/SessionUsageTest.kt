@@ -49,7 +49,7 @@ class SessionUsageTest {
     }
     @Test fun `Codex 累计值取最近快照且不重复计算`() {
         val line = """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":120},"last_token_usage":{"total_tokens":35},"model_context_window":200}}}"""
-        assertEquals(SessionUsage(120, 35, 200), sessionUsage(AgentType.CODEX, sequenceOf(line, line, "{")))
+        assertEquals(SessionUsage(120, 35, 200, mcpCalls = emptyMap()), sessionUsage(AgentType.CODEX, sequenceOf(line, line, "{")))
     }
 
     @Test fun `Claude 同一回复的用量更新只算一次并包含缓存`() {
@@ -60,6 +60,39 @@ class SessionUsageTest {
     @Test fun `Pi 累加记录中的助手回复并忽略用户正文`() {
         val line = """{"id":"1","message":{"role":"assistant","model":"m","usage":{"totalTokens":33}}}"""
         val next = line.replace("\"1\"", "\"2\"")
-        assertEquals(SessionUsage(66, 33, model = "m"), sessionUsage(AgentType.PI, sequenceOf(line, next, next.replace("assistant", "user"))))
+        assertEquals(SessionUsage(66, 33, model = "m", mcpCalls = emptyMap()), sessionUsage(AgentType.PI, sequenceOf(line, next, next.replace("assistant", "user"))))
+    }
+
+    @Test fun `MCP 调用次数在三个 CLI 的记录里都按服务名累计`() {
+        val claude = listOf(
+            """{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__imux_code__file_outline"}]}}""",
+            // 同一次调用的另一行副本：类型不是 assistant，不能再算一次
+            """{"type":"api-request-blob","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__imux_code__file_outline"}]}}""",
+            // 同一 id 重复出现也只算一次
+            """{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__imux_code__file_outline"}]}}""",
+            """{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"mcp__idea__read_file"},{"type":"tool_use","id":"t3","name":"Bash"}]}}""",
+            // 子代理的调用不计入本会话
+            """{"type":"assistant","isSidechain":true,"message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"t4","name":"mcp__idea__read_file"}]}}""",
+        )
+        assertEquals(mapOf("imux_code" to 1, "idea" to 1), sessionUsage(AgentType.CLAUDE, claude.asSequence()).mcpCalls)
+
+        val codex = listOf(
+            """{"type":"response_item","payload":{"type":"function_call","name":"report_progress","namespace":"mcp__imux_session","call_id":"c1"}}""",
+            """{"type":"response_item","payload":{"type":"function_call","name":"report_progress","namespace":"mcp__imux_session","call_id":"c2"}}""",
+            """{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c3"}}""",
+        )
+        assertEquals(mapOf("imux_session" to 2), sessionUsage(AgentType.CODEX, codex.asSequence()).mcpCalls)
+
+        val pi = listOf(
+            """{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"p1","name":"mcp__imux_mobile__send_file"},{"type":"toolCall","id":"p2","name":"bash"}]}}""",
+        )
+        assertEquals(mapOf("imux_mobile" to 1), sessionUsage(AgentType.PI, pi.asSequence()).mcpCalls)
+    }
+
+    @Test fun `工具名认不出服务名时不计数`() {
+        assertEquals(null, mcpServerOf("mcp__idea"))
+        assertEquals(null, mcpServerOf("Bash"))
+        assertEquals("idea", mcpServerOf("read_file", "mcp__idea"))
+        assertEquals("plugin_context7_context7", mcpServerOf("mcp__plugin_context7_context7__query-docs"))
     }
 }

@@ -79,7 +79,8 @@ internal class SessionInfoTool(
             val services = host.configuredServerNames(file.tabId).map { name ->
                 val description = host.serverLabelKey(file.tabId, name)?.let(::msg)
                     ?: if (name == "idea") "JetBrains IDE" else ""
-                InfoRow(name, description, msg("session.info.configured"))
+                val calls = usage.mcpCalls?.let { ImuxBundle.message("session.info.mcpCalls", it[name] ?: 0) }
+                InfoRow(name, description, listOfNotNull(msg("session.info.configured"), calls).joinToString(" · "))
             } + host.unavailableTools(file.tabId).map {
                 InfoRow(msg(it), msg("terminal.tools.retry"), msg("terminal.tools.unavailable"), failed = true)
             }

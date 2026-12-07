@@ -1,0 +1,28 @@
+# 待办
+
+记录日期：2026-12-07。来源：提示词重写（参照 `docs/提示词/` 的官方提示词）与无用文件排查之后剩下的事项。做完一项就勾掉或删掉。
+
+## 需要验证
+
+- [ ] **Windows CI 测试结果**：`.github/workflows/windows-tests.yml` 里 `AgentCommandTest`、`ShellDialectTest` 两个类名已改成正确的包名（`launch`、`shell`）。之前很可能一直被 Gradle 悄悄跳过，下次运行才会真正执行；如果报红，可能是以前就存在、只是没被发现的问题。
+- [ ] **副驾驶审查提示词的实际效果**：开一次「审查一次」，看意见是否仍然准确、有没有变啰嗦、没话说时是否只回 PASS。
+- [ ] **先聊再做提示词的实际效果**：跑一次「先聊再做」，看是否主动查代码再给建议、该交付时是否交付、交付的需求是否沿用用户口吻。
+- [ ] **会话提示词的实际效果**：开几个新会话，看模型改代码前是否先查用法、进度上报是否适度（不白搜工具、不重复报）。对照稿见 `docs/提示词/imux/对比.md`。
+
+## 需要处理
+
+- [ ] **重新渲染宣传视频**：`docs/promo-video/index.html` 里会话转移那行文字已改成新说法，成片仍是旧文字（按 `imux-promo-video` skill 的流程渲染）。
+- [ ] **更新三个 CLI 的官方文档快照**：`docs/claude-code/`、`docs/codex/`、`docs/pi/` 停在 2026-09-30，版本已过时（Pi 包名也已更换）。网络通畅时运行 `python3 docs/sync-docs.py`（或只更新一家，如 `python3 docs/sync-docs.py pi`），完成后手动更新三个目录 README 里的快照日期和页数。2026-12-07 尝试同步时卡在请求 `code.claude.com/docs/llms.txt`，原因未查明，已中止，旧快照未改动。
+  - 另一种做法：像 JetBrains 资料那样挪到不进版本管理的 `.reference/`（引用它们的 `docs/research/`、`docs/cli-integration-review.md` 需同步改路径）。
+
+## 需要决定
+
+- [ ] **`docs/todo-restore-tab-display.md`**：2026-09 记录的「恢复的标签首次显示不全」，看不出是否已修复。仍能复现就保留；不再出现就删掉或标注已解决。
+- [ ] **`docs/cli-integration-review.md`**：2026-09-30 的审查记录（当时 Claude Code 2.1.274、Codex 0.159），所列问题部分可能已修复。建议开头标注「历史记录」。
+- [ ] **`docs/task-prototype/`**：一次性交互原型，写着「三个方向等待选择」后没有下文。标注「已搁置」或删除。
+- [ ] **`design-demos/voice-settings/`**：语音设置设计稿，只有它放在根目录，其余设计稿都在 `docs/prototypes/`。建议挪过去。
+
+## 可选优化（代价提醒，不一定要做）
+
+- [ ] **会话工具按需加载**：`imux_session` 的结对、朗读、听写等低频工具每轮都带着说明（约 6700 字符）。可以只让 `report_progress` 一开始就加载，其余用到时再搜索。难点是三个 CLI 做法不同：Claude 可按工具设 `anthropic/alwaysLoad`，Pi 可按工具注册，Codex 的 `omit_tools_from` 只能整组设置。
+- [ ] **IDEA MCP 整组提前加载的代价**：58 个工具的说明每轮约 7.5 万字符，是每轮发给模型的内容里最大的一块。整组提前是之前定下的（见 `AgentCommand.kt` 的 `claudeIdeaMcpConfig` 注释），这里只记录代价，改动前需重新决定。
