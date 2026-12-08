@@ -2,7 +2,7 @@
 
 菜单栏常驻的小应用：总览所有 JetBrains IDE 里 imux 会话的状态与进度，点击跳转到对应的 IDE 窗口与会话标签。
 
-- 构建：`./build-app.sh` → `build/Imux Monitor.app`
+- 构建：`./build-app.sh` → `build/Imux Monitor.app`。应用图标与菜单栏图标都是 imux 插件自己的图标；应用图标 `Resources/AppIcon.icns` 由 `swift scripts/make-app-icon.swift` 生成
 - 测试：`swift test`
 - 使用说明见仓库 `docs/guide.md` 的「桌面监视器（macOS）」一节；设计见 `docs/superpowers/specs/2026-12-08-desktop-monitor-design.md`。
 

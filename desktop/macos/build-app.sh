@@ -12,6 +12,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/ImuxMonitor"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
+
+# 应用图标是 imux 插件自己的图标，由 scripts/make-app-icon.swift 生成
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 
 echo "已生成：$PWD/$app"
