@@ -20,7 +20,7 @@ idea {
 }
 
 group = "com.github.izerui"
-version = "1.5.10"
+version = "1.5.11"
 
 repositories {
     // repo.maven.apache.org 在本机网络下 TLS 握手被重置，改用可达镜像。
