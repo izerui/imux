@@ -513,7 +513,9 @@ Claude Code 与 pi 的语言服务器配置体检。检查每门语言的服务�
 
 一个独立于 IDE 的菜单栏应用（代码在 `desktop/macos/`），在别的软件里干活时也能看到所有 IDE 里 imux 会话的状态，点一下就跳过去。
 
-- **构建与打开**：需要 Xcode（Swift 6）。运行 `desktop/macos/build-app.sh`，生成 `desktop/macos/build/Imux Monitor.app`，双击打开，菜单栏出现图标（不占 Dock）。应用只做了本机临时签名、没有公证，从别的电脑拷过来时第一次需要右键 →「打开」。
+- **下载安装**：从 [发布页](https://github.com/izerui/imux/releases/tag/desktop-latest) 下载 `ImuxMonitor.dmg`（[直接下载](https://github.com/izerui/imux/releases/download/desktop-latest/ImuxMonitor.dmg)），打开后把 **Imux Monitor** 拖到「应用程序」，双击打开，菜单栏出现图标（不占 Dock）。需要 macOS 14 或更高，Apple 芯片和 Intel 都可用。安装包由 GitHub Actions（`.github/workflows/desktop-macos.yml`）在每次 `desktop/macos/` 有改动推送到 main 时自动重新打包，下载地址不变。
+- **第一次打开会被系统拦住**：应用没有用苹果开发者证书签名和公证。双击后看到「无法验证开发者」点「完成」，再到「系统设置 → 隐私与安全性」下方找到 Imux Monitor，点「仍要打开」。或者在终端执行 `xattr -dr com.apple.quarantine "/Applications/Imux Monitor.app"`。
+- **自己构建**：需要 Xcode（Swift 6）。运行 `desktop/macos/build-app.sh` 生成 `desktop/macos/build/Imux Monitor.app`，再运行 `desktop/macos/scripts/make-dmg.sh` 可打成 dmg。
 - **菜单栏图标**：imux 的小脸。平时隔几秒眨一下眼；有会话在干活时眼睛左右来回看、右下角蓝点；有做完还没看的会话时右下角绿点；有会话等你确认时右下角橙点、旁边写数量，新出现等待时晃一下（几种同时有时只显示最急的：橙 > 绿 > 蓝）。开了系统的「减少动态效果」就不动。
 - **面板**：点图标展开面板，面板居中对准图标（靠近屏幕边缘时自动往里收）；再点图标、点面板外面、按 Esc 或跳转之后收起。工程不止一个时，顶部是一排工程标签（全部、各工程），标签下的迷你进度条用颜色说最急的状态、用长短说平均进度，点一下只看那个工程。会话按「要不要你管」分四组：**等你确认**在最上（整行铺一层淡橙底）；其次是**做完待看**（这一轮做完了、你还没切到那个标签看过；绿圈打勾，上一轮失败是红圈感叹号、被中断是灰圈暂停），点进去看过后自动回到空闲；然后是**干活中**；**空闲**压成单行放在最下。每个会话左边是一个进度环：颜色表示状态，圈满多少、中间的数字表示进度，进度变化时平滑地长过去；空闲且做完的打勾。会话换组时旧行先淡出、新行再淡入，其余行平滑让位；切换工程标签时蓝色选中底色滑到新标签，列表像翻页一样从标签所在的一侧换进来。鼠标移上去整行反白、右侧出现箭头。底部是「几秒前更新」、基础模式说明、刷新和退出按钮，以及连不上的 IDE。
 - **键盘**：↑↓ 选会话，回车跳过去，←→ 换工程标签，⌘R 刷新，⌘Q 退出。

@@ -133,7 +133,7 @@ imux 启动的会话会自动接入 JetBrains MCP，AI 可以用 IDE 的语义�
 
 不在 IDE 里的时候，也能看一眼所有会话：`desktop/macos/` 下有一个独立的菜单栏小应用，把所有开着的 JetBrains IDE 里的 imux 会话汇总起来——谁在干活、谁在等你确认、做到百分之几、正在做什么。有会话等你确认时菜单栏图标显示数量；点开按「等你确认 → 干活中 → 空闲」分组，每个会话一个进度环；点一下会话就切到对应的 IDE 窗口。它只看不操作，也不重复弹提醒（插件本来就会发系统通知）。
 
-构建：`desktop/macos/build-app.sh`，生成 `desktop/macos/build/Imux Monitor.app`，双击打开。装了带桌面接口的 imux 插件的 IDE 能精确跳到会话标签，状态与 IDE 里完全一致；插件版本较旧的 IDE 走「基础模式」，直接读 Claude Code / Codex 的本机记录，只能跳到工程窗口，看不到 Pi 会话、Codex 的等待确认和「做完待看」。只有 macOS 版。详见 [详细说明](docs/guide.md#桌面监视器macos)。
+下载：[ImuxMonitor.dmg](https://github.com/izerui/imux/releases/download/desktop-latest/ImuxMonitor.dmg)（每次 `desktop/macos/` 有改动推送到 main 自动更新，Apple 芯片和 Intel 通用，需要 macOS 14+），打开后拖到「应用程序」。应用没有苹果开发者签名，第一次打开要在「系统设置 → 隐私与安全性」里点「仍要打开」。也可以自己构建：`desktop/macos/build-app.sh`。装了带桌面接口的 imux 插件的 IDE 能精确跳到会话标签，状态与 IDE 里完全一致；插件版本较旧的 IDE 走「基础模式」，直接读 Claude Code / Codex 的本机记录，只能跳到工程窗口，看不到 Pi 会话、Codex 的等待确认和「做完待看」。只有 macOS 版。详见 [详细说明](docs/guide.md#桌面监视器macos)。
 
 ## 还要知道的
 
