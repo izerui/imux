@@ -71,10 +71,12 @@ class SessionUsageTest {
             // 同一 id 重复出现也只算一次
             """{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__imux_code__file_outline"}]}}""",
             """{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"mcp__idea__read_file"},{"type":"tool_use","id":"t3","name":"Bash"}]}}""",
-            // 子代理的调用不计入本会话
+            // 子代理的调用不计入主线，单独记到子代理
             """{"type":"assistant","isSidechain":true,"message":{"id":"m3","role":"assistant","content":[{"type":"tool_use","id":"t4","name":"mcp__idea__read_file"}]}}""",
         )
-        assertEquals(mapOf("imux_code" to 1, "idea" to 1), sessionUsage(AgentType.CLAUDE, claude.asSequence()).mcpCalls)
+        val claudeUsage = sessionUsage(AgentType.CLAUDE, claude.asSequence())
+        assertEquals(mapOf("imux_code" to 1, "idea" to 1), claudeUsage.mcpCalls)
+        assertEquals(mapOf("idea" to 1), claudeUsage.subagentMcpCalls)
 
         val codex = listOf(
             """{"type":"response_item","payload":{"type":"function_call","name":"report_progress","namespace":"mcp__imux_session","call_id":"c1"}}""",
@@ -87,6 +89,72 @@ class SessionUsageTest {
             """{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"p1","name":"mcp__imux_mobile__send_file"},{"type":"toolCall","id":"p2","name":"bash"}]}}""",
         )
         assertEquals(mapOf("imux_mobile" to 1), sessionUsage(AgentType.PI, pi.asSequence()).mcpCalls)
+    }
+
+    private fun claudeCall(id: String, tool: String) =
+        """{"type":"assistant","isSidechain":true,"message":{"id":"m$id","role":"assistant","content":[{"type":"tool_use","id":"$id","name":"$tool"}]}}"""
+
+    private fun codexCall(id: String, server: String) =
+        """{"type":"response_item","payload":{"type":"function_call","name":"x","namespace":"mcp__$server","call_id":"$id"}}"""
+
+    private fun codexSpawn(vararg children: String) =
+        """{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CollabAgentToolCall","tool":"spawn_agent","receiver_thread_ids":[${children.joinToString(",") { "\"$it\"" }}]}}}"""
+
+    @Test fun `Claude 子代理目录里的调用单独计数且不混进主线`() {
+        val root = java.nio.file.Files.createTempDirectory("imux-claude-sub")
+        try {
+            val main = root.resolve("s1.jsonl")
+            java.nio.file.Files.writeString(main, claudeMainCall("t0", "mcp__imux_session__report_progress"))
+            val sub = java.nio.file.Files.createDirectories(root.resolve("s1/subagents"))
+            java.nio.file.Files.writeString(sub.resolve("agent-a.jsonl"),
+                claudeCall("t1", "mcp__imux_code__find_references") + "\n" + claudeCall("t2", "mcp__imux_code__file_outline"))
+            java.nio.file.Files.writeString(sub.resolve("agent-b.jsonl"), claudeCall("t3", "mcp__idea__search_symbol"))
+            // 元数据文件不是记录，不能当成子代理读
+            java.nio.file.Files.writeString(sub.resolve("agent-a.meta.json"), claudeCall("t4", "mcp__idea__read_file"))
+            val usage = readSessionUsage(AgentType.CLAUDE, main) {}
+            assertEquals(mapOf("imux_session" to 1), usage.mcpCalls)
+            assertEquals(mapOf("imux_code" to 2, "idea" to 1), usage.subagentMcpCalls)
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    private fun claudeMainCall(id: String, tool: String) =
+        """{"type":"assistant","message":{"id":"m$id","role":"assistant","content":[{"type":"tool_use","id":"$id","name":"$tool"}]}}"""
+
+    @Test fun `Codex 顺着派生记录逐层统计子线程且不看主会话之前的日期`() {
+        val root = java.nio.file.Files.createTempDirectory("imux-codex-sub")
+        try {
+            fun day(d: String) = java.nio.file.Files.createDirectories(root.resolve("2026/12/$d"))
+            val parentId = "00000000-0000-0000-0000-000000000001"
+            val childId = "00000000-0000-0000-0000-000000000002"
+            val grandId = "00000000-0000-0000-0000-000000000003"
+            val strayId = "00000000-0000-0000-0000-000000000004"
+            val main = day("06").resolve("rollout-2026-12-06T09-00-00-$parentId.jsonl")
+            java.nio.file.Files.writeString(main, codexCall("c0", "imux_session") + "\n" + codexSpawn(childId, strayId))
+            java.nio.file.Files.writeString(day("06").resolve("rollout-2026-12-06T09-10-00-$childId.jsonl"),
+                codexCall("c1", "imux_code") + "\n" + codexSpawn(grandId))
+            // 孙线程跨天创建，也要找到
+            java.nio.file.Files.writeString(day("07").resolve("rollout-2026-12-07T00-10-00-$grandId.jsonl"), codexCall("c2", "idea"))
+            // 早于主会话的日期目录不看：即使 id 对得上也不算
+            java.nio.file.Files.writeString(day("05").resolve("rollout-2026-12-05T09-00-00-$strayId.jsonl"), codexCall("c3", "idea"))
+            val usage = readSessionUsage(AgentType.CODEX, main) {}
+            assertEquals(mapOf("imux_session" to 1), usage.mcpCalls)
+            assertEquals(mapOf("imux_code" to 1, "idea" to 1), usage.subagentMcpCalls)
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test fun `Pi 不统计子代理即使旁边有同名的子代理目录`() {
+        val root = java.nio.file.Files.createTempDirectory("imux-pi-sub")
+        try {
+            val main = root.resolve("s1.jsonl")
+            java.nio.file.Files.writeString(main,
+                """{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"p1","name":"mcp__imux_mobile__send_file"}]}}""")
+            val sub = java.nio.file.Files.createDirectories(root.resolve("s1/subagents"))
+            java.nio.file.Files.writeString(sub.resolve("agent-a.jsonl"),
+                """{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"p2","name":"mcp__idea__read_file"}]}}""")
+            val usage = readSessionUsage(AgentType.PI, main) {}
+            assertEquals(mapOf("imux_mobile" to 1), usage.mcpCalls)
+            assertEquals(emptyMap<String, Int>(), usage.subagentMcpCalls)
+        } finally { root.toFile().deleteRecursively() }
     }
 
     @Test fun `工具名认不出服务名时不计数`() {
