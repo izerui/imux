@@ -69,7 +69,7 @@ internal fun subagentMcpCalls(agent: AgentType, transcript: Path, main: SessionU
     fun add(file: Path): SessionUsage? {
         val usage = try {
             Files.newBufferedReader(file).useLines { sessionUsage(agent, it.onEach { onLine() }) }
-        } catch (_: java.io.IOException) { return null }
+        } catch (_: java.io.IOException) { return null } catch (_: java.io.UncheckedIOException) { return null }
         // 子代理文件里的行，Claude 标成子代理，Codex 不标：两边都算进子代理。
         (usage.mcpCalls.orEmpty().entries + usage.subagentMcpCalls.entries).forEach { (server, count) ->
             total.merge(server, count, Int::plus)
@@ -100,7 +100,7 @@ internal fun claudeSubagentTranscripts(transcript: Path): List<Path> {
     if (!Files.isDirectory(dir)) return emptyList()
     return try {
         Files.list(dir).use { files -> files.filter { it.fileName.toString().endsWith(".jsonl") }.sorted().toList() }
-    } catch (_: java.io.IOException) { emptyList() }
+    } catch (_: java.io.IOException) { emptyList() } catch (_: java.io.UncheckedIOException) { emptyList() }
 }
 
 /**
@@ -121,7 +121,8 @@ internal fun codexSessionFilesFrom(transcript: Path): Map<String, Path> {
             val name = file.fileName.toString().takeIf { it.endsWith(".jsonl") }?.removeSuffix(".jsonl")
             name?.takeIf { it.length > 36 }?.takeLast(36)?.let { it to file }
         }.toMap()
-    } catch (_: java.io.IOException) { emptyMap() }
+        // 遍历中途遇到读不了的目录时，Files.walk 抛的是 UncheckedIOException，不是 IOException。
+    } catch (_: java.io.IOException) { emptyMap() } catch (_: java.io.UncheckedIOException) { emptyMap() }
 }
 
 internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsage {
