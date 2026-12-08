@@ -506,6 +506,21 @@ class TerminalHost(
      */
     fun openTabsByTabId(): Map<String, String> = files.values.associate { it.tabId to it.sessionKey }
 
+    /**
+     * 选中一个**已打开**的标签并滚到最新输出，供桌面监视器跳转；标签不在时返回 false，绝不新开或恢复会话。
+     *
+     * 不走 [openResumeAtBottom]：那条路在标签已关时会重新启动会话，而桌面端点下去时
+     * 标签可能刚好被关掉。按 tabId 找是因为会话 key 会随落盘、`/clear`、`/new` 改变。
+     */
+    fun focusOpenTab(tabId: String): Boolean {
+        val file = files.values.firstOrNull { it.tabId == tabId } ?: return false
+        openSelected(file)
+        ApplicationManager.getApplication().invokeLater {
+            if (!project.isDisposed) scrollToBottom(file.terminalView)
+        }
+        return true
+    }
+
     /** 打开着的标签的标题；标签已关闭时为 null。 */
     fun tabTitleOf(tabId: String): String? = files.values.firstOrNull { it.tabId == tabId }?.tabTitle
 

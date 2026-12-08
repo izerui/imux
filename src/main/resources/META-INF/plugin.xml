@@ -213,6 +213,9 @@
                 implementation="com.github.izerui.imux.bridge.ui.BridgeNotificationsActivity"/>
         <postStartupActivity
                 implementation="com.github.izerui.imux.update.UpdateReminderActivity"/>
+        <!-- 桌面监视器（desktop/macos/）：登记本 IDE 的端口与令牌；只读旁路，不影响既有功能 -->
+        <postStartupActivity
+                implementation="com.github.izerui.imux.desktop.DesktopRegistryActivity"/>
 
         <!--
           接收 pi 扩展的会话上报。pi 的会话切换（/new、/resume、/fork）无法从进程外
@@ -223,6 +226,8 @@
         <httpRequestHandler implementation="com.github.izerui.imux.bridge.mcp.ClaudeHookHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.sessiontools.SessionMcpHandler"/>
         <httpRequestHandler implementation="com.github.izerui.imux.code.CodeMcpHandler"/>
+        <!-- 桌面监视器：只读的会话状态与只选中已开标签的跳转，见 desktop/DesktopHandler.kt -->
+        <httpRequestHandler implementation="com.github.izerui.imux.desktop.DesktopHandler"/>
 
         <!-- 朗读读会话记录：接口在 speech 包，实现在 bridge 包（复用解码器），守住「别人不依赖桥接」的方向 -->
         <applicationService

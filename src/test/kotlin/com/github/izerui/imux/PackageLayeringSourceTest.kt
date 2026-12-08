@@ -25,7 +25,7 @@ class PackageLayeringSourceTest {
         "monitor" to 3,
         "terminal" to 4,
         "agent" to 5, "code" to 5, "lsp" to 5, "speech" to 5, "voice" to 5, "peer" to 5, "overview" to 5,
-        "clarification" to 5, "toolwindow" to 5, "frame" to 5, "update" to 5, "bridge" to 5,
+        "clarification" to 5, "toolwindow" to 5, "frame" to 5, "update" to 5, "bridge" to 5, "desktop" to 5,
         "sessiontools" to 6, "settings.ui" to 6,
     )
 

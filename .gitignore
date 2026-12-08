@@ -20,3 +20,6 @@ speech-defaults.properties
 .classpath
 .project
 .settings/
+
+# 桌面监视器（desktop/macos/）的 SwiftPM 构建目录
+.build/
