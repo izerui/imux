@@ -12,31 +12,49 @@ extension SessionState {
     }
 }
 
+extension EnvironmentValues {
+    /// 这一行正被选中（鼠标悬停或键盘选择）：底色换成系统选中色，行内一律反白，与系统菜单一致。
+    @Entry var rowHighlighted = false
+}
+
+/// 选中行的反白色与普通色。
+enum RowInk {
+    static let selected = Color(nsColor: .selectedMenuItemTextColor)
+    static func primary(_ on: Bool) -> Color { on ? selected : .primary }
+    static func secondary(_ on: Bool) -> Color { on ? selected.opacity(0.85) : .secondary }
+    static func tertiary(_ on: Bool) -> Color { on ? selected.opacity(0.7) : Color(nsColor: .tertiaryLabelColor) }
+}
+
 /// 面板的主角：一个环同时说清「什么状态」（颜色）和「做到哪了」（圈满多少、中间的数字）。
-/// 扫一眼颜色和圈的长短就够，不必读字。
+///
+/// 动态：进度变了，弧线平滑地长过去、数字像计数器一样滚动；没报进度但在干活时一小段弧慢慢转；
+/// 等你确认时中间的手势图标轻轻呼吸。开了「减少动态效果」时都不动。
 struct ProgressRing: View {
     let state: SessionState
     let percent: Int?
     var diameter: CGFloat = 30
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.rowHighlighted) private var highlighted
 
     private var lineWidth: CGFloat { diameter >= 26 ? 3 : 2 }
+    private var tint: Color { highlighted ? RowInk.selected : state.tint }
+    private var fraction: CGFloat { CGFloat(min(max(percent ?? 0, 0), 100)) / 100 }
 
     var body: some View {
         ZStack {
-            Circle().stroke(state.tint.opacity(0.18), lineWidth: lineWidth)
-            if let percent {
+            Circle().stroke(tint.opacity(highlighted ? 0.3 : 0.18), lineWidth: lineWidth)
+            if percent != nil {
                 Circle()
-                    .trim(from: 0, to: CGFloat(min(max(percent, 0), 100)) / 100)
-                    .stroke(state.tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .trim(from: 0, to: fraction)
+                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : .spring(response: 0.7, dampingFraction: 0.85), value: fraction)
             } else if state == .working && !reduceMotion {
-                // 没上报进度但在干活：一小段弧慢慢转，表示「在动」
                 TimelineView(.animation) { context in
                     let angle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360
                     Circle()
                         .trim(from: 0, to: 0.22)
-                        .stroke(state.tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                         .rotationEffect(.degrees(angle - 90))
                 }
             }
@@ -50,16 +68,19 @@ struct ProgressRing: View {
         if state == .waiting {
             Image(systemName: "hand.raised.fill")
                 .font(.system(size: diameter * 0.38, weight: .semibold))
-                .foregroundStyle(state.tint)
+                .foregroundStyle(tint)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         } else if let percent, percent >= 100, state == .idle {
             // 只有空闲的才打勾：干活中的 100% 多半是上一轮留下的，打勾会被误读成「已完成」
             Image(systemName: "checkmark")
                 .font(.system(size: diameter * 0.36, weight: .bold))
-                .foregroundStyle(state.tint)
+                .foregroundStyle(tint)
         } else if let percent, diameter >= 26 {
             Text("\(percent)")
-                .font(.system(size: diameter * (percent >= 100 ? 0.27 : 0.34), weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(state == .idle ? .secondary : .primary)
+                .font(.system(size: diameter * (percent >= 100 ? 0.25 : 0.34), weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(state == .idle ? RowInk.secondary(highlighted) : RowInk.primary(highlighted))
+                .contentTransition(.numericText(value: Double(percent)))
+                .animation(reduceMotion ? nil : .snappy, value: percent)
         }
     }
 }

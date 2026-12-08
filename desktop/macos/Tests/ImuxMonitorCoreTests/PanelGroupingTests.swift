@@ -30,4 +30,82 @@ final class PanelGroupingTests: XCTestCase {
         XCTAssertFalse(showsIdeName([ide(1, "IDEA", [p]), ide(2, "Sandbox", [empty])]), "另一个 IDE 没有会话")
         XCTAssertTrue(showsIdeName([ide(1, "IDEA", [p]), ide(2, "PyCharm", [p])]))
     }
+
+    private func sp(_ id: String, _ state: SessionState, _ percent: Int?) -> MonitoredSession {
+        var x = s(id, state); x.percent = percent; return x
+    }
+
+    // MARK: 工程标签
+
+    /// 标签按工程汇总：同一工程开在两个 IDE 里算一个标签；颜色取最急的状态，迷你进度条取有进度会话的平均值。
+    func testProjectTabsMergeSameProjectAcrossIdesAndTakeMostUrgentState() {
+        let a1 = MonitoredProject(id: "a", name: "alpha", path: "/w/alpha", sessions: [sp("a1", .idle, 100), sp("a2", .working, 40)])
+        let a2 = MonitoredProject(id: "a", name: "alpha", path: "/w/alpha", sessions: [sp("a3", .waiting, nil)])
+        let b = MonitoredProject(id: "b", name: "beta", path: "/w/beta", sessions: [sp("b1", .idle, nil)])
+        let tabs = projectTabs([ide(1, "IDEA", [a1, b]), ide(2, "PyCharm", [a2])])
+        XCTAssertEqual(tabs.map(\.name), ["alpha", "beta"])
+        XCTAssertEqual(tabs[0].count, 3)
+        XCTAssertEqual(tabs[0].state, .waiting)
+        XCTAssertEqual(tabs[0].percent, 70)
+        XCTAssertEqual(tabs[1].state, .idle)
+        XCTAssertNil(tabs[1].percent, "没有会话报过进度")
+    }
+
+    /// 干活中压过空闲：标签颜色要说出「这个工程里还有在跑的」。
+    func testProjectTabWorkingBeatsIdle() {
+        let p = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [s("a1", .idle), s("a2", .working)])
+        XCTAssertEqual(projectTabs([ide(1, "IDEA", [p])])[0].state, .working)
+    }
+
+    /// 「全部」标签也有迷你进度条：颜色取所有工程里最急的状态，长短取所有报过进度的会话的平均值。
+    func testAllTabSummarizesEveryProject() {
+        let a = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [sp("a1", .idle, 100), sp("a2", .working, 20)])
+        let b = MonitoredProject(id: "b", name: "beta", path: nil, sessions: [sp("b1", .waiting, 60)])
+        let all = allTab([ide(1, "IDEA", [a]), ide(2, "PyCharm", [b])])
+        XCTAssertEqual(all.state, .waiting)
+        XCTAssertEqual(all.percent, 60)
+        XCTAssertEqual(all.count, 3)
+        let idleOnly = allTab([ide(1, "IDEA", [MonitoredProject(id: "c", name: "c", path: nil, sessions: [s("c1", .idle)])])])
+        XCTAssertEqual(idleOnly.state, .idle)
+        XCTAssertNil(idleOnly.percent)
+    }
+
+    /// 没有会话的工程不出标签。
+    func testProjectWithoutSessionsHasNoTab() {
+        let empty = MonitoredProject(id: "e", name: "empty", path: nil, sessions: [])
+        XCTAssertTrue(projectTabs([ide(1, "IDEA", [empty])]).isEmpty)
+    }
+
+    /// 选了某个工程标签，分组里只剩这个工程的会话（两个 IDE 里的都算）；不选则全部。
+    func testGroupingFiltersBySelectedProject() {
+        let a1 = MonitoredProject(id: "a", name: "alpha", path: "/w/alpha", sessions: [s("a1", .waiting)])
+        let a2 = MonitoredProject(id: "a", name: "alpha", path: "/w/alpha", sessions: [s("a2", .idle)])
+        let b = MonitoredProject(id: "b", name: "beta", path: "/w/beta", sessions: [s("b1", .waiting)])
+        let instances = [ide(1, "IDEA", [a1, b]), ide(2, "PyCharm", [a2])]
+        let key = projectTabs(instances)[0].id
+        let filtered = groupByState(instances, project: key)
+        XCTAssertEqual(filtered.waiting.map(\.session.id), ["a1"])
+        XCTAssertEqual(filtered.idle.map(\.session.id), ["a2"])
+        XCTAssertEqual(groupByState(instances, project: nil).waiting.map(\.session.id), ["a1", "b1"])
+    }
+
+    // MARK: 键盘
+
+    /// 面板里从上到下的顺序：等你确认 → 干活中 → 空闲，上下键按这个顺序走。
+    func testPanelOrderFollowsGroups() {
+        let p = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [s("i", .idle), s("w", .working), s("q", .waiting)])
+        XCTAssertEqual(groupByState([ide(1, "IDEA", [p])]).ordered.map(\.session.id), ["q", "w", "i"])
+    }
+
+    /// 上下键：没选中时下键选第一个、上键选最后一个；到头停住不绕回；选中的会话没了就从头选。
+    func testMoveSelection() {
+        let ids = ["a", "b", "c"]
+        XCTAssertEqual(moveSelection(nil, in: ids, by: 1), "a")
+        XCTAssertEqual(moveSelection(nil, in: ids, by: -1), "c")
+        XCTAssertEqual(moveSelection("a", in: ids, by: 1), "b")
+        XCTAssertEqual(moveSelection("c", in: ids, by: 1), "c")
+        XCTAssertEqual(moveSelection("a", in: ids, by: -1), "a")
+        XCTAssertEqual(moveSelection("gone", in: ids, by: 1), "a")
+        XCTAssertNil(moveSelection(nil, in: [], by: 1))
+    }
 }

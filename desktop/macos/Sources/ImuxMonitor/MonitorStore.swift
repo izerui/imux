@@ -15,7 +15,27 @@ enum JumpOutcome: Equatable {
 @Observable
 final class MonitorStore {
     private(set) var instances: [IdeInstance] = []
-    private(set) var lastJumpFailure: String?
+    /// 跳转失败的原因。跳转时 IDE 会抢到前台、面板随之收起，所以提示要留到下次打开面板还看得到；
+    /// 但一分钟后自动清掉，免得几小时后打开面板还挂着一条早已无关的失败。
+    private(set) var lastJumpFailure: String? {
+        didSet {
+            failureExpiry?.cancel()
+            guard lastJumpFailure != nil else { return }
+            failureExpiry = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                if !Task.isCancelled { self?.lastJumpFailure = nil }
+            }
+        }
+    }
+    @ObservationIgnored private var failureExpiry: Task<Void, Never>?
+    /// 最近一次刷新完成的时刻，面板底部显示「几秒前更新」。
+    private(set) var lastUpdated: Date?
+    /// 用户点了刷新（⌘R）、还没刷完：刷新图标转圈。
+    private(set) var manualRefreshing = false
+    /// 等你确认的会话变多时加一，菜单栏小脸借此晃一下提醒。
+    private(set) var waitingBumps = 0
+    /// 面板顶部选中的工程标签（`projectKey`）；nil 为全部。工程没了自动回到全部。
+    var selectedProject: String?
     /// 面板开着时按快节奏刷新。
     private var panelVisible = false
 
@@ -74,6 +94,19 @@ final class MonitorStore {
         refreshNow()
     }
 
+    /// 手动刷新：图标至少转半秒，太快了用户看不出「刷过了」。
+    func manualRefresh() {
+        guard !manualRefreshing else { return }
+        manualRefreshing = true
+        let started = Date()
+        refreshNow()
+        Task { [weak self] in
+            while self?.lastUpdated.map({ $0 < started }) ?? false { try? await Task.sleep(nanoseconds: 50_000_000) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.manualRefreshing = false
+        }
+    }
+
     private func sleep(nanoseconds: UInt64) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             wake = continuation
@@ -110,7 +143,11 @@ final class MonitorStore {
 
         enhancedPids = Set(entries.map(\.pid))
         let next = aggregate(enhanced: enhanced, standalone: standaloneCache)
+        // 第一次读到数据不算「新来了等待」，否则应用一启动小脸就晃一下
+        if lastUpdated != nil, menuBarSummary(next).waiting > menuBarSummary(instances).waiting { waitingBumps += 1 }
         if next != instances { instances = next }
+        if let selected = selectedProject, !projectTabs(next).contains(where: { $0.id == selected }) { selectedProject = nil }
+        lastUpdated = Date()
     }
 
     /// 跳转：先把 IDE 进程拉到前台（macOS 不允许后台进程自己抢前台），再请插件选中标签；
