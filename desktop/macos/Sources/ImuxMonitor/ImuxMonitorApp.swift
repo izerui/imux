@@ -13,6 +13,8 @@ struct ImuxMonitorApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
+            // 面板有键盘焦点时 ⌘, 会经过主菜单打开这个空白设置窗口：把菜单项拿掉
+            .commands { CommandGroup(replacing: .appSettings) {} }
     }
 }
 

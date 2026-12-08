@@ -49,6 +49,13 @@ final class MonitorStore {
     private var wake: CheckedContinuation<Void, Never>?
     private var dirSource: DispatchSourceFileSystemObject?
     private var refreshing = false
+    /// 刷新进行中有人要求再刷一次。
+    private var refreshRequested = false
+    private var sleepToken = 0
+    /// 最近一次完成的刷新是什么时候开始的（手动刷新据此判断数据是不是按下之后取的）。
+    private var lastRefreshStarted: Date?
+    private var standaloneScanned = false
+    private var baselineReady = false
 
     var summary: MenuBarSummary { menuBarSummary(instances) }
 
@@ -75,6 +82,7 @@ final class MonitorStore {
                 let scanner = self.scanner
                 let exclude = self.enhancedPids
                 let found = await Task.detached { scanner.scan(excludingIdePids: exclude) }.value
+                self.standaloneScanned = true
                 if found != self.standaloneCache {
                     self.standaloneCache = found
                     self.refreshNow()
@@ -84,10 +92,15 @@ final class MonitorStore {
         }
     }
 
-    /// 打断当前等待，立刻刷新一次。
+    /// 打断当前等待，立刻刷新一次。正在刷新时记下来，这次刷完不再等、马上再刷一次——
+    /// 否则正在跑的那次用的是请求之前的数据。
     func refreshNow() {
-        wake?.resume()
-        wake = nil
+        if let pending = wake {
+            wake = nil
+            pending.resume()
+        } else {
+            refreshRequested = true
+        }
     }
 
     func retry() {
@@ -101,19 +114,29 @@ final class MonitorStore {
         let started = Date()
         refreshNow()
         Task { [weak self] in
-            while self?.lastUpdated.map({ $0 < started }) ?? false { try? await Task.sleep(nanoseconds: 50_000_000) }
+            // 等一次「按下之后才开始」的刷新完成，不拿正在跑的那次充数
+            while let self, self.lastRefreshStarted.map({ $0 < started }) ?? true {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
             try? await Task.sleep(nanoseconds: 500_000_000)
             self?.manualRefreshing = false
         }
     }
 
     private func sleep(nanoseconds: UInt64) async {
+        if refreshRequested {
+            refreshRequested = false
+            return
+        }
+        sleepToken &+= 1
+        let token = sleepToken
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             wake = continuation
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: nanoseconds)
                 await MainActor.run {
-                    guard let self, let pending = self.wake else { return }
+                    // 只叫醒自己这一次等待：被提前叫醒后，这个计时器不能去叫醒下一次等待
+                    guard let self, self.sleepToken == token, let pending = self.wake else { return }
                     self.wake = nil
                     pending.resume()
                 }
@@ -125,6 +148,7 @@ final class MonitorStore {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
+        let began = Date()
 
         let registry = self.registry
         let client = self.client
@@ -143,11 +167,14 @@ final class MonitorStore {
 
         enhancedPids = Set(entries.map(\.pid))
         let next = aggregate(enhanced: enhanced, standalone: standaloneCache)
-        // 第一次读到数据不算「新来了等待」，否则应用一启动小脸就晃一下
-        if lastUpdated != nil, menuBarSummary(next).waiting > menuBarSummary(instances).waiting { waitingBumps += 1 }
+        // 两路数据（增强接口、基础模式扫描）都到齐之前不算「新来了等待」：
+        // 基础扫描比增强接口晚几秒出结果，那时等待数变多只是数据刚到，不能让小脸一启动就晃一下
+        if baselineReady, menuBarSummary(next).waiting > menuBarSummary(instances).waiting { waitingBumps += 1 }
+        if standaloneScanned { baselineReady = true }
         if next != instances { instances = next }
         if let selected = selectedProject, !projectTabs(next).contains(where: { $0.id == selected }) { selectedProject = nil }
         lastUpdated = Date()
+        lastRefreshStarted = began
     }
 
     /// 跳转：先把 IDE 进程拉到前台（macOS 不允许后台进程自己抢前台），再请插件选中标签；

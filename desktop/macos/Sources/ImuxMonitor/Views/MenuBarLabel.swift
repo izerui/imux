@@ -18,7 +18,15 @@ struct MenuBarLabel: View {
         // 圆点只报最急的一档：等你确认（橙）> 做完待看（绿）> 干活中（蓝）
         let dot: MenuBarIcon.Dot = summary.waiting > 0 ? .waiting : summary.done > 0 ? .done : summary.working > 0 ? .working : .none
         HStack(spacing: 3) {
-            Image(nsImage: MenuBarIcon.image(dot, pose: face.pose))
+            // 图标本体是模板图，由系统按菜单栏深浅着色；彩色圆点单独叠在右下角（图标在那里挖了个空），
+            // 不把颜色烘进图片里——那样颜色取决于绘制时的外观，深色菜单栏上可能画成黑的，切换深浅后也不跟着变
+            Image(nsImage: MenuBarIcon.image(cutout: dot != .none, pose: face.pose))
+                .renderingMode(.template)
+                .overlay(alignment: .bottomTrailing) {
+                    if let color = dot.color {
+                        Circle().fill(color).frame(width: MenuBarIcon.dotSize, height: MenuBarIcon.dotSize)
+                    }
+                }
             if summary.waiting > 0 { Text("\(summary.waiting)").monospacedDigit() }
         }
         .fixedSize()
@@ -130,64 +138,55 @@ final class FaceAnimator {
 
 @MainActor
 enum MenuBarIcon {
-    enum Dot { case none, waiting, done, working }
+    enum Dot {
+        case none, waiting, done, working
+
+        var color: Color? {
+            switch self {
+            case .none: return nil
+            case .waiting: return .orange
+            case .done: return .green
+            case .working: return .accentColor
+            }
+        }
+    }
+
+    static let dotSize: CGFloat = 6
 
     private struct Key: Hashable {
-        var dot: Dot
+        var cutout: Bool
         var pose: FacePose
     }
 
     private static var cache: [Key: NSImage] = [:]
 
-    static func image(_ dot: Dot, pose: FacePose) -> NSImage {
-        let key = Key(dot: dot, pose: pose)
+    /// 18pt 的模板图。`cutout` 时在右下角挖掉一个比圆点略大的圆，叠上去的圆点与线条之间留出空隙。
+    static func image(cutout: Bool, pose: FacePose) -> NSImage {
+        let key = Key(cutout: cutout, pose: pose)
         if let cached = cache[key] { return cached }
         if cache.count > 400 { cache.removeAll() }
-        let image: NSImage
-        if dot == .none {
-            // 没有圆点时用模板图，由系统按菜单栏深浅自动着色，与其它菜单栏图标一致
-            image = glyphImage(color: .black, dot: nil, pose: pose)
-            image.isTemplate = true
-        } else {
-            // 模板图会被整张染成单色，彩色圆点就没了；这里在绘制时按当前外观取文字色画图标本身
-            let color: NSColor = switch dot {
-            case .waiting: .systemOrange
-            case .done: .systemGreen
-            default: .controlAccentColor
-            }
-            image = glyphImage(color: nil, dot: color, pose: pose)
-            image.isTemplate = false
-        }
-        cache[key] = image
-        return image
-    }
-
-    /// `color` 为 nil 时在绘制那一刻取 `labelColor`（绘制回调里 `NSAppearance.current` 就是菜单栏的外观）。
-    private static func glyphImage(color: NSColor?, dot: NSColor?, pose: FacePose) -> NSImage {
-        NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
-            let ink = color ?? NSColor.labelColor
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
             if pose.tilt != 0, let ctx = NSGraphicsContext.current?.cgContext {
                 ctx.saveGState()
                 ctx.translateBy(x: rect.midX, y: rect.midY)
                 ctx.rotate(by: pose.tilt * .pi / 180)
                 ctx.translateBy(x: -rect.midX, y: -rect.midY)
-                drawImuxGlyph(in: rect, color: ink, pose: pose)
+                drawImuxGlyph(in: rect, color: .black, pose: pose)
                 ctx.restoreGState()
             } else {
-                drawImuxGlyph(in: rect, color: ink, pose: pose)
+                drawImuxGlyph(in: rect, color: .black, pose: pose)
             }
-            if let dot {
-                let d: CGFloat = 6
-                let spot = NSRect(x: rect.maxX - d, y: rect.maxY - d, width: d, height: d)
-                // 先挖掉圆点下方的线条，圆点与图标之间留一圈空隙，不糊在一起
+            if cutout {
+                let spot = NSRect(x: rect.maxX - dotSize, y: rect.maxY - dotSize, width: dotSize, height: dotSize)
                 NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(ovalIn: spot.insetBy(dx: -1.2, dy: -1.2)).fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
-                dot.setFill()
-                NSBezierPath(ovalIn: spot).fill()
             }
             return true
         }
+        image.isTemplate = true
+        cache[key] = image
+        return image
     }
 }
 

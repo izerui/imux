@@ -154,28 +154,58 @@ func codexThreadId(rollout: URL) -> String? {
 /// 已知简化：不读 `config.toml` 里自定义的 `sqlite_home`，也不像插件那样比较两套库谁更新。
 public func codexThreadTitleLookup(
     codexHome: URL,
-    run: @escaping (String, [String]) -> String = { runCommand($0, $1) }
+    run: @escaping (String, [String]) -> String = { runCommand($0, $1) },
+    now: @escaping () -> Date = Date.init
 ) -> (String) -> String? {
-    { threadId in
-        let fm = FileManager.default
-        let id = "'" + threadId.replacingOccurrences(of: "'", with: "''") + "'"
-        var queries: [(URL, String)] = []
-        if let dev = [codexHome.appendingPathComponent("sqlite/codex-dev.db"), codexHome.appendingPathComponent("codex-dev.db")]
-            .first(where: { fm.fileExists(atPath: $0.path) }) {
-            queries.append((dev, "SELECT display_title FROM local_thread_catalog WHERE thread_id = \(id);"))
-        }
-        if let state = latestStateDb(in: codexHome) {
-            // name 是用户改过的名字，旧版库没有这一列，查询出错时退回只查 title
-            queries.append((state, "SELECT COALESCE(NULLIF(TRIM(name), ''), title) FROM threads WHERE id = \(id);"))
-            queries.append((state, "SELECT title FROM threads WHERE id = \(id);"))
-        }
-        for (db, sql) in queries {
-            let title = run("/usr/bin/sqlite3", ["-readonly", db.path, sql])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty { return title }
-        }
-        return nil
+    // 扫描每 3 秒一次：同一线程 30 秒内只查一次库（查不到也记下），过期再查，用户改的名字最多晚半分钟跟上
+    let cache = TitleLookupCache()
+    return { threadId in
+        if let hit = cache.get(threadId, now: now()) { return hit }
+        let title = queryCodexThreadTitle(codexHome: codexHome, threadId: threadId, run: run)
+        cache.set(threadId, title: title, now: now())
+        return title
     }
+}
+
+private final class TitleLookupCache: @unchecked Sendable {
+    private var entries: [String: (title: String?, at: Date)] = [:]
+    private let lock = NSLock()
+    private let ttl: TimeInterval = 30
+
+    /// 外层 nil = 没缓存或已过期；里层 nil = 查过、确实没有标题。
+    func get(_ key: String, now: Date) -> String?? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = entries[key], now.timeIntervalSince(entry.at) < ttl else { return nil }
+        return .some(entry.title)
+    }
+
+    func set(_ key: String, title: String?, now: Date) {
+        lock.lock(); defer { lock.unlock() }
+        // 只留未过期的，扫描不再出现的线程不会一直攒着
+        entries = entries.filter { now.timeIntervalSince($0.value.at) < ttl }
+        entries[key] = (title, now)
+    }
+}
+
+private func queryCodexThreadTitle(codexHome: URL, threadId: String, run: (String, [String]) -> String) -> String? {
+    let fm = FileManager.default
+    let id = "'" + threadId.replacingOccurrences(of: "'", with: "''") + "'"
+    var queries: [(URL, String)] = []
+    if let dev = [codexHome.appendingPathComponent("sqlite/codex-dev.db"), codexHome.appendingPathComponent("codex-dev.db")]
+        .first(where: { fm.fileExists(atPath: $0.path) }) {
+        queries.append((dev, "SELECT display_title FROM local_thread_catalog WHERE thread_id = \(id);"))
+    }
+    if let state = latestStateDb(in: codexHome) {
+        // name 是用户改过的名字，旧版库没有这一列，查询出错时退回只查 title
+        queries.append((state, "SELECT COALESCE(NULLIF(TRIM(name), ''), title) FROM threads WHERE id = \(id);"))
+        queries.append((state, "SELECT title FROM threads WHERE id = \(id);"))
+    }
+    for (db, sql) in queries {
+        let title = run("/usr/bin/sqlite3", ["-readonly", db.path, sql])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { return title }
+    }
+    return nil
 }
 
 private func latestStateDb(in dir: URL) -> URL? {

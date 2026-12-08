@@ -20,6 +20,8 @@ struct PanelView: View {
     private static let allPage = "__all"
 
     @State private var selection: String?
+    /// 键盘选到的行（鼠标悬停不算），列表只为它滚动。
+    @State private var keyboardTarget: String?
     /// 翻页方向：切到右边的标签为 1（新页从右边进来），切到左边为 -1。
     @State private var pageDirection: CGFloat = 1
     /// 列表内容的实际高度（不含滚动区域的裁切）。
@@ -60,13 +62,15 @@ struct PanelView: View {
                             .id(store.selectedProject ?? Self.allPage)
                             .transition(.page(direction: pageDirection))
                         }
-                        // 高度一次变到位：做成渐变的话窗口每帧改尺寸、跟不上内容，整块会上下抖
+                        // 高度不做渐变（窗口每帧改尺寸会跟不上内容、整块上下抖）：旧页一淡完（动画前 10%）就换成新页的高度
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                     }
                     .scrollIndicators(fits ? .never : .automatic)
                     .scrollDisabled(fits)
                     .frame(height: min(max(listHeight, 1), Self.maxListHeight))
-                    .onChange(of: selection) { _, id in
+                    // 只跟着键盘选择滚动。鼠标悬停也会改选中项，若也滚动：停在底部半截可见的那行，
+                    // 滚动后鼠标底下换成下一行，又触发悬停和滚动，列表会自己一路滚到底
+                    .onChange(of: keyboardTarget) { _, id in
                         if let id, !fits { withAnimation(.snappy) { proxy.scrollTo(id) } }
                     }
                     // 换了工程标签就回到最上面，不停在上一个工程滚到的位置
@@ -81,8 +85,8 @@ struct PanelView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onKeyPress(.downArrow) { selection = moveSelection(selection, in: ordered, by: 1); return .handled }
-        .onKeyPress(.upArrow) { selection = moveSelection(selection, in: ordered, by: -1); return .handled }
+        .onKeyPress(.downArrow) { selectByKeyboard(moveSelection(selection, in: ordered, by: 1)); return .handled }
+        .onKeyPress(.upArrow) { selectByKeyboard(moveSelection(selection, in: ordered, by: -1)); return .handled }
         .onKeyPress(.return) {
             guard let id = selection, let ref = groups.ordered.first(where: { $0.id == id }) else { return .ignored }
             jump(ref)
@@ -99,6 +103,11 @@ struct PanelView: View {
             store.setVisible(false)
             selection = nil
         }
+    }
+
+    private func selectByKeyboard(_ id: String?) {
+        selection = id
+        keyboardTarget = id
     }
 
     /// 切换工程标签：留下的会话平滑挪到新位置，离开的先淡出、新进来的后淡入；蓝色选中底色滑到新标签。
@@ -438,15 +447,20 @@ private struct PageStep: ViewModifier, Animatable {
     var progress: Double
     let threshold: Double
     let shift: CGFloat
+    /// 退场的旧页淡完后不再占高度。否则正在退场的旧页仍参与布局，从行多的工程切到行少的工程时，
+    /// 面板底部会空着一大块、等动画结束才猛地缩回去。进场的新页不能这样（开头透明时塌成 0 会让面板瞬间变扁）。
+    var collapsesWhenHidden = false
     var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
     func body(content: Content) -> some View {
+        let opacity = max(0, (progress - threshold) / (1 - threshold))
         content
-            .opacity(max(0, (progress - threshold) / (1 - threshold)))
+            .opacity(opacity)
             .offset(x: shift * CGFloat(1 - progress))
+            .frame(height: collapsesWhenHidden && opacity == 0 ? 0 : nil, alignment: .top)
     }
 }
 
@@ -455,7 +469,7 @@ extension AnyTransition {
         .asymmetric(
             insertion: .modifier(active: PageStep(progress: 0, threshold: 0.15, shift: 16 * direction),
                                  identity: PageStep(progress: 1, threshold: 0.15, shift: 16 * direction)),
-            removal: .modifier(active: PageStep(progress: 0, threshold: 0.9, shift: -16 * direction),
-                               identity: PageStep(progress: 1, threshold: 0.9, shift: -16 * direction)))
+            removal: .modifier(active: PageStep(progress: 0, threshold: 0.9, shift: -16 * direction, collapsesWhenHidden: true),
+                               identity: PageStep(progress: 1, threshold: 0.9, shift: -16 * direction, collapsesWhenHidden: true)))
     }
 }

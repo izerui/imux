@@ -19,6 +19,9 @@ final class StatusBarController: NSObject, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = AnchoredPanel()
     private var outsideClickMonitor: Any?
+    private var appActivationObserver: NSObjectProtocol?
+    /// 第几次打开面板。跳转结束后只收起发起跳转的那一次：跳转期间面板已收起、用户又打开看失败原因时，不能把新面板关掉。
+    private var generation = 0
 
     init(store: MonitorStore) {
         self.store = store
@@ -57,15 +60,31 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         panel.anchor = NSPoint(x: rect.midX, y: rect.minY - 4)
         panel.anchorScreen = buttonWindow.screen ?? NSScreen.main
         // 每次打开都换一份新的界面：选中项、焦点从头开始，打开 / 关闭的回调也都会触发
+        generation += 1
+        let opened = generation
         let host = NSHostingController(rootView: AnyView(
             PanelChrome { PanelView() }
                 .environment(store)
-                .environment(\.closePanel, { [weak self] in self?.close() })))
+                .environment(\.closePanel, { [weak self] in
+                    guard let self, self.generation == opened else { return }
+                    self.close()
+                })))
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
         panel.setContentSize(host.view.fittingSize)
         panel.makeKeyAndOrderFront(nil)
-        button.highlight(true)
+        // 按钮在鼠标抬起时会复原高亮，放到下一轮再设，面板开着期间才一直保持按下
+        DispatchQueue.main.async { [weak self] in
+            if self?.panel.isVisible == true { button.highlight(true) }
+        }
+        // ⌘Tab、调度中心切到别的应用时收起：面板不激活本应用，那种切换不一定让它失去焦点
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            MainActor.assumeIsolated { self?.close() }
+        }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
@@ -79,6 +98,10 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+        if let observer = appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            appActivationObserver = nil
         }
     }
 

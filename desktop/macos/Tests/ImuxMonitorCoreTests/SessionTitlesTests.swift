@@ -151,6 +151,35 @@ final class SessionTitlesTests: XCTestCase {
         XCTAssertTrue(queries[1].1.contains(tmp.appendingPathComponent("state_5.sqlite").path))
     }
 
+    /// 每 3 秒扫描一次、每个 Codex 会话最多起 3 个 sqlite3 进程太费：同一线程 30 秒内只查一次，过期再查。
+    func testCodexThreadTitleIsCachedFor30Seconds() throws {
+        FileManager.default.createFile(atPath: tmp.appendingPathComponent("state_5.sqlite").path, contents: Data())
+        var calls = 0
+        var now = Date(timeIntervalSince1970: 1_000)
+        let lookup = codexThreadTitleLookup(codexHome: tmp, run: { _, _ in calls += 1; return "标题" }, now: { now })
+        XCTAssertEqual(lookup("t-1"), "标题")
+        XCTAssertEqual(calls, 1)
+        now += 29
+        XCTAssertEqual(lookup("t-1"), "标题")
+        XCTAssertEqual(calls, 1, "30 秒内不再查库")
+        XCTAssertEqual(lookup("t-2"), "标题")
+        XCTAssertEqual(calls, 2, "别的线程照常查")
+        now += 2
+        XCTAssertEqual(lookup("t-1"), "标题")
+        XCTAssertEqual(calls, 3, "过期后重新查，标题改了能跟上")
+    }
+
+    /// 没查到标题也要缓存，否则没标题的会话每次扫描都把几个查询全跑一遍。
+    func testCodexMissingThreadTitleIsCachedToo() throws {
+        FileManager.default.createFile(atPath: tmp.appendingPathComponent("state_5.sqlite").path, contents: Data())
+        var calls = 0
+        let lookup = codexThreadTitleLookup(codexHome: tmp, run: { _, _ in calls += 1; return "" }, now: { Date(timeIntervalSince1970: 1_000) })
+        XCTAssertNil(lookup("t-1"))
+        let first = calls
+        XCTAssertNil(lookup("t-1"))
+        XCTAssertEqual(calls, first)
+    }
+
     /// thread id 来自会话文件，要拼进 SQL：带引号的 id 不能把查询语句改掉。
     func testCodexThreadIdIsQuotedInQuery() throws {
         var sql = ""
