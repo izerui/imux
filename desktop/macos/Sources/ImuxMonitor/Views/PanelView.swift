@@ -9,6 +9,7 @@ import SwiftUI
 struct PanelView: View {
     @Environment(MonitorStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.closePanel) private var closePanel
     /// 调试截图时为 true：离屏绘制画不出滚动视图，改为直接平铺。
     var flattenForSnapshot = false
     /// 调试截图时预先选中第几行（看选中反白的效果）。
@@ -87,6 +88,7 @@ struct PanelView: View {
             jump(ref)
             return .handled
         }
+        .onKeyPress(.escape) { closePanel(); return .handled }
         .onKeyPress(.leftArrow) { selectProject(stepTab(tabs, by: -1)); return .handled }
         .onKeyPress(.rightArrow) { selectProject(stepTab(tabs, by: 1)); return .handled }
         .onAppear {
@@ -175,8 +177,13 @@ struct PanelView: View {
         if inside { selection = ref.id } else if selection == ref.id { selection = nil }
     }
 
+    /// 跳转后收起面板：IDE 被拉到前台时面板本来也会因失去焦点收起，这里再明确收一次。
+    /// 失败原因留在底部，下次打开面板时还看得到（一分钟后自动清掉）。
     private func jump(_ ref: SessionRef) {
-        Task { _ = await store.jump(ref.instance, ref.project, ref.session) }
+        Task {
+            _ = await store.jump(ref.instance, ref.project, ref.session)
+            closePanel()
+        }
     }
 }
 

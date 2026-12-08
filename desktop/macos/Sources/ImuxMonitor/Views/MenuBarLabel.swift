@@ -8,6 +8,8 @@ import SwiftUI
 /// - 有会话等你确认时右下角橙点、旁边写数量；新出现等待时脑袋晃一下提醒。
 /// 系统开了「减少动态效果」时全部静止，只靠圆点和数字。
 struct MenuBarLabel: View {
+    /// 图标内容宽度变化时回调（等确认的数量出现 / 消失），菜单栏按钮跟着调宽窄。
+    var onWidth: (CGFloat) -> Void = { _ in }
     @Environment(MonitorStore.self) private var store
     @State private var face = FaceAnimator()
 
@@ -18,6 +20,8 @@ struct MenuBarLabel: View {
             Image(nsImage: MenuBarIcon.image(dot, pose: face.pose))
             if summary.waiting > 0 { Text("\(summary.waiting)").monospacedDigit() }
         }
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
         .onAppear { face.start() }
         .onChange(of: summary.working > 0, initial: true) { _, working in face.working = working }
         .onChange(of: store.waitingBumps) { face.wiggle() }
