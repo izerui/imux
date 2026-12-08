@@ -4,7 +4,7 @@ import SwiftUI
 /// 菜单栏图标：imux 插件自己的图标（圆角对话框、两只眼睛、下方小箭头，同 `META-INF/pluginIcon.svg`），
 /// 当成一张会动的小脸：
 /// - 平时隔几秒随机眨一下眼（偶尔连眨两下），让人知道它「活着」、数据在更新；
-/// - 有会话在干活时眼睛左右来回看，右下角蓝点；
+/// - 有会话在干活时眼睛左右来回看，右下角蓝点；有做完还没看的会话时右下角绿点；
 /// - 有会话等你确认时右下角橙点、旁边写数量；新出现等待时脑袋晃一下提醒。
 /// 系统开了「减少动态效果」时全部静止，只靠圆点和数字。
 struct MenuBarLabel: View {
@@ -15,7 +15,8 @@ struct MenuBarLabel: View {
 
     var body: some View {
         let summary = store.summary
-        let dot: MenuBarIcon.Dot = summary.waiting > 0 ? .waiting : summary.working > 0 ? .working : .none
+        // 圆点只报最急的一档：等你确认（橙）> 做完待看（绿）> 干活中（蓝）
+        let dot: MenuBarIcon.Dot = summary.waiting > 0 ? .waiting : summary.done > 0 ? .done : summary.working > 0 ? .working : .none
         HStack(spacing: 3) {
             Image(nsImage: MenuBarIcon.image(dot, pose: face.pose))
             if summary.waiting > 0 { Text("\(summary.waiting)").monospacedDigit() }
@@ -129,7 +130,7 @@ final class FaceAnimator {
 
 @MainActor
 enum MenuBarIcon {
-    enum Dot { case none, waiting, working }
+    enum Dot { case none, waiting, done, working }
 
     private struct Key: Hashable {
         var dot: Dot
@@ -149,7 +150,12 @@ enum MenuBarIcon {
             image.isTemplate = true
         } else {
             // 模板图会被整张染成单色，彩色圆点就没了；这里在绘制时按当前外观取文字色画图标本身
-            image = glyphImage(color: nil, dot: dot == .waiting ? .systemOrange : .controlAccentColor, pose: pose)
+            let color: NSColor = switch dot {
+            case .waiting: .systemOrange
+            case .done: .systemGreen
+            default: .controlAccentColor
+            }
+            image = glyphImage(color: nil, dot: color, pose: pose)
             image.isTemplate = false
         }
         cache[key] = image

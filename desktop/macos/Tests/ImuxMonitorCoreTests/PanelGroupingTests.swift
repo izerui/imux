@@ -45,16 +45,16 @@ final class PanelGroupingTests: XCTestCase {
         let tabs = projectTabs([ide(1, "IDEA", [a1, b]), ide(2, "PyCharm", [a2])])
         XCTAssertEqual(tabs.map(\.name), ["alpha", "beta"])
         XCTAssertEqual(tabs[0].count, 3)
-        XCTAssertEqual(tabs[0].state, .waiting)
+        XCTAssertEqual(tabs[0].attention, .waiting)
         XCTAssertEqual(tabs[0].percent, 70)
-        XCTAssertEqual(tabs[1].state, .idle)
+        XCTAssertEqual(tabs[1].attention, .idle)
         XCTAssertNil(tabs[1].percent, "没有会话报过进度")
     }
 
     /// 干活中压过空闲：标签颜色要说出「这个工程里还有在跑的」。
     func testProjectTabWorkingBeatsIdle() {
         let p = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [s("a1", .idle), s("a2", .working)])
-        XCTAssertEqual(projectTabs([ide(1, "IDEA", [p])])[0].state, .working)
+        XCTAssertEqual(projectTabs([ide(1, "IDEA", [p])])[0].attention, .working)
     }
 
     /// 「全部」标签也有迷你进度条：颜色取所有工程里最急的状态，长短取所有报过进度的会话的平均值。
@@ -62,11 +62,11 @@ final class PanelGroupingTests: XCTestCase {
         let a = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [sp("a1", .idle, 100), sp("a2", .working, 20)])
         let b = MonitoredProject(id: "b", name: "beta", path: nil, sessions: [sp("b1", .waiting, 60)])
         let all = allTab([ide(1, "IDEA", [a]), ide(2, "PyCharm", [b])])
-        XCTAssertEqual(all.state, .waiting)
+        XCTAssertEqual(all.attention, .waiting)
         XCTAssertEqual(all.percent, 60)
         XCTAssertEqual(all.count, 3)
         let idleOnly = allTab([ide(1, "IDEA", [MonitoredProject(id: "c", name: "c", path: nil, sessions: [s("c1", .idle)])])])
-        XCTAssertEqual(idleOnly.state, .idle)
+        XCTAssertEqual(idleOnly.attention, .idle)
         XCTAssertNil(idleOnly.percent)
     }
 
@@ -87,6 +87,55 @@ final class PanelGroupingTests: XCTestCase {
         XCTAssertEqual(filtered.waiting.map(\.session.id), ["a1"])
         XCTAssertEqual(filtered.idle.map(\.session.id), ["a2"])
         XCTAssertEqual(groupByState(instances, project: nil).waiting.map(\.session.id), ["a1", "b1"])
+    }
+
+    // MARK: 做完待看
+
+    private func unread(_ id: String, _ state: SessionState) -> MonitoredSession {
+        var x = s(id, state); x.unread = true; return x
+    }
+
+    /// 做完了还没看的（空闲 + 未读）单独成组，排在「等你确认」之后、「干活中」之前；
+    /// 等确认、干活中的会话即使带着未读标记，也仍归它们本来的组。
+    func testDoneUnreadGetsItsOwnGroupAfterWaiting() {
+        let p = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [
+            s("idle", .idle), unread("done", .idle), s("work", .working),
+            unread("workUnread", .working), unread("waitUnread", .waiting),
+        ])
+        let groups = groupByState([ide(1, "IDEA", [p])])
+        XCTAssertEqual(groups.done.map(\.session.id), ["done"])
+        XCTAssertEqual(groups.idle.map(\.session.id), ["idle"])
+        XCTAssertEqual(groups.working.map(\.session.id), ["work", "workUnread"])
+        XCTAssertEqual(groups.waiting.map(\.session.id), ["waitUnread"])
+        XCTAssertEqual(groups.ordered.map(\.session.id), ["waitUnread", "done", "work", "workUnread", "idle"])
+    }
+
+    /// 只有做完待看的分组也不算空。
+    func testGroupsWithOnlyDoneAreNotEmpty() {
+        let p = MonitoredProject(id: "a", name: "alpha", path: nil, sessions: [unread("done", .idle)])
+        XCTAssertFalse(groupByState([ide(1, "IDEA", [p])]).isEmpty)
+    }
+
+    /// 标签颜色的优先级：等你确认 > 做完待看 > 干活中 > 空闲。
+    func testTabAttentionPriority() {
+        func attention(_ sessions: [MonitoredSession]) -> Attention {
+            projectTabs([ide(1, "IDEA", [MonitoredProject(id: "a", name: "a", path: nil, sessions: sessions)])])[0].attention
+        }
+        XCTAssertEqual(attention([s("w", .waiting), unread("d", .idle), s("r", .working)]), .waiting)
+        XCTAssertEqual(attention([unread("d", .idle), s("r", .working), s("i", .idle)]), .done)
+        XCTAssertEqual(attention([s("r", .working), s("i", .idle)]), .working)
+        XCTAssertEqual(attention([s("i", .idle)]), .idle)
+    }
+
+    /// 菜单栏要的三个数：等你确认、做完待看、干活中。
+    func testMenuBarSummaryCountsDone() {
+        let p = MonitoredProject(id: "a", name: "a", path: nil, sessions: [
+            s("w", .waiting), unread("d1", .idle), unread("d2", .idle), s("r", .working), s("i", .idle),
+        ])
+        let summary = menuBarSummary([ide(1, "IDEA", [p])])
+        XCTAssertEqual(summary.waiting, 1)
+        XCTAssertEqual(summary.done, 2)
+        XCTAssertEqual(summary.working, 1)
     }
 
     // MARK: 键盘

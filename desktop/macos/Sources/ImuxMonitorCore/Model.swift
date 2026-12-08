@@ -62,8 +62,41 @@ public struct IdeInstance: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 菜单栏要显示的两个数：等你确认的、干活中的。
-public func menuBarSummary(_ instances: [IdeInstance]) -> (waiting: Int, working: Int) {
-    let sessions = instances.flatMap { $0.projects.flatMap(\.sessions) }
-    return (sessions.filter { $0.state == .waiting }.count, sessions.filter { $0.state == .working }.count)
+/// 面板上「要不要你管」的四档，从急到缓：等你确认 → 做完待看 → 干活中 → 空闲。
+///
+/// 「做完待看」= 空闲且未读（这一轮做完了、你还没切到那个标签看），只有增强模式才有：
+/// 「看没看过」只有 IDE 插件知道，基础模式读不到，那里的做完会话只能显示为空闲。
+public enum Attention: Int, Comparable, Sendable {
+    case waiting, done, working, idle
+    public static func < (a: Attention, b: Attention) -> Bool { a.rawValue < b.rawValue }
+}
+
+public extension MonitoredSession {
+    var attention: Attention {
+        switch state {
+        case .waiting: return .waiting
+        case .working: return .working
+        case .idle: return unread ? .done : .idle
+        }
+    }
+}
+
+public struct MenuBarSummary: Equatable, Sendable {
+    public var waiting = 0
+    public var done = 0
+    public var working = 0
+}
+
+/// 菜单栏要显示的三个数：等你确认的、做完待看的、干活中的。
+public func menuBarSummary(_ instances: [IdeInstance]) -> MenuBarSummary {
+    var summary = MenuBarSummary()
+    for session in instances.flatMap({ $0.projects.flatMap(\.sessions) }) {
+        switch session.attention {
+        case .waiting: summary.waiting += 1
+        case .done: summary.done += 1
+        case .working: summary.working += 1
+        case .idle: break
+        }
+    }
+    return summary
 }

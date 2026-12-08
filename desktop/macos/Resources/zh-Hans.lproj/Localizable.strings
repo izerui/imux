@@ -1,13 +1,15 @@
 "state.waiting" = "等你确认";
 "state.working" = "干活中";
 "state.idle" = "空闲";
+"state.done" = "做完待看";
 "session.unread" = "未读";
 "lastTurn.interrupted" = "上一轮被中断";
 "lastTurn.failed" = "上一轮失败";
+"lastTurn.normal" = "这一轮已完成，还没看";
 "panel.empty" = "没有发现 IDE 里的会话";
 "panel.empty.detail" = "打开装了 imux 的 JetBrains IDE，并开一个 Claude Code、Codex 或 Pi 会话。";
 "panel.quit" = "退出（⌘Q）";
-"mode.standalone.help" = "这个 IDE 的 imux 插件没有桌面接口（升级 imux 插件即可）。点击只能跳到工程窗口，看不到 Pi 会话和 Codex 的等待确认。";
+"mode.standalone.help" = "这个 IDE 的 imux 插件没有桌面接口（升级 imux 插件即可）。点击只能跳到工程窗口；看不到 Pi 会话、Codex 的等待确认，也看不出哪些会话做完了还没看、上一轮被中断或失败。";
 "instance.retry" = "重试";
 "jump.notFound" = "这个会话标签已经关掉了。";
 "jump.failed" = "跳转失败：";

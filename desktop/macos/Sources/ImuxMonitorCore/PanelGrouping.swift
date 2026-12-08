@@ -14,17 +14,19 @@ public struct SessionRef: Identifiable, Equatable, Sendable {
 
 public struct StateGroups: Equatable, Sendable {
     public var waiting: [SessionRef] = []
+    /// 做完了还没看的（空闲 + 未读）。
+    public var done: [SessionRef] = []
     public var working: [SessionRef] = []
     public var idle: [SessionRef] = []
-    public var isEmpty: Bool { waiting.isEmpty && working.isEmpty && idle.isEmpty }
+    public var isEmpty: Bool { waiting.isEmpty && done.isEmpty && working.isEmpty && idle.isEmpty }
     /// 面板里从上到下的顺序，键盘上下选择按它走。
-    public var ordered: [SessionRef] { waiting + working + idle }
+    public var ordered: [SessionRef] { waiting + done + working + idle }
 }
 
 /// 工程的身份：有路径用路径（同一工程开在两个 IDE 里算一个），没有用名字。
 public func projectKey(_ project: MonitoredProject) -> String { project.path ?? project.name }
 
-/// 按「要不要你管」把全部会话分成三组：等你确认、干活中、空闲；组内保持 IDE、工程的原顺序。
+/// 按「要不要你管」把全部会话分成四组：等你确认、做完待看、干活中、空闲；组内保持 IDE、工程的原顺序。
 /// `project` 非 nil 时只留这个工程（`projectKey`）的会话。
 public func groupByState(_ instances: [IdeInstance], project: String? = nil) -> StateGroups {
     var groups = StateGroups()
@@ -32,8 +34,9 @@ public func groupByState(_ instances: [IdeInstance], project: String? = nil) -> 
         for project in instance.projects where filterMatches(project) {
             for session in project.sessions {
                 let ref = SessionRef(instance: instance, project: project, session: session)
-                switch session.state {
+                switch session.attention {
                 case .waiting: groups.waiting.append(ref)
+                case .done: groups.done.append(ref)
                 case .working: groups.working.append(ref)
                 case .idle: groups.idle.append(ref)
                 }
@@ -49,8 +52,8 @@ public func groupByState(_ instances: [IdeInstance], project: String? = nil) -> 
 public struct ProjectTab: Identifiable, Equatable, Sendable {
     public var id: String
     public var name: String
-    /// 工程里最急的状态：等你确认 > 干活中 > 空闲。标签下迷你进度条的颜色。
-    public var state: SessionState
+    /// 工程里最急的一档：等你确认 > 做完待看 > 干活中 > 空闲。标签下迷你进度条的颜色。
+    public var attention: Attention
     /// 报过进度的会话的平均进度；都没报过为 nil。迷你进度条的长度。
     public var percent: Int?
     public var count: Int
@@ -74,10 +77,9 @@ public func allTab(_ instances: [IdeInstance]) -> ProjectTab {
 }
 
 private func makeTab(id: String, name: String, sessions: [MonitoredSession]) -> ProjectTab {
-    let states = Set(sessions.map(\.state))
-    let state: SessionState = states.contains(.waiting) ? .waiting : states.contains(.working) ? .working : .idle
+    let attention = sessions.map(\.attention).min() ?? .idle
     let percents = sessions.compactMap(\.percent)
-    return ProjectTab(id: id, name: name, state: state,
+    return ProjectTab(id: id, name: name, attention: attention,
                       percent: percents.isEmpty ? nil : percents.reduce(0, +) / percents.count,
                       count: sessions.count)
 }

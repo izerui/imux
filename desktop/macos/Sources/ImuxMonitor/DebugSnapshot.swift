@@ -64,14 +64,19 @@ private struct SampleRows: View {
     var body: some View {
         let ide = IdeInstance(id: 1, name: "IDEA", appPath: nil, mode: .standalone, status: .ok, projects: [])
         let project = MonitoredProject(id: "p", name: "imux", path: nil, sessions: [])
-        func ref(_ id: String, _ state: SessionState, _ percent: Int?, _ message: String?) -> SessionRef {
+        func ref(_ id: String, _ state: SessionState, _ percent: Int?, _ message: String?,
+                 unread: Bool = false, lastTurn: String? = nil) -> SessionRef {
             SessionRef(instance: ide, project: project, session: MonitoredSession(
-                id: id, tabId: nil, agent: "claude", title: "示例会话 \(id)", state: state, lastTurn: nil,
-                percent: percent, message: message, unread: id == "b"))
+                id: id, tabId: nil, agent: "claude", title: "示例会话 \(id)", state: state, lastTurn: lastTurn,
+                percent: percent, message: message, unread: unread))
         }
         let rows: [(SessionRef, Bool)] = [
             (ref("a", .waiting, nil, "要不要删掉旧的登记文件？"), false),
-            (ref("b", .waiting, 40, "选一个方案"), true),
+            (ref("b", .waiting, 40, "选一个方案", unread: true), true),
+            (ref("g", .idle, 100, "全部完成，测试通过", unread: true, lastTurn: "normal"), false),
+            (ref("h", .idle, nil, nil, unread: true, lastTurn: "failed"), false),
+            (ref("i", .idle, 30, nil, unread: true, lastTurn: "interrupted"), false),
+            (ref("j", .idle, nil, nil, unread: true, lastTurn: "normal"), true),
             (ref("c", .working, 62, "正在跑测试"), false),
             (ref("d", .working, nil, nil), false),
         ]

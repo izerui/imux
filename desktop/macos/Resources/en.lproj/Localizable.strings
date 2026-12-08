@@ -1,13 +1,15 @@
 "state.waiting" = "Needs you";
 "state.working" = "Working";
 "state.idle" = "Idle";
+"state.done" = "Done, not viewed";
 "session.unread" = "Unread";
 "lastTurn.interrupted" = "Last turn was interrupted";
 "lastTurn.failed" = "Last turn failed";
+"lastTurn.normal" = "Finished; not viewed yet";
 "panel.empty" = "No IDE sessions found";
 "panel.empty.detail" = "Open a JetBrains IDE with imux and start a Claude Code, Codex or Pi session.";
 "panel.quit" = "Quit (⌘Q)";
-"mode.standalone.help" = "This IDE has no imux desktop interface (update the imux plugin). Clicking jumps to the project window only; Pi sessions and Codex confirmations are not shown.";
+"mode.standalone.help" = "This IDE has no imux desktop interface (update the imux plugin). Clicking jumps to the project window only; Pi sessions, Codex confirmations, unviewed finished sessions and interrupted or failed turns are not shown.";
 "instance.retry" = "Retry";
 "jump.notFound" = "That session tab is no longer open.";
 "jump.failed" = "Jump failed:";

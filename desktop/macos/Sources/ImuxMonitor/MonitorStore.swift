@@ -50,7 +50,7 @@ final class MonitorStore {
     private var dirSource: DispatchSourceFileSystemObject?
     private var refreshing = false
 
-    var summary: (waiting: Int, working: Int) { menuBarSummary(instances) }
+    var summary: MenuBarSummary { menuBarSummary(instances) }
 
     func setVisible(_ visible: Bool) {
         panelVisible = visible

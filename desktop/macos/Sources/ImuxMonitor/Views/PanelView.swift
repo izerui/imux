@@ -133,6 +133,10 @@ struct PanelView: View {
                 SessionRow(ref: ref, caption: sessionCaption(ref, showIde: showIde, showProject: showProject),
                            highlighted: isOn(ref), onHover: { hover(ref, $0) }) { jump(ref) }
             }
+            section("state.done", tint: .green, groups.done) { ref in
+                SessionRow(ref: ref, caption: sessionCaption(ref, showIde: showIde, showProject: showProject),
+                           highlighted: isOn(ref), onHover: { hover(ref, $0) }) { jump(ref) }
+            }
             section("state.working", tint: .accentColor, groups.working) { ref in
                 SessionRow(ref: ref, caption: sessionCaption(ref, showIde: showIde, showProject: showProject),
                            highlighted: isOn(ref), onHover: { hover(ref, $0) }) { jump(ref) }
@@ -211,11 +215,11 @@ private struct ProjectTabBar: View {
 
     private var chips: some View {
                 HStack(spacing: 4) {
-                    TabChip(title: Text("panel.all"), count: all.count, state: all.state, percent: all.percent,
+                    TabChip(title: Text("panel.all"), count: all.count, attention: all.attention, percent: all.percent,
                             isSelected: selected == nil, selection: selection) { select(nil) }
                         .id("__all")
                     ForEach(tabs) { tab in
-                        TabChip(title: Text(tab.name), count: tab.count, state: tab.state, percent: tab.percent,
+                        TabChip(title: Text(tab.name), count: tab.count, attention: tab.attention, percent: tab.percent,
                                 isSelected: selected == tab.id, selection: selection) { select(tab.id) }
                             .id(tab.id)
                     }
@@ -228,7 +232,7 @@ private struct ProjectTabBar: View {
 private struct TabChip: View {
     let title: Text
     let count: Int
-    let state: SessionState
+    let attention: Attention
     let percent: Int?
     let isSelected: Bool
     let selection: Namespace.ID
@@ -244,7 +248,7 @@ private struct TabChip: View {
                         .opacity(0.6)
                 }
                 .foregroundStyle(isSelected ? RowInk.selected : .primary)
-                MiniBar(state: state, percent: percent, onAccent: isSelected)
+                MiniBar(attention: attention, percent: percent, onAccent: isSelected)
             }
             .padding(.horizontal, 8)
             .padding(.top, 5)
@@ -267,14 +271,14 @@ private struct TabChip: View {
 
 /// 标签下的迷你进度条。
 private struct MiniBar: View {
-    let state: SessionState
+    let attention: Attention
     let percent: Int?
     let onAccent: Bool
 
     var body: some View {
-        let tint: Color = onAccent ? RowInk.selected : state.tint
-        // 没报进度：干活中/等确认画满一条（表示有动静），空闲只留底线
-        let fill: CGFloat = percent.map { CGFloat($0) / 100 } ?? (state == .working || state == .waiting ? 1 : 0)
+        let tint: Color = onAccent ? RowInk.selected : attention.tint
+        // 没报进度：等确认 / 做完待看 / 干活中画满一条（表示有动静），空闲只留底线
+        let fill: CGFloat = percent.map { CGFloat($0) / 100 } ?? (attention == .idle ? 0 : 1)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(tint.opacity(0.22))
