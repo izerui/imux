@@ -210,15 +210,60 @@ private struct ProjectTabBar: View {
     var flatten = false
     /// 蓝色选中底色只有一块，在标签之间滑动，而不是这个灭、那个亮。
     @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 一行放不下时内容向左移出去的距离（见 `TabStripScroll`）。
+    ///
+    /// 不用横向 ScrollView：它在普通鼠标上只认 Shift + 滚轮，竖着滚不动；macOS 14 上又没有按点数设置滚动位置的接口，
+    /// 做不了 ‹ › 翻一屏。所以自己管偏移：内容整行排开、按偏移平移、裁掉两边。
+    @State private var offset: CGFloat = 0
+    @State private var contentWidth: CGFloat = 0
+    @State private var viewWidth: CGFloat = 0
+    /// 各标签的宽度。选中被挡住的标签（键盘 ←→）时，按排列顺序把宽度累加出它在整行里的位置，再挪到露出来。
+    /// 只量宽度不量位置：量位置会把滚动偏移也算进去，滚到一半时量出来的数是错的。
+    @State private var chipWidths: [String: CGFloat] = [:]
+    /// 面板刚打开、选中的工程排在后面时，要先露出它一次（不播动画）。
+    @State private var didInitialReveal = false
+    @State private var hovering = false
+    @State private var wheelMonitor: Any?
+
+    private static let allId = "__all"
+    /// 两头渐隐 + 箭头占的宽度；露出选中标签时在那一侧多留这么宽。
+    private static let edge: CGFloat = 28
+
+    private var strip: TabStripScroll { TabStripScroll(contentWidth: contentWidth, viewWidth: viewWidth) }
 
     var body: some View {
         if flatten {
             chips.fixedSize().frame(maxWidth: .infinity, alignment: .leading).clipped()
         } else {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) { chips }
-                    .onChange(of: selected) { _, id in withAnimation(.snappy) { proxy.scrollTo(id ?? "__all", anchor: .center) } }
-            }
+            let canLeft = strip.canScrollLeft(offset)
+            let canRight = strip.canScrollRight(offset)
+            chips
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0; clampOffset() }
+                .offset(x: -offset)
+                // 必须写 minWidth: 0：只写 maxWidth 时外框不会比里面整行标签窄，会被撑宽、在面板里居中，左边被切掉
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                    viewWidth = $0
+                    clampOffset()
+                    initialRevealIfReady()
+                }
+                .mask { EdgeFade(left: canLeft, right: canRight, width: Self.edge) }
+                .overlay(alignment: .leading) {
+                    if canLeft { StripArrow(systemName: "chevron.left") { page(forward: false) } }
+                }
+                .overlay(alignment: .trailing) {
+                    if canRight { StripArrow(systemName: "chevron.right") { page(forward: true) } }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: canLeft)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: canRight)
+                .onHover { hovering = $0 }
+                .onChange(of: selected) { _, id in reveal(id, animated: true) }
+                .onAppear(perform: installWheelMonitor)
+                .onDisappear(perform: removeWheelMonitor)
         }
     }
 
@@ -226,15 +271,128 @@ private struct ProjectTabBar: View {
                 HStack(spacing: 4) {
                     TabChip(title: Text("panel.all"), count: all.count, attention: all.attention, percent: all.percent,
                             isSelected: selected == nil, selection: selection) { select(nil) }
-                        .id("__all")
+                        .id(Self.allId)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth(Self.allId, $0) }
                     ForEach(tabs) { tab in
                         TabChip(title: Text(tab.name), count: tab.count, attention: tab.attention, percent: tab.percent,
                                 isSelected: selected == tab.id, selection: selection) { select(tab.id) }
                             .id(tab.id)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth(tab.id, $0) }
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Self.leading)
                 .padding(.vertical, 8)
+    }
+
+    private static let leading: CGFloat = 8
+    private static let spacing: CGFloat = 4
+    private var chipIds: [String] { [Self.allId] + tabs.map(\.id) }
+
+    private func chipWidth(_ id: String, _ width: CGFloat) {
+        chipWidths[id] = width
+        initialRevealIfReady()
+    }
+
+    private func initialRevealIfReady() {
+        guard !didInitialReveal, viewWidth > 0, chipIds.allSatisfy({ chipWidths[$0] != nil }) else { return }
+        didInitialReveal = true
+        reveal(selected, animated: false)
+    }
+
+    private func clampOffset() {
+        let clamped = CGFloat(strip.clamp(Double(offset)))
+        if clamped != offset { offset = clamped }
+    }
+
+    private func move(to target: Double, animated: Bool) {
+        let value = CGFloat(target)
+        guard value != offset else { return }
+        if animated, !reduceMotion {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { offset = value }
+        } else {
+            offset = value
+        }
+    }
+
+    private func page(forward: Bool) {
+        move(to: strip.page(Double(offset), forward: forward), animated: true)
+    }
+
+    /// 选中的标签被挡住时挪到刚好露出来；本来就看得见就不动。
+    private func reveal(_ id: String?, animated: Bool) {
+        let widths = chipIds.map { chipWidths[$0].map(Double.init) }
+        guard let index = chipIds.firstIndex(of: id ?? Self.allId),
+              let span = TabStripScroll.span(of: index, widths: widths, leading: Double(Self.leading), spacing: Double(Self.spacing))
+        else { return }
+        move(to: strip.reveal(Double(offset), minX: span.minX, maxX: span.maxX, margin: Double(Self.edge)), animated: animated)
+    }
+
+    /// 鼠标停在标签条上时，滚轮和触控板都用来左右滚它。
+    ///
+    /// SwiftUI 在 macOS 14 上没有接收滚轮事件的修饰符，只能用 AppKit 的本地事件监听；
+    /// 面板出现时装、消失时拆，不留在后台。只在指针悬停且一行放不下时吃掉事件，其余照常交给下面的会话列表。
+    private func installWheelMonitor() {
+        guard wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            // 本地监听在主线程回调；NSEvent 不是 Sendable，先取出数值再进主线程隔离区
+            let dx = Double(event.scrollingDeltaX), dy = Double(event.scrollingDeltaY)
+            let precise = event.hasPreciseScrollingDeltas
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard hovering, strip.overflows else { return false }
+                // 触控板每帧一个小增量，直接跟手；普通滚轮一格一跳，补一小段缓动显得平滑
+                move(to: strip.scrolled(Double(offset), deltaX: dx, deltaY: dy, precise: precise), animated: !precise)
+                return true
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func removeWheelMonitor() {
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        wheelMonitor = nil
+        hovering = false
+    }
+}
+
+/// 有被挡住的标签的一侧渐隐成透明，一眼看出「那边还有」。
+private struct EdgeFade: View {
+    let left: Bool
+    let right: Bool
+    let width: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [left ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: width)
+            Color.black
+            LinearGradient(colors: [.black, right ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: width)
+        }
+    }
+}
+
+/// 标签条两头的 ‹ ›：点一下翻一屏，到头就不显示。
+private struct StripArrow: View {
+    let systemName: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 20, height: 26)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(hovering ? 0.1 : 0))
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .padding(.horizontal, 4)
+        .transition(.opacity)
     }
 }
 
