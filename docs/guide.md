@@ -513,7 +513,7 @@ Claude Code 与 pi 的语言服务器配置体检。检查每门语言的服务�
 
 一个独立于 IDE 的菜单栏应用（代码在 `desktop/macos/`），在别的软件里干活时也能看到所有 IDE 里 imux 会话的状态，点一下就跳过去。
 
-- **下载安装**：从 [发布页](https://github.com/izerui/imux/releases/tag/desktop-latest) 下载 `ImuxMonitor.dmg`（[直接下载](https://github.com/izerui/imux/releases/download/desktop-latest/ImuxMonitor.dmg)），打开后把 **Imux Monitor** 拖到「应用程序」，双击打开，菜单栏出现图标（不占 Dock）。需要 macOS 14 或更高，Apple 芯片和 Intel 都可用。安装包由 GitHub Actions（`.github/workflows/desktop-macos.yml`）在每次 `desktop/macos/` 有改动推送到 main 时自动重新打包，下载地址不变。
+- **下载安装**：从 [发布页](https://github.com/izerui/imux/releases/tag/desktop-latest) 下载 `ImuxMonitor.dmg`（[直接下载](https://github.com/izerui/imux/releases/download/desktop-latest/ImuxMonitor.dmg)），（在 Mac 上的 **Settings → Tools → Imux → 桌面监视器（macOS）** 里也有这两个链接），打开后把 **Imux Monitor** 拖到「应用程序」，双击打开，菜单栏出现图标（不占 Dock）。需要 macOS 14 或更高，Apple 芯片和 Intel 都可用。安装包由 GitHub Actions（`.github/workflows/desktop-macos.yml`）在每次 `desktop/macos/` 有改动推送到 main 时自动重新打包，下载地址不变。
 - **第一次打开会被系统拦住**：应用没有用苹果开发者证书签名和公证。双击后看到「无法验证开发者」点「完成」，再到「系统设置 → 隐私与安全性」下方找到 Imux Monitor，点「仍要打开」。或者在终端执行 `xattr -dr com.apple.quarantine "/Applications/Imux Monitor.app"`。
 - **自己构建**：需要 Xcode（Swift 6）。运行 `desktop/macos/build-app.sh` 生成 `desktop/macos/build/Imux Monitor.app`，再运行 `desktop/macos/scripts/make-dmg.sh` 可打成 dmg。
 - **菜单栏图标**：imux 的小脸。平时隔几秒眨一下眼；有会话在干活时眼睛左右来回看、右下角蓝点；有做完还没看的会话时右下角绿点；有会话等你确认时右下角橙点、旁边写数量，新出现等待时晃一下（几种同时有时只显示最急的：橙 > 绿 > 蓝）。开了系统的「减少动态效果」就不动。

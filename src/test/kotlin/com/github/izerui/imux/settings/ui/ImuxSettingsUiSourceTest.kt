@@ -51,6 +51,34 @@ class ImuxSettingsUiSourceTest {
         assertFalse(source.contains("settings.peer.prompt"))
     }
 
+    /** 桌面监视器只有 macOS 版：分组必须整个包在 isMac 判断里，两条链接都在这一组里。 */
+    @Test
+    fun `桌面监视器分组只在 macOS 显示，并带下载与发布页两条链接`() {
+        val start = source.indexOf("if (SystemInfo.isMac) {")
+        assertTrue("找不到 macOS 判断", start >= 0)
+        val block = source.substring(start, source.indexOf("onReset {", start))
+        assertTrue(block.contains("group(ImuxBundle.message(\"settings.group.desktop.monitor\"))"))
+        assertTrue(block.contains("settings.desktop.monitor.comment"))
+        assertTrue(block.contains("browserLink(ImuxBundle.message(\"settings.desktop.monitor.download\"), DESKTOP_MONITOR_DMG_URL)"))
+        assertTrue(block.contains("browserLink(ImuxBundle.message(\"settings.desktop.monitor.release\"), DESKTOP_MONITOR_RELEASE_URL)"))
+        assertTrue("分组不能在 macOS 判断之外再出现一次", source.indexOf("settings.group.desktop.monitor") >= start)
+    }
+
+    /** 链接点开是 404 时用户看到的就是坏链接：地址必须指向流水线实际发布的 tag 与文件名，并与文档一致。 */
+    @Test
+    fun `桌面监视器的下载与发布页地址与流水线发布的位置及两份文档都一致`() {
+        val workflow = java.io.File(".github/workflows/desktop-macos.yml").readText()
+        assertTrue("流水线发布的 tag 变了", workflow.contains("TAG: desktop-latest"))
+        assertTrue("流水线上传的文件名变了", workflow.contains("build/ImuxMonitor.dmg "))
+        assertTrue(DESKTOP_MONITOR_DMG_URL.endsWith("/releases/download/desktop-latest/ImuxMonitor.dmg"))
+        assertTrue(DESKTOP_MONITOR_RELEASE_URL.endsWith("/releases/tag/desktop-latest"))
+        val readme = java.io.File("README.md").readText()
+        val guide = java.io.File("docs/guide.md").readText()
+        assertTrue("README 的下载地址不一致", readme.contains(DESKTOP_MONITOR_DMG_URL))
+        assertTrue("使用说明的下载地址不一致", guide.contains(DESKTOP_MONITOR_DMG_URL))
+        assertTrue("使用说明的发布页地址不一致", guide.contains(DESKTOP_MONITOR_RELEASE_URL))
+    }
+
     /**
      * 挂在控件后面的说明（`Cell.comment`）默认按 70 个字折行（平台 DEFAULT_COMMENT_WIDTH），70 个汉字近 900px，
      * 而且最小宽度缩不下去，窗口窄一点就出横向滚动条。实测主设置页改为按页宽折行后最小宽度从 462 降到 199

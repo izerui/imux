@@ -8,6 +8,7 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.ui.DialogPanel
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.MutableProperty
@@ -122,6 +123,18 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .comment(ImuxBundle.message("settings.project.new.agent.menu.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
             }
+            // 桌面监视器只有 macOS 版（desktop/macos），其他系统上不显示这一组，免得给出下不了用的安装包。
+            if (SystemInfo.isMac) {
+                group(ImuxBundle.message("settings.group.desktop.monitor")) {
+                    row {
+                        comment(ImuxBundle.message("settings.desktop.monitor.comment"))
+                    }
+                    row {
+                        browserLink(ImuxBundle.message("settings.desktop.monitor.download"), DESKTOP_MONITOR_DMG_URL)
+                        browserLink(ImuxBundle.message("settings.desktop.monitor.release"), DESKTOP_MONITOR_RELEASE_URL)
+                    }
+                }
+            }
 
             onReset {
                 agentCheckBoxes.forEach { (agentType, checkBox) ->
@@ -138,6 +151,13 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
         }
     }
 }
+
+/**
+ * 桌面监视器的固定下载地址：`.github/workflows/desktop-macos.yml` 每次把 `desktop-latest` 这个 tag 挪到最新提交，
+ * 并替换发布页里的 dmg，所以地址不变。README 与 docs/guide.md 用的是同一组地址。
+ */
+internal const val DESKTOP_MONITOR_RELEASE_URL = "https://github.com/izerui/imux/releases/tag/desktop-latest"
+internal const val DESKTOP_MONITOR_DMG_URL = "https://github.com/izerui/imux/releases/download/desktop-latest/ImuxMonitor.dmg"
 
 /** UI DSL 会在每次 Apply 时调用 setter；未改语言时不能把自动检测结果写成显式偏好。 */
 internal fun applyLanguageSelection(

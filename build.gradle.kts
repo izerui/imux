@@ -251,4 +251,9 @@ tasks.test {
         .file("dev.sh")
         .withPropertyName("devScriptReadAtRuntime")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // 设置页的桌面监视器下载地址要与文档、打包流水线发布的 tag 和文件名对得上（ImuxSettingsUiSourceTest）。
+    inputs
+        .files("README.md", "docs/guide.md", ".github/workflows/desktop-macos.yml")
+        .withPropertyName("desktopMonitorDocsReadAtRuntime")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
