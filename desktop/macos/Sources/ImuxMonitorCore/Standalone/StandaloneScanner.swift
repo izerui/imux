@@ -38,15 +38,18 @@ private final class OutputBox: @unchecked Sendable {
 /// 独立模式跳转时交给 IDE 的工程目录：从 CLI 的工作目录往上找第一个含 `.idea` 的目录。
 /// 找不到返回 nil——把子目录交给 IDE 会被当成新工程打开。
 public func projectRoot(of cwd: String) -> String? {
-    var url = URL(fileURLWithPath: cwd).standardizedFileURL
+    // 按字符串路径往上走，不用 URL.deletingLastPathComponent：macOS 15 及更早的 Foundation 对 "/" 取上一级
+    // 得到 "/.."，「上一级等于自己就停」永远不成立，会死循环（CI 的 macOS 15 上测试因此卡死）。
+    // NSString 的 deletingLastPathComponent 对 "/" 稳定返回 "/"；另外到 "/" 就直接收手。
+    var path = URL(fileURLWithPath: cwd).standardizedFileURL.path
     while true {
         var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.appendingPathComponent(".idea").path, isDirectory: &isDir), isDir.boolValue {
-            return url.path
+        if FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".idea"), isDirectory: &isDir), isDir.boolValue {
+            return path
         }
-        let parent = url.deletingLastPathComponent()
-        if parent.path == url.path { return nil }
-        url = parent
+        let parent = (path as NSString).deletingLastPathComponent
+        if path == "/" || parent.isEmpty || parent == path { return nil }
+        path = parent
     }
 }
 
