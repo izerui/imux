@@ -58,7 +58,13 @@ class ImuxSettingsUiSourceTest {
         assertTrue("只在新建会话动作的键位变化时刷新", source.contains("if (NEW_SESSION_ACTION_ID in actionIds) refreshShortcut()"))
         assertTrue(source.contains("newSessionShortcut?.text = newSessionShortcutText()"))
         val pluginXml = java.io.File("src/main/resources/META-INF/plugin.xml").readText()
-        assertTrue("动作 id 必须与 plugin.xml 一致", pluginXml.contains("id=\"imux.NewAgentSession\"") && source.contains("NEW_SESSION_ACTION_ID = \"imux.NewAgentSession\""))
+        val shared = java.io.File("src/main/kotlin/com/github/izerui/imux/ShortcutText.kt").readText()
+        assertTrue(
+            "动作 id 必须与 plugin.xml 一致，设置页和「+」菜单共用同一个常量",
+            pluginXml.contains("id=\"imux.NewAgentSession\"") &&
+                shared.contains("NEW_AGENT_SESSION_ACTION_ID = \"imux.NewAgentSession\"") &&
+                source.contains("NEW_SESSION_ACTION_ID = NEW_AGENT_SESSION_ACTION_ID"),
+        )
     }
 
     /** 回复引导词、副驾驶提示词都不开放编辑：页上只留开关，不能再出现文本框或「恢复默认」。 */

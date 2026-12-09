@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>会话轨迹 · 新风格原型</title>
+<style>
+:root{--term:#1e1f22;--card:#2b2d30;--line:#393b40;--fg:#dfe1e5;--gray:#868a91;--chip:#393b40;--blue:#548af7;--warn:#f2c55c;--err:#f75464;--change:#c77dff}
+*{box-sizing:border-box}
+body{margin:0;background:#151618;color:var(--fg);font:13px -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 28px 60px}
+h1{font-size:16px;margin:0 0 4px}.note{color:var(--gray);margin:0 0 14px;line-height:1.7;max-width:1180px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
+.bar button{background:#2b2d30;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+.bar button.on{border-color:#3574f0;background:#2e436e}
+.bar .sep{width:1px;height:20px;background:var(--line);margin:0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:26px 22px}
+.slot h2{font-size:13px;margin:0 0 4px}.slot p{color:var(--gray);margin:0 0 10px;font-size:12px;line-height:1.6;min-height:38px}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.compare .lbl{color:var(--gray);font-size:11px;margin-bottom:4px}
+/* 终端背景 */
+.term{background:var(--term);border:1px solid #2b2d30;border-radius:8px;padding:10px;position:relative}
+/* 卡片 */
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;position:relative}
+.head{position:relative;display:flex;align-items:center;gap:12px;height:52px;padding:0 6px 0 0}
+.band{position:absolute;left:0;top:0;bottom:0;width:64px;background:linear-gradient(120deg,var(--g1),var(--g2));clip-path:polygon(0 0,100% 0,68% 100%,0 100%)}
+.tile{position:relative;margin-left:12px;width:30px;height:30px;border-radius:8px;background:var(--tile);display:grid;place-items:center;color:var(--ac);font-weight:800;font-size:16px;box-shadow:0 1px 4px #0007}
+.ttl{flex:1;min-width:0;padding-left:20px}.ttl b{display:block;font-size:13px}.ttl span{display:block;color:var(--gray);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btns{display:flex;gap:2px}
+.ib{width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:var(--gray);font-size:13px;cursor:default}
+.ib:hover{background:#3c3f45}
+.old .head{height:34px;padding-left:10px}.old .ttl{padding-left:0}.old .ttl b{font-size:13px}
+.old .ib{width:auto;padding:0 3px}.old .ib.big{color:#dfe1e5;font-size:15px}
+.body{padding:12px 14px 14px;min-height:230px;position:relative}
+/* 时间线 */
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:grid;grid-template-columns:38px 16px 1fr auto;align-items:center;gap:6px;height:26px;font-size:12.5px}
+.tl .t{color:var(--gray);font-size:11.5px;text-align:right}
+.tl .d{width:8px;height:8px;border-radius:50%;background:#c9ccd6;justify-self:center;position:relative}
+.tl li:not(:last-child) .d::after{content:"";position:absolute;left:3.5px;top:9px;width:1px;height:17px;background:#4a4d53}
+.tl .chg{color:var(--warn)}.tl .err{color:var(--err)}.tl .rb{color:#6f737a}.tl .side{color:#9da0a8}
+.tag{border:1px solid #c8474f;color:#e5717a;border-radius:4px;font-size:10.5px;padding:0 5px}
+.foot{border-top:1px solid var(--line);color:var(--gray);font-size:11.5px;text-align:center;padding:7px}
+/* 骨架时间线 */
+.sk li{grid-template-columns:38px 16px 1fr}
+.sk .t,.sk .x{height:8px;border-radius:4px;background:#34363b}
+.sk .t{width:30px;justify-self:end}
+.sk .d{background:#45484e}
+.sk.run li .d{animation:lit 3s infinite}
+.sk.run li:nth-child(2) .d{animation-delay:.5s}.sk.run li:nth-child(3) .d{animation-delay:1s}.sk.run li:nth-child(4) .d{animation-delay:1.5s}.sk.run li:nth-child(5) .d{animation-delay:2s}
+@keyframes lit{0%,100%{background:#45484e;box-shadow:none}15%,35%{background:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 25%,transparent)}}
+.center{text-align:center;margin-top:12px}
+.center .big{font-size:13.5px;margin-bottom:4px}.center .sub{color:var(--gray);font-size:12px;line-height:1.6}
+.now{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px;font-size:12.5px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid #4a4d53;border-top-color:var(--ac);animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.el{color:var(--gray)}
+.brandbtn{display:inline-flex;align-items:center;gap:6px;background:var(--btn);color:#fff;border-radius:6px;padding:6px 16px;font-weight:600;font-size:12.5px;margin-top:14px;border:0}
+.ghost{display:inline-block;color:var(--gray);border:1px solid var(--line);border-radius:6px;padding:4px 14px;margin-top:12px;font-size:12px}
+.link{color:var(--blue)}
+/* 横幅 */
+.banner{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:12.5px;position:relative;border-bottom:1px solid var(--line)}
+.banner.w{background:#3d3524}.banner.e{background:#402529}.banner.p{background:#2f3238}
+.banner .grow{flex:1}
+.banner .act{color:var(--blue)}
+.banner .bb{background:var(--btn);color:#fff;border-radius:5px;padding:3px 10px;font-weight:600;font-size:12px}
+.line{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden}
+.line::before{content:"";position:absolute;top:0;bottom:0;width:35%;background:var(--ac);animation:sweep 1.6s ease-in-out infinite}
+@keyframes sweep{0%{left:-35%}100%{left:100%}}
+.errbox{margin:12px auto 0;max-width:330px;background:#352529;border:1px solid #5a2f36;border-radius:6px;padding:8px 10px;color:#e9a3aa;font-size:12px;text-align:left;line-height:1.6}
+/* 报告页头部 */
+.rep{background:#1f1e1d;border-radius:0 0 8px 8px}
+.rhead{position:relative;padding:18px 18px 14px 108px;min-height:96px}
+.rhead .rband{position:absolute;left:0;top:0;bottom:0;width:92px;background:linear-gradient(120deg,var(--g1),var(--g2));clip-path:polygon(0 0,100% 0,60% 100%,0 100%)}
+.rhead .rtile{position:absolute;left:18px;top:20px;width:44px;height:44px;border-radius:10px;background:var(--tile);display:grid;place-items:center;color:var(--ac);font-weight:800;font-size:22px;box-shadow:0 2px 6px #0008}
+.rhead h3{margin:0 0 4px;font-size:18px}
+.rhead .goal{font-size:12.5px;line-height:1.6}.rhead .goal b{color:var(--ac);margin-right:6px}
+.rhead .meta{display:flex;gap:10px;align-items:center;color:var(--gray);font-size:11.5px;margin-top:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border-radius:99px;font-weight:600;color:#6aa2ff;background:#3b82f622}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.rhead.emb{padding:14px 18px 12px;min-height:0}.rhead.emb h3{font-size:16px}
+.oldhead{padding:16px 18px 12px}.oldhead h3{margin:0 0 4px;font-size:18px}.oldhead .goal b{color:#c96442;margin-right:6px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 18px 16px}
+.cards div{background:#2a2927;border:1px solid #3a3936;border-radius:8px;padding:8px 10px}
+.cards b{display:block;font-size:17px}.cards span{color:var(--gray);font-size:11px}
+.legend{margin-top:30px;color:var(--gray);line-height:1.8;max-width:1180px;font-size:12.5px}
+.legend b{color:var(--fg)}
+</style></head><body>
+<h1>会话轨迹 · 按新风格重做的原型</h1>
+<p class="note">按「审查一次」「先聊再做」「会话信息」已经在用的做法：左上角斜切品牌色条 + 智能体图标块，主按钮用品牌色，右上角按钮统一 24×24、同一种灰。
+时间线里表示含义的颜色（黄色需求变更、红色报错、灰色回滚 / 旁支）<b>一律不动</b>，品牌色只用在色条、进度、主按钮上。上面切换智能体看三种颜色。文案都取自插件现有的中文文案。</p>
+<div class="bar"><span style="color:var(--gray)">智能体：</span>
+ <button data-a="claude" class="on">Claude Code</button><button data-a="codex">Codex</button><button data-a="pi">Pi</button>
+</div>
+<div class="grid" id="grid"></div>
+<div class="legend">
+<b>改动要点</b><br>
+1. <b>标题栏</b>：老样子只有「会话轨迹」四个字和三个大小、亮度不一的按钮；新版左边是品牌色条和智能体图标，第二行写会话标题，右边三个按钮（更新、在浏览器打开、收起）同样大小、同一种灰，和会话信息页一致。<br>
+2. <b>还没生成</b>：原来一行字加蓝色链接；新版画一条淡色的时间线骨架，说明这是什么、要多久，主按钮「生成轨迹」用品牌色。<br>
+3. <b>第一次生成中</b>：原来一个转圈加一行字；新版骨架上的圆点按品牌色依次亮起（右上角图标生成时就是这个动画），下面写当前动作和已用秒数，「取消」改成按钮。<br>
+4. <b>有旧报告、在更新</b>：横幅底部多一条品牌色流动细线，和终端顶部进度条同一种做法；下面照常显示旧报告。<br>
+5. <b>生成失败</b>：失败原因放进一个红色框里写清楚，「重试」改成品牌色按钮。<br>
+6. <b>报告页头部</b>：在浏览器里单独打开时加品牌色斜条 + 智能体图标；嵌在卡片里时卡片头已经有了，不重复画；「目标」等强调色跟智能体走——现在不管哪个智能体都是 Claude 的橙色，这是错的，这次一起修。正文的卡片、改动、验证几块不动。
+</div>
+<script>
+const AG={
+ claude:{name:'Claude Code',ac:'#D97757',g1:'#E8916F',g2:'#9C4A35',tile:'#1e1f22',btn:'#A9503A',ic:'✳'},
+ codex:{name:'Codex',ac:'#10A37F',g1:'#5BC7A6',g2:'#0B5E4B',tile:'#ffffff',btn:'#0B7A5F',ic:'◎'},
+ pi:{name:'Pi',ac:'#C9CCD6',g1:'#E9EBF0',g2:'#6F7480',tile:'#1e1f22',btn:'#4A4F5A',ic:'π'},
+};
+let cur='claude';
+const TITLE='登录接口限流';
+const head=a=>`<div class="head"><div class="band"></div><div class="tile">${a.ic}</div>
+ <div class="ttl"><b>会话轨迹</b><span>${a.name} · ${TITLE}</span></div>
+ <div class="btns"><span class="ib" title="更新轨迹">↻</span><span class="ib" title="在浏览器中打开">↗</span><span class="ib" title="收起">⇥</span></div></div>`;
+const oldHead=`<div class="head"><div class="ttl"><b>会话轨迹</b></div><div class="btns"><span class="ib big">↻</span><span class="ib">↗</span><span class="ib">⇥</span></div></div>`;
+const TL=`<ul class="tl">
+<li><span class="t">10:12</span><span class="d"></span><span>明确目标：登录接口按 IP 限流，每分钟 10 次</span><span></span></li>
+<li><span class="t">10:18</span><span class="d"></span><span>新增 RateLimiter，接入登录过滤器</span><span></span></li>
+<li><span class="t">10:25</span><span class="d" style="background:var(--warn)"></span><span class="chg">需求变更：改为按账号 + IP 双维度限流</span><span></span></li>
+<li><span class="t">10:31</span><span class="d" style="background:#6f737a"></span><span class="rb">尝试用 Redis 共享计数</span><span class="tag">已回滚</span></li>
+<li><span class="t">10:44</span><span class="d" style="background:var(--err)"></span><span class="err">并发测试发现计数竞态</span><span></span></li>
+<li><span class="t">10:52</span><span class="d"></span><span>改用原子计数，并发测试通过</span><span></span></li>
+<li><span class="t">11:10</span><span class="d" style="background:#548af7"></span><span>正在补充多实例部署的说明</span><span></span></li></ul>`;
+const SK=run=>`<ul class="tl sk ${run?'run':''}">${[60,80,50,72,40].map(w=>`<li><span class="t"></span><span class="d"></span><span class="x" style="width:${w}%"></span></li>`).join('')}</ul>`;
+const report=(a,standalone)=>`<div class="rep">${standalone?`<div class="rhead"><div class="rband"></div><div class="rtile">${a.ic}</div>`:`<div class="rhead emb">`}
+ <h3>${TITLE}</h3><div class="goal"><b>目标</b>登录接口按账号 + IP 双维度限流，多实例部署时阈值不被放大</div>
+ <div class="meta"><span class="pill">进行中</span><span>imux</span><span>${a.name}</span><span>生成于 12月10日 11:12</span></div></div>
+ <div class="cards"><div><b>6</b><span>改动文件</span></div><div><b>58 分</b><span>会话时长</span></div><div><b style="color:var(--err)">1</b><span>报错</span></div><div><b>1</b><span>回滚</span></div></div></div>`;
+const oldReport=`<div class="rep"><div class="oldhead"><h3>${TITLE}</h3><div class="goal"><b>目标</b>登录接口按账号 + IP 双维度限流，多实例部署时阈值不被放大</div>
+ <div class="rhead meta" style="padding:0;min-height:0;margin-top:8px;display:flex;gap:10px;color:var(--gray);font-size:11.5px"><span class="pill">进行中</span><span>imux</span><span>${'${agent}'}</span></div></div>
+ <div class="cards"><div><b>6</b><span>改动文件</span></div><div><b>58 分</b><span>会话时长</span></div><div><b style="color:var(--err)">1</b><span>报错</span></div><div><b>1</b><span>回滚</span></div></div></div>`;
+function states(a){return [
+ {t:'1 · 还没生成',p:'点开面板、还没有轨迹时。原来只有一行字和一个蓝色链接。',
+  n:`<div class="card">${head(a)}<div class="body">${SK(false)}<div class="center"><div class="big">还没有会话轨迹</div><div class="sub">把整段会话浓缩成一条按时间排列的进展时间线<br>由 ${a.name} 读完会话记录后总结，通常一到几分钟</div><button class="brandbtn">生成轨迹</button></div></div></div>`},
+ {t:'2 · 第一次生成中',p:'原来只有居中一个转圈、一行字和「取消」链接。新版骨架圆点按品牌色依次亮起。',
+  n:`<div class="card">${head(a)}<div class="body">${SK(true)}<div class="now"><span class="spin"></span><span>读取 session.jsonl</span><span class="el">· 42 秒</span></div><div class="center"><span class="ghost">取消</span></div></div></div>`},
+ {t:'3 · 有旧报告、在更新',p:'横幅底部一条品牌色流动细线（不知道进度百分比，所以是来回流动，不伪造百分比），下面照常显示旧报告。',
+  n:`<div class="card">${head(a)}<div class="banner p"><span class="spin"></span><span class="grow">正在整理时间线… <span class="el">18 秒</span></span><span class="act">取消</span><div class="line"></div></div>${report(a)}</div>`},
+ {t:'4 · 生成失败',p:'失败原因写进红框；「重试」是品牌色主按钮。已有旧报告时则是横幅 + 旧报告（同 3 的版式，红底）。',
+  n:`<div class="card">${head(a)}<div class="body">${SK(false)}<div class="center"><div class="big">摘要生成失败</div><div class="errbox">AI 响应超时，可能是会话内容过长。可以稍后重试；会话越长需要的时间越多。</div><button class="brandbtn">重试</button></div></div></div>`},
+ {t:'5 · 已过期',p:'会话有新进展。横幅保持黄色提示底（这是警示语义，不换成品牌色），「更新报告」做成品牌色小按钮。',
+  n:`<div class="card">${head(a)}<div class="banner w"><span style="color:var(--warn)">⚠</span><span class="grow">会话有新进展</span><span class="bb">更新报告</span></div>${report(a)}</div>`},
+ {t:'6 · 报告页头部：前后对比',p:'现在：强调色（「目标」两个字）不管哪个智能体都写死为 Claude 橙。新版：强调色跟智能体走；嵌在卡片里时不重复画色条，单独在浏览器打开时才带色条和图标。',
+  n:`<div class="compare" style="grid-template-columns:1fr 1fr 1.25fr"><div><div class="lbl">现在（卡片里）</div><div class="card old">${oldHead}${oldReport.replace('${agent}',a.name)}</div></div><div><div class="lbl">新版（卡片里）：色条只在卡片头出现一次，报告头不再重复</div><div class="card">${head(a)}${report(a,false)}</div></div><div><div class="lbl">新版（在浏览器中单独打开）：没有卡片头，报告自己带色条和图标</div><div class="card">${report(a,true)}</div></div></div>`},
+ {t:'7 · 时间线本身（不动）',p:'报告页里的时间线：黄色变更、红色报错、灰色回滚保持原样，只是放进新的卡片外壳里。',
+  n:`<div class="card">${head(a)}<div class="body" style="min-height:0">${TL}</div><div class="foot">共 7 个节点 · 主线 6 · 旁支 0 · 进行中</div></div>`},
+]}
+function render(){const a=AG[cur];const r=document.documentElement.style;['ac','g1','g2','tile','btn'].forEach(k=>r.setProperty('--'+k,a[k]));
+ document.getElementById('grid').innerHTML=states(a).map(s=>`<div class="slot"${s.t.startsWith('6')?' style="grid-column:1/-1"':''}><h2>${s.t}</h2><p>${s.p}</p><div class="term">${s.n}</div></div>`).join('')}
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{cur=b.dataset.a;document.querySelectorAll('[data-a]').forEach(x=>x.classList.toggle('on',x==b));render()});
+render();
+</script></body></html>

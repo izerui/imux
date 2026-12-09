@@ -383,7 +383,7 @@ internal object NewSessionLauncher {
             heading = header(agent, agent.displayName, agent.vendor, titleIsPrimary = true),
             meta = meta,
             extra = activity,
-            cta = BrandButton(agent, ImuxBundle.message("new.session.launcher.new", agent.displayName), onActivate),
+            cta = BrandButton(agent, ImuxBundle.message("new.session.launcher.new", agent.displayName), onClick = onActivate),
         )
     }
 
@@ -409,7 +409,7 @@ internal object NewSessionLauncher {
                 ),
             meta = meta,
             extra = null,
-            cta = BrandButton(agent, ImuxBundle.message("new.session.launcher.resume"), onActivate),
+            cta = BrandButton(agent, ImuxBundle.message("new.session.launcher.resume"), onClick = onActivate),
         )
     }
 

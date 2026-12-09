@@ -4,7 +4,6 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
-import com.intellij.openapi.actionSystem.Separator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,32 +53,41 @@ class NewSessionPopupTest {
     // ---- 工具窗口「+」菜单 ----
 
     @Test
-    fun `加号菜单右侧写厂商且只有上次用过的那个注明上次使用`() {
-        val agents =
-            newSessionPopupGroup(listOf(AgentType.CLAUDE, AgentType.CODEX), AgentType.CODEX, {}, {})
-                .childActionsOrStubs.filterIsInstance<AgentChoiceAction>()
-
-        assertEquals(listOf(AgentType.CLAUDE, AgentType.CODEX), agents.map { it.agentType })
-        assertEquals("Anthropic", agents[0].secondaryText)
-        assertEquals(ImuxBundle.message("new.session.popup.vendor.last.used", "OpenAI"), agents[1].secondaryText)
+    fun `双击修饰键的快捷键写明双击哪个键，Mac 与 Windows、Linux 各写各的键名`() {
+        fun dbl(stroke: String) =
+            com.intellij.openapi.actionSystem.KeyboardModifierGestureShortcut.newInstance(
+                com.intellij.openapi.actionSystem.KeyboardGestureAction.ModifierType.dblClick,
+                javax.swing.KeyStroke.getKeyStroke(stroke),
+            )
+        assertEquals("Mac 默认", ImuxBundle.message("shortcut.double.press", "⌘"), com.github.izerui.imux.shortcutText(dbl("meta META"), mac = true))
+        assertEquals("Windows 默认", ImuxBundle.message("shortcut.double.press", "Ctrl"), com.github.izerui.imux.shortcutText(dbl("control CONTROL"), mac = false))
+        assertEquals("Linux 默认", ImuxBundle.message("shortcut.double.press", "Alt"), com.github.izerui.imux.shortcutText(dbl("alt ALT"), mac = false))
+        assertEquals("Mac 上改成双击 Option", ImuxBundle.message("shortcut.double.press", "⌥"), com.github.izerui.imux.shortcutText(dbl("alt ALT"), mac = true))
+        val hold =
+            com.intellij.openapi.actionSystem.KeyboardModifierGestureShortcut.newInstance(
+                com.intellij.openapi.actionSystem.KeyboardGestureAction.ModifierType.hold,
+                javax.swing.KeyStroke.getKeyStroke("control CONTROL"),
+            )
+        assertEquals("按住手势", ImuxBundle.message("shortcut.hold", "Ctrl"), com.github.izerui.imux.shortcutText(hold, mac = false))
     }
 
     @Test
-    fun `加号菜单末尾是管理智能体，点智能体与点管理各走各的回调`() {
+    fun `加号菜单只有智能体，点一项就选中那个智能体`() {
         val chosen = mutableListOf<AgentType>()
-        var managed = 0
-        val children =
-            newSessionPopupGroup(listOf(AgentType.CLAUDE, AgentType.CODEX), null, { chosen += it }, { managed++ })
-                .childActionsOrStubs.toList()
+        val children = agentActionGroup(listOf(AgentType.CLAUDE, AgentType.CODEX)) { chosen += it }.childActionsOrStubs.toList()
 
-        assertTrue(children[children.size - 2] is Separator)
-        val manage = children.last() as ManageAgentsAction
-        assertEquals(ImuxBundle.message("new.session.popup.manage"), manage.templatePresentation.text)
-
-        children.filterIsInstance<AgentChoiceAction>()[1].perform()
+        assertTrue("没有分隔线和管理智能体，全是智能体", children.all { it is AgentChoiceAction })
+        assertEquals(listOf(AgentType.CLAUDE, AgentType.CODEX), children.map { (it as AgentChoiceAction).agentType })
+        (children[1] as AgentChoiceAction).perform()
         assertEquals(listOf(AgentType.CODEX), chosen)
-        manage.perform()
-        assertEquals(1, managed)
+    }
+
+    @Test
+    fun `加号菜单不显示数字编号和底部提示，打字筛选`() {
+        val code = java.io.File("src/main/kotlin/com/github/izerui/imux/toolwindow/NewSessionPopup.kt").readText()
+        val create = code.substringAfter("private fun create(").substringBefore("private fun enabledAgents()")
+        assertTrue("用快速搜索而不是数字编号", create.contains("JBPopupFactory.ActionSelectionAid.SPEEDSEARCH"))
+        assertFalse("不设底部提示", code.contains("setAdText"))
     }
 
     // ---- 启动器的内容 ----

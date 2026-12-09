@@ -382,10 +382,17 @@ class ProgressOverviewTest {
     private fun labelTexts(c: java.awt.Component) =
         allComponents(c).filterIsInstance<javax.swing.JLabel>().mapNotNull { it.text }
 
+    private fun brandButtons(c: java.awt.Component) = allComponents(c).filterIsInstance<com.github.izerui.imux.icons.BrandButton>()
+
+    private fun click(button: com.github.izerui.imux.icons.BrandButton) =
+        button.mouseListeners.forEach {
+            it.mouseClicked(java.awt.event.MouseEvent(button, java.awt.event.MouseEvent.MOUSE_CLICKED, 0L, 0, 1, 1, 1, false, java.awt.event.MouseEvent.BUTTON1))
+        }
+
     @Test
-    fun `无旧结果的失败视图显示错误信息并可重新生成`() {
+    fun `无旧结果的失败视图显示错误信息并可重试`() {
         var clicks = 0
-        val panel = buildErrorPanel("CLI 退出码 1") { clicks++ }
+        val panel = buildErrorPanel("CLI 退出码 1", AgentType.CODEX) { clicks++ }
 
         assertTrue(labelTexts(panel).contains(ImuxBundle.message("action.overview.failed")))
         assertEquals(
@@ -393,33 +400,100 @@ class ProgressOverviewTest {
             "CLI 退出码 1",
             allComponents(panel).filterIsInstance<javax.swing.JTextArea>().single().text,
         )
-        allComponents(panel).filterIsInstance<com.intellij.ui.components.ActionLink>().single().doClick()
+        val retry = brandButtons(panel).single()
+        assertEquals(ImuxBundle.message("action.overview.notice.retry"), retry.text)
+        assertEquals("重试按钮用会话智能体的品牌色", AgentType.CODEX, retry.agent)
+        click(retry)
         assertEquals(1, clicks)
     }
 
     @Test
     fun `失败横幅带上错误信息并可重新生成`() {
         var clicks = 0
-        val banner = buildFailedBanner("超时") { clicks++ }
+        val banner = buildFailedBanner("超时", AgentType.CLAUDE) { clicks++ }
 
         assertTrue(labelTexts(banner).contains(ImuxBundle.message("action.overview.failed.banner", "超时")))
-        allComponents(banner).filterIsInstance<com.intellij.ui.components.ActionLink>().single().doClick()
+        click(brandButtons(banner).single())
         assertEquals(1, clicks)
     }
 
     @Test
-    fun `提示视图按需带操作链接`() {
+    fun `提示视图按需带品牌色操作按钮`() {
         var clicks = 0
-        val withAction = buildHintPanel("还没有轨迹", "生成轨迹" to { clicks++ })
-        val link = allComponents(withAction).filterIsInstance<com.intellij.ui.components.ActionLink>().single()
-        assertEquals("生成轨迹", link.text)
-        assertTrue("链接不应抢走终端焦点", !link.isFocusable)
-        link.doClick()
+        val withAction = buildHintPanel("会话刚开始", AgentType.PI, "更新报告" to { clicks++ })
+        val button = brandButtons(withAction).single()
+        assertEquals("更新报告", button.text)
+        assertEquals(AgentType.PI, button.agent)
+        assertTrue("按钮不应抢走终端焦点", !button.isFocusable)
+        click(button)
         assertEquals(1, clicks)
 
-        val plain = buildHintPanel("会话尚未保存", null)
+        val plain = buildHintPanel("会话尚未保存", AgentType.PI, null)
         assertTrue(labelTexts(plain).any { it.contains("会话尚未保存") })
-        assertTrue(allComponents(plain).none { it is com.intellij.ui.components.ActionLink })
+        assertTrue(brandButtons(plain).isEmpty())
+    }
+
+    @Test
+    fun `还没生成时显示骨架、标题、说明和生成轨迹按钮`() {
+        var clicks = 0
+        val panel = buildEmptyPanel(AgentType.CLAUDE) { clicks++ }
+
+        assertEquals(1, allComponents(panel).filterIsInstance<TrailSkeleton>().size)
+        assertTrue(labelTexts(panel).contains(ImuxBundle.message("action.overview.empty.title")))
+        assertTrue(labelTexts(panel).any { it.contains(com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(ImuxBundle.message("action.overview.empty"))) })
+        val button = brandButtons(panel).single()
+        assertEquals(ImuxBundle.message("action.overview.generate"), button.text)
+        click(button)
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun `第一次生成中骨架在动、写出进度，取消可点`() {
+        var cancels = 0
+        val row = LoadingRow().apply { update("读取 session.jsonl", 42) }
+        val panel = buildLoadingPanel(AgentType.CODEX, row) { cancels++ }
+
+        val skeleton = allComponents(panel).filterIsInstance<TrailSkeleton>().single()
+        assertTrue("生成中有一行亮着", skeleton.litRow(0L) >= 0)
+        assertTrue(labelTexts(panel).contains("读取 session.jsonl"))
+        allComponents(panel).filterIsInstance<javax.swing.JButton>().single { it.text == ImuxBundle.message("action.overview.cancel") }.doClick()
+        assertEquals(1, cancels)
+        assertEquals("还没生成时骨架不动", -1, TrailSkeleton(AgentType.CODEX, animated = false).litRow(0L))
+    }
+
+    @Test
+    fun `卡片压到最矮时，生成轨迹和取消按钮都完整可见`() = onEdt {
+        val minHeight = com.github.izerui.imux.terminal.TrailSizeSetting.COMPACT_HEIGHT
+        val cases = mapOf(
+            "还没生成" to { buildEmptyPanel(AgentType.CLAUDE) {} },
+            "第一次生成中" to { buildLoadingPanel(AgentType.CLAUDE, LoadingRow().apply { update("读取 a.jsonl", 3) }) {} },
+        )
+        for ((case, make) in cases) {
+            val root = make()
+            val host = layoutOffscreen(root, 300, minHeight)
+            val button = (brandButtons(root) + allComponents(root).filterIsInstance<javax.swing.JButton>()).single()
+            val rect = javax.swing.SwingUtilities.convertRectangle(button.parent, button.bounds, host)
+            assertTrue("$case：按钮必须完整落在 ${minHeight}px 高的卡片内：$rect", java.awt.Rectangle(0, 0, host.width, host.height).contains(rect))
+            assertTrue("$case：按钮不能被压扁：$rect", button.height >= button.preferredSize.height)
+        }
+    }
+
+    @Test
+    fun `骨架动画和流动线在没显示时不跑计时器`() = onEdt {
+        val skeleton = TrailSkeleton(AgentType.CLAUDE, animated = true)
+        val line = SweepLine(AgentType.CLAUDE)
+        // 组件没挂到窗口上、看不见：计时器不该启动（卡片收起时就是这种情况）
+        javax.swing.JPanel().apply { add(skeleton); add(line) }
+        assertNotNull("动画骨架有计时器", skeleton.ticker)
+        assertFalse("骨架没显示时不跑", skeleton.ticker!!.isRunning)
+        assertFalse("流动线没显示时不跑", line.ticker.isRunning)
+        assertNull("静止的骨架没有计时器", TrailSkeleton(AgentType.CLAUDE, animated = false).ticker)
+    }
+
+    @Test
+    fun `更新中的横幅底边有品牌色流动线`() {
+        val (banner, _) = buildProgressBanner(AgentType.PI) {}
+        assertEquals(1, allComponents(banner).filterIsInstance<SweepLine>().size)
     }
 
     // ── 实际时间线布局（离屏、EDT） ──
@@ -467,8 +541,7 @@ class ProgressOverviewTest {
         val host = layoutOffscreen(root, width, 400)
         val banner = (root.layout as java.awt.BorderLayout).getLayoutComponent(java.awt.BorderLayout.NORTH)
         assertNotNull("$case：应有横幅", banner)
-        val link = allComponents(banner).filterIsInstance<com.intellij.ui.components.ActionLink>()
-            .single { it.text == ImuxBundle.message("action.overview.report.update") }
+        val link = brandButtons(banner).single { it.text == ImuxBundle.message("action.overview.report.update") }
 
         val linkRect = javax.swing.SwingUtilities.convertRectangle(link.parent, link.bounds, host)
         val bannerRect = javax.swing.SwingUtilities.convertRectangle(banner.parent, banner.bounds, host)
@@ -479,7 +552,7 @@ class ProgressOverviewTest {
 
         // 链接紧跟在文字后面，而不是推到横幅最右侧；文字过长时截断的是文字
         val text = allComponents(banner).filterIsInstance<javax.swing.JLabel>()
-            .single { it !is com.intellij.ui.components.ActionLink && it.icon == null }
+            .single { it.parent === link.parent && it.icon == null }
         assertEquals(
             "链接应紧跟文字：$where text=${text.bounds}",
             text.x + text.width + com.intellij.util.ui.JBUI.scale(6),
@@ -488,12 +561,12 @@ class ProgressOverviewTest {
     }
 
     @Test
-    fun `窄卡片里失败、过期、保存失败横幅的更新报告链接都完整可见`() = onEdt {
+    fun `窄卡片里失败、过期、保存失败横幅的更新报告按钮都完整可见`() = onEdt {
         val banners = mapOf(
-            "失败" to { buildFailedBanner(longCliError) {} },
-            "过期" to { buildStaleBanner(ImuxBundle.message("action.overview.report.stale")) {} },
-            "格式升级" to { buildStaleBanner(ImuxBundle.message("action.overview.report.legacy")) {} },
-            "保存失败" to { buildSaveFailedBanner {} },
+            "失败" to { buildFailedBanner(longCliError, AgentType.CLAUDE) {} },
+            "过期" to { buildStaleBanner(ImuxBundle.message("action.overview.report.stale"), AgentType.CLAUDE) {} },
+            "格式升级" to { buildStaleBanner(ImuxBundle.message("action.overview.report.legacy"), AgentType.CLAUDE) {} },
+            "保存失败" to { buildSaveFailedBanner(AgentType.CLAUDE) {} },
         )
         for (width in listOf(240, 360)) {
             for ((case, banner) in banners) {
@@ -509,7 +582,7 @@ class ProgressOverviewTest {
     @Test
     fun `窄卡片里进度条的取消链接完整可见`() = onEdt {
         for (width in listOf(240, 360)) {
-            val (banner, row) = buildProgressBanner {}
+            val (banner, row) = buildProgressBanner(AgentType.CLAUDE) {}
             row.update("Reading session.jsonl", 42)
             val root = javax.swing.JPanel(java.awt.BorderLayout()).apply {
                 add(banner, java.awt.BorderLayout.NORTH)
@@ -528,10 +601,9 @@ class ProgressOverviewTest {
     fun `没有旧结果时超长报错也不会把重新生成挤出卡片`() = onEdt {
         val stackTrace = (1..80).joinToString("\n") { "    at com.example.cli.Runner.step$it(Runner.kt:$it)" }
         for (width in listOf(240, 360)) {
-            val root = buildErrorPanel("codex exited with code 1\n$stackTrace") {}
+            val root = buildErrorPanel("codex exited with code 1\n$stackTrace", AgentType.CODEX) {}
             val host = layoutOffscreen(root, width, 200)
-            val link = allComponents(root).filterIsInstance<com.intellij.ui.components.ActionLink>()
-                .single { it.text == ImuxBundle.message("action.overview.report.update") }
+            val link = brandButtons(root).single { it.text == ImuxBundle.message("action.overview.notice.retry") }
             val linkRect = javax.swing.SwingUtilities.convertRectangle(link.parent, link.bounds, host)
             val where = "@ ${width}px：link=$linkRect host=${host.size}"
             assertTrue("链接不能被压扁：$where", link.width >= link.preferredSize.width && link.height >= link.preferredSize.height)

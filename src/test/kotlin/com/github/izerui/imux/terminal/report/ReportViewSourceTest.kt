@@ -48,4 +48,13 @@ class ReportViewSourceTest {
         org.junit.Assert.assertFalse("JCEF 内部页面", shouldOpenExternally(report, "file:///jbcefbrowser/error.html", userGesture = true))
         org.junit.Assert.assertFalse("还没加载报告时的初始导航", shouldOpenExternally(null, "about:blank", userGesture = false))
     }
+
+    @Test
+    fun `卡片里加载报告带 embedded 参数，页内锚点仍留在卡片里`() {
+        val file = java.nio.file.Path.of("/p/.imux/reports/s1.html")
+        val url = embeddedUrl(file)
+        assertEquals(file.toUri().toString() + "?embedded", url)
+        org.junit.Assert.assertFalse("带参数的页内锚点", shouldOpenExternally(url, "$url#changes", userGesture = true))
+        assertTrue("别的本地文件照样交给外部", shouldOpenExternally(url, "file:///p/.imux/reports/s2.html", userGesture = true))
+    }
 }

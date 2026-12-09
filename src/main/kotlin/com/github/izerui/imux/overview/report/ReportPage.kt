@@ -1,5 +1,7 @@
 package com.github.izerui.imux.overview.report
 
+import com.github.izerui.imux.icons.AgentBrand
+import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.overview.safeSessionFileName
 import com.github.izerui.imux.project.ensureImuxIgnored
 import com.google.gson.GsonBuilder
@@ -13,8 +15,14 @@ import java.time.Instant
 /** 内置报告模板在类路径上的位置。 */
 internal const val REPORT_TEMPLATE = "/report/session-report.html"
 
-/** 报告页里由插件填的会话信息。 */
-internal data class ReportSession(val title: String, val agent: String, val project: String, val generatedAt: Instant)
+/** 报告页里由插件填的会话信息。[agentType] 决定页面的品牌色和头部图标；不知道是哪个智能体时为 null，页面用默认配色、不画色条。 */
+internal data class ReportSession(
+    val title: String,
+    val agent: String,
+    val project: String,
+    val generatedAt: Instant,
+    val agentType: AgentType? = null,
+)
 
 /**
  * 一次写报告文件的结果：[changed] 为 false 表示内容与已有文件相同，没有重写；[digest] 是文件此刻内容的摘要。
@@ -48,12 +56,40 @@ internal fun pageDataJson(report: SessionReport, lang: String, session: ReportSe
             addProperty("project", session.project)
             addProperty("generatedAt", session.generatedAt.toString())
         })
+        session.agentType?.let { add("brand", brandJson(it)) }
         report.facts.durationMinutes?.let { minutes -> add("stats", JsonObject().apply { addProperty("durationMinutes", minutes) }) }
         // 没统计到就不写：页面不显示改动文件数与列表，不把「不知道」显示成 0
         report.facts.files?.let { add("files", GSON.toJsonTree(it)) }
         agentReportJson(report).entrySet().forEach { (key, value) -> add(key, value) }
     }
     return GSON.toJson(data)
+}
+
+/**
+ * 页面的品牌色与头部图标，取自 [AgentBrand]，与 IDE 里的色带、按钮同一张色表；亮 / 暗两套都给，页面跟随主题切换。
+ * 图标内联成 data URI：报告文件要能单独在浏览器里打开，不能引用插件里的资源。
+ */
+internal fun brandJson(agent: AgentType): JsonObject =
+    JsonObject().apply {
+        val accent = AgentBrand.accentShade(agent)
+        val (from, to) = AgentBrand.gradientShades(agent)
+        addProperty("id", agent.name.lowercase())
+        addProperty("accent", accent.lightHex())
+        addProperty("accentDark", accent.darkHex())
+        addProperty("bandFrom", from.lightHex())
+        addProperty("bandFromDark", from.darkHex())
+        addProperty("bandTo", to.lightHex())
+        addProperty("bandToDark", to.darkHex())
+        agentIconDataUri(agent, dark = false)?.let { addProperty("icon", it) }
+        agentIconDataUri(agent, dark = true)?.let { addProperty("iconDark", it) }
+    }
+
+/** 智能体图标（2 倍图）转成 data URI；暗色没有单独的图就用亮色那张。资源缺失返回 null，页面就不画图标。 */
+private fun agentIconDataUri(agent: AgentType, dark: Boolean): String? {
+    val name = agent.name.lowercase()
+    val candidates = if (dark) listOf("/icons/${name}@2x_dark.png", "/icons/${name}@2x.png") else listOf("/icons/${name}@2x.png")
+    val bytes = candidates.firstNotNullOfOrNull { path -> AgentBrand::class.java.getResourceAsStream(path)?.use { it.readBytes() } } ?: return null
+    return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes)
 }
 
 /**

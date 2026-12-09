@@ -334,7 +334,8 @@ class ProgressOverviewService(
         val report = result.report ?: return null
         val root = project.basePath?.let(Path::of) ?: return null
         val session = SessionMonitor.getInstance(project).model.sessionOf(sessionKey)
-        val reportSession = ReportSession(session?.title.orEmpty(), session?.agentType?.displayName.orEmpty(), project.name, result.generatedAt)
+        val reportSession =
+            ReportSession(session?.title.orEmpty(), session?.agentType?.displayName.orEmpty(), project.name, result.generatedAt, session?.agentType)
         return runCatching {
             writeReportFile(root, sessionKey, renderReportPage(reportTemplate, pageDataJson(report, ImuxBundle.currentLanguage().id, reportSession)))
         }.onFailure { LOG.warn("会话报告写入失败 sessionKey=$sessionKey", it) }.getOrNull()

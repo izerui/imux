@@ -23,10 +23,14 @@ import javax.swing.SwingConstants
  *
  * 平台按钮只有默认蓝与普通两种底色，画不出各智能体的品牌色，所以自己画底；不拿焦点，键盘上由所在弹窗的回车触发。
  * [agent] 与 [text] 可改：审查弹层里换审查者、勾结对时按钮跟着变。
+ * [showKey] 为 false 时不画回车键帽：所在界面没有绑定回车（例如叠在终端上的会话轨迹卡片），画了会误导。
+ * [compact] 是横幅里用的小号：上下内边距收窄。
  */
 internal class BrandButton(
     agent: AgentType,
     text: String,
+    showKey: Boolean = true,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) : JBPanel<BrandButton>(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)) {
     private var hovered = false
@@ -53,9 +57,9 @@ internal class BrandButton(
 
     init {
         isOpaque = false
-        border = JBUI.Borders.empty(6, 12)
+        border = if (compact) JBUI.Borders.empty(2, 10) else JBUI.Borders.empty(6, 12)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        add(badge)
+        if (showKey) add(badge)
         add(label)
         addMouseListener(
             object : MouseAdapter() {

@@ -12,20 +12,33 @@ import java.awt.Color
  * 暗色主题下按钮用浅底深字。
  */
 object AgentBrand {
-    fun accent(agent: AgentType): Color =
+    /** 一种颜色的亮 / 暗两套取值。IDE 里包成 [JBColor]；会话报告页（网页）直接用这两个十六进制值，保证两边同一张色表。 */
+    data class Shade(val light: Int, val dark: Int) {
+        fun color(): Color = JBColor(light, dark)
+
+        fun lightHex(): String = "#%06X".format(light)
+
+        fun darkHex(): String = "#%06X".format(dark)
+    }
+
+    fun accentShade(agent: AgentType): Shade =
         when (agent) {
-            AgentType.CLAUDE -> JBColor(0xC96442, 0xD97757)
-            AgentType.CODEX -> JBColor(0x0E8A6C, 0x10A37F)
-            AgentType.PI -> JBColor(0x5B606B, 0xC9CCD6)
+            AgentType.CLAUDE -> Shade(0xC96442, 0xD97757)
+            AgentType.CODEX -> Shade(0x0E8A6C, 0x10A37F)
+            AgentType.PI -> Shade(0x5B606B, 0xC9CCD6)
         }
 
+    fun accent(agent: AgentType): Color = accentShade(agent).color()
+
     /** 斜切色带的渐变两端：左上浅、右下深。 */
-    fun gradient(agent: AgentType): Pair<Color, Color> =
+    fun gradientShades(agent: AgentType): Pair<Shade, Shade> =
         when (agent) {
-            AgentType.CLAUDE -> JBColor(0xE8916F, 0xE8916F) to JBColor(0xA9503A, 0x9C4A35)
-            AgentType.CODEX -> JBColor(0x5BC7A6, 0x5BC7A6) to JBColor(0x0B6B53, 0x0B5E4B)
-            AgentType.PI -> JBColor(0x9AA0AB, 0xE9EBF0) to JBColor(0x3C404A, 0x6F7480)
+            AgentType.CLAUDE -> Shade(0xE8916F, 0xE8916F) to Shade(0xA9503A, 0x9C4A35)
+            AgentType.CODEX -> Shade(0x5BC7A6, 0x5BC7A6) to Shade(0x0B6B53, 0x0B5E4B)
+            AgentType.PI -> Shade(0x9AA0AB, 0xE9EBF0) to Shade(0x3C404A, 0x6F7480)
         }
+
+    fun gradient(agent: AgentType): Pair<Color, Color> = gradientShades(agent).let { (from, to) -> from.color() to to.color() }
 
     fun buttonBackground(agent: AgentType): Color =
         when (agent) {

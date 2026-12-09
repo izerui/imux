@@ -9,7 +9,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ToggleAction
-import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.keymap.impl.ui.KeymapPanel
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.options.ex.Settings
@@ -41,17 +40,6 @@ internal fun openShortcutSettings(
         }
     }
 }
-
-/**
- * 当前键位方案里 [actionId] 的全部快捷键，写成人看的文字（「双击 ⌘」这类手势也算）；一个都没有时返回 null。
- *
- * 不用 `KeymapUtil.getShortcutTextOrNull(actionId)`：它只取普通按键，会把新建会话的双击手势漏掉。
- */
-internal fun activeShortcutText(actionId: String): String? =
-    KeymapUtil.getActiveKeymapShortcuts(actionId).shortcuts
-        .takeIf { it.isNotEmpty() }
-        ?.let(KeymapUtil::getShortcutsText)
-        ?.takeIf { it.isNotBlank() }
 
 private fun clearKeymapFilters(keymap: KeymapPanel) {
     // showOption 只清文字与按键筛选。262 的 KeymapEdit 工具栏以警告图标表示系统

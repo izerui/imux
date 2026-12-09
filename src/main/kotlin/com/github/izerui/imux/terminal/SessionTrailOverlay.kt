@@ -1,14 +1,18 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.AgentBrand
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.LoadingRow
 import com.github.izerui.imux.overview.OverviewResult
 import com.github.izerui.imux.overview.ProgressOverviewService
 import com.github.izerui.imux.overview.TrailState
+import com.github.izerui.imux.overview.buildEmptyPanel
 import com.github.izerui.imux.overview.buildErrorPanel
+import com.github.izerui.imux.overview.buildLoadingPanel
 import com.github.izerui.imux.overview.buildFailedBanner
 import com.github.izerui.imux.overview.buildHintPanel
 import com.github.izerui.imux.overview.buildProgressBanner
@@ -25,7 +29,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ex.ActionButtonLook
@@ -36,7 +39,6 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
-import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.Alarm
 import com.intellij.util.ui.JBUI
@@ -121,9 +123,10 @@ internal class SessionTrailOverlay(
             }
         }
 
-    private val titleLabel = JBLabel().apply { font = JBUI.Fonts.label().asBold() }
+    private val agent = virtualFile.agentType
+    private val title = TrailTitle(agent)
     private val collapseAction =
-        object : DumbAwareAction(AllIcons.General.HideToolWindow) {
+        object : DumbAwareAction(headerIcon(AllIcons.General.HideToolWindow)) {
             override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
             override fun update(event: AnActionEvent) {
@@ -142,7 +145,7 @@ internal class SessionTrailOverlay(
             collapseAction,
             collapseAction.templatePresentation.clone(),
             CHIP_ACTION_PLACE,
-            ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE,
+            JBUI.size(TRAIL_CHIP),
         ).apply {
             setLook(ActionButtonLook.SYSTEM_LOOK)
             isFocusable = false
@@ -165,7 +168,7 @@ internal class SessionTrailOverlay(
     private var writeFailedBanner: JComponent? = null
 
     private val updateAction =
-        object : DumbAwareAction(AllIcons.Actions.Refresh) {
+        object : DumbAwareAction(headerIcon(AllIcons.Actions.Refresh)) {
             override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
             override fun update(event: AnActionEvent) {
@@ -177,7 +180,7 @@ internal class SessionTrailOverlay(
         }
 
     private val openAction =
-        object : DumbAwareAction(AllIcons.Actions.MoveTo2) {
+        object : DumbAwareAction(headerIcon(AllIcons.Actions.MoveTo2)) {
             override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
             override fun update(event: AnActionEvent) {
@@ -189,18 +192,21 @@ internal class SessionTrailOverlay(
 
     /** 标题栏上的「更新报告」「在系统浏览器中打开」：有报告页时才显示。 */
     private val reportButtons = listOf(updateAction, openAction).map { action ->
-        ActionButton(action, action.templatePresentation.clone(), CHIP_ACTION_PLACE, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE).apply {
+        // 与「收起」同为 chip×chip 一格，三个按钮排起来间距一致
+        ActionButton(action, action.templatePresentation.clone(), CHIP_ACTION_PLACE, JBUI.size(TRAIL_CHIP)).apply {
             setLook(ActionButtonLook.SYSTEM_LOOK)
             isFocusable = false
             isVisible = false
         }
     }
 
-    val card: JComponent = TrailSurface(showGrip = true).apply {
+    private val header = trailCardHeader(title, collapseButton, reportButtons)
+
+    val card: JComponent = TrailSurface(showGrip = true, bandAgent = agent, bandHeight = { header.height }).apply {
         layout = BorderLayout()
         // 左侧、底部的留白就是拖拽热区：落在卡片自身而不是子组件上，鼠标事件才会交给卡片
         border = trailCardBorder()
-        add(trailCardHeader(titleLabel, collapseButton, reportButtons), BorderLayout.NORTH)
+        add(header, BorderLayout.NORTH)
         add(body, BorderLayout.CENTER)
         isVisible = false
         val escape = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
@@ -297,7 +303,7 @@ internal class SessionTrailOverlay(
     }
 
     private fun render(state: TrailState) {
-        titleLabel.text = ImuxBundle.message("action.overview.text")
+        title.update(ImuxBundle.message("action.overview.text"), virtualFile.tabTitle)
         collapseButton.update()
         val (updateButton, openButton) = reportButtons
         updateButton.isVisible = showsReport(state)
@@ -340,18 +346,16 @@ internal class SessionTrailOverlay(
         // 不在报告页了：点过的「在浏览器中打开」作废，免得之后某次写好时突然弹出浏览器
         pendingOpen = null
         return when (state) {
-            TrailState.Unavailable -> buildHintPanel(ImuxBundle.message("action.overview.pending"), null)
-            TrailState.Empty -> buildHintPanel(
-                ImuxBundle.message("action.overview.empty"),
-                ImuxBundle.message("action.overview.generate") to regenerate,
-            )
+            TrailState.Unavailable -> buildHintPanel(ImuxBundle.message("action.overview.pending"), agent, null)
+            TrailState.Empty -> buildEmptyPanel(agent, regenerate)
             is TrailState.Loading -> loadingPanel()
             // 生成过但会话刚开始、总结不出东西；有新进展后可以更新
             is TrailState.Ready -> buildHintPanel(
                 ImuxBundle.message("action.overview.single.hint"),
+                agent,
                 if (state.stale) ImuxBundle.message("action.overview.report.update") to regenerate else null,
             )
-            is TrailState.Failed -> buildErrorPanel(state.message, regenerate)
+            is TrailState.Failed -> buildErrorPanel(state.message, agent, regenerate)
         }
     }
 
@@ -367,15 +371,16 @@ internal class SessionTrailOverlay(
             else -> null
         } ?: error("showsReport 已确认有报告")
         val banner: JComponent? = when (state) {
-            is TrailState.Loading -> buildProgressBanner { store.cancel(key) }.let { (component, row) ->
+            is TrailState.Loading -> buildProgressBanner(agent) { store.cancel(key) }.let { (component, row) ->
                 loadingRow = row
                 component
             }
-            is TrailState.Failed -> buildFailedBanner(state.message, regenerate)
+            is TrailState.Failed -> buildFailedBanner(state.message, agent, regenerate)
             is TrailState.Ready -> when {
-                result.saveFailed -> buildSaveFailedBanner(regenerate)
+                result.saveFailed -> buildSaveFailedBanner(agent, regenerate)
                 state.stale -> buildStaleBanner(
                     ImuxBundle.message(if (result.legacy) "action.overview.report.legacy" else "action.overview.report.stale"),
+                    agent,
                     regenerate,
                 )
                 else -> null
@@ -453,7 +458,7 @@ internal class SessionTrailOverlay(
         writeFailedBanner = null
         if (write == null) {
             shownReport = null
-            val failed = buildFailedBanner(ImuxBundle.message("action.overview.report.writeFailed")) {
+            val failed = buildFailedBanner(ImuxBundle.message("action.overview.report.writeFailed"), agent) {
                 currentReport(renderedState)?.let { showReport(it) }
             }
             writeFailedBanner = failed
@@ -471,22 +476,11 @@ internal class SessionTrailOverlay(
         if (open.openNow) BrowserUtil.browse(write.path.toUri())
     }
 
-    /** 第一次生成、还没有旧报告：进度居中。 */
+    /** 第一次生成、还没有旧报告：骨架动画 + 进度一行 + 取消。 */
     private fun loadingPanel(): JComponent {
         val row = LoadingRow()
         loadingRow = row
-        return JPanel(BorderLayout()).apply {
-            isOpaque = false
-            border = JBUI.Borders.empty(16, 0)
-            add(row.component, BorderLayout.CENTER)
-            add(
-                JPanel(FlowLayout(FlowLayout.CENTER)).apply {
-                    isOpaque = false
-                    add(ActionLink(ImuxBundle.message("action.overview.cancel")) { store.cancel(key) }.apply { isFocusable = false })
-                },
-                BorderLayout.SOUTH,
-            )
-        }
+        return buildLoadingPanel(agent, row) { store.cancel(key) }
     }
 
     private fun updateLoadingRow() {
@@ -598,8 +592,16 @@ internal class SessionTrailOverlay(
     }
 }
 
-/** 与消息导航预览卡片同一套底色与描边的圆角面板；可在左下角画拖拽手柄。浮动图标组也用它。 */
-internal class TrailSurface(private val showGrip: Boolean = false) : JPanel() {
+/**
+ * 与消息导航预览卡片同一套底色与描边的圆角面板；可在左下角画拖拽手柄。浮动图标组也用它。
+ * 给了 [bandAgent] 时在左上角画该智能体的斜切品牌色条，高度是 [bandHeight]（卡片头的高度），
+ * 与会话信息、审查一次、先聊再做的头部同一种画法；画在面板上而不是卡片头里，色条才能贴住圆角、不被拖拽热区的留白隔开。
+ */
+internal class TrailSurface(
+    private val showGrip: Boolean = false,
+    private val bandAgent: AgentType? = null,
+    private val bandHeight: () -> Int = { 0 },
+) : JPanel() {
     init {
         isOpaque = false
     }
@@ -611,6 +613,16 @@ internal class TrailSurface(private val showGrip: Boolean = false) : JPanel() {
             val arc = JBUI.scale(8)
             g.color = BACKGROUND
             g.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            val band = bandHeight()
+            if (bandAgent != null && band > 0) {
+                val clip = g.clip
+                g.clip(java.awt.geom.RoundRectangle2D.Float(0f, 0f, width - 1f, height - 1f, arc.toFloat(), arc.toFloat()))
+                val w = JBUI.scale(TRAIL_BAND_WIDTH)
+                val (from, to) = AgentBrand.gradient(bandAgent)
+                g.paint = java.awt.GradientPaint(0f, 0f, from, w.toFloat(), band.toFloat(), to)
+                g.fill(java.awt.Polygon(intArrayOf(0, w, (w * 0.68).toInt(), 0), intArrayOf(0, 0, band, band), 4))
+                g.clip = clip
+            }
             g.color = BORDER
             g.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
             if (showGrip) {
@@ -654,7 +666,12 @@ internal fun trailCardHeader(title: JComponent, collapseButton: JComponent, extr
     JPanel(BorderLayout()).apply {
         isOpaque = false
         border = JBUI.Borders.emptyBottom(2)
-        add(title.apply { border = JBUI.Borders.emptyLeft(6) }, BorderLayout.CENTER)
+        // 包一层留左边距，不改标题组件自己的边框：带图标块的标题自带上下留白
+        add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.emptyLeft(6)
+            add(title, BorderLayout.CENTER)
+        }, BorderLayout.CENTER)
         add(
             JPanel(BorderLayout()).apply {
                 isOpaque = false
@@ -665,10 +682,80 @@ internal fun trailCardHeader(title: JComponent, collapseButton: JComponent, extr
                     }, BorderLayout.CENTER)
                 }
                 add(trailCornerSlot(collapseButton), BorderLayout.EAST)
+            }.let { buttons ->
+                // 按钮行贴住卡片顶边：标题区比按钮高时也不往下挪，「收起」始终落在折叠图标的位置
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    add(buttons, BorderLayout.NORTH)
+                }
             },
             BorderLayout.EAST,
         )
     }
+
+/** 卡片按钮位的边长（未缩放），与 [trailMetrics] 的 chip 一致。 */
+internal const val TRAIL_CHIP = 24
+
+/** 卡片左上角斜切色条的宽度（未缩放）；图标块骑在上面。 */
+internal const val TRAIL_BAND_WIDTH = 60
+
+/** 卡片头左侧：骑在品牌色条上的智能体图标块，右边是标题和会话名。 */
+internal class TrailTitle(agent: AgentType) : JPanel(BorderLayout(JBUI.scale(18), 0)) {
+    private val heading = JBLabel().apply { font = JBUI.Fonts.label().asBold() }
+    private val subtitle = JBLabel().apply {
+        font = JBUI.Fonts.smallFont()
+        foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+    }
+    private val agentName = agent.displayName
+
+    init {
+        isOpaque = false
+        border = JBUI.Borders.empty(8, 0)
+        add(AgentTileIcon(agent), BorderLayout.WEST)
+        add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(1))).apply {
+            isOpaque = false
+            add(heading)
+            add(subtitle)
+        }, BorderLayout.CENTER)
+    }
+
+    fun update(title: String, sessionTitle: String) {
+        heading.text = title
+        val sub = listOf(agentName, sessionTitle.replace(Regex("\\s+"), " ").trim()).filter(String::isNotEmpty).joinToString(" · ")
+        if (subtitle.text != sub) {
+            subtitle.text = sub
+            subtitle.toolTipText = sub
+        }
+    }
+
+    internal val subtitleText: String get() = subtitle.text
+}
+
+/** 30×30 的圆角图标块，底色用面板背景，与会话信息、审查一次头部的图标块一致。 */
+private class AgentTileIcon(agent: AgentType) : JComponent() {
+    private val icon = com.intellij.util.IconUtil.scale(AgentIcons.forAgent(agent), null, 18f / 16f)
+
+    override fun getPreferredSize() = JBUI.size(30, 30)
+
+    override fun paintComponent(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(8)
+            g2.color = com.intellij.util.ui.UIUtil.getPanelBackground()
+            g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            g2.color = JBColor.border()
+            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            icon.paintIcon(this, g2, (width - icon.iconWidth) / 2, (height - icon.iconHeight) / 2)
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** 卡片头按钮的图标统一着成次要文字的灰，不让平台原色的刷新图标在一排里格外亮（同会话信息页）。 */
+private fun headerIcon(icon: javax.swing.Icon): javax.swing.Icon =
+    com.intellij.util.IconUtil.colorize(icon, com.intellij.util.ui.NamedColorUtil.getInactiveTextColor())
 
 /** 卡片左、下边缘的拖拽热区宽度（未缩放）。 */
 internal const val TRAIL_RESIZE_ZONE = 6

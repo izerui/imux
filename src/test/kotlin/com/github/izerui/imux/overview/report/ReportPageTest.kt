@@ -33,6 +33,32 @@ class ReportPageTest {
     }
 
     @Test
+    fun `页面数据带上智能体的品牌色和图标，三个智能体各用自己的`() {
+        for (agent in com.github.izerui.imux.model.AgentType.entries) {
+            val data = JsonParser.parseString(pageDataJson(report, "zh-CN", session.copy(agentType = agent))).asJsonObject
+            val brand = data.getAsJsonObject("brand")
+            val accent = com.github.izerui.imux.icons.AgentBrand.accentShade(agent)
+            val (from, to) = com.github.izerui.imux.icons.AgentBrand.gradientShades(agent)
+            assertEquals("$agent 亮色强调色", accent.lightHex(), brand.get("accent").asString)
+            assertEquals("$agent 暗色强调色", accent.darkHex(), brand.get("accentDark").asString)
+            assertEquals("$agent 色条起点", from.lightHex(), brand.get("bandFrom").asString)
+            assertEquals("$agent 色条终点（暗）", to.darkHex(), brand.get("bandToDark").asString)
+            assertTrue("$agent 图标内联成 data URI", brand.get("icon").asString.startsWith("data:image/png;base64,"))
+            assertTrue("$agent 暗色图标", brand.get("iconDark").asString.startsWith("data:image/png;base64,"))
+        }
+        val unknown = JsonParser.parseString(pageDataJson(report, "zh-CN", session)).asJsonObject
+        assertFalse("不知道是哪个智能体时不写 brand，页面用默认配色", unknown.has("brand"))
+    }
+
+    @Test
+    fun `模板按 brand 换强调色，嵌在卡片里时不画头部色条`() {
+        assertTrue("强调色取 brand", template.contains("--accent: var(--brand-accent, #c96442)"))
+        assertTrue("暗色强调色取 brand", template.contains("--accent: var(--brand-accent-dark, #d97757)"))
+        assertTrue("带 embedded 参数时标记页面", template.contains("""setAttribute("data-embedded", "")"""))
+        assertTrue("标记后隐藏色条和图标块", template.contains("html[data-embedded] .hero .band, html[data-embedded] .hero .tile { display: none; }"))
+    }
+
+    @Test
     fun `占位缺失或重复时报错`() {
         val placeholder = """<script id="imux-data" type="application/json">{}</script>"""
         for (broken in listOf(template.replace(placeholder, ""), template.replace(placeholder, placeholder + placeholder))) {

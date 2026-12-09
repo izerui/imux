@@ -3,25 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // IDE 的轨迹卡片加载时带 ?embedded：卡片头已有品牌色条，页面头部不再重复画；单独在浏览器打开时没有这个参数
+  if (/[?&]embedded\b/.test(location.search)) document.documentElement.setAttribute("data-embedded", "");
+</script>
 <title>Session report</title>
 <style>
   :root {
     --bg: #faf9f5; --panel: #ffffff; --ink: #1f1e1d; --muted: #6b6a66; --line: #e8e6dc;
-    --accent: #c96442; --add-bg: #e9f6ec; --add-ink: #1d6b34; --del-bg: #fbeaea; --del-ink: #9b2c2c;
+    --accent: var(--brand-accent, #c96442); --add-bg: #e9f6ec; --add-ink: #1d6b34; --del-bg: #fbeaea; --del-ink: #9b2c2c;
     --note-bg: #fff7e6; --note-line: #f0c36d; --code-bg: #f5f4ee;
     --side: #8a8780; --change: #7c5cd6; --rollback: #b7791f; --error: #d64545; --progress: #3b82f6; --ok: #2f8a4c;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #1f1e1d; --panel: #2a2927; --ink: #f0eee6; --muted: #a8a69e; --line: #3a3936;
+      --bg: #1f1e1d; --panel: #2a2927; --ink: #f0eee6; --accent: var(--brand-accent-dark, #d97757); --muted: #a8a69e; --line: #3a3936;
       --add-bg: #1e3a26; --add-ink: #8fd6a4; --del-bg: #45201f; --del-ink: #f2a3a3;
       --note-bg: #3a3222; --note-line: #b8913f; --code-bg: #232220; --side: #8f8c85;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg: #1f1e1d; --panel: #2a2927; --ink: #f0eee6; --muted: #a8a69e; --line: #3a3936;
+    --bg: #1f1e1d; --panel: #2a2927; --ink: #f0eee6; --accent: var(--brand-accent-dark, #d97757); --muted: #a8a69e; --line: #3a3936;
     --add-bg: #1e3a26; --add-ink: #8fd6a4; --del-bg: #45201f; --del-ink: #f2a3a3;
     --note-bg: #3a3222; --note-line: #b8913f; --code-bg: #232220; --side: #8f8c85;
     color-scheme: dark;
@@ -33,6 +37,30 @@
 
   main { max-width: 980px; margin: 0 auto; padding-block: 32px 80px; padding-inline: 20px; }
   h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; }
+
+  /* 头部：单独在浏览器打开时，左侧斜切品牌色条 + 智能体图标块（与 IDE 里会话信息、轨迹卡片的头部同一种样子）。
+     嵌在 IDE 的轨迹卡片里时，卡片头已经画了色条，这里不再重复（html[data-embedded]）。 */
+  .hero { position: relative; }
+  .hero .band, .hero .tile { display: none; }
+  .hero.branded { padding-left: 124px; min-height: 96px; }
+  .hero.branded .band { display: block; position: absolute; left: -20px; top: -32px; bottom: 0; width: 120px;
+                        background: linear-gradient(120deg, var(--band-from), var(--band-to));
+                        clip-path: polygon(0 0, 100% 0, 60% 100%, 0 100%); }
+  .hero.branded .tile { display: grid; place-items: center; position: absolute; left: 6px; top: 0; width: 56px; height: 56px;
+                        border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .hero .tile img { width: 30px; height: 30px; }
+  .hero .tile .dark { display: none; }
+  :root { --band-from: var(--brand-band-from, transparent); --band-to: var(--brand-band-to, transparent); }
+  :root[data-theme="dark"] { --band-from: var(--brand-band-from-dark, transparent); --band-to: var(--brand-band-to-dark, transparent); }
+  :root[data-theme="dark"] .hero .tile .light { display: none; }
+  :root[data-theme="dark"] .hero .tile .dark { display: inline; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --band-from: var(--brand-band-from-dark, transparent); --band-to: var(--brand-band-to-dark, transparent); }
+    :root:not([data-theme="light"]) .hero .tile .light { display: none; }
+    :root:not([data-theme="light"]) .hero .tile .dark { display: inline; }
+  }
+  html[data-embedded] .hero.branded { padding-left: 0; min-height: 0; }
+  html[data-embedded] .hero .band, html[data-embedded] .hero .tile { display: none; }
   .goal { margin: 0 0 6px; }
   .goal b { color: var(--accent); margin-right: 6px; }
   .sub { color: var(--muted); margin: 0 0 8px; }
@@ -129,6 +157,10 @@
     .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .card .num { font-size: 22px; }
     .decisions { grid-template-columns: minmax(0, 1fr); }
+    .hero.branded { padding-left: 84px; min-height: 72px; }
+    .hero.branded .band { left: -16px; top: -20px; width: 84px; }
+    .hero.branded .tile { left: 2px; width: 44px; height: 44px; border-radius: 10px; }
+    .hero .tile img { width: 24px; height: 24px; }
   }
 </style>
 </head>
@@ -310,20 +342,47 @@
     var session = data.session || {};
     document.title = (session.title ? session.title + " · " : "") + T.report;
 
+    // 品牌色：强调色、头部色条随智能体变化；没有 brand（旧报告、不知道智能体）时用默认配色、不画色条
+    var brand = data.brand && typeof data.brand === "object" ? data.brand : null;
+    var root = document.documentElement.style;
+    var color = function (v) { return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : null; };
+    [["--brand-accent", "accent"], ["--brand-accent-dark", "accentDark"], ["--brand-band-from", "bandFrom"],
+     ["--brand-band-from-dark", "bandFromDark"], ["--brand-band-to", "bandTo"], ["--brand-band-to-dark", "bandToDark"]]
+      .forEach(function (pair) {
+        var v = brand && color(brand[pair[1]]);
+        if (v) root.setProperty(pair[0], v); else root.removeProperty(pair[0]);
+      });
+
     // 标题、目标、总结、信息行
-    app.appendChild(el("h1", null, session.title || T.report));
+    var hero = el("header", "hero" + (brand ? " branded" : ""));
+    if (brand) {
+      hero.appendChild(el("div", "band"));
+      var tile = el("div", "tile");
+      var icon = function (src, cls) {
+        if (typeof src !== "string" || src.indexOf("data:image/png;base64,") !== 0) return;
+        var img = el("img", cls);
+        img.src = src;
+        img.alt = session.agent || "";
+        tile.appendChild(img);
+      };
+      icon(brand.icon, "light");
+      icon(brand.iconDark || brand.icon, "dark");
+      hero.appendChild(tile);
+    }
+    hero.appendChild(el("h1", null, session.title || T.report));
     if (data.goal) {
       var goal = el("p", "goal");
       goal.appendChild(el("b", null, T.goal));
       goal.appendChild(document.createTextNode(data.goal));
-      app.appendChild(goal);
+      hero.appendChild(goal);
     }
-    if (data.summary) app.appendChild(el("p", "sub", data.summary));
+    if (data.summary) hero.appendChild(el("p", "sub", data.summary));
     var meta = el("div", "meta");
     if (T.status[data.status]) meta.appendChild(el("span", "status " + data.status, T.status[data.status]));
     [session.project, session.agent, session.generatedAt && T.generatedAt + " " + dateTime(session.generatedAt, lang)]
       .filter(Boolean).forEach(function (t) { meta.appendChild(el("span", null, t)); });
-    app.appendChild(meta);
+    hero.appendChild(meta);
+    app.appendChild(hero);
 
     // 概览卡片：文件数数 files，时长由插件统计，报错与回滚从时间线里数
     var nodes = list(data.timeline);

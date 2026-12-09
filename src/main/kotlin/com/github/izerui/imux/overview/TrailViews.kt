@@ -5,6 +5,15 @@ import com.github.izerui.imux.agent.AgentProgressEvent
 import com.github.izerui.imux.agent.AgentProgressKind
 import com.github.izerui.imux.agent.OneShotAgentTimeoutException
 import com.github.izerui.imux.agent.toolActionText
+import com.github.izerui.imux.icons.AgentBrand
+import com.github.izerui.imux.icons.BrandButton
+import com.github.izerui.imux.model.AgentType
+import com.intellij.ui.ColorUtil
+import com.intellij.util.ui.UIUtil
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.RoundRectangle2D
 import com.intellij.icons.AllIcons
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
@@ -26,14 +35,13 @@ import javax.swing.ScrollPaneConstants
  * 错误信息放在中间的滚动区里按卡片宽度换行、可选中复制。CLI 报错可能带整段堆栈，
  * 不能让它把重试入口挤出卡片。
  */
-internal fun buildErrorPanel(message: String, onRetry: () -> Unit): JComponent {
+internal fun buildErrorPanel(message: String, agent: AgentType, onRetry: () -> Unit): JComponent {
     val header = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         isOpaque = false
-        border = JBUI.Borders.empty(12, 0, 6, 0)
-        add(centeredRow(JBLabel(AllIcons.General.Error)))
-        add(Box.createVerticalStrut(JBUI.scale(6)))
-        add(centeredRow(JBLabel(ImuxBundle.message("action.overview.failed")).apply {
+        // 不画时间线骨架：CLI 报错可能是整段堆栈，竖向空间留给错误原因
+        border = JBUI.Borders.empty(14, 0, 8, 0)
+        add(centeredRow(JBLabel(ImuxBundle.message("action.overview.failed"), AllIcons.General.Error, JBLabel.LEFT).apply {
             font = JBUI.Fonts.label(13f).asBold()
         }))
     }
@@ -42,39 +50,214 @@ internal fun buildErrorPanel(message: String, onRetry: () -> Unit): JComponent {
         isOpaque = false
         lineWrap = true
         wrapStyleWord = true
-        foreground = JBColor.GRAY
+        foreground = ERROR_TEXT
         font = JBUI.Fonts.smallFont()
-        border = JBUI.Borders.empty()
+        border = JBUI.Borders.empty(6, 10)
     }
     val scroll = JBScrollPane(
         detail,
         ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
         ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
     ).apply {
-        border = JBUI.Borders.empty(0, 12)
+        // 错误原因放进一个淡红底的圆角框：和说明文字分开，一眼看出这是出错信息
+        border = JBUI.Borders.empty()
         isOpaque = false
         viewport.isOpaque = false
     }
+    val box = TintedBox(FAILED_BANNER_BACKGROUND, ERROR_BORDER).apply { add(scroll, BorderLayout.CENTER) }
     return JPanel(BorderLayout()).apply {
         isOpaque = false
         add(header, BorderLayout.NORTH)
-        add(scroll, BorderLayout.CENTER)
-        add(centeredRow(regenerateLink(onRetry)).apply { border = JBUI.Borders.empty(6, 0, 10, 0) }, BorderLayout.SOUTH)
+        add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(0, 16)
+            add(box, BorderLayout.CENTER)
+        }, BorderLayout.CENTER)
+        add(
+            centeredRow(brandButton(agent, ImuxBundle.message("action.overview.notice.retry"), onRetry))
+                .apply { border = JBUI.Borders.empty(12, 0, 12, 0) },
+            BorderLayout.SOUTH,
+        )
+    }
+}
+
+/**
+ * 还没生成过轨迹：一条淡色的时间线骨架，「还没有会话轨迹」和一句说明，主按钮「生成轨迹」用智能体品牌色。
+ */
+internal fun buildEmptyPanel(agent: AgentType, onGenerate: () -> Unit): JComponent =
+    withSkeleton(
+        TrailSkeleton(agent, animated = false),
+        JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            isOpaque = false
+            add(centeredRow(JBLabel(ImuxBundle.message("action.overview.empty.title")).apply { font = JBUI.Fonts.label(13f).asBold() }))
+            add(Box.createVerticalStrut(JBUI.scale(4)))
+            add(centeredRow(JBLabel(wrappedLabelHtml(ImuxBundle.message("action.overview.empty"), JBUI.scale(240))).apply {
+                foreground = UIUtil.getContextHelpForeground()
+            }))
+            add(Box.createVerticalStrut(JBUI.scale(12)))
+            add(centeredRow(brandButton(agent, ImuxBundle.message("action.overview.generate"), onGenerate)))
+        },
+    )
+
+/**
+ * 骨架在上、说明和按钮在下。骨架放在可伸缩的中间区：卡片很矮（终端窗口小，卡片最低 140）时先压缩骨架，
+ * 说明和按钮始终完整可见，不会被挤出卡片。
+ */
+private fun withSkeleton(skeleton: TrailSkeleton, info: JComponent): JComponent =
+    JPanel(BorderLayout(0, JBUI.scale(12))).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(14, 12, 14, 12)
+        add(skeleton, BorderLayout.CENTER)
+        add(info, BorderLayout.SOUTH)
+    }
+
+/**
+ * 第一次生成、还没有旧报告：骨架上的圆点按品牌色依次亮起，下面一行写当前动作和已用秒数，再下面是「取消」。
+ * [row] 由调用方按进度事件刷新。
+ */
+internal fun buildLoadingPanel(agent: AgentType, row: LoadingRow, onCancel: () -> Unit): JComponent =
+    withSkeleton(
+        TrailSkeleton(agent, animated = true),
+        JPanel(BorderLayout(0, JBUI.scale(10))).apply {
+            isOpaque = false
+            add(row.component, BorderLayout.CENTER)
+            add(centeredRow(javax.swing.JButton(ImuxBundle.message("action.overview.cancel")).apply {
+                isFocusable = false
+                addActionListener { onCancel() }
+            }), BorderLayout.SOUTH)
+        },
+    )
+
+/** 卡片里的主按钮：品牌色底、不画回车键帽（卡片叠在终端上，回车属于终端）。 */
+private fun brandButton(agent: AgentType, text: String, onClick: () -> Unit, compact: Boolean = false): JComponent =
+    // 不拿焦点：卡片叠在终端上，点按钮后焦点还应留在终端里
+    BrandButton(agent, text, showKey = false, compact = compact, onClick = onClick).apply { isFocusable = false }
+
+/**
+ * 时间线骨架：五行「时间 · 圆点 · 一段灰条」，示意生成出来的样子。
+ * [animated] 时圆点按品牌色从上到下依次亮起，与右上角轨迹图标生成中的动画一致。
+ * 计时器只在真正显示时跑（见 [runWhileShowing]）：卡片收起时组件还挂着、只是隐藏，不能让它在后台一直唤醒界面线程。
+ * 区域比五行矮时整组居中、超出的部分裁掉，不撑高卡片。
+ */
+internal class TrailSkeleton(private val agent: AgentType, private val animated: Boolean) : JComponent() {
+    /** 动画计时器；不动画时为 null。 */
+    internal val ticker: javax.swing.Timer? = if (animated) runWhileShowing(this, FRAME_MS) else null
+
+    init {
+        isOpaque = false
+    }
+
+    override fun getPreferredSize() = java.awt.Dimension(JBUI.scale(240), JBUI.scale(ROW) * WIDTHS.size)
+
+    override fun getMinimumSize() = java.awt.Dimension(0, 0)
+
+    /** 正在亮的是第几行；不动画时为 -1。 */
+    internal fun litRow(now: Long = System.currentTimeMillis()): Int =
+        if (animated) ((now / STEP_MS) % (WIDTHS.size + 1)).toInt().takeIf { it < WIDTHS.size } ?: -1 else -1
+
+    override fun paintComponent(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val row = JBUI.scale(ROW)
+            val bar = JBUI.scale(8).toFloat()
+            val dot = JBUI.scale(8)
+            val timeWidth = JBUI.scale(30).toFloat()
+            val dotX = JBUI.scale(42)
+            val textX = JBUI.scale(60)
+            val muted = ColorUtil.withAlpha(UIUtil.getLabelForeground(), 0.10)
+            val dotColor = ColorUtil.withAlpha(UIUtil.getLabelForeground(), 0.22)
+            val lit = litRow()
+            // 宽度最多按首选宽度画、整组居中；高度不够时整组居中，上下裁掉
+            val w = minOf(width, preferredSize.width)
+            g2.translate((width - w) / 2, (height - row * WIDTHS.size) / 2)
+            g2.clipRect(0, -(height - row * WIDTHS.size) / 2, w, height)
+            WIDTHS.forEachIndexed { i, ratio ->
+                val cy = i * row + row / 2
+                g2.color = muted
+                g2.fill(RoundRectangle2D.Float(JBUI.scale(6).toFloat(), cy - bar / 2, timeWidth, bar, bar, bar))
+                g2.fill(RoundRectangle2D.Float(textX.toFloat(), cy - bar / 2, (w - textX) * ratio, bar, bar, bar))
+                if (i < WIDTHS.size - 1) {
+                    g2.color = dotColor
+                    g2.drawLine(dotX + dot / 2, cy + dot / 2 + 1, dotX + dot / 2, cy + row - dot / 2 - 1)
+                }
+                if (i == lit) {
+                    val accent = AgentBrand.accent(agent)
+                    val halo = JBUI.scale(3)
+                    g2.color = ColorUtil.withAlpha(accent, 0.25)
+                    g2.fillOval(dotX - halo, cy - dot / 2 - halo, dot + halo * 2, dot + halo * 2)
+                    g2.color = accent
+                } else {
+                    g2.color = dotColor
+                }
+                g2.fillOval(dotX, cy - dot / 2, dot, dot)
+            }
+        } finally {
+            g2.dispose()
+        }
+    }
+
+    private companion object {
+        const val ROW = 22
+        const val FRAME_MS = 100
+        const val STEP_MS = 500L
+        val WIDTHS = listOf(0.62f, 0.85f, 0.5f, 0.74f, 0.4f)
+    }
+}
+
+/**
+ * 让 [component] 在屏幕上看得见时每 [intervalMs] 毫秒重画一次，看不见（卡片收起、换了状态、标签页切走）就停。
+ * 跟 `isShowing` 走，而不是挂上 / 移出界面：收起的卡片只是隐藏，组件还挂着。
+ * 返回计时器供测试检查。
+ */
+internal fun runWhileShowing(component: JComponent, intervalMs: Int): javax.swing.Timer {
+    val timer = javax.swing.Timer(intervalMs) { component.repaint() }
+    component.addHierarchyListener { event ->
+        if (event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
+            if (component.isShowing) timer.start() else timer.stop()
+        }
+    }
+    return timer
+}
+
+/** 淡色底 + 细描边的圆角框，失败原因放在里面。 */
+private class TintedBox(private val fill: java.awt.Color, private val line: java.awt.Color) : JPanel(BorderLayout()) {
+    init {
+        isOpaque = false
+        border = JBUI.Borders.empty(1)
+    }
+
+    override fun paintComponent(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(6).toFloat()
+            val shape = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
+            g2.color = fill
+            g2.fill(shape)
+            g2.color = line
+            g2.draw(shape)
+        } finally {
+            g2.dispose()
+        }
+        super.paintComponent(g)
     }
 }
 
 /** 有旧结果时的失败横幅：旧时间线照常显示在下面。 */
-internal fun buildFailedBanner(message: String, onRetry: () -> Unit): JComponent =
+internal fun buildFailedBanner(message: String, agent: AgentType, onRetry: () -> Unit): JComponent =
     bannerRow(
         AllIcons.General.Error,
         ImuxBundle.message("action.overview.failed.banner", message),
         FAILED_BANNER_BACKGROUND,
+        agent,
         tooltip = message,
         onRegenerate = onRetry,
     )
 
-/** 未落盘、未生成时的说明文字，可带一个操作链接。 */
-internal fun buildHintPanel(text: String, action: Pair<String, () -> Unit>?): JComponent {
+/** 说明文字（会话未保存、会话刚开始），可带一个操作按钮，按钮用智能体品牌色。 */
+internal fun buildHintPanel(text: String, agent: AgentType, action: Pair<String, () -> Unit>?): JComponent {
     val center = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         border = JBUI.Borders.empty(16, 12)
@@ -82,11 +265,8 @@ internal fun buildHintPanel(text: String, action: Pair<String, () -> Unit>?): JC
     }
     center.add(centeredRow(JBLabel(wrappedLabelHtml(text, JBUI.scale(220))).apply { foreground = JBColor.GRAY }))
     if (action != null) {
-        center.add(Box.createVerticalStrut(JBUI.scale(10)))
-        center.add(centeredRow(ActionLink(action.first).apply {
-            isFocusable = false
-            addActionListener { action.second() }
-        }))
+        center.add(Box.createVerticalStrut(JBUI.scale(12)))
+        center.add(centeredRow(brandButton(agent, action.first, action.second)))
     }
     return center
 }
@@ -186,23 +366,19 @@ internal fun overviewErrorText(error: Throwable): String = when (error) {
     else -> error.message ?: ImuxBundle.message("action.overview.failed.hint")
 }
 
-/** 重新生成报告的入口：失败面板、各条横幅共用。 */
-private fun regenerateLink(onRegenerate: () -> Unit) =
-    ActionLink(ImuxBundle.message("action.overview.report.update")).apply {
-        isFocusable = false
-        addActionListener { onRegenerate() }
-    }
+/** 横幅里重新生成报告的入口：品牌色小按钮，各条横幅共用。 */
+private fun regenerateButton(agent: AgentType, onRegenerate: () -> Unit) =
+    brandButton(agent, ImuxBundle.message("action.overview.report.update"), onRegenerate, compact = true)
 
 /**
  * 生成中、已有旧报告：顶部一条进度条（进度文字、已用秒数与「取消」），下面照常显示旧报告，完成后整体换成新报告。
  * 进度条里的 [LoadingRow] 由调用方按进度事件刷新。
  */
-internal fun buildProgressBanner(onCancel: () -> Unit): Pair<JComponent, LoadingRow> {
+internal fun buildProgressBanner(agent: AgentType, onCancel: () -> Unit): Pair<JComponent, LoadingRow> {
     val progress = LoadingRow(margin = 0)
-    val banner =
+    val row =
         JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            isOpaque = true
-            background = JBColor(0xE3F2FD.toInt(), 0x1E3A5F)
+            isOpaque = false
             border = JBUI.Borders.empty(4, 8)
             add(progress.component, BorderLayout.CENTER)
             add(
@@ -213,18 +389,53 @@ internal fun buildProgressBanner(onCancel: () -> Unit): Pair<JComponent, Loading
                 BorderLayout.EAST,
             )
         }
+    val banner =
+        JPanel(BorderLayout()).apply {
+            isOpaque = true
+            background = JBColor(0xE3F2FD.toInt(), 0x1E3A5F)
+            add(row, BorderLayout.CENTER)
+            add(SweepLine(agent), BorderLayout.SOUTH)
+        }
     return banner to progress
 }
 
+/**
+ * 横幅底边一条品牌色细线，一小段来回流动。生成报告拿不到真实进度，所以只表示「还在进行」，不画百分比，
+ * 与终端顶部进度条同一种细线做法。计时器只在真正显示时跑（见 [runWhileShowing]）。
+ */
+internal class SweepLine(private val agent: AgentType) : JComponent() {
+    internal val ticker: javax.swing.Timer = runWhileShowing(this, 40)
+
+    init {
+        isOpaque = false
+    }
+
+    override fun getPreferredSize() = java.awt.Dimension(0, JBUI.scale(2))
+
+    override fun paintComponent(g: Graphics) {
+        val segment = (width * 0.35).toInt()
+        val phase = (System.currentTimeMillis() % PERIOD_MS) / PERIOD_MS.toDouble()
+        val x = (-segment + (width + segment) * phase).toInt()
+        g.color = AgentBrand.accent(agent)
+        g.fillRect(x, 0, segment, height)
+    }
+
+    private companion object {
+        const val PERIOD_MS = 1_600L
+    }
+}
+
 /** 报告过期（会话有新进展，或读自旧格式的缓存）：顶部一条说明与「更新报告」。 */
-internal fun buildStaleBanner(text: String, onUpdate: () -> Unit): JComponent =
-    bannerRow(AllIcons.General.Warning, text, JBColor(0xFFF8E1.toInt(), 0x3B3820), onRegenerate = onUpdate)
+internal fun buildStaleBanner(text: String, agent: AgentType, onUpdate: () -> Unit): JComponent =
+    bannerRow(AllIcons.General.Warning, text, JBColor(0xFFF8E1.toInt(), 0x3B3820), agent, onRegenerate = onUpdate)
 
 /** 报告已生成但没能写进缓存：下次打开要重新生成，提示一下并给出重试。 */
-internal fun buildSaveFailedBanner(onRetry: () -> Unit): JComponent =
-    bannerRow(AllIcons.General.Warning, ImuxBundle.message("action.overview.save.failed"), FAILED_BANNER_BACKGROUND, onRegenerate = onRetry)
+internal fun buildSaveFailedBanner(agent: AgentType, onRetry: () -> Unit): JComponent =
+    bannerRow(AllIcons.General.Warning, ImuxBundle.message("action.overview.save.failed"), FAILED_BANNER_BACKGROUND, agent, onRegenerate = onRetry)
 
 private val FAILED_BANNER_BACKGROUND = JBColor(0xFDECEA.toInt(), 0x3C1F1F)
+private val ERROR_BORDER = JBColor(0xF2C4C4.toInt(), 0x5A2F36)
+private val ERROR_TEXT = JBColor(0x9B2C2C.toInt(), 0xE9A3AA)
 
 /**
  * 单行横幅：图标、文字、「重新生成」依次靠左排开，链接紧跟在文字后面。
@@ -237,6 +448,7 @@ private fun bannerRow(
     icon: javax.swing.Icon,
     text: String,
     background: java.awt.Color,
+    agent: AgentType,
     tooltip: String = text,
     onRegenerate: (() -> Unit)? = null,
 ): JComponent =
@@ -246,7 +458,7 @@ private fun bannerRow(
         border = JBUI.Borders.empty(4, 8)
         add(JBLabel(icon))
         add(JBLabel(text).apply { toolTipText = tooltip })
-        if (onRegenerate != null) add(regenerateLink(onRegenerate))
+        if (onRegenerate != null) add(regenerateButton(agent, onRegenerate))
     }
 
 /**

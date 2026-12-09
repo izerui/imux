@@ -95,13 +95,19 @@ class SessionTrailLayoutTest {
     }
 
     @Test
-    fun `展开后收起按钮正好落在折叠图标的位置`() {
+    fun `展开后收起按钮正好落在折叠图标的位置，标题区比按钮高时也一样`() {
         val chipSize = com.intellij.util.ui.JBUI.scale(24)
-        for (cardWidth in listOf(240, 360, 600)) {
+        // 两种标题：单行文字（比按钮矮）、带品牌图标块和会话名的卡片头（比按钮高）
+        val titles = listOf<() -> javax.swing.JComponent>(
+            { javax.swing.JLabel("会话轨迹") },
+            { TrailTitle(com.github.izerui.imux.model.AgentType.CLAUDE).apply { update("会话轨迹", "登录接口限流") } },
+        )
+        for (makeTitle in titles) for (cardWidth in listOf(240, 360, 600)) {
             val button = javax.swing.JButton()
+            val title = makeTitle()
             val card = javax.swing.JPanel(java.awt.BorderLayout()).apply {
                 border = trailCardBorder()
-                add(trailCardHeader(javax.swing.JLabel("会话轨迹"), button), java.awt.BorderLayout.NORTH)
+                add(trailCardHeader(title, button), java.awt.BorderLayout.NORTH)
                 setSize(cardWidth, 300)
             }
             fun layout(c: java.awt.Component) {
@@ -113,8 +119,17 @@ class SessionTrailLayoutTest {
 
             // 卡片与折叠图标都锚定同一个右上角（见 trailBounds），折叠图标占卡片右上 chip×chip
             val slot = javax.swing.SwingUtilities.convertRectangle(button.parent, button.bounds, card)
-            assertEquals("@${cardWidth}px", Rectangle(cardWidth - chipSize, 0, chipSize, chipSize), slot)
+            assertEquals("${title.javaClass.simpleName} @${cardWidth}px", Rectangle(cardWidth - chipSize, 0, chipSize, chipSize), slot)
         }
+    }
+
+    @Test
+    fun `卡片头副标题写智能体和会话名，会话名里的换行压成空格`() {
+        val title = TrailTitle(com.github.izerui.imux.model.AgentType.CODEX)
+        title.update("会话轨迹", "登录\n接口  限流")
+        assertEquals("Codex · 登录 接口 限流", title.subtitleText)
+        title.update("会话轨迹", "")
+        assertEquals("会话名为空时只写智能体", "Codex", title.subtitleText)
     }
 
     // ── 报告页：默认手机比例，放不下时同比缩小 ──

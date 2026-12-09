@@ -73,7 +73,8 @@ internal class JcefReportView private constructor(
     }
 
     override fun show(file: Path) {
-        val url = file.toUri().toString()
+        // 带上 embedded：页面头部不再画品牌色条，卡片头已经有了（见模板里 html[data-embedded]）
+        val url = embeddedUrl(file)
         currentUrl = url
         browser.loadURL(url)
     }
@@ -106,6 +107,9 @@ internal class JcefReportView private constructor(
  * 初始化、重定向这类不是用户点的导航，以及 `about:`、`data:`、JCEF 自己的 `file:///jbcefbrowser/` 页面一律放行，
  * 否则弹窗一打开就可能拉起系统浏览器，内置错误页也显示不出来。
  */
+/** 卡片里加载报告用的地址：文件地址加 `?embedded`。在系统浏览器里打开时用不带参数的文件地址。 */
+internal fun embeddedUrl(file: Path): String = file.toUri().toString() + "?embedded"
+
 internal fun shouldOpenExternally(current: String?, target: String, userGesture: Boolean): Boolean {
     if (!userGesture) return false
     if (INTERNAL_PREFIXES.any(target::startsWith)) return false

@@ -1,5 +1,7 @@
 package com.github.izerui.imux.settings.ui
 
+import com.github.izerui.imux.NEW_AGENT_SESSION_ACTION_ID
+import com.github.izerui.imux.activeShortcutText
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
@@ -190,7 +192,7 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
 }
 
 /** 双击 ⌘ / Ctrl / Alt 新建会话的动作，见 plugin.xml 的 imux.NewAgentSession。 */
-internal const val NEW_SESSION_ACTION_ID = "imux.NewAgentSession"
+internal const val NEW_SESSION_ACTION_ID = NEW_AGENT_SESSION_ACTION_ID
 
 private fun newSessionShortcutText(): String =
     activeShortcutText(NEW_SESSION_ACTION_ID) ?: ImuxBundle.message("settings.sessions.new.shortcut.none")
