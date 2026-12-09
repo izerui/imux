@@ -6,13 +6,15 @@ import com.github.izerui.imux.icons.AgentBrand
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.ui.popup.IconButton
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.ex.ActionButtonLook
+import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBLabel
@@ -21,10 +23,13 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.IconUtil
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import java.awt.BasicStroke
 import java.awt.BorderLayout
+import java.awt.event.KeyEvent
+import java.awt.event.KeyAdapter
 import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Font
@@ -47,6 +52,9 @@ private const val CONTENT_INSET = 18
 /** 头部左侧斜切色带的宽度（未缩放）；图标块骑在色带上，标题从色带右边开始。 */
 private const val BAND_WIDTH = 96
 
+/** 头部刷新 / 关闭按钮的 ActionPlace。 */
+private const val HEADER_ACTION_PLACE = "imuxSessionInfoHeader"
+
 /**
  * 「会话信息」弹窗。版式（用户在三个设计方向里选定，见 commit 说明）：
  *
@@ -55,7 +63,7 @@ private const val BAND_WIDTH = 96
  * - 上下文油表：大字占比、精确的「最近一次请求 / 上下文窗口」、累计 Token，下面一根标了 50% / 80% 刻度的进度条。
  * - 一个搜索框同时筛选下面所有可折叠分组（MCP、技能、Pi 的工具）。
  *
- * 平台没有带品牌色色带和刻度油表的现成组件，这两处自绘；其余用 JBLabel、SearchTextField、InplaceButton、
+ * 平台没有带品牌色色带和刻度油表的现成组件，这两处自绘；其余用 JBLabel、SearchTextField、ActionButton、
  * 官方图标和主题色。生命周期：本面板不注册任何监听，随弹窗一起丢弃。
  */
 internal class SessionInfoPanel(
@@ -76,11 +84,26 @@ internal class SessionInfoPanel(
     private val gauge = ContextGauge(agentType)
     internal val sections = SessionInfoSections(accent)
 
-    /** 弹窗打开时拿焦点的组件：搜索框。交给面板本身的话焦点会落到头部只读的标题框里，打字没有反应。 */
-    val preferredFocus: JComponent get() = search.textEditor
+    /**
+     * 弹窗打开时拿焦点的组件：内容滚动区，不默认激活搜索框（打开只是看一眼，不该先亮起输入光标）。
+     * 交给面板本身的话焦点会落到头部只读的标题框里，所以明确交给滚动区：方向键、翻页键照常滚动，
+     * 直接打字则转进搜索框开始筛选（见 [scroll] 的按键监听）。
+     */
+    val preferredFocus: JComponent get() = scroll
     private val scroll = JBScrollPane(sections).apply {
         border = JBUI.Borders.empty()
         horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        isFocusable = true
+        addKeyListener(object : KeyAdapter() {
+            override fun keyTyped(e: KeyEvent) {
+                val c = e.keyChar
+                if (c == KeyEvent.CHAR_UNDEFINED || Character.isISOControl(c) || Character.isWhitespace(c)) return
+                if (e.isControlDown || e.isMetaDown || e.isAltDown) return
+                search.textEditor.requestFocusInWindow()
+                search.text += c
+                e.consume()
+            }
+        })
     }
     internal val search: SearchTextField
     private val time = secondary("")
@@ -90,6 +113,21 @@ internal class SessionInfoPanel(
     fun updateTitle(value: String) {
         titleValue.text = value
         titleValue.toolTipText = value
+    }
+
+    /**
+     * 头部右侧的刷新 / 关闭：与左边的状态图标同为 24×24 一格，排起来间距一致；图标统一着成次要文字的灰，
+     * 不让平台原色的刷新图标在一排灰图标里格外亮。用 ActionButton 而不是 InplaceButton：
+     * 后者鼠标刚移入时会忽略点击，点击区也只有图标那么大（SessionTrailOverlay 里同样的取舍）。
+     */
+    private fun headerButton(text: String, icon: Icon, onClick: () -> Unit): ActionButton {
+        val action = object : DumbAwareAction(text, null, IconUtil.colorize(icon, NamedColorUtil.getInactiveTextColor())) {
+            override fun actionPerformed(e: AnActionEvent) = onClick()
+        }
+        return ActionButton(action, action.templatePresentation.clone(), HEADER_ACTION_PLACE, JBUI.size(24, 24)).apply {
+            setLook(ActionButtonLook.SYSTEM_LOOK)
+            isFocusable = false
+        }
     }
 
     fun reading() {
@@ -116,8 +154,8 @@ internal class SessionInfoPanel(
                 isOpaque = false
                 add(statusRow)
                 add(JComponentSeparator())
-                add(InplaceButton(IconButton(msg("action.refresh.text"), AllIcons.Actions.Refresh)) { refresh() })
-                add(InplaceButton(IconButton(msg("action.peer.close"), AllIcons.Actions.Close)) { close() })
+                add(headerButton(msg("action.refresh.text"), AllIcons.Actions.Refresh) { refresh() })
+                add(headerButton(msg("action.peer.close"), AllIcons.Actions.Close) { close() })
             }
             add(JPanel(VerticalLayout(JBUI.scale(2))).apply {
                 isOpaque = false
@@ -130,7 +168,8 @@ internal class SessionInfoPanel(
                     })
                     add(JPanel(BorderLayout()).apply { isOpaque = false; add(commands, BorderLayout.NORTH) }, BorderLayout.EAST)
                 })
-                add(JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+                // 换行之外还要约束单个字段的宽度，否则长分支的光标末尾仍会落到窗口外。
+                add(JPanel(WrapLayout(FlowLayout.LEFT, 0, 0).apply { fillWidth = true }).apply {
                     isOpaque = false
                     border = JBUI.Borders.emptyTop(4)
                     add(metaItem(AllIcons.Nodes.Folder, cwdValue, "session.info.cwd"))
@@ -188,8 +227,10 @@ internal class SessionInfoPanel(
         cwdValue.text = cwd
         cwdValue.toolTipText = header.cwd
         branchValue.text = header.branch.orEmpty()
+        branchValue.toolTipText = header.branch
         branchItem.isVisible = header.branch != null
         modelValue.text = header.model.orEmpty()
+        modelValue.toolTipText = header.model
         modelItem.isVisible = header.model != null
         statusRow.removeAll()
         header.statuses.forEach { statusRow.add(StatusIcon(it, accent)) }

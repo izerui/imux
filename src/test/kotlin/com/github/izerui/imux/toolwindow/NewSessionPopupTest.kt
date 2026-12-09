@@ -14,7 +14,6 @@ import org.junit.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
 
 class NewSessionPopupTest {
     @Test
@@ -92,7 +91,6 @@ class NewSessionPopupTest {
                 agents = listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI),
                 sessions = listOf(session("a", AgentType.CLAUDE, 5), session("b", AgentType.CLAUDE, 60), session("c", AgentType.CODEX, 30)),
                 lastUsed = null,
-                now = now,
             )
 
         val (claude, codex, pi) = content.cards
@@ -108,13 +106,13 @@ class NewSessionPopupTest {
     fun `上次用过的智能体默认选中，没有记录时选第一个`() {
         val agents = listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI)
 
-        val withLast = launcherContent(agents, emptyList(), AgentType.CODEX, now)
+        val withLast = launcherContent(agents, emptyList(), AgentType.CODEX)
         assertEquals(listOf(false, true, false), withLast.cards.map { it.lastUsed })
         assertEquals(1, withLast.initialIndex)
 
-        assertEquals(0, launcherContent(agents, emptyList(), null, now).initialIndex)
+        assertEquals(0, launcherContent(agents, emptyList(), null).initialIndex)
         // 上次用的已被停用：不标记、选第一个
-        val disabled = launcherContent(listOf(AgentType.CLAUDE, AgentType.PI), emptyList(), AgentType.CODEX, now)
+        val disabled = launcherContent(listOf(AgentType.CLAUDE, AgentType.PI), emptyList(), AgentType.CODEX)
         assertFalse(disabled.cards.any { it.lastUsed })
         assertEquals(0, disabled.initialIndex)
     }
@@ -124,33 +122,73 @@ class NewSessionPopupTest {
         val sessions =
             (1..7).map { session("claude$it", AgentType.CLAUDE, it * 10L) } + session("pi", AgentType.PI, 1)
 
-        val content = launcherContent(listOf(AgentType.CLAUDE, AgentType.CODEX), sessions, null, now)
+        val content = launcherContent(listOf(AgentType.CLAUDE, AgentType.CODEX), sessions, null)
 
         assertEquals(listOf("claude1", "claude2", "claude3", "claude4", "claude5"), content.recent.map { it.id })
         assertEquals(LAUNCHER_RECENT_LIMIT, content.recent.size)
     }
 
+    private fun labels(root: java.awt.Container): List<String> =
+        root.components.flatMap { c ->
+            (if (c is javax.swing.JLabel) listOf(c.text) else emptyList()) + ((c as? java.awt.Container)?.let(::labels) ?: emptyList())
+        }
+
     @Test
-    fun `活动条按会话最后活动的日期逐天计数，最后一格是今天，超出十四天的不计`() {
-        val zone = ZoneId.of("Asia/Shanghai")
-        val day = Duration.ofDays(1)
-        val sessions =
-            listOf(
-                session("today1", AgentType.CLAUDE, 10),
-                session("today2", AgentType.CLAUDE, 60),
-                AgentSession("y", "y", AgentType.CLAUDE, now - day, Instant.EPOCH, Path.of("/tmp/y")),
-                AgentSession("d13", "d13", AgentType.CLAUDE, now - day.multipliedBy(13), Instant.EPOCH, Path.of("/tmp/d13")),
-                AgentSession("old", "old", AgentType.CLAUDE, now - day.multipliedBy(14), Instant.EPOCH, Path.of("/tmp/old")),
-                session("codex", AgentType.CODEX, 10),
+    fun `启动器的 token 条先显示统计中，算完换成合计，读取失败如实显示`() {
+        javax.swing.SwingUtilities.invokeAndWait {
+            val content = launcherContent(listOf(AgentType.CLAUDE, AgentType.CODEX), emptyList(), null)
+            val view = NewSessionLauncher.buildView(content, now, null, {}, {})
+            val loading = ImuxBundle.message("new.session.launcher.activity.loading")
+            assertTrue("还没统计完", loading in labels(view.root))
+
+            val days = (13 downTo 0).map { java.time.LocalDate.of(2026, 12, 9).minusDays(it.toLong()) }
+            val claude = List(14) { com.github.izerui.imux.session.TokenCounts.ZERO }.toMutableList()
+            claude[13] = com.github.izerui.imux.session.TokenCounts(input = 1000, output = 500, cacheWrite = 0, cacheRead = 1_000_000)
+            view.showTokens(
+                com.github.izerui.imux.session.TokenUsageSnapshot(
+                    days,
+                    mapOf(AgentType.CLAUDE to claude, AgentType.CODEX to List(14) { com.github.izerui.imux.session.TokenCounts.ZERO }),
+                    failed = setOf(AgentType.CODEX),
+                ),
             )
+            val total = ImuxBundle.message("new.session.launcher.activity.total", TokenFormat.long(1500))
+            assertTrue("合计只算输入、输出、写入缓存：${labels(view.root)}", total in labels(view.root))
+            assertFalse(loading in labels(view.root))
 
-        val claude = launcherContent(listOf(AgentType.CLAUDE, AgentType.CODEX), sessions, null, now, zone).cards[0]
+            view.nav.down()
+            view.refresh()
+            assertTrue(
+                "Codex 读取失败要写出来",
+                ImuxBundle.message("new.session.launcher.activity.failed") in labels(view.root),
+            )
+        }
+    }
 
-        assertEquals(ACTIVITY_DAYS, claude.activity.size)
-        assertEquals("今天两个", 2, claude.activity.last())
-        assertEquals("昨天一个", 1, claude.activity[ACTIVITY_DAYS - 2])
-        assertEquals("十三天前一个，落在第一格", 1, claude.activity.first())
-        assertEquals("十四天前的不计，Codex 的也不混进来", 4, claude.activity.sum())
+    @Test
+    fun `格子顶上的简写最多三位有效数字`() {
+        assertEquals("999", TokenFormat.short(999))
+        assertEquals("1.5K", TokenFormat.short(1_500))
+        assertEquals("882K", TokenFormat.short(882_000))
+        assertEquals("45M", TokenFormat.short(45_360_000))
+        assertEquals("1.1B", TokenFormat.short(1_070_000_000))
+        assertEquals("四舍五入够一千就进位", "1.0M", TokenFormat.short(999_950))
+        assertEquals("10K", TokenFormat.short(9_960))
+    }
+
+    @Test
+    fun `提示里列出四类，并写明格子里的数`() {
+        val tip =
+            TokenFormat.tooltip(
+                java.time.LocalDate.of(2026, 12, 9),
+                com.github.izerui.imux.session.TokenCounts(1, 2, 3, 4),
+                today = java.time.LocalDate.of(2026, 12, 9),
+                locale = java.util.Locale.ENGLISH,
+            )
+        listOf("input", "output", "cache.write", "cache.read", "counted").forEach {
+            assertTrue(it, ImuxBundle.message("new.session.launcher.activity.$it") in tip)
+        }
+        assertTrue("今天那格注明今天", ImuxBundle.message("new.session.launcher.today") in tip)
+        assertTrue("格子里的数是 1+2+3", tip.contains("&nbsp;&nbsp;6</td>"))
     }
 
     // ---- 启动器左栏的键盘导航 ----

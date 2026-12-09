@@ -51,6 +51,22 @@ internal object JsonLineScanner {
         return stringValue(line, key, range.first, range.last + 1)
     }
 
+    /**
+     * 按路径逐层取嵌套对象的原文，例如 `objectText(line, "message", "usage")` 取 `message.usage`。
+     * 每一层只认直接成员，不会命中字符串内容或别处的同名键；任一层缺失或不是对象返回 null。
+     * 只截取这一小段交给 JSON 解析器，不必反序列化动辄数 MB 的整行。
+     */
+    fun objectText(line: String, vararg path: String): String? {
+        var start = skipWhitespace(line, 0)
+        for (key in path) {
+            if (start >= line.length || line[start] != '{') return null
+            start = memberValue(line, start, key) ?: return null
+        }
+        if (start >= line.length || line[start] != '{') return null
+        val end = skipValue(line, start) ?: return null
+        return line.substring(start, end)
+    }
+
     private fun topLevelObjectRange(line: String, key: String): IntRange? {
         val start = topLevelValue(line, key)?.takeIf { line[it] == '{' } ?: return null
         val end = skipValue(line, start) ?: return null
@@ -99,8 +115,11 @@ internal object JsonLineScanner {
         }
     }
 
-    private fun topLevelValue(line: String, wantedKey: String): Int? {
-        var i = skipWhitespace(line, 0)
+    private fun topLevelValue(line: String, wantedKey: String): Int? = memberValue(line, skipWhitespace(line, 0), wantedKey)
+
+    /** 在 [objectStart] 处的对象里找直接成员 [wantedKey]，返回其值的起始下标。 */
+    private fun memberValue(line: String, objectStart: Int, wantedKey: String): Int? {
+        var i = objectStart
         if (i >= line.length || line[i] != '{') return null
         i++
 

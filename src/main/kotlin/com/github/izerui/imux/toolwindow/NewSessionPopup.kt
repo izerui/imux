@@ -24,7 +24,6 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.ListPopup
 import com.intellij.openapi.util.Condition
 import java.awt.Component
-import java.time.Instant
 import javax.swing.SwingConstants
 
 /**
@@ -68,7 +67,7 @@ internal object NewSessionPopup {
         NewSessionLauncher.show(
             project = project,
             title = ImuxBundle.message("action.new.session.text"),
-            content = launcherContent(agents, sessionsOf(project, agents), lastUsedAgent(), Instant.now()),
+            content = launcherContent(agents, sessionsOf(project, agents), lastUsedAgent()),
             onChosen = { agentType ->
                 rememberLastUsed(agentType)
                 onChosen(agentType)

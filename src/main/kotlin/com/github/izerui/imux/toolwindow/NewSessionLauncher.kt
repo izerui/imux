@@ -7,7 +7,12 @@ import com.github.izerui.imux.icons.BrandButton
 import com.github.izerui.imux.icons.keyBadge
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.TOKEN_USAGE_DAYS
+import com.github.izerui.imux.session.TokenCounts
+import com.github.izerui.imux.session.TokenUsageService
+import com.github.izerui.imux.session.TokenUsageSnapshot
 import com.github.izerui.imux.terminal.TerminalHost
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.Shortcut
@@ -45,7 +50,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.RoundRectangle2D
 import java.time.Instant
-import java.time.ZoneId
+import java.time.LocalDate
 import javax.swing.BorderFactory
 import javax.swing.Box
 import javax.swing.BoxLayout
@@ -53,21 +58,15 @@ import javax.swing.JComponent
 import javax.swing.KeyStroke
 import javax.swing.SwingConstants
 
-/** 活动条覆盖几天（含今天）。 */
-internal const val ACTIVITY_DAYS = 14
-
 /**
- * 一个智能体在本工程里的概况：几个会话、最近一次活动，以及最近 [ACTIVITY_DAYS] 天每天的活跃会话数。
- *
- * 会话只记最后活动时刻，不记每天有没有聊过，所以 [activity] 的含义是「最后一次活动落在那天的会话有几个」，
- * 由旧到新排列，最后一格是今天。界面上的提示文字照这个意思写，不说成「每天聊了几次」。
+ * 一个智能体在本工程里的概况：几个会话、最近一次活动。
+ * 每天的 token 用量不在这里：它要在后台读会话文件，算完才有，见 [TokenUsageSnapshot]。
  */
 internal data class AgentCard(
     val agentType: AgentType,
     val sessionCount: Int,
     val lastActiveAt: Instant?,
     val lastUsed: Boolean,
-    val activity: List<Int>,
 )
 
 /** 启动器要展示的全部内容。与界面分开，单测直接检查。 */
@@ -86,21 +85,16 @@ internal fun launcherContent(
     agents: List<AgentType>,
     sessions: List<AgentSession>,
     lastUsed: AgentType?,
-    now: Instant,
-    zone: ZoneId = ZoneId.systemDefault(),
 ): LauncherContent {
     val enabled = sessions.filter { it.agentType in agents }
-    val today = now.atZone(zone).toLocalDate()
     val cards =
         agents.map { agent ->
             val own = enabled.filter { it.agentType == agent }
-            val days = own.groupingBy { it.lastActiveAt.atZone(zone).toLocalDate() }.eachCount()
             AgentCard(
                 agentType = agent,
                 sessionCount = own.size,
                 lastActiveAt = own.maxOfOrNull { it.lastActiveAt },
                 lastUsed = agent == lastUsed,
-                activity = (ACTIVITY_DAYS - 1 downTo 0).map { days[today.minusDays(it.toLong())] ?: 0 },
             )
         }
     val recentLimit = (9 - cards.size).coerceIn(0, LAUNCHER_RECENT_LIMIT)
@@ -170,8 +164,9 @@ internal object NewSessionLauncher {
             }
         }
 
+        val usage = TokenUsageService.getInstance()
         val view =
-            buildView(content, Instant.now(), onActivate = ::activate, onManage = {
+            buildView(content, Instant.now(), usage.cached, onActivate = ::activate, onManage = {
                 popup.cancel()
                 onManage()
             })
@@ -206,6 +201,8 @@ internal object NewSessionLauncher {
         }
 
         popup.showCenteredInCurrentWindow(project)
+        // 先显示上次的统计，后台重算完再换上；弹窗先关了就不换
+        usage.refresh(content.cards.map { it.agentType }, { !popup.isDisposed }, view::showTokens)
     }
 
     /** 弹窗里的内容面板与它的选中状态。 */
@@ -214,17 +211,23 @@ internal object NewSessionLauncher {
         val nav: LauncherNavigation,
         val itemCount: Int,
         private val onRefresh: () -> Unit,
+        private val onTokens: (TokenUsageSnapshot) -> Unit,
     ) {
         fun refresh() = onRefresh()
+
+        /** 换上新的 token 统计，正在显示的智能体预览跟着重画。 */
+        fun showTokens(snapshot: TokenUsageSnapshot) = onTokens(snapshot)
     }
 
     /** 只搭内容面板，不弹窗：弹窗外壳、键盘绑定在 [show] 里。拆开也便于离屏渲染出预览图。 */
     internal fun buildView(
         content: LauncherContent,
         now: Instant,
+        initialTokens: TokenUsageSnapshot?,
         onActivate: (Int) -> Unit,
         onManage: () -> Unit,
     ): LauncherView {
+        var tokens = initialTokens
         val itemCount = content.cards.size + content.recent.size
         val nav = LauncherNavigation(itemCount, content.initialIndex)
         val rows = mutableListOf<ListRow>()
@@ -308,7 +311,7 @@ internal object NewSessionLauncher {
                 val index = nav.selected
                 preview.add(
                     if (index < content.cards.size) {
-                        agentPreview(content.cards[index], now) { onActivate(index) }
+                        agentPreview(content.cards[index], now, tokens) { onActivate(index) }
                     } else {
                         sessionPreview(content.recent[index - content.cards.size], now) { onActivate(index) }
                     },
@@ -319,7 +322,11 @@ internal object NewSessionLauncher {
             }
         }
         refresh()
-        return LauncherView(root, nav, itemCount, refresh)
+        return LauncherView(root, nav, itemCount, refresh) { snapshot ->
+            tokens = snapshot
+            shown = -1
+            refresh()
+        }
     }
 
     /** 标题可能取自用户消息，带换行或成串空白；列表和预览都只按一行文字处理。 */
@@ -337,6 +344,7 @@ internal object NewSessionLauncher {
     private fun agentPreview(
         card: AgentCard,
         now: Instant,
+        tokens: TokenUsageSnapshot?,
         onActivate: () -> Unit,
     ): JComponent {
         val agent = card.agentType
@@ -362,12 +370,12 @@ internal object NewSessionLauncher {
                 JBPanel<JBPanel<*>>(BorderLayout()).apply {
                     isOpaque = false
                     border = JBUI.Borders.emptyBottom(6)
-                    add(smallGray(ImuxBundle.message("new.session.launcher.activity")), BorderLayout.WEST)
-                    add(smallGray(ImuxBundle.message("new.session.launcher.today")), BorderLayout.EAST)
+                    add(smallGray(ImuxBundle.message("new.session.launcher.activity", TOKEN_USAGE_DAYS)), BorderLayout.WEST)
+                    add(smallGray(tokenStatus(agent, tokens)), BorderLayout.EAST)
                 },
                 BorderLayout.NORTH,
             )
-            add(ActivityBars(card.activity, AgentBrand.accent(agent)), BorderLayout.CENTER)
+            add(TokenBars(daysOf(agent, tokens), AgentBrand.accent(agent)), BorderLayout.CENTER)
             toolTipText = ImuxBundle.message("new.session.launcher.activity.tooltip")
         }
         return PreviewPane(
@@ -537,33 +545,93 @@ internal object NewSessionLauncher {
         }
     }
 
-    /** 14 天活动条：每天一格，高度按当天的数量，没有就画一道细灰线。 */
-    private class ActivityBars(
-        private val counts: List<Int>,
+    /** 活动条右上角：统计中 / 读取失败 / 14 天合计。 */
+    private fun tokenStatus(
+        agent: AgentType,
+        tokens: TokenUsageSnapshot?,
+    ): String =
+        when {
+            tokens == null -> ImuxBundle.message("new.session.launcher.activity.loading")
+            agent in tokens.failed -> ImuxBundle.message("new.session.launcher.activity.failed")
+            else ->
+                ImuxBundle.message(
+                    "new.session.launcher.activity.total",
+                    TokenFormat.long(tokens.perAgent[agent].orEmpty().sumOf { it.counted }),
+                )
+        }
+
+    /** 每天一格的数据；还没算完或读取失败时为 null，格子画成全空。 */
+    private fun daysOf(
+        agent: AgentType,
+        tokens: TokenUsageSnapshot?,
+    ): List<Pair<LocalDate, TokenCounts>>? {
+        if (tokens == null || agent in tokens.failed) return null
+        val counts = tokens.perAgent[agent] ?: return null
+        return tokens.days.zip(counts)
+    }
+
+    /**
+     * 14 天 token 条：每天一格，高度按当天「输入 + 输出 + 写入缓存」，没有就画一道细灰线。
+     * 有量的格子顶上写出简写的数（45M、882K）；鼠标停在某一格上，提示列出那天四类各多少。
+     * [days] 为 null（统计中 / 失败）时 14 格都画细灰线。
+     */
+    private class TokenBars(
+        private val days: List<Pair<LocalDate, TokenCounts>>?,
         private val color: Color,
     ) : JComponent() {
-        override fun getPreferredSize() = JBUI.size(360, 46)
+        init {
+            // 注册后才会回调 getToolTipText(MouseEvent)
+            toolTipText = ""
+        }
+
+        private val slots get() = days?.size ?: TOKEN_USAGE_DAYS
+
+        private val labelFont get() = JBFont.small()
+
+        private val labelHeight get() = getFontMetrics(labelFont).height
+
+        private val gap get() = JBUI.scale(4)
+
+        private val barWidth get() = (width - gap * (slots - 1)).toFloat() / slots
+
+        override fun getPreferredSize() = Dimension(JBUI.scale(360), JBUI.scale(46) + labelHeight)
+
+        override fun getToolTipText(event: MouseEvent): String? {
+            val days = days ?: return null
+            val i = (event.x / (barWidth + gap)).toInt().coerceIn(0, days.size - 1)
+            val (day, counts) = days[i]
+            return TokenFormat.tooltip(day, counts)
+        }
 
         override fun paintComponent(g: Graphics) {
-            if (counts.isEmpty()) return
             val g2 = g.create() as Graphics2D
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                val gap = JBUI.scale(4)
-                val barWidth = (width - gap * (counts.size - 1)).toFloat() / counts.size
-                val max = counts.max().coerceAtLeast(1)
+                UISettings.setupAntialiasing(g2)
+                g2.font = labelFont
+                val fm = g2.fontMetrics
+                val barArea = height - labelHeight
+                val values = days?.map { it.second.counted } ?: List(slots) { 0L }
+                val max = values.max().coerceAtLeast(1)
                 val arc = JBUI.scale(3).toFloat()
-                counts.forEachIndexed { i, n ->
+                values.forEachIndexed { i, n ->
                     val x = i * (barWidth + gap)
-                    if (n == 0) {
+                    if (n == 0L) {
                         g2.color = JBColor.border()
                         val h = JBUI.scale(3).toFloat()
                         g2.fill(RoundRectangle2D.Float(x, height - h, barWidth, h, arc, arc))
                     } else {
                         val ratio = n.toFloat() / max
-                        val h = JBUI.scale(8) + (height - JBUI.scale(8)) * ratio
-                        g2.color = ColorUtil.withAlpha(color, 0.45 + 0.55 * ratio)
+                        val h = JBUI.scale(6) + (barArea - JBUI.scale(6)) * ratio
+                        g2.color = ColorUtil.withAlpha(color, 0.4 + 0.6 * ratio)
                         g2.fill(RoundRectangle2D.Float(x, height - h, barWidth, h, arc, arc))
+                        val text = TokenFormat.short(n)
+                        g2.color = NamedColorUtil.getInactiveTextColor()
+                        g2.drawString(
+                            text,
+                            x + (barWidth - fm.stringWidth(text)) / 2,
+                            height - h - JBUI.scale(2) - fm.descent,
+                        )
                     }
                 }
             } finally {
@@ -595,7 +663,12 @@ internal object NewSessionLauncher {
             maximumSize = Dimension(Int.MAX_VALUE, JBUI.scale(h))
             minimumSize = JBUI.size(0, h)
             val icon = AgentIcons.forAgent(agent).let { if (tall) IconUtil.scale(it, null, 1.5f) else it }
-            add(JBLabel(title, icon, SwingConstants.LEFT).apply { iconTextGap = JBUI.scale(10) }, BorderLayout.CENTER)
+            add(JBLabel("", icon, SwingConstants.LEFT).apply {
+                // 标题可能来自代码片段，先禁用 HTML，避免赋值时把用户文字解析成富文本。
+                putClientProperty("html.disable", true)
+                text = title
+                iconTextGap = JBUI.scale(10)
+            }, BorderLayout.CENTER)
             add(
                 JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
                     isOpaque = false

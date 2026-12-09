@@ -45,6 +45,7 @@ class AgentSegment(
         font = JBFont.small().biggerOn(1f)
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
+                if (e.button != MouseEvent.BUTTON1 || e.isPopupTrigger) return
                 indexAt(e.x)?.let { select(targets[it]) }
                 requestFocusInWindow()
             }

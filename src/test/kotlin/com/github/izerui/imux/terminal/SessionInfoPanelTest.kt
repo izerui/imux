@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -219,11 +220,40 @@ class SessionInfoPanelTest {
     }
 
     @Test
-    fun `弹窗的焦点交给搜索框，往搜索框里输入就筛选分组`() {
+    fun `头部的刷新和关闭与状态图标同样大小，图标统一着灰`() {
+        SwingUtilities.invokeAndWait {
+            val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
+            panel.display(header(), emptyList())
+            val status = panel.all(StatusIcon::class.java).first()
+            val buttons = panel.all(com.intellij.openapi.actionSystem.impl.ActionButton::class.java)
+            assertEquals(listOf("刷新", "关闭").size, buttons.size)
+            buttons.forEach { button ->
+                assertEquals("和状态图标一样大", status.preferredSize, button.preferredSize)
+                assertTrue(
+                    "图标着过色，不用平台原色：${button.presentation.icon}",
+                    button.presentation.icon.toString().startsWith("FilteredIcon"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `弹窗打开时焦点不进搜索框，在内容区直接打字会转进搜索框筛选分组`() {
         SwingUtilities.invokeAndWait {
             val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
             panel.display(header(), listOf(InfoPage("MCP", listOf(InfoRow("idea"), InfoRow("imux_session")))))
-            assertSame(panel.search.textEditor, panel.preferredFocus)
+            assertNotSame(panel.search.textEditor, panel.preferredFocus)
+            assertTrue("默认焦点组件要能拿到焦点，否则弹窗会把焦点落到别处", panel.preferredFocus.isFocusable)
+            val focus = panel.preferredFocus
+            fun type(c: Char) = focus.keyListeners.forEach {
+                it.keyTyped(java.awt.event.KeyEvent(focus, java.awt.event.KeyEvent.KEY_TYPED, 0L, 0, java.awt.event.KeyEvent.VK_UNDEFINED, c))
+            }
+            "imux".forEach(::type)
+            assertEquals("imux", panel.search.text)
+            assertEquals(listOf("imux_session"), panel.sections.visibleTitles("MCP"))
+            panel.search.text = ""
+            type(' ')
+            assertEquals("空格不转进搜索框", "", panel.search.text)
             panel.search.textEditor.text = "imux"
             assertEquals(listOf("imux_session"), panel.sections.visibleTitles("MCP"))
             panel.search.textEditor.text = ""

@@ -10,11 +10,13 @@ import org.junit.Test
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.ActionEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 
 class ReviewOncePanelTest {
     private val all = listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI)
@@ -120,5 +122,75 @@ class ReviewOncePanelTest {
         assertEquals("面板上的回车开始一次", 1, started.size)
         click(p.startButton)
         assertEquals("点主按钮再开始一次", 2, started.size)
+    }
+
+    private fun assertMousePressKeepsReviewer(button: Int, popup: Boolean, modifiers: Int) {
+        SwingUtilities.invokeAndWait {
+            val p = panel(initial = AgentType.CLAUDE)
+            val segment = p.segment!!
+            segment.setSize(300, 34)
+            assertEquals(AgentType.CLAUDE, segment.selected)
+            assertEquals(AgentType.CLAUDE, p.reviewer)
+
+            segment.dispatchEvent(MouseEvent(segment, MouseEvent.MOUSE_PRESSED, 0, modifiers, 250, 15, 1, popup, button))
+            press(p, KeyEvent.VK_ENTER, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+
+            assertEquals("回车仍交给 Claude 审查", listOf(ReviewOnceRequest(AgentType.CLAUDE, null, false)), started)
+            assertEquals("选择条仍显示 Claude", AgentType.CLAUDE, segment.selected)
+            assertEquals("面板仍选择 Claude", AgentType.CLAUDE, p.reviewer)
+        }
+    }
+
+    @Test
+    fun `右键按下其他审查者后回车仍提交给 Claude`() {
+        assertMousePressKeepsReviewer(MouseEvent.BUTTON3, popup = false, modifiers = InputEvent.BUTTON3_DOWN_MASK)
+    }
+
+    @Test
+    fun `中键按下其他审查者后回车仍提交给 Claude`() {
+        assertMousePressKeepsReviewer(MouseEvent.BUTTON2, popup = false, modifiers = InputEvent.BUTTON2_DOWN_MASK)
+    }
+
+    @Test
+    fun `触发菜单的 Ctrl 左键按下其他审查者后回车仍提交给 Claude`() {
+        assertMousePressKeepsReviewer(
+            MouseEvent.BUTTON1,
+            popup = true,
+            modifiers = InputEvent.CTRL_DOWN_MASK or InputEvent.BUTTON1_DOWN_MASK,
+        )
+    }
+
+    @Test
+    fun `正常左键与左右方向键选择后回车提交对应审查者`() {
+        SwingUtilities.invokeAndWait {
+            val p = panel(initial = AgentType.CLAUDE)
+            val segment = p.segment!!
+            segment.setSize(300, 34)
+            assertEquals(AgentType.CLAUDE, p.reviewer)
+
+            click(segment, x = 250, id = MouseEvent.MOUSE_PRESSED)
+            press(p, KeyEvent.VK_ENTER, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+            assertEquals("左键选择 Pi 后提交 Pi", listOf(ReviewOnceRequest(AgentType.PI, null, false)), started)
+
+            press(segment, KeyEvent.VK_LEFT)
+            press(p, KeyEvent.VK_ENTER, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+            assertEquals(
+                "向左选择 Codex 后提交 Codex",
+                listOf(ReviewOnceRequest(AgentType.PI, null, false), ReviewOnceRequest(AgentType.CODEX, null, false)),
+                started,
+            )
+
+            press(segment, KeyEvent.VK_RIGHT)
+            press(p, KeyEvent.VK_ENTER, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+            assertEquals(
+                "向右选择 Pi 后提交 Pi",
+                listOf(
+                    ReviewOnceRequest(AgentType.PI, null, false),
+                    ReviewOnceRequest(AgentType.CODEX, null, false),
+                    ReviewOnceRequest(AgentType.PI, null, false),
+                ),
+                started,
+            )
+        }
     }
 }

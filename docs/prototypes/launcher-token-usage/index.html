@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>新建会话 · 每日 token 用量 原型</title>
+<style>
+:root{--bg:#2b2d30;--left:#2b2d30;--right:#1e1f22;--line:#43454a;--fg:#dfe1e5;--gray:#868a91;--chip:#393b40}
+*{box-sizing:border-box}
+body{margin:0;background:#151618;color:var(--fg);font:13px -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px}
+h1{font-size:16px;margin:0 0 4px} .note{color:var(--gray);margin:0 0 16px;line-height:1.6;max-width:1100px}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center}
+.tabs button{background:#2b2d30;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+.tabs button.on{border-color:#3574f0;background:#2e436e}
+.tabs label{margin-left:16px;color:var(--gray);display:flex;gap:6px;align-items:center;cursor:pointer}
+.win{width:780px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:0 20px 60px #0008}
+.title{text-align:center;padding:9px;border-bottom:1px solid var(--line);font-weight:600}
+.body{display:flex;height:560px}
+.list{width:340px;border-right:1px solid var(--line);padding:8px}
+.sec{color:var(--gray);font-size:12px;padding:8px 10px 4px}
+.row{display:flex;align-items:center;gap:10px;padding:0 10px;height:46px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.row.small{height:38px}
+.row .ic{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff}
+.row .t{flex:1} .row .s{color:var(--gray);font-size:12px}
+.row .k{border:1px solid #5a5d63;border-radius:3px;font-size:11px;color:var(--gray);padding:0 4px;margin-left:8px}
+.row.sel{background:color-mix(in srgb,var(--ac) 22%,transparent);border-color:var(--ac)}
+.pane{flex:1;background:var(--right);position:relative;overflow:hidden}
+.band{height:74px;background:linear-gradient(100deg,var(--g1),var(--g2));clip-path:polygon(0 0,100% 0,100% 55%,0 100%)}
+.logo{position:absolute;left:26px;top:30px;width:56px;height:56px;border-radius:10px;background:var(--tile);display:grid;place-items:center;font-size:26px;color:var(--ac);font-weight:800;box-shadow:0 2px 8px #0006}
+.head{padding:26px 26px 0 96px} .head b{font-size:16px} .head div{color:var(--gray);margin-top:2px}
+.meta{padding:18px 26px 0;display:grid;grid-template-columns:70px 1fr;row-gap:10px;color:var(--gray)}
+.meta span:nth-child(2n){color:var(--fg)} .mono{font-family:Menlo,monospace;background:var(--chip);border-radius:4px;padding:2px 6px;font-size:12px}
+.block{padding:16px 26px 0}
+.bh{display:flex;justify-content:space-between;color:var(--gray);font-size:11.5px;margin-bottom:6px;align-items:center}
+.bh .sum{color:var(--fg)} .bh .sum em{font-style:normal;color:var(--gray);margin-left:6px}
+.bars{display:flex;gap:4px;height:58px;align-items:flex-end}
+.bar{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;cursor:default}
+.bar i{display:block;width:100%;border-radius:3px}
+.bar .n{font-size:9.5px;letter-spacing:-.2px;color:var(--gray);margin-bottom:2px;white-space:nowrap}
+.bar.zero i{height:3px!important;background:var(--line)!important}
+.bar .cache{background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--ac) 35%,transparent) 0 3px,transparent 3px 6px);border-radius:3px 3px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.seg span{padding:1px 8px;cursor:pointer} .seg span.on{background:var(--chip);color:var(--fg)}
+.heat{display:grid;grid-template-columns:repeat(14,1fr);gap:4px}
+.heat div{height:22px;border-radius:4px;background:var(--line);cursor:default}
+.stats{display:flex;gap:24px;margin-bottom:10px}
+.stats div b{display:block;font-size:20px;color:var(--fg);font-weight:600} .stats div{color:var(--gray);font-size:11.5px}
+.cta{position:absolute;left:26px;bottom:24px;background:var(--btn);color:#fff;border-radius:6px;padding:8px 16px;font-weight:600}
+.foot{border-top:1px solid var(--line);padding:7px 12px;color:var(--gray);font-size:12px;display:flex;justify-content:space-between}
+.tip{position:fixed;pointer-events:none;background:#2b2d30;border:1px solid #5a5d63;border-radius:5px;padding:7px 10px;font-size:12px;line-height:1.6;display:none;z-index:9;box-shadow:0 6px 18px #0008}
+.tip .r{display:flex;justify-content:space-between;gap:18px} .tip .r span:last-child{font-variant-numeric:tabular-nums}
+.tip .g{color:var(--gray)}
+.side{display:flex;gap:24px;align-items:flex-start}
+.explain{max-width:330px;color:var(--gray);line-height:1.7;font-size:12.5px}
+.explain b{color:var(--fg)}
+</style></head><body>
+<h1>新建会话弹窗 · 加入「每天 token 用量」原型</h1>
+<p class="note">数据是用这台电脑上三个 CLI 的真实本地记录算出来的（截至 2026-12-09 最近 14 天）。左边点智能体可以切换；鼠标停在格子上看当天的明细。原来那排「每天会话数」去掉，只留 token。</p>
+<div class="tabs">
+ <label><input type="checkbox" id="cache"> 把「缓存读取」也算进格子</label>
+</div>
+<div class="side">
+<div class="win">
+ <div class="title">新建会话</div>
+ <div class="body">
+  <div class="list" id="list"></div>
+  <div class="pane" id="pane"></div>
+ </div>
+ <div class="foot"><span>↑↓ 选择 · ↵ 打开 · 数字键直达 · Esc 关闭</span><span style="color:#548af7">管理智能体…</span></div>
+</div>
+<div class="explain" id="explain"></div>
+</div>
+<div class="tip" id="tip"></div>
+<script>
+const RAW={"days": ["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09"], "data": {"claude": [[12752435, 574666, 9865645, 231715176], [98292258, 333042, 0, 380691200], [4922486, 504401, 0, 90228792], [13714383, 243355, 156965, 139816859], [2256, 760101, 7364031, 171278465], [6538, 2209307, 26862380, 743496001], [3481, 1098897, 19202638, 470920360], [1380087, 2987277, 29803838, 811202529], [768, 291947, 709149, 53139712], [1451561, 932834, 6884975, 336072857], [804788, 77181, 0, 8671856], [5456, 1747014, 25875034, 571917924], [10864, 3658919, 53309973, 987138377], [9126, 4455818, 40894977, 1067477112]], "codex": [[0, 0, 0, 0], [523485, 63924, 0, 20700672], [446666, 4686, 0, 2074112], [127864, 4819, 0, 2066688], [191813, 857, 0, 517888], [96408, 2861, 0, 2042240], [1852760, 137797, 0, 74200832], [2580912, 185160, 0, 97398528], [5257979, 855388, 0, 356883584], [2432626, 289110, 0, 115375488], [625532, 53178, 0, 24214016], [0, 0, 0, 0], [194530, 6683, 0, 3448576], [1536174, 138701, 0, 58539136]], "pi": [[823387, 19689, 0, 3374848], [0, 0, 0, 0], [668366, 27389, 0, 15519104], [51763, 546, 0, 151808], [1540, 480844, 2468444, 148421928], [6, 317, 23140, 22943], [109046, 37357, 377111, 11770282], [22213, 533, 0, 101760], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [24647, 18265, 122232, 3620214], [0, 0, 0, 0], [0, 0, 0, 0]]}}
+;
+const AG={
+ claude:{name:'Claude Code',vendor:'Anthropic',cli:'claude',ac:'#D97757',g1:'#E8916F',g2:'#9C4A35',tile:'#1e1f22',btn:'#A9503A',ic:'✳',sessions:[0,0,0,0,0,0,0,1,0,0,0,0,1,3],count:5,last:'1 分钟前'},
+ codex:{name:'Codex',vendor:'OpenAI',cli:'codex',ac:'#10A37F',g1:'#5BC7A6',g2:'#0B5E4B',tile:'#fff',btn:'#0B7A5F',ic:'◎',sessions:[0,1,0,0,0,0,1,2,2,1,0,0,0,1],count:9,last:'1 小时前'},
+ pi:{name:'Pi',vendor:'Earendil Works',cli:'pi',ac:'#C9CCD6',g1:'#E9EBF0',g2:'#6F7480',tile:'#1e1f22',btn:'#4A4F5A',ic:'π',sessions:[1,0,1,0,2,0,1,0,0,0,0,1,0,0],count:6,last:'2 天前'},
+};
+const RECENT=[['claude','继续','1 分钟前'],['codex','接手以下会话中的任务。先用工…','1 小时前'],['claude','登录了','2 小时前'],['claude','要','2 小时前'],['pi','我本机 /private/var/fo…yztn_lmr…','2 天前']];
+let cur='claude',view='A',withCache=false,segTok=true;
+const fmt=n=>n>=1e9?(n/1e9).toFixed(n>=1e10?0:1)+'B':n>=1e6?(n>=1e7?Math.round(n/1e6):(n/1e6).toFixed(1))+'M':n>=1e3?Math.round(n/1e3)+'K':String(n);
+const fmtCN=n=>n>=1e8?(n/1e8).toFixed(1)+' 亿':n>=1e4?(n/1e4).toFixed(n>=1e6?0:1)+' 万':String(n);
+const day=i=>{const d=new Date(RAW.days[i]);return `${d.getMonth()+1}月${d.getDate()}日`+(i==13?'（今天）':'')};
+const val=([a,b,c,e])=>a+b+c+(withCache?e:0);
+function tipHtml(k,i){const [a,b,c,e]=RAW.data[k][i];const s=AG[k].sessions[i];
+ return `<b>${day(i)}</b><div class="g">${AG[k].name} · 全部工程</div>
+ <div class="r"><span>输入</span><span>${fmtCN(a)}</span></div>
+ <div class="r"><span>输出</span><span>${fmtCN(b)}</span></div>
+ <div class="r"><span>写入缓存</span><span>${fmtCN(c)}</span></div>
+ <div class="r"><span>缓存读取${withCache?'':'（未计入格子）'}</span><span>${fmtCN(e)}</span></div>
+ <div class="r" style="border-top:1px solid #5a5d63;margin-top:3px;padding-top:3px"><span>格子里的数</span><span>${fmtCN(val(RAW.data[k][i]))}</span></div>
+`}
+function sessionBars(k){const c=AG[k].sessions,m=Math.max(1,...c);
+ return `<div class="bars">${c.map((n,i)=>n?`<div class="bar" data-t="s${i}"><span class="n">${n}</span><i style="height:${8+42*n/m}px;background:color-mix(in srgb,var(--ac) ${45+55*n/m}%,transparent)"></i></div>`:`<div class="bar zero" data-t="s${i}"><i></i></div>`).join('')}</div>`}
+function tokenBars(k){const v=RAW.data[k].map(val),m=Math.max(1,...v);
+ return `<div class="bars">${v.map((n,i)=>n?`<div class="bar" data-t="t${i}"><span class="n">${fmt(n)}</span><i style="height:${6+44*n/m}px;background:color-mix(in srgb,var(--ac) ${40+60*n/m}%,transparent)"></i></div>`:`<div class="bar zero" data-t="t${i}"><i></i></div>`).join('')}</div>`}
+const sum=k=>RAW.data[k].map(val).reduce((a,b)=>a+b,0);
+function blockSessions(k){return `<div class="block"><div class="bh"><span>最近 14 天 · 本工程会话</span><span>今天</span></div>${sessionBars(k)}</div>`}
+function blockTokens(k){return `<div class="block"><div class="bh"><span>最近 14 天 token · 全部工程</span><span class="sum">${fmtCN(sum(k))}<em>合计</em></span></div>${tokenBars(k)}</div>`}
+function render(){
+ const a=AG[cur];const root=document.documentElement.style;
+ ['ac','g1','g2','tile','btn'].forEach(p=>root.setProperty('--'+p,a[p]));
+ document.getElementById('list').innerHTML='<div class="sec">智能体</div>'+Object.entries(AG).map(([k,v],i)=>`<div class="row ${k==cur?'sel':''}" data-k="${k}" style="--ac:${v.ac}"><span class="ic" style="color:${v.ac}">${v.ic}</span><span class="t">${v.name}</span><span class="s">${k=='claude'?'上次使用':v.vendor}</span><span class="k">${i+1}</span></div>`).join('')
+  +'<div class="sec">最近会话</div>'+RECENT.map(([k,t,s],i)=>`<div class="row small"><span class="ic" style="color:${AG[k].ac}">${AG[k].ic}</span><span class="t">${t}</span><span class="s">${s}</span><span class="k">${i+4}</span></div>`).join('');
+ let body='';
+ if(view=='A') body=blockTokens(cur);
+ if(view=='B') body=`<div class="block"><div class="bh"><span>最近 14 天 <span class="seg"><span class="${segTok?'':'on'}" data-seg="s">会话</span><span class="${segTok?'on':''}" data-seg="t">token</span></span></span><span class="sum">${segTok?fmtCN(sum(cur))+'<em>合计 · 全部工程</em>':'今天'}</span></div>${segTok?tokenBars(cur):sessionBars(cur)}</div>`;
+ if(view=='C'){const v=RAW.data[cur].map(val),m=Math.max(1,...v);const today=v[13],avg=sum(cur)/14;
+  body=`<div class="block"><div class="bh"><span>token 用量 · 全部工程</span><span></span></div>
+  <div class="stats"><div><b>${fmtCN(today)}</b>今天</div><div><b>${fmtCN(avg)}</b>14 天日均</div><div><b>${fmtCN(sum(cur))}</b>14 天合计</div></div>
+  <div class="heat">${v.map((n,i)=>`<div data-t="t${i}" style="background:${n?`color-mix(in srgb,var(--ac) ${20+80*n/m}%,#2b2d30)`:''}"></div>`).join('')}</div>
+  <div class="bh" style="margin-top:4px"><span>14 天前</span><span>今天</span></div></div>`+blockSessions(cur).replace('padding:16px','padding:10px');}
+ document.getElementById('pane').innerHTML=`<div class="band"></div><div class="logo">${a.ic}</div>
+  <div class="head"><b>${a.name}</b><div>${a.vendor}</div></div>
+  <div class="meta"><span>命令</span><span><span class="mono">$ ${a.cli}</span></span><span>本工程</span><span>${a.count} 个会话</span><span>最近一次</span><span>${a.last}</span></div>
+  ${body}<div class="cta">↵ 新建 ${a.name} 会话</div>`;
+ document.getElementById('explain').innerHTML={
+  A:'<b>只留 token 一排</b><br>原来「最近 14 天」那排每天会话数去掉，换成每天 token 用量，窗口高度不变。每格顶上写当天的量，右上角是 14 天合计；鼠标停在格子上看当天明细。',
+  B:'<b>B · 一排格子，可切换</b><br>只占一排的位置，右上角小开关在「会话 / token」之间切，默认显示 token。窗口不用变高，但两样东西不能同时看到。',
+  C:'<b>C · 数字概览 + 色块</b><br>先给三个大数字（今天、日均、14 天合计），下面一排色块按深浅表示每天多少，不在格子上写数字；会话格子保留在下面。看总量最快，但每天的具体数要鼠标停上去才看到。'}[view]
+  +'<br><br><b>格子里的数算的是什么</b><br>默认只算「输入 + 输出 + 写入缓存」。「缓存读取」是每轮把前面的上下文重读一遍，占了九成以上（这台电脑 Claude Code 今天约 10 亿），算进去数字会大到失去参考意义，所以默认不算，鼠标停上去能看到。勾上方的选项可以看算进去的样子。';
+}
+document.addEventListener('click',e=>{const r=e.target.closest('.row[data-k]');if(r){cur=r.dataset.k;render()}
+ const b=e.target.closest('.tabs button');if(b){view=b.dataset.v;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x==b));render()}
+ const s=e.target.closest('[data-seg]');if(s){segTok=s.dataset.seg=='t';render()}});
+document.getElementById('cache').onchange=e=>{withCache=e.target.checked;render()};
+const tip=document.getElementById('tip');
+document.addEventListener('mousemove',e=>{const t=e.target.closest('[data-t]');if(!t){tip.style.display='none';return}
+ const i=+t.dataset.t.slice(1);tip.innerHTML=t.dataset.t[0]=='t'?tipHtml(cur,i):`<b>${day(i)}</b><div>本工程 ${AG[cur].sessions[i]} 个会话最后活跃于这天</div>`;
+ tip.style.display='block';tip.style.left=(e.clientX+14)+'px';tip.style.top=(e.clientY+14)+'px'});
+render();
+</script></body></html>

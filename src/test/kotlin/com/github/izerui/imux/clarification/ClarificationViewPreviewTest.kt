@@ -1,6 +1,7 @@
 package com.github.izerui.imux.clarification
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.PluginLanguage
 import com.intellij.ide.ui.laf.darcula.DarculaLaf
 import com.intellij.mock.MockApplication
@@ -25,6 +26,7 @@ import java.awt.Container
 import java.awt.FlowLayout
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
@@ -902,6 +904,63 @@ class ClarificationViewPreviewTest {
         view.agentSegment!!.select(com.github.izerui.imux.model.AgentType.PI)
         assertEquals("头部换成 Pi", com.github.izerui.imux.model.AgentType.PI, view.header.agent)
         assertEquals("开始时用 Pi", com.github.izerui.imux.model.AgentType.PI, view.selectedAgentType())
+    }
+
+    private fun assertMousePressKeepsChatAgent(button: Int, popup: Boolean, modifiers: Int) {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.setAgentTypes(AgentType.entries, AgentType.CLAUDE)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "检查键盘操作")
+        val segment = view.agentSegment!!
+        segment.setSize(300, 34)
+        assertEquals(AgentType.CLAUDE, segment.selected)
+        assertEquals(AgentType.CLAUDE, view.selectedAgentType())
+
+        segment.dispatchEvent(MouseEvent(segment, MouseEvent.MOUSE_PRESSED, 0, modifiers, 250, 15, 1, popup, button))
+
+        // 开始按钮读取的就是 selectedAgentType，不用选择回调次数代替最终交给谁。
+        assertEquals("开始时仍交给 Claude", AgentType.CLAUDE, view.selectedAgentType())
+        assertEquals("选择条仍显示 Claude", AgentType.CLAUDE, segment.selected)
+        assertEquals("头部仍显示 Claude", AgentType.CLAUDE, view.header.agent)
+    }
+
+    @Test
+    fun `输入页右键按下其他智能体后开始仍读取 Claude`() {
+        assertMousePressKeepsChatAgent(MouseEvent.BUTTON3, popup = false, modifiers = InputEvent.BUTTON3_DOWN_MASK)
+    }
+
+    @Test
+    fun `输入页中键按下其他智能体后开始仍读取 Claude`() {
+        assertMousePressKeepsChatAgent(MouseEvent.BUTTON2, popup = false, modifiers = InputEvent.BUTTON2_DOWN_MASK)
+    }
+
+    @Test
+    fun `输入页触发菜单的 Ctrl 左键按下其他智能体后开始仍读取 Claude`() {
+        assertMousePressKeepsChatAgent(
+            MouseEvent.BUTTON1,
+            popup = true,
+            modifiers = InputEvent.CTRL_DOWN_MASK or InputEvent.BUTTON1_DOWN_MASK,
+        )
+    }
+
+    @Test
+    fun `输入页正常左键与左右方向键选择后开始读取对应智能体`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.setAgentTypes(AgentType.entries, AgentType.CLAUDE)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "检查键盘操作")
+        val segment = view.agentSegment!!
+        segment.setSize(300, 34)
+        assertEquals(AgentType.CLAUDE, view.selectedAgentType())
+
+        segment.dispatchEvent(
+            MouseEvent(segment, MouseEvent.MOUSE_PRESSED, 0, InputEvent.BUTTON1_DOWN_MASK, 250, 15, 1, false, MouseEvent.BUTTON1),
+        )
+        assertEquals("左键选择 Pi 后开始用 Pi", AgentType.PI, view.selectedAgentType())
+
+        fire(segment, JComponent.WHEN_FOCUSED, KeyEvent.VK_LEFT)
+        assertEquals("向左选择 Codex 后开始用 Codex", AgentType.CODEX, view.selectedAgentType())
+
+        fire(segment, JComponent.WHEN_FOCUSED, KeyEvent.VK_RIGHT)
+        assertEquals("向右选择 Pi 后开始用 Pi", AgentType.PI, view.selectedAgentType())
     }
 
     @Test
