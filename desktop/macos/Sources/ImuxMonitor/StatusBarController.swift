@@ -1,4 +1,5 @@
 import AppKit
+import ImuxMonitorCore
 import SwiftUI
 
 extension EnvironmentValues {
@@ -16,7 +17,7 @@ extension EnvironmentValues {
 @MainActor
 final class StatusBarController: NSObject, NSWindowDelegate {
     private let store: MonitorStore
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let item = StatusBarController.makeStatusItem()
     private let panel = AnchoredPanel()
     private var outsideClickMonitor: Any?
     private var appActivationObserver: NSObjectProtocol?
@@ -31,6 +32,47 @@ final class StatusBarController: NSObject, NSWindowDelegate {
     }
 
     // MARK: 菜单栏图标
+
+    /// 菜单栏图标存位置用的名字。系统按「离屏幕右边多远」记在本应用的偏好设置里，
+    /// 键名是 `NSStatusItem Preferred Position <名字>`；用户按住 ⌘ 拖动图标后系统会改写它。
+    /// （早先试过的名字 `ImuxMonitor` 写的是「贴着控制中心」，已弃用，启动时清掉。）
+    static let autosaveName = "ImuxMonitorStatusItem"
+    private static let retiredAutosaveNames = ["ImuxMonitor"]
+
+    /// 建菜单栏图标。还没记过位置时，放到所有系统图标的左边、其他应用图标的右边
+    /// （不这样做，系统会把新启动的图标放在最左边，带刘海的屏幕上一旦多出勿扰「月牙」等图标，
+    /// 它就被挤到刘海后面看不见了）。用户自己拖过之后就尊重用户的摆放。
+    static func makeStatusItem(defaults: UserDefaults = .standard) -> NSStatusItem {
+        for name in retiredAutosaveNames {
+            defaults.removeObject(forKey: MenuBarPlacement.positionKeyPrefix + name)
+        }
+        let key = MenuBarPlacement.positionKeyPrefix + autosaveName
+        if defaults.object(forKey: key) == nil,
+           let position = MenuBarPlacement.initialPosition(preferences: systemStatusItemPreferences()) {
+            defaults.set(position, forKey: key)
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = autosaveName
+        return item
+    }
+
+    /// 读出系统自带应用（`com.apple.` 开头）偏好设置里记的菜单栏图标位置。只在第一次放图标时读一次。
+    private static func systemStatusItemPreferences() -> [String: [String: Any]] {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        var result: [String: [String: Any]] = [:]
+        for file in files where file.hasPrefix("com.apple.") && file.hasSuffix(".plist") {
+            let domain = String(file.dropLast(".plist".count)) as CFString
+            guard let keys = CFPreferencesCopyKeyList(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String]
+            else { continue }
+            let positionKeys = keys.filter { $0.hasPrefix(MenuBarPlacement.positionKeyPrefix) }
+            guard !positionKeys.isEmpty,
+                  let values = CFPreferencesCopyMultiple(positionKeys as CFArray, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String: Any]
+            else { continue }
+            result[domain as String] = values
+        }
+        return result
+    }
 
     private func installLabel() {
         guard let button = item.button else { return }
