@@ -440,7 +440,10 @@ class ProgressOverviewTest {
 
         assertEquals(1, allComponents(panel).filterIsInstance<TrailSkeleton>().size)
         assertTrue(labelTexts(panel).contains(ImuxBundle.message("action.overview.empty.title")))
-        assertTrue(labelTexts(panel).any { it.contains(com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(ImuxBundle.message("action.overview.empty"))) })
+        assertTrue(
+            "说明里写出由哪个智能体总结",
+            labelTexts(panel).any { it.contains(com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(ImuxBundle.message("action.overview.empty", "Claude Code"))) },
+        )
         val button = brandButtons(panel).single()
         assertEquals(ImuxBundle.message("action.overview.generate"), button.text)
         click(button)
@@ -456,6 +459,7 @@ class ProgressOverviewTest {
         val skeleton = allComponents(panel).filterIsInstance<TrailSkeleton>().single()
         assertTrue("生成中有一行亮着", skeleton.litRow(0L) >= 0)
         assertTrue(labelTexts(panel).contains("读取 session.jsonl"))
+        assertEquals("居中的加载行耗时前带「·」", "· " + elapsedText(42), row.elapsed.text)
         allComponents(panel).filterIsInstance<javax.swing.JButton>().single { it.text == ImuxBundle.message("action.overview.cancel") }.doClick()
         assertEquals(1, cancels)
         assertEquals("还没生成时骨架不动", -1, TrailSkeleton(AgentType.CODEX, animated = false).litRow(0L))
@@ -479,6 +483,17 @@ class ProgressOverviewTest {
     }
 
     @Test
+    fun `卡片拖到最窄时，还没生成的说明文字按可用宽度换行，不被左右裁掉`() = onEdt {
+        val root = buildEmptyPanel(AgentType.CODEX) {}
+        // 卡片最窄 240，减去拖拽热区与内边距后正文只剩两百出头
+        val host = layoutOffscreen(root, 210, 400)
+        val label = allComponents(root).filterIsInstance<WrappingLabel>().single()
+        val rect = javax.swing.SwingUtilities.convertRectangle(label.parent, label.bounds, host)
+        assertTrue("说明文字整块落在卡片里：$rect host=${host.size}", rect.x >= 0 && rect.x + rect.width <= host.width)
+        assertTrue("说明文字没被压窄：${label.width} < ${label.preferredSize.width}", label.width >= label.preferredSize.width)
+    }
+
+    @Test
     fun `骨架动画和流动线在没显示时不跑计时器`() = onEdt {
         val skeleton = TrailSkeleton(AgentType.CLAUDE, animated = true)
         val line = SweepLine(AgentType.CLAUDE)
@@ -491,9 +506,15 @@ class ProgressOverviewTest {
     }
 
     @Test
-    fun `更新中的横幅底边有品牌色流动线`() {
-        val (banner, _) = buildProgressBanner(AgentType.PI) {}
+    fun `更新中的横幅底边有品牌色流动线，进度靠左、取消靠右`() = onEdt {
+        val (banner, row) = buildProgressBanner(AgentType.PI) {}
+        row.update("正在整理时间线…", 18)
+        assertEquals("横幅里耗时前不带「·」", elapsedText(18), row.elapsed.text)
         assertEquals(1, allComponents(banner).filterIsInstance<SweepLine>().size)
+        layoutOffscreen(banner, 400, 60)
+        assertEquals("转圈图标贴着进度行的左边", row.component.insets.left, row.spinner.x)
+        val cancel = allComponents(banner).filterIsInstance<com.intellij.ui.components.ActionLink>().single()
+        assertTrue("取消在进度文字右边", cancel.x > row.component.x + row.elapsed.x)
     }
 
     // ── 实际时间线布局（离屏、EDT） ──
@@ -550,14 +571,12 @@ class ProgressOverviewTest {
         assertTrue("链接必须完整落在横幅可见区域内：$where", bannerRect.contains(linkRect))
         assertTrue("横幅必须完整落在面板内：$where", java.awt.Rectangle(0, 0, host.width, host.height).contains(bannerRect))
 
-        // 链接紧跟在文字后面，而不是推到横幅最右侧；文字过长时截断的是文字
+        // 按钮贴横幅右边（与原型一致）；文字过长时截断的是文字，不会压到按钮上
         val text = allComponents(banner).filterIsInstance<javax.swing.JLabel>()
             .single { it.parent === link.parent && it.icon == null }
-        assertEquals(
-            "链接应紧跟文字：$where text=${text.bounds}",
-            text.x + text.width + com.intellij.util.ui.JBUI.scale(6),
-            link.x,
-        )
+        val inner = link.parent as javax.swing.JComponent
+        assertEquals("按钮贴右边：$where", inner.width - inner.insets.right, link.x + link.width)
+        assertTrue("文字不压到按钮上：$where text=${text.bounds}", text.x + text.width <= link.x)
     }
 
     @Test

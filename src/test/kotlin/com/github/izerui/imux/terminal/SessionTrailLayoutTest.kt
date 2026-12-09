@@ -95,7 +95,7 @@ class SessionTrailLayoutTest {
     }
 
     @Test
-    fun `展开后收起按钮正好落在折叠图标的位置，标题区比按钮高时也一样`() {
+    fun `标题栏按钮按原型排：上下居中、离右边 6、彼此隔 2`() {
         val chipSize = com.intellij.util.ui.JBUI.scale(24)
         // 两种标题：单行文字（比按钮矮）、带品牌图标块和会话名的卡片头（比按钮高）
         val titles = listOf<() -> javax.swing.JComponent>(
@@ -103,11 +103,13 @@ class SessionTrailLayoutTest {
             { TrailTitle(com.github.izerui.imux.model.AgentType.CLAUDE).apply { update("会话轨迹", "登录接口限流") } },
         )
         for (makeTitle in titles) for (cardWidth in listOf(240, 360, 600)) {
-            val button = javax.swing.JButton()
+            val collapse = javax.swing.JButton()
+            val update = javax.swing.JButton().apply { preferredSize = java.awt.Dimension(chipSize, chipSize) }
             val title = makeTitle()
+            val header = trailCardHeader(title, collapse, listOf(update))
             val card = javax.swing.JPanel(java.awt.BorderLayout()).apply {
                 border = trailCardBorder()
-                add(trailCardHeader(title, button), java.awt.BorderLayout.NORTH)
+                add(header, java.awt.BorderLayout.NORTH)
                 setSize(cardWidth, 300)
             }
             fun layout(c: java.awt.Component) {
@@ -117,9 +119,13 @@ class SessionTrailLayoutTest {
             }
             layout(card)
 
-            // 卡片与折叠图标都锚定同一个右上角（见 trailBounds），折叠图标占卡片右上 chip×chip
-            val slot = javax.swing.SwingUtilities.convertRectangle(button.parent, button.bounds, card)
-            assertEquals("${title.javaClass.simpleName} @${cardWidth}px", Rectangle(cardWidth - chipSize, 0, chipSize, chipSize), slot)
+            val where = "${title.javaClass.simpleName} @${cardWidth}px"
+            val slot = javax.swing.SwingUtilities.convertRectangle(collapse.parent, collapse.bounds, card)
+            val other = javax.swing.SwingUtilities.convertRectangle(update.parent, update.bounds, card)
+            assertEquals("$where 收起离右边 6", cardWidth - com.intellij.util.ui.JBUI.scale(TRAIL_HEADER_RIGHT_PADDING), slot.x + slot.width)
+            assertTrue("$where 收起在标题栏里上下居中：y=${slot.y} header=${header.height}", kotlin.math.abs((header.height - chipSize) / 2 - slot.y) <= 1)
+            assertEquals("$where 两个按钮同一条线", slot.y, other.y)
+            assertEquals("$where 按钮之间隔 2", com.intellij.util.ui.JBUI.scale(2), slot.x - (other.x + other.width))
         }
     }
 

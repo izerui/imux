@@ -173,7 +173,9 @@ internal class SessionTrailOverlay(
 
             override fun update(event: AnActionEvent) {
                 event.presentation.text = ImuxBundle.message("action.overview.report.update")
-                event.presentation.isEnabled = store.state(key) !is TrailState.Loading
+                // 生成中、会话还没保存时点了也没用，置灰
+                val state = store.state(key)
+                event.presentation.isEnabled = state !is TrailState.Loading && state !is TrailState.Unavailable
             }
 
             override fun actionPerformed(event: AnActionEvent) = store.generate(key, virtualFile.tabId)
@@ -185,18 +187,19 @@ internal class SessionTrailOverlay(
 
             override fun update(event: AnActionEvent) {
                 event.presentation.text = ImuxBundle.message("action.overview.report.openInBrowser")
+                // 报告文件写好之后才能在浏览器里打开（见 applyReport）；还没有报告时置灰
+                event.presentation.isEnabled = showsReport(store.state(key)) && shownReport != null
             }
 
             override fun actionPerformed(event: AnActionEvent) = openReportInBrowser()
         }
 
-    /** 标题栏上的「更新报告」「在系统浏览器中打开」：有报告页时才显示。 */
+    /** 标题栏上的「更新报告」「在系统浏览器中打开」：任何状态都显示（与原型一致），用不了时置灰。 */
     private val reportButtons = listOf(updateAction, openAction).map { action ->
         // 与「收起」同为 chip×chip 一格，三个按钮排起来间距一致
         ActionButton(action, action.templatePresentation.clone(), CHIP_ACTION_PLACE, JBUI.size(TRAIL_CHIP)).apply {
             setLook(ActionButtonLook.SYSTEM_LOOK)
             isFocusable = false
-            isVisible = false
         }
     }
 
@@ -305,10 +308,6 @@ internal class SessionTrailOverlay(
     private fun render(state: TrailState) {
         title.update(ImuxBundle.message("action.overview.text"), virtualFile.tabTitle)
         collapseButton.update()
-        val (updateButton, openButton) = reportButtons
-        updateButton.isVisible = showsReport(state)
-        // 报告文件写好之后才能在浏览器里打开（见 applyReport）
-        openButton.isVisible = showsReport(state) && shownReport != null
         reportButtons.forEach { it.update() }
 
         val sameLoading = state is TrailState.Loading && renderedState is TrailState.Loading &&
@@ -445,7 +444,7 @@ internal class SessionTrailOverlay(
     }
 
     /**
-     * 写入失败（没有工程目录、磁盘满、没有权限）时顶部加一条横幅，点「更新报告」按面板当前的报告再写一次；「在浏览器中打开」随之隐藏。
+     * 写入失败（没有工程目录、磁盘满、没有权限）时顶部加一条横幅，点「更新报告」按面板当前的报告再写一次；「在浏览器中打开」随之置灰。
      * 内容变了或换了文件才让视图重新加载，同一份报告切换状态时不闪。
      */
     private fun applyReport(ticket: Long, write: ReportWrite?) {
@@ -453,7 +452,7 @@ internal class SessionTrailOverlay(
         val banners = reportBanners ?: return
         val open = settleOpen(pendingOpen, ticket, written = write != null)
         pendingOpen = open.pending
-        reportButtons[1].isVisible = write != null
+        reportButtons[1].update()
         writeFailedBanner?.let(banners::remove)
         writeFailedBanner = null
         if (write == null) {
@@ -645,8 +644,8 @@ internal class TrailSurface(
 }
 
 /**
- * 右上角 chip×chip 的按钮位：折叠图标和卡片里的「收起」都放在这里。
- * 卡片与折叠图标锚定同一个右上角，所以展开、收起时按钮位置完全不变，鼠标不用挪。
+ * chip×chip 的按钮位：折叠图标和卡片里的「收起」都放在这里。
+ * 卡片与折叠图标锚定同一个右上角；展开后「收起」在标题栏里上下居中（按原型），比折叠图标低半个标题栏。
  */
 internal fun trailCornerSlot(button: JComponent): JComponent =
     JPanel(BorderLayout()).apply {
@@ -665,33 +664,30 @@ internal fun trailCardBorder(): javax.swing.border.Border =
 internal fun trailCardHeader(title: JComponent, collapseButton: JComponent, extras: List<JComponent> = emptyList()): JComponent =
     JPanel(BorderLayout()).apply {
         isOpaque = false
-        border = JBUI.Borders.emptyBottom(2)
-        // 包一层留左边距，不改标题组件自己的边框：带图标块的标题自带上下留白
+        // 包一层留左边距，不改标题组件自己的边框
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.emptyLeft(6)
             add(title, BorderLayout.CENTER)
         }, BorderLayout.CENTER)
+        // 按钮一排在标题栏里上下居中（与原型一致）
         add(
-            JPanel(BorderLayout()).apply {
+            JPanel(java.awt.GridBagLayout()).apply {
                 isOpaque = false
-                if (extras.isNotEmpty()) {
-                    add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-                        isOpaque = false
-                        extras.forEach(::add)
-                    }, BorderLayout.CENTER)
-                }
-                add(trailCornerSlot(collapseButton), BorderLayout.EAST)
-            }.let { buttons ->
-                // 按钮行贴住卡片顶边：标题区比按钮高时也不往下挪，「收起」始终落在折叠图标的位置
-                JPanel(BorderLayout()).apply {
+                // 按钮间隔 2、离右边 6（原型）
+                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply {
                     isOpaque = false
-                    add(buttons, BorderLayout.NORTH)
-                }
+                    border = JBUI.Borders.emptyRight(TRAIL_HEADER_RIGHT_PADDING - 2)
+                    extras.forEach(::add)
+                    add(trailCornerSlot(collapseButton))
+                })
             },
             BorderLayout.EAST,
         )
     }
+
+/** 标题栏按钮离卡片右边的距离（未缩放），按原型。 */
+internal const val TRAIL_HEADER_RIGHT_PADDING = 6
 
 /** 卡片按钮位的边长（未缩放），与 [trailMetrics] 的 chip 一致。 */
 internal const val TRAIL_CHIP = 24
@@ -700,7 +696,7 @@ internal const val TRAIL_CHIP = 24
 internal const val TRAIL_BAND_WIDTH = 60
 
 /** 卡片头左侧：骑在品牌色条上的智能体图标块，右边是标题和会话名。 */
-internal class TrailTitle(agent: AgentType) : JPanel(BorderLayout(JBUI.scale(18), 0)) {
+internal class TrailTitle(agent: AgentType) : JPanel(BorderLayout(JBUI.scale(20), 0)) {
     private val heading = JBLabel().apply { font = JBUI.Fonts.label().asBold() }
     private val subtitle = JBLabel().apply {
         font = JBUI.Fonts.smallFont()
@@ -710,12 +706,22 @@ internal class TrailTitle(agent: AgentType) : JPanel(BorderLayout(JBUI.scale(18)
 
     init {
         isOpaque = false
-        border = JBUI.Borders.empty(8, 0)
-        add(AgentTileIcon(agent), BorderLayout.WEST)
-        add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(1))).apply {
+        // 标题栏高约 52：图标块与两行文字都上下居中（与原型一致）
+        border = JBUI.Borders.empty(10, 0)
+        add(JPanel(java.awt.GridBagLayout()).apply {
             isOpaque = false
-            add(heading)
-            add(subtitle)
+            add(AgentTileIcon(agent))
+        }, BorderLayout.WEST)
+        add(JPanel(java.awt.GridBagLayout()).apply {
+            isOpaque = false
+            add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(1))).apply {
+                isOpaque = false
+                add(heading)
+                add(subtitle)
+            }, java.awt.GridBagConstraints().apply {
+                weightx = 1.0
+                fill = java.awt.GridBagConstraints.HORIZONTAL
+            })
         }, BorderLayout.CENTER)
     }
 

@@ -31,20 +31,10 @@ import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
 
 /**
- * 没有可展示的旧结果时的失败视图：标题固定在上方，「重新生成」固定在底部，
- * 错误信息放在中间的滚动区里按卡片宽度换行、可选中复制。CLI 报错可能带整段堆栈，
- * 不能让它把重试入口挤出卡片。
+ * 没有可展示的旧结果时的失败视图（与原型一致）：时间线骨架、「摘要生成失败」、淡红框里的失败原因、品牌色「重试」。
+ * 失败原因可选中复制、按卡片宽度换行，框有最大高度、超出在框里滚动；卡片矮时先压缩骨架，重试按钮始终可见。
  */
 internal fun buildErrorPanel(message: String, agent: AgentType, onRetry: () -> Unit): JComponent {
-    val header = JPanel().apply {
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        isOpaque = false
-        // 不画时间线骨架：CLI 报错可能是整段堆栈，竖向空间留给错误原因
-        border = JBUI.Borders.empty(14, 0, 8, 0)
-        add(centeredRow(JBLabel(ImuxBundle.message("action.overview.failed"), AllIcons.General.Error, JBLabel.LEFT).apply {
-            font = JBUI.Fonts.label(13f).asBold()
-        }))
-    }
     val detail = javax.swing.JTextArea(message).apply {
         isEditable = false
         isOpaque = false
@@ -59,27 +49,33 @@ internal fun buildErrorPanel(message: String, agent: AgentType, onRetry: () -> U
         ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
         ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
     ).apply {
-        // 错误原因放进一个淡红底的圆角框：和说明文字分开，一眼看出这是出错信息
         border = JBUI.Borders.empty()
         isOpaque = false
         viewport.isOpaque = false
     }
-    val box = TintedBox(FAILED_BANNER_BACKGROUND, ERROR_BORDER).apply { add(scroll, BorderLayout.CENTER) }
-    return JPanel(BorderLayout()).apply {
-        isOpaque = false
-        add(header, BorderLayout.NORTH)
-        add(JPanel(BorderLayout()).apply {
+    // 错误原因放进一个淡红底的圆角框；最高 ERROR_BOX_MAX，CLI 报错是整段堆栈时框里滚动，不把重试按钮挤出卡片
+    val box = object : TintedBox(FAILED_BANNER_BACKGROUND, ERROR_BORDER) {
+        override fun getPreferredSize() = super.getPreferredSize().also { it.height = minOf(it.height, JBUI.scale(ERROR_BOX_MAX)) }
+    }.apply { add(scroll, BorderLayout.CENTER) }
+    return withSkeleton(
+        TrailSkeleton(agent, animated = false),
+        JPanel(BorderLayout(0, JBUI.scale(10))).apply {
             isOpaque = false
-            border = JBUI.Borders.empty(0, 16)
-            add(box, BorderLayout.CENTER)
-        }, BorderLayout.CENTER)
-        add(
-            centeredRow(brandButton(agent, ImuxBundle.message("action.overview.notice.retry"), onRetry))
-                .apply { border = JBUI.Borders.empty(12, 0, 12, 0) },
-            BorderLayout.SOUTH,
-        )
-    }
+            add(centeredRow(JBLabel(ImuxBundle.message("action.overview.failed")).apply {
+                font = JBUI.Fonts.label(13f).asBold()
+            }), BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                isOpaque = false
+                border = JBUI.Borders.empty(0, 4)
+                add(box, BorderLayout.CENTER)
+            }, BorderLayout.CENTER)
+            add(centeredRow(brandButton(agent, ImuxBundle.message("action.overview.notice.retry"), onRetry)), BorderLayout.SOUTH)
+        },
+    )
 }
+
+/** 错误原因框的最大高度（未缩放）。 */
+private const val ERROR_BOX_MAX = 110
 
 /**
  * 还没生成过轨迹：一条淡色的时间线骨架，「还没有会话轨迹」和一句说明，主按钮「生成轨迹」用智能体品牌色。
@@ -92,7 +88,7 @@ internal fun buildEmptyPanel(agent: AgentType, onGenerate: () -> Unit): JCompone
             isOpaque = false
             add(centeredRow(JBLabel(ImuxBundle.message("action.overview.empty.title")).apply { font = JBUI.Fonts.label(13f).asBold() }))
             add(Box.createVerticalStrut(JBUI.scale(4)))
-            add(centeredRow(JBLabel(wrappedLabelHtml(ImuxBundle.message("action.overview.empty"), JBUI.scale(240))).apply {
+            add(centeredRow(WrappingLabel(ImuxBundle.message("action.overview.empty", agent.displayName), 260).apply {
                 foreground = UIUtil.getContextHelpForeground()
             }))
             add(Box.createVerticalStrut(JBUI.scale(12)))
@@ -222,7 +218,7 @@ internal fun runWhileShowing(component: JComponent, intervalMs: Int): javax.swin
 }
 
 /** 淡色底 + 细描边的圆角框，失败原因放在里面。 */
-private class TintedBox(private val fill: java.awt.Color, private val line: java.awt.Color) : JPanel(BorderLayout()) {
+private open class TintedBox(private val fill: java.awt.Color, private val line: java.awt.Color) : JPanel(BorderLayout()) {
     init {
         isOpaque = false
         border = JBUI.Borders.empty(1)
@@ -263,7 +259,7 @@ internal fun buildHintPanel(text: String, agent: AgentType, action: Pair<String,
         border = JBUI.Borders.empty(16, 12)
         isOpaque = false
     }
-    center.add(centeredRow(JBLabel(wrappedLabelHtml(text, JBUI.scale(220))).apply { foreground = JBColor.GRAY }))
+    center.add(centeredRow(WrappingLabel(text, 220).apply { foreground = JBColor.GRAY }))
     if (action != null) {
         center.add(Box.createVerticalStrut(JBUI.scale(12)))
         center.add(centeredRow(brandButton(agent, action.first, action.second)))
@@ -298,11 +294,13 @@ internal fun elapsedText(seconds: Long): String = ImuxBundle.message("action.ove
 internal class LoadingRow(
     /** 两侧留白（未缩放）：居中的加载页留 32，放进顶部横幅时为 0，把宽度都留给动作文字。 */
     margin: Int = 32,
+    /** 放进横幅时靠左（取消在右边），居中的加载页里居中。 */
+    private val leading: Boolean = false,
 ) {
     val spinner = JLabel(AnimatedIcon.Default())
     val action = JBLabel()
     val elapsed = JBLabel().apply { foreground = JBColor.GRAY }
-    val component: JComponent = JPanel(CenteredRowLayout(JBUI.scale(8), JBUI.scale(margin))).apply {
+    val component: JComponent = JPanel(CenteredRowLayout(JBUI.scale(8), JBUI.scale(margin), leading)).apply {
         isOpaque = false
         add(spinner)
         add(action)
@@ -312,7 +310,8 @@ internal class LoadingRow(
     fun update(actionText: String, elapsedSeconds: Long) {
         action.text = actionText
         action.toolTipText = actionText
-        elapsed.text = elapsedText(elapsedSeconds)
+        // 居中的加载页写成「读取 a.jsonl · 42 秒」，横幅里写成「正在整理时间线… 18 秒」（都按原型）
+        elapsed.text = (if (leading) "" else "· ") + elapsedText(elapsedSeconds)
     }
 }
 
@@ -320,7 +319,7 @@ internal class LoadingRow(
  * 把三个子组件（图标、可截断的文字、固定文字）排成一行，整组水平垂直居中。
  * 空间不够时只压缩中间那个；首选/最小宽度不计中间文字，所以不会撑宽容器。
  */
-private class CenteredRowLayout(private val gap: Int, private val margin: Int) : java.awt.LayoutManager {
+private class CenteredRowLayout(private val gap: Int, private val margin: Int, private val leading: Boolean = false) : java.awt.LayoutManager {
     override fun addLayoutComponent(name: String?, comp: java.awt.Component) = Unit
     override fun removeLayoutComponent(comp: java.awt.Component) = Unit
 
@@ -345,7 +344,7 @@ private class CenteredRowLayout(private val gap: Int, private val margin: Int) :
         val fixed = lead.preferredSize.width + tail.preferredSize.width + gap * 2
         val textWidth = text.preferredSize.width.coerceAtMost((available - fixed).coerceAtLeast(0))
         val total = fixed + textWidth
-        var x = insets.left + margin + ((available - total) / 2).coerceAtLeast(0)
+        var x = insets.left + margin + if (leading) 0 else ((available - total) / 2).coerceAtLeast(0)
         val centerY = insets.top + (parent.height - insets.top - insets.bottom) / 2
         for ((comp, width) in listOf(lead to lead.preferredSize.width, text to textWidth, tail to tail.preferredSize.width)) {
             val height = comp.preferredSize.height
@@ -355,9 +354,29 @@ private class CenteredRowLayout(private val gap: Int, private val margin: Int) :
     }
 }
 
-private fun wrappedLabelHtml(text: String, width: Int): String =
-    "<html><div style='text-align:center;width:${width}px'>" +
-        com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(text) + "</div></html>"
+/**
+ * 居中换行的说明文字。换行宽度取「[maxWidth] 与所在行实际可用宽度」中较小的一个：
+ * 卡片能拖到很窄（最窄 240），写死宽度会让文字左右两边被裁掉。
+ */
+internal class WrappingLabel(raw: String, private val maxWidth: Int) : JBLabel() {
+    init {
+        horizontalAlignment = CENTER
+        // 不在 HTML 里写宽度：Swing 的 HTML 把 CSS 像素按点换算，写 186px 实际排成两百四十多，窄卡片里照样被裁
+        text = "<html><div style='text-align:center'>" + com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(raw) + "</div></html>"
+    }
+
+    /** 按「[maxWidth] 与所在行可用宽度」中较小的一个排版，算出换行后的高度。 */
+    override fun getPreferredSize(): java.awt.Dimension {
+        val view = getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey) as? javax.swing.text.View
+            ?: return super.getPreferredSize()
+        val available = parent?.let { it.width - it.insets.left - it.insets.right } ?: 0
+        val width = if (available > 0) minOf(JBUI.scale(maxWidth), available) else JBUI.scale(maxWidth)
+        val inner = width - insets.left - insets.right
+        view.setSize(inner.toFloat(), 0f)
+        val height = kotlin.math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS)).toInt()
+        return java.awt.Dimension(width, height + insets.top + insets.bottom)
+    }
+}
 
 /** 超时、无法解析给出可读提示；其他错误保留原始信息便于排查。 */
 internal fun overviewErrorText(error: Throwable): String = when (error) {
@@ -375,7 +394,7 @@ private fun regenerateButton(agent: AgentType, onRegenerate: () -> Unit) =
  * 进度条里的 [LoadingRow] 由调用方按进度事件刷新。
  */
 internal fun buildProgressBanner(agent: AgentType, onCancel: () -> Unit): Pair<JComponent, LoadingRow> {
-    val progress = LoadingRow(margin = 0)
+    val progress = LoadingRow(margin = 0, leading = true)
     val row =
         JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             isOpaque = false
@@ -392,7 +411,8 @@ internal fun buildProgressBanner(agent: AgentType, onCancel: () -> Unit): Pair<J
     val banner =
         JPanel(BorderLayout()).apply {
             isOpaque = true
-            background = JBColor(0xE3F2FD.toInt(), 0x1E3A5F)
+            // 中性灰底：底边是品牌色流动线，蓝底和它撞色（与原型一致）
+            background = JBColor(0xF0F1F3.toInt(), 0x2F3238)
             add(row, BorderLayout.CENTER)
             add(SweepLine(agent), BorderLayout.SOUTH)
         }
@@ -438,8 +458,8 @@ private val ERROR_BORDER = JBColor(0xF2C4C4.toInt(), 0x5A2F36)
 private val ERROR_TEXT = JBColor(0x9B2C2C.toInt(), 0xE9A3AA)
 
 /**
- * 单行横幅：图标、文字、「重新生成」依次靠左排开，链接紧跟在文字后面。
- * 放不下时只压缩文字（JLabel 截断成省略号、悬停看全文），链接始终按首选尺寸完整显示。
+ * 单行横幅：图标、文字靠左，「更新报告」按钮靠右。
+ * 放不下时只压缩文字（JLabel 截断成省略号、悬停看全文），按钮始终按首选尺寸完整显示。
  *
  * 横幅放在 BorderLayout.NORTH，只按首选的单行高度分配空间；用 FlowLayout 时窄卡片里链接会
  * 被挤到第二行而被裁掉，用户就看不到重试入口了。
@@ -462,8 +482,8 @@ private fun bannerRow(
     }
 
 /**
- * 靠左排成一行、垂直居中：第二个组件（文字）可压缩，其余按首选宽度完整摆放。
- * 空间够时各占首选宽度，右侧留空；不够时只压缩文字，后面的组件仍紧跟在它后面。
+ * 排成一行、垂直居中：第二个组件（文字）可压缩，其余按首选宽度完整摆放。
+ * 三个及以上组件时，最后一个（按钮）贴右边，中间留空；空间不够时只压缩文字，按钮仍完整显示。
  */
 private class LeadingRowLayout(private val gap: Int) : java.awt.LayoutManager {
     override fun addLayoutComponent(name: String?, comp: java.awt.Component) = Unit
@@ -492,6 +512,8 @@ private class LeadingRowLayout(private val gap: Int) : java.awt.LayoutManager {
         var x = insets.left
         components.forEachIndexed { index, component ->
             val height = component.preferredSize.height
+            // 按钮贴右：用剩下的空白把它推到最右
+            if (index == components.lastIndex && components.size > 2) x = maxOf(x, insets.left + available - widths[index])
             component.setBounds(x, centerY - height / 2, widths[index], height)
             x += widths[index] + gap
         }
