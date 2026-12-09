@@ -25,6 +25,6 @@ class NewAgentSessionAction : DumbAwareAction() {
 
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
-        NewSessionPopup.showCentered(project, event.dataContext) { agentType -> startNewSession(project, agentType) }
+        NewSessionPopup.showCentered(project) { agentType -> startNewSession(project, agentType) }
     }
 }

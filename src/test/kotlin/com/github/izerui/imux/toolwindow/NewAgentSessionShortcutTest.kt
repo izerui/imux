@@ -50,11 +50,38 @@ class NewAgentSessionShortcutTest {
         val action =
             SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/NewAgentSessionAction.kt").normalized
         assertTrue("快捷键应调用居中弹出", action.contains("NewSessionPopup.showCentered("))
+        val centered =
+            SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/NewSessionPopup.kt").normalized
+                .substringAfter("fun showCentered(").substringBefore("private fun create(")
+        assertTrue("双击快捷键应弹出启动器", centered.contains("NewSessionLauncher.show("))
+        assertTrue("启动器应带「新建会话」标题", centered.contains("ImuxBundle.message(\"action.new.session.text\")"))
+        val launcher =
+            SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/NewSessionLauncher.kt").normalized
+                .substringAfter("fun show(").substringBefore("internal class LauncherView(")
+        assertTrue("启动器应使用平台的 showCenteredInCurrentWindow", launcher.contains("popup.showCenteredInCurrentWindow(project)"))
+    }
+
+    @Test
+    fun `启动器的上下键、回车、数字键都以弹窗为生命周期注册`() {
+        val launcher =
+            SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/NewSessionLauncher.kt").normalized
+                .substringAfter("fun show(").substringBefore("internal class LauncherView(")
+        for (key in listOf("VK_UP", "VK_DOWN", "VK_ENTER")) {
+            assertTrue("$key 没有绑定", launcher.contains("bind(KeyEvent.$key"))
+        }
+        assertTrue("数字键 1–9 没有绑定", launcher.contains("bind(KeyEvent.VK_0 + digit, KeyEvent.VK_NUMPAD0 + digit)"))
+        assertTrue("快捷键应以 popup 为 parent Disposable，弹窗关了随之注销", launcher.contains("root, popup, )"))
+    }
+
+    @Test
+    fun `管理智能体按的设置页名字与 plugin xml 登记的一致`() {
+        val xml = File("src/main/resources/META-INF/plugin.xml").readText()
         val popup = SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/NewSessionPopup.kt").normalized
+        val name = Regex("""IMUX_SETTINGS_DISPLAY_NAME = "([^"]+)"""").find(popup)?.groupValues?.get(1)
+            ?: error("NewSessionPopup 未声明 IMUX_SETTINGS_DISPLAY_NAME")
         assertTrue(
-            "居中弹出应使用平台的 showCenteredInCurrentWindow",
-            popup.substringAfter("fun showCentered(").substringBefore("private fun create(")
-                .contains(".showCenteredInCurrentWindow(project)"),
+            "plugin.xml 里 ImuxSettingsConfigurable 的 displayName 不是 $name，点「管理智能体…」会打不开 imux 设置页",
+            Regex("""instance="com\.github\.izerui\.imux\.settings\.ui\.ImuxSettingsConfigurable"[^/]*displayName="${Regex.escape(name)}"""").containsMatchIn(xml),
         )
     }
 }
