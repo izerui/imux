@@ -3,6 +3,8 @@ package com.github.izerui.imux.toolwindow
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentBrand
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.BrandButton
+import com.github.izerui.imux.icons.keyBadge
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.terminal.TerminalHost
@@ -29,7 +31,6 @@ import com.intellij.util.ui.UIUtil
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
-import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.GradientPaint
@@ -571,56 +572,6 @@ internal object NewSessionLauncher {
         }
     }
 
-    /** 主按钮：品牌色底 + 回车键帽 + 文字；点了等同按回车。 */
-    private class BrandButton(
-        private val agent: AgentType,
-        text: String,
-        onClick: () -> Unit,
-    ) : JBPanel<BrandButton>(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)) {
-        private var hovered = false
-
-        init {
-            isOpaque = false
-            border = JBUI.Borders.empty(6, 12)
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            val fg = AgentBrand.buttonForeground(agent)
-            add(keyBadge("↵", fg))
-            add(JBLabel(text).apply { foreground = fg })
-            addMouseListener(
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (e.button == MouseEvent.BUTTON1) onClick()
-                    }
-
-                    override fun mouseEntered(e: MouseEvent) {
-                        hovered = true
-                        repaint()
-                    }
-
-                    override fun mouseExited(e: MouseEvent) {
-                        hovered = false
-                        repaint()
-                    }
-                },
-            )
-        }
-
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                val base = AgentBrand.buttonBackground(agent)
-                // 悬停时朝前景色方向提亮一档：深底按钮变亮、Pi 的浅底按钮变深，两种都看得出来
-                g2.color = if (hovered) ColorUtil.mix(base, AgentBrand.buttonForeground(agent), 0.14) else base
-                val arc = JBUI.scale(8).toFloat()
-                g2.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), arc, arc))
-            } finally {
-                g2.dispose()
-            }
-            super.paintComponent(g)
-        }
-    }
-
     /** 左栏一行：图标 + 文字 + 右侧灰字 + 数字键；选中时铺该智能体品牌色的淡底并描一圈品牌色。 */
     private class ListRow(
         private val agent: AgentType,
@@ -703,19 +654,4 @@ internal object NewSessionLauncher {
                 foreground = NamedColorUtil.getInactiveTextColor()
             }
     }
-
-    /** 数字键 / 回车的小键帽。 */
-    private fun keyBadge(
-        text: String,
-        color: Color,
-    ): JComponent =
-        JBLabel(text, SwingConstants.CENTER).apply {
-            font = JBFont.small()
-            foreground = color
-            border =
-                BorderFactory.createCompoundBorder(
-                    JBUI.Borders.customLine(ColorUtil.withAlpha(color, 0.6), 1),
-                    JBUI.Borders.empty(0, 5),
-                )
-        }
 }

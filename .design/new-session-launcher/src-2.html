@@ -1,0 +1,67 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 2 · 列表＋预览</title><style>{{CSS}}
+.pop{width:800px}
+.split{display:grid;grid-template-columns:350px 1fr;height:420px}
+.list{border-right:1px solid #393B40;padding:8px;overflow:hidden}
+.cap{font-size:12px;color:#868A91;padding:10px 10px 6px}
+.it{display:flex;align-items:center;gap:10px;padding:0 10px;height:40px;border-radius:7px;cursor:pointer;font-size:13px}
+.it.big{height:46px}
+.it img{width:20px;height:20px}
+.it.big img{width:24px;height:24px}
+.it .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .s{font-size:12px;color:#868A91}
+.it.on{background:#2E436E}
+.it.on .s{color:#AFC4F0}
+.it.on .kbd{border-color:#6C8AC8;color:#DCE6FB}
+.pv{padding:26px 28px;display:flex;flex-direction:column}
+.pv-head{display:flex;gap:16px;align-items:center}
+.pv-head img{width:56px;height:56px;border-radius:12px;background:#1E1F22;padding:10px;border:1px solid #393B40}
+.pv-head h2{font-size:20px;font-weight:600}
+.pv-head .v{color:#868A91;font-size:13px;margin-top:3px}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:9px 18px;margin-top:22px;font-size:13px}
+.meta dt{color:#868A91}.meta dd{color:#DFE1E5}
+.mono{font:12px "JetBrains Mono",Menlo,monospace;background:#1E1F22;border:1px solid #393B40;border-radius:5px;padding:2px 7px}
+.act{margin-top:24px}
+.act .lab{display:flex;justify-content:space-between;font-size:12px;color:#868A91;margin-bottom:8px}
+.bars{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;height:46px;align-items:end}
+.bars i{display:block;border-radius:3px;background:#3574F0}
+.bars i.z{background:#393B40;height:4px!important}
+.cta{margin-top:auto;display:flex;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border-radius:6px;font-size:13px;border:1px solid #43454A;color:#DFE1E5}
+.btn.p{background:#3574F0;border-color:#3574F0;color:#fff}
+.btn.p .kbd{border-color:rgba(255,255,255,.5);color:#fff}
+.sess .t{color:#DFE1E5}
+.pv-sess h2{font-size:17px;font-weight:600;line-height:1.4}
+</style></head><body>{{BACKDROP}}
+<div class="pop">
+ <div class="pop-title">新建会话</div>
+ <div class="split"><div class="list" id="list"></div><div class="pv" id="pv"></div></div>
+ <div class="foot"><div class="keys"><span><i class="kbd">↑</i><i class="kbd">↓</i>选择</span><span><i class="kbd">↵</i>打开</span><span><i class="kbd">1</i>–<i class="kbd">8</i>直达</span><span><i class="kbd">esc</i>关闭</span></div><a class="link" href="#">管理智能体…</a></div>
+</div>
+<script>{{DATA}}
+const items=[...AGENTS.map(a=>({k:'a',a})),...RECENT.map(r=>({k:'s',r}))];
+let sel=AGENTS.findIndex(a=>a.lastUsed);
+const byId=id=>AGENTS.find(a=>a.id==id);
+function render(){
+ let h='<div class="cap">智能体</div>';
+ items.forEach((x,i)=>{
+  if(i==AGENTS.length)h+='<div class="cap">最近会话</div>';
+  h+= x.k=='a'
+   ? `<div class="it big ${i==sel?'on':''}" onmouseenter="sel=${i};render()"><img src="${IMG[x.a.id]}"><span class="t">${x.a.name}</span><span class="s">${x.a.lastUsed?'上次使用':x.a.vendor}</span><i class="kbd">${i+1}</i></div>`
+   : `<div class="it sess ${i==sel?'on':''}" onmouseenter="sel=${i};render()"><img src="${IMG[x.r[0]]}"><span class="t">${x.r[1]}</span><span class="s">${x.r[2]}</span><i class="kbd">${i+1}</i></div>`;
+ });
+ list.innerHTML=h;
+ const x=items[sel];
+ if(x.k=='a'){const a=x.a,max=Math.max(1,...a.act);
+  pv.innerHTML=`<div class="pv-head"><img src="${IMG[a.id]}"><div><h2>${a.name}</h2><div class="v">${a.vendor}</div></div></div>
+  <dl class="meta"><dt>命令</dt><dd><span class="mono">$ ${a.cli}</span></dd><dt>本工程</dt><dd>${a.count?a.count+' 个会话':'还没有会话'}</dd><dt>最近一次</dt><dd>${a.last||'—'}</dd></dl>
+  <div class="act"><div class="lab"><span>最近 14 天</span><span>今天</span></div><div class="bars">${a.act.map(n=>n?`<i style="height:${8+38*n/max}px;opacity:${.45+.55*n/max}"></i>`:'<i class="z"></i>').join('')}</div></div>
+  <div class="cta"><span class="btn p"><i class="kbd">↵</i>新建 ${a.name} 会话</span></div>`;
+ }else{const [id,t,tm]=x.r,a=byId(id);
+  pv.innerHTML=`<div class="pv-head"><img src="${IMG[id]}"><div><div class="v">${a.name} 的会话</div></div></div>
+  <div class="pv-sess" style="margin-top:18px"><h2>${t}</h2></div>
+  <dl class="meta"><dt>最后活动</dt><dd>${tm}</dd><dt>恢复方式</dt><dd><span class="mono">$ ${a.cli} ${id=='codex'?'resume':'--resume'}</span></dd></dl>
+  <div class="cta"><span class="btn p"><i class="kbd">↵</i>接着聊</span></div>`;}
+}
+addEventListener('keydown',e=>{if(e.key=='ArrowUp')sel=Math.max(0,sel-1);if(e.key=='ArrowDown')sel=Math.min(items.length-1,sel+1);render()});
+render();
+</script></body></html>

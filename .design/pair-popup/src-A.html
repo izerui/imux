@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 A · 两个按钮</title><style>{{CSS}}
+.pop{width:380px}
+</style></head><body>{{BACKDROP}}
+<div class="caret"></div><div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+function seg(mark){return `<div class="seg">${ORDER.map(a=>`<span class="${a==sel?'on':''}" style="--c:${AGENT[a].color}" onclick="setSel('${a}')"><img src="${IMG[a]}">${AGENT[a].name}${mark&&a==partner?' <i class="cur">当前</i>':''}</span>`).join('')}</div>`}
+function go(){const S=AGENT[sel],P=AGENT[partner];const p=document.getElementById('pop');
+ p.style.setProperty('--c',S.color);p.style.setProperty('--ink',S.ink);
+ let body='',ft='';
+ if(state=='idle'){
+  body=`<div class="bd">${seg(false)}<input class="field" placeholder="审查要求（可留空，只用于审查一次）" value="${text}">
+  <div class="ckrow" onclick="keep=!keep;go()"><span class="chk ${keep?'on':''}" style="margin-top:2px"></span><div class="t">审完后继续结对<i>之后每轮做完也自动审查</i></div></div></div>`;
+  ft=`<span>Esc 关闭</span><span class="sp"></span><button class="btn">开启结对</button><button class="btn pri"><span class="k">↵</span>${keep?'审查并结对':'审查一次'}</button>`;
+ }else if(state=='paired'){
+  body=`<div class="bd"><div class="note">换伙伴：点另一个智能体</div>${seg(true)}</div>`;
+  ft=`<span>Esc 关闭</span><span class="sp"></span><button class="btn">停止结对</button>${sel!=partner?`<button class="btn pri"><span class="k">↵</span>换成 ${S.name}</button>`:''}`;
+ }else if(state=='running'){
+  ft=`<span class="sp"></span><button class="btn">取消本轮审查</button><button class="btn">停止结对</button>`;
+ }else{
+  ft=`<span class="sp"></span><button class="btn">取消预约</button>`;
+ }
+ p.innerHTML=header()+lastRow()+body+`<div class="ft" ${body?'':'style="margin-top:0;border-top:none"'}>${ft}</div>`;
+ chrome()}
+go();
+</script></body></html>

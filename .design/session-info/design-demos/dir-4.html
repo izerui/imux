@@ -1,0 +1,179 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>合成 · 油表头＋单页简介</title><style>*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:#141517;font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+.ide{position:absolute;inset:0;background:#1E1F22;color:#BCBEC4;font-size:13px;display:flex;flex-direction:column}
+.ide-top{height:40px;background:#2B2D30;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid #1E1F22}
+.dots i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#4E5157;margin-right:7px}
+.ide-top b{color:#DFE1E5}.br{color:#868A91}.sp{flex:1}.tb{width:18px;height:18px;border-radius:4px;background:#393B40}
+.ide-body{flex:1;display:flex}
+.ide-rail{width:40px;background:#2B2D30;padding-top:10px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.ide-rail i{width:18px;height:18px;border-radius:4px;background:#43454A}
+.ide-tree{width:280px;background:#2B2D30;border-right:1px solid #1E1F22;padding:10px 0}
+.th{padding:0 14px 8px;color:#DFE1E5;font-weight:600}
+.tg{padding:6px 14px;color:#DFE1E5}.ti{padding:5px 14px 5px 34px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ti.on{background:#2E436E;color:#DFE1E5}
+.ide-main{flex:1;display:flex;flex-direction:column;position:relative}
+.tabs{height:36px;display:flex;gap:2px;background:#1E1F22;border-bottom:1px solid #2B2D30;align-items:stretch}
+.tabs span{padding:10px 16px;color:#868A91;display:flex;align-items:center;gap:7px}.tabs .on{color:#DFE1E5;border-bottom:2px solid #3574F0}
+.tabs img{width:14px;height:14px}
+.strip{position:absolute;right:10px;top:6px;display:flex;gap:4px}
+.strip b{width:24px;height:24px;border-radius:5px;display:flex;align-items:center;justify-content:center}
+.strip b.on{background:#43454A}
+.strip svg,.strip img{width:16px;height:16px}
+.code{padding:24px 28px;font:13px/1.8 "JetBrains Mono",Menlo,monospace;color:#BCBEC4;white-space:pre}
+.scrim{position:absolute;inset:0;background:rgba(10,11,13,.35);pointer-events:none}
+.pop{position:absolute;right:14px;top:120px;background:#2B2D30;border:1px solid #43454A;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);color:#DFE1E5;overflow:hidden;font-size:13px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.mut{color:#868A91}.dim{color:#6F737A}
+.ib{width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:#9DA0A8;cursor:pointer}
+.ib:hover{background:rgba(255,255,255,.08)}
+.search{display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#868A91}
+.search input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit}
+.search input::placeholder{color:#6F737A}
+.foot{display:flex;align-items:center;justify-content:space-between;padding:8px 18px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.switch{position:absolute;left:340px;bottom:22px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.switch button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.switch button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
+.switch img{width:14px;height:14px}
+.warn{color:#E0A33E}
+
+.pop{top:80px;width:480px;height:770px;display:flex;flex-direction:column}
+.hd{position:relative;padding:16px 18px 0;flex:none;overflow:hidden}
+.band{position:absolute;left:0;top:0;bottom:0;width:100px;background:var(--g);clip-path:polygon(0 0,100% 0,72% 100%,0 100%);opacity:.95}
+.hd .in{position:relative;display:flex;align-items:center;gap:12px;padding-bottom:14px}
+.tile{width:40px;height:40px;border-radius:10px;background:#1E1F22;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);flex:none}
+.tile img{width:24px;height:24px}
+.who{flex:1;min-width:0;margin-left:96px}.who b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px}
+.gauge{padding:14px 18px 16px;border-top:1px solid #393B40;background:#26282B}
+.gl{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px}
+.gl .big{font-size:26px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}.gl .big small{font-size:13px;font-weight:400;color:#868A91;margin-left:8px;letter-spacing:0}
+.gl .r{text-align:right;font-size:12px;color:#868A91}.gl .r b{display:block;font-size:14px;color:#DFE1E5;font-weight:600;font-variant-numeric:tabular-nums}
+.track{position:relative;height:10px;border-radius:5px;background:#393B40}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--g)}
+.track u{position:absolute;top:-3px;bottom:-3px;width:1px;background:#5A5D63}
+.ticks{position:relative;height:14px;font-size:10px;color:#6F737A;margin-top:4px}.ticks span{position:absolute;transform:translateX(-50%)}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 18px;border-top:1px solid #393B40}
+.chip{border:1px solid #393B40;border-radius:8px;padding:9px 10px;display:flex;gap:9px;align-items:center;min-width:0}
+.chip img{width:16px;height:16px;opacity:.6;flex:none}.chip div{min-width:0}.chip small{display:block;font-size:11px;color:#868A91}.chip b{display:block;font-weight:500;font-size:12px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.on{border-color:color-mix(in srgb,var(--c) 55%,transparent);background:color-mix(in srgb,var(--c) 14%,transparent)}.chip.on img{opacity:1}.chip.on b{color:#fff}
+.sbox{padding:0 16px 10px;flex:none}
+.scroll{flex:1;overflow:auto;min-height:0;padding:0 16px 8px}
+.sec{border-top:1px solid #393B40}
+.sh{display:flex;align-items:center;gap:8px;height:34px;cursor:pointer;user-select:none}
+.sh .tri{width:0;height:0;border-left:5px solid var(--c);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.sec.open .tri{transform:rotate(90deg)}
+.sh b{font-weight:600;font-size:12px;color:#DFE1E5}
+.sh em{font-style:normal;font-size:11px;min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:color-mix(in srgb,var(--c) 22%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff);display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.sh .sum{margin-left:auto;font-size:12px;color:#868A91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.sb{display:none;padding:0 0 10px 13px}.sec.open .sb{display:block}
+.kv{display:grid;grid-template-columns:96px 1fr;row-gap:7px;font-size:12px}.kv dt{color:#868A91}.kv dd{text-align:right;word-break:break-all}
+.it{padding:6px 0;font-size:12px}
+.it .l{display:flex;justify-content:space-between;gap:10px}.it .l b{font-weight:600;font-size:13px}.it .d{color:#868A91;margin-top:2px;line-height:1.5}
+.it .loc{color:#6F737A;font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .n{color:#9DA0A8;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hb{display:flex;height:4px;margin-top:5px;border-radius:2px;background:#35373B;overflow:hidden}.hb i{display:block}
+mark{background:color-mix(in srgb,var(--c) 35%,transparent);color:#fff;border-radius:2px}
+.tools{display:flex;flex-wrap:wrap;gap:6px}.tools span{font-family:"JetBrains Mono",Menlo,monospace;font-size:12px;padding:2px 8px;border:1px solid #43454A;border-radius:4px}
+.empty{padding:6px 0;color:#868A91;font-size:12px}
+.sbox{padding:12px 18px 8px;border-top:1px solid #393B40}.scroll{padding:0 18px 8px}
+.sec:first-child{border-top:none}
+</style></head><body><div class="ide">
+  <div class="ide-top"><span class="dots"><i></i><i></i><i></i></span><b>imux</b><span class="br">main</span><span class="sp"></span><span class="tb"></span><span class="tb"></span><span class="tb"></span></div>
+  <div class="ide-body">
+    <div class="ide-rail"><i></i><i></i><i></i><i></i></div>
+    <div class="ide-tree">
+      <div class="th">Imux</div>
+      <div class="tg">Claude Code</div>
+      <div class="ti on">新建会话弹窗改为列表＋预览</div><div class="ti">macOS 桌面监视器标签栏溢出提示</div><div class="ti">设置页新增桌面监视器分组</div><div class="ti">独立模式查找 .idea 死循环</div>
+      <div class="tg">Codex</div>
+      <div class="ti">菜单栏面板改为自定义状态栏</div><div class="ti">「做完待看」分组与四档注意力</div>
+      <div class="tg">Pi</div><div class="ti">补全 Pi 会话工具清单</div>
+    </div>
+    <div class="ide-main">
+      <div class="tabs"><span class="on"><img id="tabicon">新建会话弹窗改为列表＋预览</span><span>SessionInfoPanel.kt</span><span>plugin.xml</span></div>
+      <div class="strip">
+        <b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K"></b><b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTcuNSAxMi41aC01YTEgMSAwIDAgMS0xLTF2LThhMSAxIDAgMCAxIDEtMWgxMGExIDEgMCAwIDEgMSAxdjMuNSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNNCA1LjVsMS41IDEuNUw0IDguNSIvPjxjaXJjbGUgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBjeD0iMTEiIGN5PSIxMSIgcj0iMi41Ii8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGQ9Ik0xMi44IDEyLjhsMS43IDEuNyIvPjwvc3ZnPgo="></b><b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="></b>
+        <b class="on"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#CED0D6"/><path d="M8 7v4.5M8 4.6v.4" stroke="#CED0D6" stroke-linecap="round" stroke-width="1.3"/></svg></b>
+      </div>
+      <pre class="code">● 方向 2 的布局配上方向 3 的品牌色，合成稿已经出好。
+  左边列表，右边预览，选中项用智能体自己的颜色。
+
+  Called imux_session (ctrl+o to expand)
+
+● 接下来改插件代码，再重写测试。
+
+&gt; _</pre>
+    </div>
+  </div>
+</div>
+<div class="scrim"></div>
+
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div>
+<script>const SP='~/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/skills/';
+const SK='~/.claude/skills/';
+const SESS={
+ claude:{name:'Claude Code',vendor:'Anthropic',color:'#D97757',g:'linear-gradient(118deg,#E8916F 0%,#D97757 45%,#9C4A35 100%)',ink:'#fff',
+  title:'新建会话弹窗改为列表＋预览',model:'claude-opus-5-5',total:1284530,last:86412,window:200000,ctxPct:43,ctxReported:false,
+  pair:'未开启',review:'Codex',phone:'已绑定',
+  mcp:[['idea','JetBrains IDE',31,9],['imux_code','附加会话工具',18,0],['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',12,0],['imux_mobile','发送文件到手机',0,0],['context7','',2,0]],
+  bad:[],
+  skills:[['huashu-design','用 HTML 做高保真原型、幻灯片、动画与专家评审，先出三个方向再执行',SK+'huashu-design/SKILL.md'],
+   ['imux-promo-video','维护并重新生成 imux 插件的宣传视频',' .claude/skills/imux-promo-video/SKILL.md'],
+   ['superpowers:brainstorming','动手做新功能前，先把需求和设计聊清楚',SP+'brainstorming/SKILL.md'],
+   ['superpowers:systematic-debugging','遇到缺陷或测试失败，先查根因再动手修',SP+'systematic-debugging/SKILL.md'],
+   ['superpowers:test-driven-development','先写测试再写实现',SP+'test-driven-development/SKILL.md'],
+   ['superpowers:verification-before-completion','说做完之前，先跑验证命令拿到证据',SP+'verification-before-completion/SKILL.md'],
+   ['superpowers:writing-plans','多步任务动手前先写实施计划',SP+'writing-plans/SKILL.md'],
+   ['design-patterns','设计模式选型、模块设计与重构',SK+'design-patterns/SKILL.md'],
+   ['agent-browser','浏览器自动化：打开网页、填表、截图、抓取',SK+'agent-browser/SKILL.md'],
+   ['manim-video','用 ManimCE 做带中文配音的教学动画',SK+'manim-video/SKILL.md'],
+   ['pptx','读取、生成、修改 .pptx 演示文稿',SK+'pptx/SKILL.md'],
+   ['skill-creator','创建、修改技能并评测效果',SK+'skill-creator/SKILL.md'],
+   ['remotion','Remotion 视频相关技能的入口',SK+'remotion/SKILL.md'],
+   ['find-skills','帮你找到并安装合适的技能',SK+'find-skills/SKILL.md']],
+  tools:null},
+ codex:{name:'Codex',vendor:'OpenAI',color:'#10A37F',g:'linear-gradient(118deg,#5BC7A6 0%,#10A37F 45%,#0B5E4B 100%)',ink:'#fff',
+  title:'菜单栏面板改为自定义状态栏',model:'gpt-5.5-codex',total:412880,last:151020,window:272000,ctxPct:56,ctxReported:true,
+  pair:'Claude Code',review:'未预约',phone:'未绑定',
+  mcp:[['idea','JetBrains IDE',14,0],['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',4,0],['imux_mobile','发送文件到手机',0,0]],
+  bad:[],
+  skills:[['imux-promo-video','维护并重新生成 imux 插件的宣传视频','.agents/skills/imux-promo-video/SKILL.md'],['skill-creator','创建、修改技能并评测效果','~/.codex/skills/.system/skill-creator/SKILL.md']],
+  tools:null},
+ pi:{name:'Pi',vendor:'Earendil Works',color:'#B9BDC8',g:'linear-gradient(118deg,#E9EBF0 0%,#B9BDC8 50%,#6F7480 100%)',ink:'#1E1F22',
+  title:'补全 Pi 会话工具清单',model:'claude-sonnet-5-5',total:96210,last:23500,window:200000,ctxPct:12,ctxReported:true,
+  pair:'未开启',review:'未预约',phone:'未绑定',
+  mcp:[['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',2,0]],
+  bad:[['发送文件到手机','重新打开会话可重试。']],
+  skills:[],
+  tools:['read','bash','edit','write','grep','find','ls']}
+};
+const N=n=>n.toLocaleString('en-US');
+const K=n=>n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?Math.round(n/1e3)+'K':String(n);
+
+const IMG={"claude": "data:image/png;base64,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", "codex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEEklEQVR42uWXa2iXVRzHv//9/1luurCLNFOzGyyxK2H6xsKEQAjpAga+iCJKYkWUlhBFN4MIxMxyi0pJIUqDCFORKNGoVqumZiFFW0uyRrHKtEVun170PfDr7Hm21RtfdODwPM85v8v3/K7PqQA6lqNOx3iMBkDVz2mSnpb0nSQ8v5a0XNIpo+AvHJURXFCVNCDpRknPSGqQ1CVpn6QTJM2U1CjpK0ktknolNUs6Yro94aCDhRqAsln1cxF/j07gyrCe5jLKx17gOtPVFekpU15nRacDvwEfAvUZMAHXArutbDfwCHADcAvQBvzpvScKeEsBVIAxfn/MAmZkAi4CtnnvEHAnMLZA1lnA26a7owhE0cnT+4VAD9AR9k4GVgQTrwSaAk8NODG8CxgH7AeOAJNyPUXKJwKvBCXP2SoVYLvXtgAXZ+Avt6t6gZbsMAvNd3cGTrnpm4AvTLwJ+ANYG/Z7gD2Z4inAugC4188O4ArTNABHgTdyN+QAtpp5kdcGLTzRdPmUcpy0AN+b52W7bQLweAD0gk3/jTMpWXMIgKvNsCK4gmAB2QLvA7OAT4OSH4G5mWWm24oAvwK/AJuHs8BWm7wpBFwEUAX2Af1e7wfuAZZaOMBrQHMG5KqQqm9ZTiGAg8Bn4XuCmdaFurDXud1q3yfaqV7DdeNBYHzYPw5Y7f3lZWn4A9CeARh0QUkW6AY+ztKuFr53BLd0A9dHfwPvAAN2j4B/NKM+SVMk1SRVXL8rki6VNNk9Qa7pVdMd9ax5rV5St3tHvaSNkja4b1QkLbPcxUW9YJWRz/b38fY/LiItIQvqspPXvNbuaE8W3GX+0wLdQaf6EBc027/vZkG0INQGgJ3DuOATmz4F2VN248RA0+7ULSzF91vJSy4eaX0ssATo8/564Oywf6Z5BhyoVfu+zfQRwH6n8xAACfUWM33pbpc3l/Uh2u8D7nWVA/gd+DzISpmRUnuqrbxpJACHgJ/M/CZwQQZkdii5AB8Bl7lI9QS6CEDA8/6eW1aK5Vrf5cBZE5Q86eJ0CfC6174FbnOeC/jAMZBktjkGxgC3hmKlkSzQ7yxIp03R3BcAPZu14gT+QDjMGpt8e2hQJ5W14xTNS0x8TSb8Jpt3BzCzwCU7Q6tODac1AH7RqamyZpRQNQGHnXrjQylV+C1Lc3KIdICHgMZgzQ675PwCVxemYWJcbIG7snSLaXmXox5gI3BuZsnp3nsgtO/KaP4JE4iHLWDQvf52/3A+al8DvAfMK+Bt8On7XAOq/+WvWMB8p1bZWJoJrgFzQvtdUPY3nOZwF5N4mTjHjWqcLyGnSmqVdJ6kw5I6Jf0saYakM7x2s6RXw+VG//ZiolBSi/YanTGdwSIH3PenjXTy0Vjg/3E7/gu21CYNQ2pOlwAAAABJRU5ErkJggg==", "pi": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAAoElEQVRYhe2WoQ7CQBBEZwgKjUej+7MtGr6klfhqsKBrB98sSa9LuwH2yb29vZdsMjkg+Xc4LkjaATg65z5I3mfdlFTJz2nqe5tZlh8kBcIFtgW9FwCtUa/XEmhJNuOiJJdA+ApS4KsEaitzaQDg+iaiK4/AIqRAuEBJEnYA+kiBsxXFXsJXkALhAiXf8hvJ55ShkvYADsZRT3IoU0x+nRdRjYwL1jcC1QAAAABJRU5ErkJggg==", "pair": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K", "review": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTcuNSAxMi41aC01YTEgMSAwIDAgMS0xLTF2LThhMSAxIDAgMCAxIDEtMWgxMGExIDEgMCAwIDEgMSAxdjMuNSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNNCA1LjVsMS41IDEuNUw0IDguNSIvPjxjaXJjbGUgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBjeD0iMTEiIGN5PSIxMSIgcj0iMi41Ii8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGQ9Ik0xMi44IDEyLjhsMS43IDEuNyIvPjwvc3ZnPgo=", "phone": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="};
+const AG=['claude','codex','pi'];let cur=new URLSearchParams(location.search).get('a')||localStorage.getItem('si-agent')||'claude';
+function switcher(){const s=document.getElementById('switch');s.innerHTML='切换智能体看配色 '+AG.map(a=>`<button class="${a==cur?'on':''}" style="--c:${SESS[a].color}" onclick="cur='${a}';localStorage.setItem('si-agent',cur);go()"><img src="${IMG[a]}">${SESS[a].name}</button>`).join('');document.getElementById('tabicon').src=IMG[cur];}
+
+let q=new URLSearchParams(location.search).get('q')||'';const closed=new Set(['env']);
+const hl=t=>q?t.replace(new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig'),'<mark>$1</mark>'):t;
+const hit=(...a)=>!q||a.join(' ').toLowerCase().includes(q.toLowerCase());
+function sec(id,title,count,sum,body){const open=!closed.has(id)||!!q;return `<div class="sec ${open?'open':''}"><div class="sh" onclick="closed.has('${id}')?closed.delete('${id}'):closed.add('${id}');go()"><span class="tri"></span><b>${title}</b>${count==null?'':`<em>${count}</em>`}<span class="sum">${open?'':sum}</span></div><div class="sb">${body}</div></div>`}
+const seen=new Set();
+function go(){const s=SESS[cur];if(!seen.has(cur)){seen.add(cur);s.skills.length>6?closed.add('sk'):closed.delete('sk')}const p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--g',s.g);
+ const st=[[IMG.pair,'结对编程',s.pair,s.pair!=='未开启'],[IMG.review,'审查一次',s.review,s.review!=='未预约'],[IMG.phone,'手机',s.phone,s.phone==='已绑定']];
+ const max=Math.max(1,...s.mcp.map(m=>m[2]+m[3]));
+ const mcp=s.mcp.filter(m=>hit(m[0],m[1])), sk=s.skills.filter(k=>hit(...k)), tl=(s.tools||[]).filter(t=>hit(t));
+ let h='';
+ h+=sec('mcp','MCP',mcp.length+(q?0:s.bad.length),s.mcp.map(m=>m[0]).join('、'),(mcp.map(([n,d,a,b])=>`<div class="it"><div class="l"><b class="mono">${hl(n)}</b><span class="n">${b?`主对话 ${a} · 子代理 ${b}`:`调用 ${a} 次`}</span></div>${d?`<div class="d">${hl(d)}</div>`:''}<div class="hb"><i style="width:${a/max*100}%;background:var(--c)"></i><i style="width:${b/max*100}%;background:color-mix(in srgb,var(--c) 45%,#35373B)"></i></div></div>`).join('')+(q?'':s.bad.map(([n,d])=>`<div class="it"><div class="l"><b>${n}</b><span class="n warn">⚠ 未接入</span></div><div class="d">${d}</div></div>`).join('')))||'<div class="empty">没有匹配的条目</div>');
+ h+=sec('sk','技能',sk.length,s.skills.slice(0,3).map(k=>k[0].replace('superpowers:','')).join('、')+(s.skills.length>3?' …':''),sk.length?sk.map(([n,d,l])=>`<div class="it"><div class="l"><b>${hl(n)}</b></div><div class="d">${hl(d)}</div><div class="loc">${l}</div></div>`).join(''):`<div class="empty">${q?'没有匹配的条目':'本会话没有可用技能'}</div>`);
+ if(s.tools)h+=sec('tl','工具',tl.length,s.tools.join(' '),`<div class="tools">${tl.map(t=>`<span>${hl(t)}</span>`).join('')||'<span class="empty">没有匹配的条目</span>'}</div>`);
+ if(!q)h+=sec('env','运行',null,`${s.model} · main`,`<dl class="kv"><dt>工作目录</dt><dd>/Users/liuyuhua/github/imux</dd><dt>当前分支</dt><dd>main</dd><dt>模型</dt><dd class="mono">${s.model}</dd><dt>最近一次请求</dt><dd>${N(s.last)} Token</dd><dt>上下文窗口</dt><dd>${N(s.window)} Token</dd></dl>`);
+ p.innerHTML=`<div class="hd"><div class="band"></div><div class="in"><div class="tile" style="position:absolute;left:0"><img src="${IMG[cur]}"></div><div class="who"><b>${s.title}</b><span class="mut">${s.name} · imux · <span class="mono">${s.model}</span></span></div><span class="ib" title="刷新">↻</span><span class="ib" title="关闭">✕</span></div></div>
+ <div class="gauge"><div class="gl"><div class="big">${s.ctxReported?'':'≈ '}${s.ctxPct}%<small>上下文占用 · ${K(s.last)} / ${K(s.window)}</small></div><div class="r">累计 Token<b>${N(s.total)}</b></div></div>
+ <div class="track"><i style="width:${s.ctxPct}%"></i><u style="left:50%"></u><u style="left:80%"></u></div><div class="ticks"><span style="left:0;transform:none">0</span><span style="left:50%">50%</span><span style="left:80%">80%</span><span style="right:0;transform:none">100%</span></div></div>
+ <div class="chips">${st.map(([i,k,v,on])=>`<div class="chip ${on?'on':''}"><img src="${i}"><div><small>${k}</small><b>${v}</b></div></div>`).join('')}</div>
+ <div class="sbox"><div class="search">⌕<input id="q" placeholder="搜索 MCP、技能、工具" value="${q}"></div></div><div class="scroll">${h}</div><div class="foot"><span></span><span>更新于 14:32:08</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{q=e.target.value;go();const j=document.getElementById('q');j.focus();j.setSelectionRange(q.length,q.length)};
+ switcher()}
+if(new URLSearchParams(location.search).get('p')==='1'){closed.add('mcp')}
+go();
+</script></body></html>

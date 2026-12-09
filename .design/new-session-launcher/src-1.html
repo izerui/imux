@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 1 · 方格＋详情区</title><style>{{CSS}}
+.pop{width:720px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 18px 14px}
+.tile{position:relative;height:148px;border-radius:10px;border:1px solid #393B40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;cursor:pointer;transition:background .12s,border-color .12s}
+.tile:hover{background:#313338}
+.tile.on{background:#2E3A52;border-color:#3574F0;box-shadow:0 0 0 1px #3574F0 inset}
+.tile img{width:52px;height:52px;image-rendering:auto}
+.tile .nm{font-size:15px;font-weight:600}
+.tile .kbd{position:absolute;right:10px;bottom:10px}
+.tile .badge{position:absolute;left:10px;top:10px;font-size:11px;color:#8FB2FF;background:rgba(53,116,240,.16);padding:2px 7px;border-radius:9px}
+.detail{margin:0 18px 16px;border-radius:10px;background:#232427;border:1px solid #35373C;display:grid;grid-template-columns:230px 1fr;min-height:168px}
+.d-l{padding:16px 18px;border-right:1px solid #35373C;display:flex;flex-direction:column;gap:6px}
+.d-l h2{font-size:18px;font-weight:600}
+.d-l .v{color:#868A91;font-size:13px}
+.cli{margin-top:6px;align-self:flex-start;font:12px "JetBrains Mono",Menlo,monospace;color:#BCBEC4;background:#1E1F22;border:1px solid #393B40;border-radius:5px;padding:3px 8px}
+.stat{margin-top:auto;font-size:12px;color:#9DA0A8;line-height:1.6}
+.go{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:13px;color:#DFE1E5}
+.d-r{padding:12px 10px}
+.d-r .cap{font-size:12px;color:#868A91;padding:4px 8px 8px}
+.row{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:6px;font-size:13px;cursor:pointer}
+.row:hover{background:#2E3A52}
+.row .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .tm{font-size:12px;color:#868A91}
+.empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#868A91;font-size:13px;padding:30px}
+.empty b{color:#BCBEC4;font-weight:500}
+</style></head><body>{{BACKDROP}}
+<div class="pop">
+ <div class="pop-title">新建会话</div>
+ <div class="tiles" id="tiles"></div>
+ <div class="detail" id="detail"></div>
+ <div class="foot"><div class="keys"><span><i class="kbd">←</i><i class="kbd">→</i>选智能体</span><span><i class="kbd">↵</i>新建</span><span><i class="kbd">4</i>–<i class="kbd">6</i>接着聊</span><span><i class="kbd">esc</i>关闭</span></div><a class="link" href="#">管理智能体…</a></div>
+</div>
+<script>{{DATA}}
+let sel=AGENTS.findIndex(a=>a.lastUsed);
+function render(){
+ tiles.innerHTML=AGENTS.map((a,i)=>`<div class="tile ${i==sel?'on':''}" onmouseenter="sel=${i};render()">${a.lastUsed?'<span class="badge">上次使用</span>':''}<img src="${IMG[a.id]}"><div class="nm">${a.name}</div><i class="kbd">${i+1}</i></div>`).join('');
+ const a=AGENTS[sel];
+ detail.innerHTML=`<div class="d-l"><h2>${a.name}</h2><div class="v">${a.vendor}</div><span class="cli">$ ${a.cli}</span>
+  <div class="stat">${a.count?`本工程 ${a.count} 个会话<br>最近一次 ${a.last}`:'本工程还没有会话'}</div>
+  <div class="go"><i class="kbd">↵</i>新建 ${a.name} 会话</div></div>
+  <div class="d-r">${a.sessions.length?`<div class="cap">${a.name} 最近的会话</div>`+a.sessions.map((s,j)=>`<div class="row"><span class="t">${s[0]}</span><span class="tm">${s[1]}</span><i class="kbd">${j+4}</i></div>`).join(''):`<div class="empty"><b>还没有 ${a.name} 会话</b>按回车开第一个</div>`}</div>`;
+}
+addEventListener('keydown',e=>{if(e.key=='ArrowLeft')sel=Math.max(0,sel-1);if(e.key=='ArrowRight')sel=Math.min(2,sel+1);if('123'.includes(e.key))sel=+e.key-1;render()});
+render();
+</script></body></html>

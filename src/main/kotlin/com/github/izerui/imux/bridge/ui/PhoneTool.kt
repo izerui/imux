@@ -19,18 +19,20 @@ import com.github.izerui.imux.terminal.SessionDecorationsListener
 import com.github.izerui.imux.terminal.SessionTool
 import com.github.izerui.imux.terminal.ToolPill
 import com.github.izerui.imux.terminal.ToolState
-import com.intellij.ide.DataManager
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.ScreenUtil
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import java.awt.Point
+import java.awt.Rectangle
 import javax.swing.JComponent
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -168,10 +170,8 @@ class PhoneTool(
     }
 
     override fun perform(anchor: JComponent) {
-        when (val segment = segment()) {
-            is PhoneSegmentState.Bound -> showMenu(segment.model, anchor)
-            is PhoneSegmentState.Unbound -> showConnectMenu(anchor)
-        }
+        // 已连接、未连接打开的是同一个弹窗，内容由弹窗按当前绑定自己取
+        showPanel(anchor)
     }
 
     private fun segment(): PhoneSegmentState {
@@ -213,8 +213,9 @@ class PhoneTool(
                                     RobotManager.getInstance().reconnect(current.model.robotId)
                                 })
                             }
+                            // 提示上的「换绑」打开同一个弹窗，机器人列表就在连接卡下面
                             add(NoticeAction(ImuxBundle.message("bridge.banner.rebind")) { anchor ->
-                                showRebindMenu(anchor)
+                                showPanel(anchor)
                             })
                         },
                     )
@@ -227,103 +228,72 @@ class PhoneTool(
     private fun robotLabel(model: PhoneBindingModel): String =
         ImuxBundle.message("bridge.banner.robot", model.channel, model.robotName)
 
-    private fun showMenu(
-        current: PhoneBindingModel,
-        anchor: JComponent,
-    ) {
-        val group = DefaultActionGroup()
-        group.add(Separator.create(ImuxBundle.message("bridge.banner.hint")))
-        // 可换的机器人直接平铺在「换绑机器人」分隔标题下，点一下就换，不用再展开二级菜单
-        group.add(Separator.create(ImuxBundle.message("bridge.banner.rebind")))
-        addRobots(group)
-        group.addSeparator()
-        // 收发受阻（SendFailing）重连解决不了，不提供重新连接
-        if (current.problemKind != ConnectionStatus.SendFailing::class.simpleName) {
-            group.add(phoneAction(ImuxBundle.message("bridge.settings.reconnect")) {
-                RobotManager.getInstance().reconnect(current.robotId)
+    /**
+     * 内容刷新后按新内容重新算大小，并保持右上角不动（打开时是右对齐在手机按钮下方的）；
+     * 变高或变宽后若超出屏幕，挪回屏幕内。
+     */
+    private fun refit(popup: JBPopup) {
+        // 还没真正显示出来时取不到屏幕位置，跳过；下一次变化再对齐。
+        if (!popup.content.isShowing) return
+        val before = popup.locationOnScreen
+        val oldWidth = popup.size.width
+        popup.pack(true, true)
+        val size = popup.size
+        val bounds = Rectangle(before.x + oldWidth - size.width, before.y, size.width, size.height)
+        ScreenUtil.moveRectangleToFitTheScreen(bounds)
+        popup.setLocation(bounds.location)
+    }
+
+    /**
+     * 三个入口共用一个弹窗：已连接、未连接时点手机按钮，以及顶部异常提示上的「换绑」。
+     *
+     * 开着期间订阅装饰变化：机器人、连接状态、绑定一变就按当前情况重取内容（见 [PhoneMenuHost]），
+     * 卡片不会停在打开那一刻。「重新连接」「断开」执行时现查这个会话此刻连着的机器人，
+     * 不用打开时记下的那个：弹窗开着时机器人被改连到别的会话，再点断开也不会断掉那个会话。
+     * 点了任何一项先关弹窗，再把操作排进 IDE 事件队列（换绑可能弹确认框）。
+     */
+    private fun showPanel(anchor: JComponent) {
+        fun load() = phoneMenuContent(
+            (segment() as? PhoneSegmentState.Bound)?.model,
+            phoneMenuFor(file.tabId),
+            onlineText = ImuxBundle.message("bridge.robot.status.online"),
+            connectingText = ImuxBundle.message("bridge.robot.status.connecting"),
+        )
+        fun boundRobot(): RobotId? = BridgeHub.getInstance().bindings.bindingForTab(file.tabId)?.robotId
+        lateinit var popup: JBPopup
+        val lifetime = Disposer.newDisposable()
+        // 先关弹窗，再把操作排进 IDE 事件队列：等弹窗收干净再弹确认框或设置页，且执行时带着 IDE 要求的读写环境，
+        // 与原来从原生菜单项执行时一致。
+        fun then(action: () -> Unit) {
+            popup.cancel()
+            ApplicationManager.getApplication().invokeLater({ if (!project.isDisposed) action() }, ModalityState.nonModal())
+        }
+        val handler = object : PhoneMenuHandler {
+            override fun bind(robotId: RobotId) = then { PhoneOperations.bind(project, file, robotId) }
+            override fun reconnect() = then { boundRobot()?.let { RobotManager.getInstance().reconnect(it) } }
+            override fun disconnect() = then { boundRobot()?.let { PhoneOperations.disconnect(project, it) } }
+            override fun help() = then { PhoneHelpDialog(project).show() }
+            override fun manage() = then { showRobotSettings(project) }
+            override fun add() = then { AddRobotDialog(project).show() }
+        }
+        val host = PhoneMenuHost(::load) { content -> PhoneMenuPanel(content, file.agentType, handler) }
+        popup = JBPopupFactory.getInstance().createComponentPopupBuilder(host, host.panel.preferredFocus)
+            .setRequestFocus(true)
+            .createPopup()
+        Disposer.register(popup, lifetime)
+        // 装饰变化按约定在 EDT 上发布（SessionDecorations.changed()），与 init 里的监听一样直接刷新。
+        ApplicationManager.getApplication().messageBus.connect(lifetime)
+            .subscribe(SessionDecorationsListener.TOPIC, SessionDecorationsListener {
+                if (!popup.isDisposed && host.refresh()) refit(popup)
             })
-        }
-        group.add(phoneAction(ImuxBundle.message("bridge.action.disconnect")) {
-            PhoneOperations.disconnect(
-                project,
-                current.robotId
-            )
-        })
-        group.addSeparator()
-        group.add(helpAction())
-        group.add(phoneAction(ImuxBundle.message("bridge.banner.manage")) { showRobotSettings(project) })
-        popup(group, anchor)
-    }
-
-    /** 手机上能发什么：停止词、确认的回法都只在聊天里生效，从连接手机的菜单就能查到。 */
-    private fun helpAction() = phoneAction(ImuxBundle.message("bridge.help.menu")) { PhoneHelpDialog(project).show() }
-
-    /** 顶部异常提示上的「换绑」：直接弹出可选的机器人，选一个就换。 */
-    private fun showRebindMenu(anchor: JComponent) {
-        val group = DefaultActionGroup()
-        group.add(Separator.create(ImuxBundle.message("bridge.banner.rebind")))
-        addRobots(group)
-        popup(group, anchor)
-    }
-
-    private fun addRobots(group: DefaultActionGroup) {
-        phoneMenuFor(file.tabId).filterIsInstance<PhoneMenuEntry.Robot>().forEach { entry ->
-            group.add(robotAction(entry) { PhoneOperations.bind(project, file, entry.robotId) })
-        }
-    }
-
-    /** 未连接时直接提供可选的机器人、添加机器人与管理。 */
-    private fun showConnectMenu(
-        anchor: JComponent,
-    ) {
-        val group = DefaultActionGroup()
-        group.add(Separator.create(ImuxBundle.message("bridge.banner.hint")))
-        phoneMenuFor(file.tabId).forEach { entry ->
-            when (entry) {
-                is PhoneMenuEntry.Robot ->
-                    group.add(robotAction(entry) { PhoneOperations.bind(project, file, entry.robotId) })
-
-                PhoneMenuEntry.NoRobots -> group.add(
-                    phoneAction(
-                        ImuxBundle.message("bridge.action.none"),
-                        enabled = false
-                    )
-                )
-
-                PhoneMenuEntry.AddRobot -> {
-                    group.addSeparator()
-                    group.add(phoneAction(ImuxBundle.message("bridge.action.add")) { AddRobotDialog(project).show() })
-                }
-
-                is PhoneMenuEntry.Disconnect -> Unit
-            }
-        }
-        group.add(helpAction())
-        group.add(phoneAction(ImuxBundle.message("bridge.banner.manage")) { showRobotSettings(project) })
-        popup(group, anchor)
-    }
-
-    private fun popup(
-        group: DefaultActionGroup,
-        anchor: JComponent,
-    ) {
-        val popup = JBPopupFactory.getInstance()
-            .createActionGroupPopup(
-                null,
-                group,
-                DataManager.getInstance().getDataContext(anchor),
-                JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
-                // 不可选的也显示：当前连着的机器人、未配对的机器人要看得到
-                true,
-            )
         // Tool pills are direct children of the strip. Notice actions have their
-        // own anchor and should keep their menu next to the notice.
+        // own anchor and should keep their popup next to the notice.
         val strip = (anchor as? ToolPill)?.parent as? JComponent
         if (strip == null) {
             popup.showUnderneathOf(anchor)
         } else {
             popup.show(RelativePoint(strip, Point(
-                strip.width - popup.content.preferredSize.width,
+                strip.width - host.preferredSize.width,
                 strip.height + JBUI.scale(4),
             )))
         }

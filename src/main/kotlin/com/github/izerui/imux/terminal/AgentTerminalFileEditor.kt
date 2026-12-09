@@ -52,18 +52,16 @@ import com.intellij.openapi.fileEditor.FileEditorStateLevel
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.openapi.wm.IdeFrame
 import com.intellij.ui.GotItTooltip
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLayeredPane
-import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,9 +79,7 @@ import java.awt.event.FocusEvent
 import java.beans.PropertyChangeListener
 import javax.swing.Icon
 import javax.swing.JComponent
-import javax.swing.JLabel
 import javax.swing.JLayeredPane
-import javax.swing.JPanel
 import javax.swing.Timer
 
 /**
@@ -737,7 +733,7 @@ class AgentTerminalFileEditor(
                 group.addSeparator()
                 group.add(
                     bannerAction(ImuxBundle.message("action.peer.once.hint"), AgentIcons.review, enabled = targets.isNotEmpty()) {
-                        showReviewOnceDialog(project, virtualFile)
+                        showReviewOncePopup(project, virtualFile, anchor)
                     },
                 )
             }
@@ -974,72 +970,33 @@ class AgentTerminalFileEditor(
     }
 }
 
-internal fun showReviewOnceDialog(project: Project, file: AgentTerminalVirtualFile) {
+/**
+ * 「审查一次」的小弹层：挂在 [anchor]（结对按钮，或上一轮结果的提示）下方、右边对齐，回车开始，Esc 或点外面关闭。
+ * 原来是模态对话框；随手的一次性动作改成和手机弹窗一样的锚定弹层，不打断手上的事。
+ */
+internal fun showReviewOncePopup(project: Project, file: AgentTerminalVirtualFile, anchor: JComponent) {
     if (project.isDisposed) return
     val targets = ImuxSettings.getInstance().enabledAgentTypes
     if (targets.isEmpty()) return
     val coordinator = SessionMonitor.getInstance(project).peerCoordinator
     if (coordinator.boundTarget(file.sessionKey) != null) return
-    val dialog = ReviewOnceDialog(project, targets, file.agentType)
-    if (!dialog.showAndGet() || project.isDisposed) return
-    // 弹窗期间标签页可能关闭或迁移；确认后重新校验实例，并使用此刻的会话 key。
-    if (TerminalHost.getInstance(project).fileFor(file.terminalView) !== file) return
-    val instruction = dialog.instruction.takeIf { it.isNotBlank() }
-    coordinator.reviewOnce(file.sessionKey, dialog.selectedAgent, instruction, dialog.keepPairing)
-}
-
-private class ReviewOnceDialog(
-    project: Project,
-    private val targets: List<AgentType>,
-    currentAgentType: AgentType,
-) : DialogWrapper(project, false) {
-    private val instructionField = JBTextField().apply { columns = 30 }
-    private val keepPairingBox = JBCheckBox(ImuxBundle.message("action.peer.once.input.keepPairing"))
-    private val agentCombo = ComboBox(targets.toTypedArray()).apply {
-        renderer = javax.swing.DefaultListCellRenderer().let { base ->
-            javax.swing.ListCellRenderer<Any?> { list, value, index, isSelected, cellHasFocus ->
-                base.getListCellRendererComponent(list, (value as? AgentType)?.displayName ?: value, index, isSelected, cellHasFocus)
-            }
-        }
-        val preferred = defaultPeerPartner(currentAgentType, targets, ImuxSettings.getInstance().state.peerDefaultPartner) ?: targets.first()
-        selectedItem = preferred
+    val preferred = defaultPeerPartner(file.agentType, targets, ImuxSettings.getInstance().state.peerDefaultPartner) ?: targets.first()
+    lateinit var popup: JBPopup
+    val panel = ReviewOncePanel(targets, file.agentType, preferred) { request ->
+        popup.cancel()
+        if (project.isDisposed) return@ReviewOncePanel
+        // 弹层开着时标签页可能关闭或迁移，也可能已经从别处开了结对或预约了审查；确认时重新校验，并使用此刻的会话 key。
+        if (TerminalHost.getInstance(project).fileFor(file.terminalView) !== file) return@ReviewOncePanel
+        coordinator.reviewOnce(file.sessionKey, request.reviewer, request.instruction, request.keepPairing)
     }
-
-    val instruction: String get() = instructionField.text.orEmpty()
-    val selectedAgent: AgentType get() = agentCombo.selectedItem as AgentType
-
-    /** 每次打开默认不勾，不记忆。 */
-    val keepPairing: Boolean get() = keepPairingBox.isSelected
-
-    init {
-        title = ImuxBundle.message("action.peer.once.input.title")
-        init()
+    popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.instructionField)
+        .setRequestFocus(true)
+        .setFocusable(true)
+        .setCancelOnClickOutside(true)
+        .createPopup()
+    if (anchor.isShowing) {
+        popup.show(RelativePoint(anchor, Point(anchor.width - panel.preferredSize.width, anchor.height + JBUI.scale(4))))
+    } else {
+        popup.showCenteredInCurrentWindow(project)
     }
-
-    override fun createCenterPanel(): JComponent {
-        val panel = JPanel(java.awt.GridBagLayout())
-        val gbc = java.awt.GridBagConstraints().apply {
-            fill = java.awt.GridBagConstraints.HORIZONTAL
-            insets = java.awt.Insets(4, 4, 4, 4)
-        }
-
-        if (targets.size > 1) {
-            gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.0
-            panel.add(JLabel(ImuxBundle.message("action.peer.once.input.agent")), gbc)
-            gbc.gridx = 1; gbc.weightx = 1.0
-            panel.add(agentCombo, gbc)
-        }
-
-        gbc.gridx = 0; gbc.gridy = if (targets.size > 1) 1 else 0; gbc.weightx = 0.0
-        panel.add(JLabel(ImuxBundle.message("action.peer.once.input.message")), gbc)
-        gbc.gridx = 1; gbc.weightx = 1.0
-        panel.add(instructionField, gbc)
-
-        gbc.gridx = 0; gbc.gridy += 1; gbc.gridwidth = 2; gbc.weightx = 1.0
-        panel.add(keepPairingBox, gbc)
-
-        return panel
-    }
-
-    override fun getPreferredFocusedComponent(): JComponent = instructionField
 }

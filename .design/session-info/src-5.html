@@ -1,0 +1,82 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>合成 v2 · 运行进头部＋状态缩成图标</title><style>{{CSS}}
+.pop{top:80px;width:500px;height:680px;display:flex;flex-direction:column}
+.hd{position:relative;padding:16px 18px 0;flex:none;overflow:hidden}
+.band{position:absolute;left:0;top:0;bottom:0;width:100px;background:var(--g);clip-path:polygon(0 0,100% 0,72% 100%,0 100%);opacity:.95}
+.hd .in{position:relative;display:flex;align-items:center;gap:12px;padding-bottom:14px}
+.tile{width:40px;height:40px;border-radius:10px;background:#1E1F22;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);flex:none}
+.tile img{width:24px;height:24px}
+.who{flex:1;min-width:0;margin-left:96px}.who b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px}
+.gauge{padding:14px 18px 16px;border-top:1px solid #393B40;background:#26282B}
+.gl{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px}
+.gl .big{font-size:26px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}.gl .big small{font-size:13px;font-weight:400;color:#868A91;margin-left:8px;letter-spacing:0}
+.gl .r{text-align:right;font-size:12px;color:#868A91}.gl .r b{display:block;font-size:14px;color:#DFE1E5;font-weight:600;font-variant-numeric:tabular-nums}
+.track{position:relative;height:10px;border-radius:5px;background:#393B40}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--g)}
+.track u{position:absolute;top:-3px;bottom:-3px;width:1px;background:#5A5D63}
+.ticks{position:relative;height:14px;font-size:10px;color:#6F737A;margin-top:4px}.ticks span{position:absolute;transform:translateX(-50%)}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 18px;border-top:1px solid #393B40}
+.chip{border:1px solid #393B40;border-radius:8px;padding:9px 10px;display:flex;gap:9px;align-items:center;min-width:0}
+.chip img{width:16px;height:16px;opacity:.6;flex:none}.chip div{min-width:0}.chip small{display:block;font-size:11px;color:#868A91}.chip b{display:block;font-weight:500;font-size:12px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.on{border-color:color-mix(in srgb,var(--c) 55%,transparent);background:color-mix(in srgb,var(--c) 14%,transparent)}.chip.on img{opacity:1}.chip.on b{color:#fff}
+.sbox{padding:0 16px 10px;flex:none}
+.scroll{flex:1;overflow:auto;min-height:0;padding:0 16px 8px}
+.sec{border-top:1px solid #393B40}
+.sh{display:flex;align-items:center;gap:8px;height:34px;cursor:pointer;user-select:none}
+.sh .tri{width:0;height:0;border-left:5px solid var(--c);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.sec.open .tri{transform:rotate(90deg)}
+.sh b{font-weight:600;font-size:12px;color:#DFE1E5}
+.sh em{font-style:normal;font-size:11px;min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:color-mix(in srgb,var(--c) 22%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff);display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.sh .sum{margin-left:auto;font-size:12px;color:#868A91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.sb{display:none;padding:0 0 10px 13px}.sec.open .sb{display:block}
+.kv{display:grid;grid-template-columns:96px 1fr;row-gap:7px;font-size:12px}.kv dt{color:#868A91}.kv dd{text-align:right;word-break:break-all}
+.it{padding:6px 0;font-size:12px}
+.it .l{display:flex;justify-content:space-between;gap:10px}.it .l b{font-weight:600;font-size:13px}.it .d{color:#868A91;margin-top:2px;line-height:1.5}
+.it .loc{color:#6F737A;font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .n{color:#9DA0A8;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hb{display:flex;height:4px;margin-top:5px;border-radius:2px;background:#35373B;overflow:hidden}.hb i{display:block}
+mark{background:color-mix(in srgb,var(--c) 35%,transparent);color:#fff;border-radius:2px}
+.tools{display:flex;flex-wrap:wrap;gap:6px}.tools span{font-family:"JetBrains Mono",Menlo,monospace;font-size:12px;padding:2px 8px;border:1px solid #43454A;border-radius:4px}
+.empty{padding:6px 0;color:#868A91;font-size:12px}
+.sbox{padding:12px 18px 8px;border-top:1px solid #393B40}.scroll{padding:0 18px 8px}
+.sec:first-child{border-top:none}
+
+.meta{position:relative;display:flex;align-items:center;gap:6px;padding:0 0 12px 96px;font-size:12px;color:#9DA0A8;min-width:0}
+.meta .kvs{display:flex;gap:12px;min-width:0;flex:1;overflow:hidden}
+.meta .kvs span{display:inline-flex;gap:5px;align-items:center;white-space:nowrap;min-width:0}
+.meta .kvs span.cwd{flex:0 1 auto;overflow:hidden}.meta .kvs span.cwd b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.meta svg{width:13px;height:13px;flex:none;opacity:.75}
+.sts{display:flex;gap:4px;flex:none}
+.st{height:24px;width:24px;justify-content:center;border-radius:6px;display:inline-flex;align-items:center;gap:5px;padding:0 4px;position:relative;cursor:default}
+.st img{width:16px;height:16px;opacity:.4}.st .dot{position:absolute;right:2px;top:2px;width:6px;height:6px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1.5px #2B2D30}.sep{width:1px;height:16px;background:#43454A;margin:0 4px}
+.st.on{padding:0 4px;background:color-mix(in srgb,var(--c) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 50%,transparent);color:color-mix(in srgb,var(--c) 65%,#fff)}
+.st.on img{opacity:1}
+.st:hover::after{content:attr(data-tip);position:absolute;right:0;top:28px;white-space:nowrap;background:#1E1F22;border:1px solid #43454A;color:#DFE1E5;padding:4px 8px;border-radius:5px;font-size:12px;z-index:5}
+.hd .in{padding-bottom:6px!important}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div>
+<script>{{DATA}}
+let q=new URLSearchParams(location.search).get('q')||'';const closed=new Set(['env']);
+const hl=t=>q?t.replace(new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig'),'<mark>$1</mark>'):t;
+const hit=(...a)=>!q||a.join(' ').toLowerCase().includes(q.toLowerCase());
+function sec(id,title,count,sum,body){const open=!closed.has(id)||!!q;return `<div class="sec ${open?'open':''}"><div class="sh" onclick="closed.has('${id}')?closed.delete('${id}'):closed.add('${id}');go()"><span class="tri"></span><b>${title}</b>${count==null?'':`<em>${count}</em>`}<span class="sum">${open?'':sum}</span></div><div class="sb">${body}</div></div>`}
+const seen=new Set();
+function go(){const s=SESS[cur];if(!seen.has(cur)){seen.add(cur);s.skills.length>6?closed.add('sk'):closed.delete('sk')}const p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--g',s.g);
+ const st=[[IMG.pair,'结对编程',s.pair,s.pair!=='未开启','结对 '+s.pair],[IMG.review,'审查一次',s.review,s.review!=='未预约','审查 '+s.review],[IMG.phone,'手机',s.phone,s.phone==='已绑定','手机']];
+ const max=Math.max(1,...s.mcp.map(m=>m[2]+m[3]));
+ const mcp=s.mcp.filter(m=>hit(m[0],m[1])), sk=s.skills.filter(k=>hit(...k)), tl=(s.tools||[]).filter(t=>hit(t));
+ let h='';
+ h+=sec('mcp','MCP',mcp.length+(q?0:s.bad.length),s.mcp.map(m=>m[0]).join('、'),(mcp.map(([n,d,a,b])=>`<div class="it"><div class="l"><b class="mono">${hl(n)}</b><span class="n">${b?`主对话 ${a} · 子代理 ${b}`:`调用 ${a} 次`}</span></div>${d?`<div class="d">${hl(d)}</div>`:''}<div class="hb"><i style="width:${a/max*100}%;background:var(--c)"></i><i style="width:${b/max*100}%;background:color-mix(in srgb,var(--c) 45%,#35373B)"></i></div></div>`).join('')+(q?'':s.bad.map(([n,d])=>`<div class="it"><div class="l"><b>${n}</b><span class="n warn">⚠ 未接入</span></div><div class="d">${d}</div></div>`).join('')))||'<div class="empty">没有匹配的条目</div>');
+ h+=sec('sk','技能',sk.length,s.skills.slice(0,3).map(k=>k[0].replace('superpowers:','')).join('、')+(s.skills.length>3?' …':''),sk.length?sk.map(([n,d,l])=>`<div class="it"><div class="l"><b>${hl(n)}</b></div><div class="d">${hl(d)}</div><div class="loc">${l}</div></div>`).join(''):`<div class="empty">${q?'没有匹配的条目':'本会话没有可用技能'}</div>`);
+ if(s.tools)h+=sec('tl','工具',tl.length,s.tools.join(' '),`<div class="tools">${tl.map(t=>`<span>${hl(t)}</span>`).join('')||'<span class="empty">没有匹配的条目</span>'}</div>`);
+// 运行信息已移到头部
+ if(false)h+=sec('env','运行',null,`${s.model} · main`,`<dl class="kv"><dt>工作目录</dt><dd>/Users/liuyuhua/github/imux</dd><dt>当前分支</dt><dd>main</dd><dt>模型</dt><dd class="mono">${s.model}</dd><dt>最近一次请求</dt><dd>${N(s.last)} Token</dd><dt>上下文窗口</dt><dd>${N(s.window)} Token</dd></dl>`);
+ p.innerHTML=`<div class="hd"><div class="band"></div><div class="in"><div class="tile" style="position:absolute;left:0"><img src="${IMG[cur]}"></div><div class="who"><b>${s.title}</b><span class="mut">${s.name} · imux</span></div><div class="sts">${st.map(([i,k,v,on,short])=>`<span class="st ${on?'on':''}" data-tip="${k}：${v}"><img src="${i}">${on?'<i class="dot"></i>':''}</span>`).join('')}</div><span class="sep"></span><span class="ib" title="刷新">↻</span><span class="ib" title="关闭">✕</span></div>
+ <div class="meta"><div class="kvs"><span class="cwd" title="/Users/liuyuhua/github/imux"><svg viewBox="0 0 16 16"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3h-4a1 1 0 0 0-1 1.5z" fill="none" stroke="#CED0D6"/></svg><b>~/github/imux</b></span><span title="当前分支"><svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5" fill="none" stroke="#CED0D6"/><circle cx="4.5" cy="12.5" r="1.5" fill="none" stroke="#CED0D6"/><circle cx="11.5" cy="5.5" r="1.5" fill="none" stroke="#CED0D6"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4" fill="none" stroke="#CED0D6"/></svg> main</span><span class="mono" title="模型"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="none" stroke="#CED0D6"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5" stroke="#CED0D6"/></svg> ${s.model}</span></div></div></div>
+ <div class="gauge"><div class="gl"><div class="big">${s.ctxReported?'':'≈ '}${s.ctxPct}%<small>上下文占用 · ${N(s.last)} / ${N(s.window)}</small></div><div class="r">累计 Token<b>${N(s.total)}</b></div></div>
+ <div class="track"><i style="width:${s.ctxPct}%"></i><u style="left:50%"></u><u style="left:80%"></u></div><div class="ticks"><span style="left:0;transform:none">0</span><span style="left:50%">50%</span><span style="left:80%">80%</span><span style="right:0;transform:none">100%</span></div></div>
+ <div class="sbox"><div class="search">⌕<input id="q" placeholder="搜索 MCP、技能、工具" value="${q}"></div></div><div class="scroll">${h}</div><div class="foot"><span></span><span>更新于 14:32:08</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{q=e.target.value;go();const j=document.getElementById('q');j.focus();j.setSelectionRange(q.length,q.length)};
+ switcher()}
+if(new URLSearchParams(location.search).get('p')==='1'){closed.add('mcp')}
+go();
+</script></body></html>

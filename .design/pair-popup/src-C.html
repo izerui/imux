@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 C · 状态卡＋智能体列表</title><style>{{CSS}}
+.pop{width:400px}
+.list{padding:6px 6px 4px}
+.sh{padding:4px 10px 6px;font-size:12px;color:#868A91}
+.row{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 10px;border-radius:7px}
+.row:hover,.row.sel{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.row img{width:16px;height:16px}.row b{font-weight:500}
+.row .tag{font-size:11px;color:#9DA0A8;border:1px solid #4E5157;border-radius:4px;padding:0 5px}
+.row .acts{margin-left:auto;display:flex;gap:6px}
+.row .a{height:24px;padding:0 9px;border-radius:5px;border:1px solid #4E5157;background:none;color:#DFE1E5;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.row.sel .a.p{background:var(--c);border-color:var(--c);color:var(--ink)}
+.req{padding:8px 14px 10px;border-top:1px solid #393B40}
+.req .ckrow{padding:8px 2px 0}
+.cardbtns{display:flex;gap:8px;margin-top:10px}
+</style></head><body>{{BACKDROP}}
+<div class="caret"></div><div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+function go(){const S=AGENT[sel],P=AGENT[partner];const p=document.getElementById('pop');
+ p.style.setProperty('--ink',AGENT[sel].ink);
+ const h=hdr();
+ let btns='';
+ if(state=='paired') btns=`<div class="cardbtns"><button class="btn">停止结对</button></div>`;
+ if(state=='running') btns=`<div class="cardbtns"><button class="btn">取消本轮审查</button><button class="btn">停止结对</button></div>`;
+ if(state=='scheduled') btns=`<div class="cardbtns"><button class="btn">取消预约</button></div>`;
+ const card=`<div class="hd" style="--g:${state=='idle'?NEUTRAL:h.g}"><div class="band"></div><div class="tile"><img src="${state=='idle'?IMG.pair:h.icon}"></div><b>${state=='idle'?'结对编程没开':h.t}</b><div class="sub ${h.c}">${state=='idle'?'选一个智能体：审查一次只看这一轮，结对后每轮都看':h.sub}</div>${btns}</div>`;
+ let list='',req='';
+ if(state=='idle'||state=='paired'){
+  list=`<div class="list"><div class="sh">${state=='idle'?'谁来看':'换伙伴'}</div>${ORDER.map(a=>{const A=AGENT[a];const cur=state=='paired'&&a==partner;
+   const acts=state=='idle'?`<button class="a p">审查一次</button><button class="a">结对</button>`:cur?'':`<button class="a p">换成它</button>`;
+   return `<div class="row ${a==sel?'sel':''}" style="--c:${A.color};--ink:${A.ink}" onmouseenter="sel='${a}';go()"><img src="${IMG[a]}"><b>${A.name}</b>${cur?'<span class="tag">当前</span>':''}${a==author?'<span class="tag">本会话</span>':''}<span class="acts">${acts}</span></div>`}).join('')}</div>`;
+  if(state=='idle') req=`<div class="req"><input class="field" placeholder="审查要求（可留空，只用于审查一次）" value="${text}"><div class="ckrow" onclick="keep=!keep;go()"><span class="chk ${keep?'on':''}" style="margin-top:2px"></span><div class="t">审完后继续结对</div></div></div>`;
+ }
+ p.innerHTML=card+lastRow()+list+req+`<div class="ft" style="margin-top:0"><span>Esc 关闭${state=='idle'?' · ↑↓ 选智能体 · ↵ 审查一次':''}</span></div>`;
+ chrome()}
+go();
+</script></body></html>

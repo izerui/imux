@@ -1,0 +1,56 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 2 · 油表头</title><style>{{CSS}}
+.pop{top:80px;width:480px;height:640px;display:flex;flex-direction:column}
+.hd{position:relative;padding:16px 18px 0;flex:none;overflow:hidden}
+.band{position:absolute;left:0;top:0;bottom:0;width:100px;background:var(--g);clip-path:polygon(0 0,100% 0,72% 100%,0 100%);opacity:.95}
+.hd .in{position:relative;display:flex;align-items:center;gap:12px;padding-bottom:14px}
+.tile{width:40px;height:40px;border-radius:10px;background:#1E1F22;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);flex:none}
+.tile img{width:24px;height:24px}
+.who{flex:1;min-width:0;margin-left:96px}.who b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px}
+.gauge{padding:14px 18px 16px;border-top:1px solid #393B40;background:#26282B}
+.gl{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px}
+.gl .big{font-size:26px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}.gl .big small{font-size:13px;font-weight:400;color:#868A91;margin-left:8px;letter-spacing:0}
+.gl .r{text-align:right;font-size:12px;color:#868A91}.gl .r b{display:block;font-size:14px;color:#DFE1E5;font-weight:600;font-variant-numeric:tabular-nums}
+.track{position:relative;height:10px;border-radius:5px;background:#393B40}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--g)}
+.track u{position:absolute;top:-3px;bottom:-3px;width:1px;background:#5A5D63}
+.ticks{position:relative;height:14px;font-size:10px;color:#6F737A;margin-top:4px}.ticks span{position:absolute;transform:translateX(-50%)}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 18px;border-top:1px solid #393B40}
+.chip{border:1px solid #393B40;border-radius:8px;padding:9px 10px;display:flex;gap:9px;align-items:center;min-width:0}
+.chip img{width:16px;height:16px;opacity:.6;flex:none}.chip div{min-width:0}.chip small{display:block;font-size:11px;color:#868A91}.chip b{display:block;font-weight:500;font-size:12px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.on{border-color:color-mix(in srgb,var(--c) 55%,transparent);background:color-mix(in srgb,var(--c) 14%,transparent)}.chip.on img{opacity:1}.chip.on b{color:#fff}
+.seg{display:flex;gap:18px;padding:0 18px;border-top:1px solid #393B40;border-bottom:1px solid #393B40}
+.seg span{padding:10px 0 8px;color:#868A91;cursor:pointer;border-bottom:2px solid transparent}.seg span em{font-style:normal;font-size:11px;margin-left:5px;color:#6F737A}
+.seg span.on{color:#DFE1E5;border-bottom-color:var(--c)}
+.list{flex:1;overflow:auto;padding:4px 18px 10px;min-height:0}
+.row{display:flex;gap:12px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #35373B}
+.row .m{flex:1;min-width:0}.row b{font-weight:600}.row .d{font-size:12px;color:#868A91;margin-top:3px;line-height:1.5}
+.row .loc{font-size:11px;color:#6F737A;margin-top:2px;font-family:"JetBrains Mono",Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cnt{font-size:12px;color:#9DA0A8;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.cells{display:flex;gap:2px;justify-content:flex-end;margin-top:5px}.cells i{width:3px;height:10px;border-radius:1px;background:#393B40}.cells i.a{background:var(--c)}.cells i.b{background:color-mix(in srgb,var(--c) 45%,#393B40)}
+.kv{display:grid;grid-template-columns:110px 1fr}.kv>*{padding:9px 0;border-bottom:1px solid #35373B}.kv dt{color:#868A91}.kv dd{text-align:right;word-break:break-all}
+.search{margin:10px 0 4px}
+.empty{padding:28px 0;text-align:center;color:#868A91}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div>
+<script>{{DATA}}
+let page=0,q='';
+function pages(s){const p=[['MCP',s.mcp.length+s.bad.length],['技能',s.skills.length]];if(s.tools)p.push(['工具',s.tools.length]);p.push(['环境',null]);return p}
+function list(s){const name=pages(s)[page][0];
+ if(name==='环境'){const kv=[['工作目录','/Users/liuyuhua/github/imux'],['当前分支','main'],['模型',`<span class="mono">${s.model}</span>`],['最近一次请求',N(s.last)+' Token'],['上下文窗口',N(s.window)+' Token']];return `<dl class="kv">${kv.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`}
+ if(name==='MCP'){const max=Math.max(1,...s.mcp.map(m=>m[2]+m[3]));const cells=16;
+  return s.mcp.map(([n,d,a,b])=>{const ca=Math.round(a/max*cells),cb=Math.round(b/max*cells);return `<div class="row"><div class="m"><b class="mono">${n}</b>${d?`<div class="d">${d}</div>`:''}</div><div><div class="cnt">${b?`主对话 ${a} · 子代理 ${b}`:`调用 ${a} 次`}</div><div class="cells">${Array.from({length:cells},(_,i)=>`<i class="${i<ca?'a':i<ca+cb?'b':''}"></i>`).join('')}</div></div></div>`}).join('')+
+  s.bad.map(([n,d])=>`<div class="row"><div class="m"><b>${n}</b><div class="d">${d}</div></div><div class="cnt warn">⚠ 未接入</div></div>`).join('')}
+ const l=name==='技能'?s.skills:s.tools.map(t=>[t,'','']);const f=l.filter(r=>r.join(' ').toLowerCase().includes(q.toLowerCase()));
+ return `<div class="search">⌕<input id="q" placeholder="搜索名称或功能" value="${q}"></div>`+(f.length?f.map(([n,d,lc])=>`<div class="row"><div class="m"><b>${n}</b>${d?`<div class="d">${d}</div>`:''}${lc?`<div class="loc">${lc}</div>`:''}</div></div>`).join(''):`<div class="empty">${l.length?'没有匹配的条目':'本会话没有可用技能'}</div>`)}
+function go(){const s=SESS[cur];if(page>=pages(s).length)page=0;const p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--g',s.g);
+ const st=[[IMG.pair,'结对编程',s.pair,s.pair!=='未开启'],[IMG.review,'审查一次',s.review,s.review!=='未预约'],[IMG.phone,'手机',s.phone,s.phone==='已绑定']];
+ p.innerHTML=`<div class="hd"><div class="band"></div><div class="in"><div class="tile" style="position:absolute;left:0">${`<img src="${IMG[cur]}">`}</div><div class="who"><b>${s.title}</b><span class="mut">${s.name} · imux · <span class="mono">${s.model}</span></span></div><span class="ib" title="刷新">↻</span><span class="ib" title="关闭">✕</span></div></div>
+ <div class="gauge"><div class="gl"><div class="big">${s.ctxReported?'':'≈ '}${s.ctxPct}%<small>上下文占用 · ${K(s.last)} / ${K(s.window)}</small></div><div class="r">累计 Token<b>${N(s.total)}</b></div></div>
+ <div class="track"><i style="width:${s.ctxPct}%"></i><u style="left:50%"></u><u style="left:80%"></u></div><div class="ticks"><span style="left:0;transform:none">0</span><span style="left:50%">50%</span><span style="left:80%">80%</span><span style="right:0;transform:none">100%</span></div></div>
+ <div class="chips">${st.map(([i,k,v,on])=>`<div class="chip ${on?'on':''}"><img src="${i}"><div><small>${k}</small><b>${v}</b></div></div>`).join('')}</div>
+ <div class="seg">${pages(s).map(([n,c],i)=>`<span class="${i==page?'on':''}" onclick="page=${i};q='';go()">${n}${c==null?'':`<em>${c}</em>`}</span>`).join('')}</div>
+ <div class="list">${list(s)}</div><div class="foot"><span></span><span>更新于 14:32:08</span></div>`;
+ const i=document.getElementById('q');if(i){i.oninput=e=>{q=e.target.value;go();const j=document.getElementById('q');j.focus();j.setSelectionRange(q.length,q.length)}}
+ switcher()}
+page=+(new URLSearchParams(location.search).get('p')||0);go();
+</script></body></html>

@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 2 · 左列表右详情</title><style>{{CSS}}
+.pop{top:80px;width:640px;height:440px;display:flex;flex-direction:column}
+.body{flex:1;display:flex;min-height:0}
+.left{width:250px;border-right:1px solid #393B40;padding:10px 8px;overflow:auto;flex:none}
+.gt{font-size:12px;color:#868A91;padding:6px 10px 6px}
+.it{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:6px;cursor:pointer;border:1px solid transparent;margin-bottom:2px}
+.it:hover{background:rgba(255,255,255,.05)}
+.it.on{background:color-mix(in srgb,var(--c) 20%,#2B2D30);border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+.it .m{flex:1;min-width:0}.it b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it small{font-size:11px;color:#868A91}
+.it.dis{opacity:.5}
+.cur{font-size:11px;color:color-mix(in srgb,var(--c) 70%,#fff)}
+.right{flex:1;min-width:0;display:flex;flex-direction:column}
+.hd{position:relative;padding:18px 20px 14px;overflow:hidden}
+.band{position:absolute;left:0;right:0;top:0;height:46px;background:var(--g);clip-path:polygon(0 0,100% 0,100% 30%,0 100%)}
+.hin{position:relative;display:flex;gap:12px;align-items:flex-end;padding-top:16px}
+.tile{width:42px;height:42px;border-radius:10px;background:#2B2D30;border:1px solid #43454A;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.tile img{width:22px;height:22px}
+.hin b{font-size:15px;font-weight:600}
+.kv{display:grid;grid-template-columns:72px 1fr;row-gap:8px;padding:0 20px;font-size:13px}
+.kv dt{color:#868A91}.kv dd{display:flex;gap:6px;align-items:center;min-width:0}
+.kv dd img{width:13px;height:13px}
+.kv dd span.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.warn{color:#E0A33E}
+.act{display:flex;gap:8px;padding:14px 20px 12px}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid #4E5157;background:none;color:#DFE1E5;font:inherit;font-size:12px;cursor:pointer}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink)}
+.help{margin:auto 14px 12px;border:1px solid #393B40;border-radius:8px;padding:10px 12px;background:#26282B}
+.help h4{font-size:12px;font-weight:600;color:#BCBEC4;margin-bottom:8px;display:flex;justify-content:space-between}
+.help h4 a{font-weight:400;color:#868A91}
+.hr{display:grid;grid-template-columns:150px 1fr;gap:4px 10px;font-size:12px;align-items:center;margin-bottom:5px}
+.hr .k{display:flex;flex-wrap:wrap;gap:3px}.hr .d{color:#868A91}
+.foot a{color:#BCBEC4;cursor:pointer}.foot a.add{color:color-mix(in srgb,var(--c) 75%,#fff)}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+let sel=0;
+function items(){const cur=bound()?[{...CUR,state:'current'}]:[{...CUR,state:'idle'}];return cur.concat(ROBOTS)}
+function dotOf(r){if(r.state==='current')return ST[state].c;return RS[r.state][1]}
+function statusOf(r){if(r.state==='current')return ST[state].t;return RS[r.state][0]}
+function go(){const a=AGENT[agent];const p=document.getElementById('pop');p.style.setProperty('--c',a.color);p.style.setProperty('--g',a.g);p.style.setProperty('--ink',agent==='pi'?'#1E1F22':'#fff');
+ const list=items();if(sel>=list.length)sel=0;const r=list[sel];
+ const left=`<div class="gt">${bound()?'这个会话连着':'选一个机器人'}</div>`+list.map((x,i)=>`${i===1&&bound()?'<div class="gt">其他机器人</div>':''}<div class="it ${i===sel?'on':''} ${x.state==='unpaired'?'dis':''}" onclick="sel=${i};go()"><span class="dot ${dotOf(x)}"></span><div class="m"><b>${x.name}</b><small>${x.ch} · ${statusOf(x)}</small></div>${x.state==='current'?'<span class="cur">当前</span>':''}</div>`).join('');
+ const sess=r.state==='current'?[agent,'新建会话弹窗改为列表＋预览（这个会话）']:r.session;
+ let btns;
+ if(r.state==='current')btns=`<button class="btn ${state==='problem'?'pri':''}">重新连接</button><button class="btn">断开手机连接</button>`;
+ else if(r.state==='unpaired')btns=`<button class="btn" disabled style="opacity:.5">先在设置里完成配对</button>`;
+ else btns=`<button class="btn pri">${bound()?'改连到这个机器人':'连到这个会话'}</button>`;
+ const right=`<div class="hd"><div class="band"></div><div class="hin"><div class="tile"><img src="${IMG.phone}"></div><div><b>${r.name}</b></div></div></div>
+ <dl class="kv"><dt>平台</dt><dd><span class="ch">${r.ch}</span></dd><dt>状态</dt><dd class="${r.state==='current'&&state==='problem'?'warn':''}"><span class="dot ${dotOf(r)}"></span><span class="t">${statusOf(r)}</span></dd>
+ <dt>连着</dt><dd>${sess?`<img src="${IMG[sess[0]]}"><span class="t">${sess[1]}</span>`:'<span class="mut">没有连会话</span>'}</dd></dl>
+ <div class="act">${btns}</div>
+ <div class="help"><h4>手机上能发什么<a>完整说明…</a></h4>${HELP.flatMap(([g,rs])=>rs).slice(0,4).map(([k,d])=>`<div class="hr"><span class="k">${k.split(' · ').map(x=>`<i class="kbd">${x}</i>`).join('')}</span><span class="d">${d}</span></div>`).join('')}</div>`;
+ p.innerHTML=`<div class="body"><div class="left">${left}</div><div class="right">${right}</div></div><div class="foot"><span class="mut" style="font-size:12px">${HINT}</span><span style="display:flex;gap:14px">${bound()?'':'<a class="add">＋ 添加机器人…</a>'}<a>管理通讯机器人…</a></span></div>`;
+ chrome()}
+go();
+</script></body></html>

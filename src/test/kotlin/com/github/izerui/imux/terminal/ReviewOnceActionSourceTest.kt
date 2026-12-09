@@ -10,6 +10,6 @@ class ReviewOnceActionSourceTest {
     @Test
     fun `审查一次从图标组的结对编程菜单进入`() {
         val menu = editor.bodyAfter("private fun showPeerMenu(anchor: JComponent)", '{')
-        assertTrue("图标组的结对编程菜单应打开当前会话的审查弹窗", menu.contains("showReviewOnceDialog(project, virtualFile)"))
+        assertTrue("图标组的结对编程菜单应在结对按钮下打开当前会话的审查弹层", menu.contains("showReviewOncePopup(project, virtualFile, anchor)"))
     }
 }

@@ -1,0 +1,56 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 1 · 侧栏＋详情</title><style>{{CSS}}
+.pop{top:80px;width:620px;height:520px;display:flex;flex-direction:column}
+.hd{position:relative;padding:0 18px 14px;flex:none}
+.band{position:absolute;left:0;right:0;top:0;height:44px;background:var(--g);clip-path:polygon(0 0,100% 0,100% 30%,0 100%)}
+.hd .cmd{position:absolute;right:10px;top:8px;display:flex;gap:2px}.hd .cmd .ib{color:var(--ink)}.hd .cmd .ib:hover{background:rgba(0,0,0,.15)}
+.idrow{position:relative;display:flex;align-items:flex-end;gap:14px;padding-top:30px}
+.tile{width:52px;height:52px;border-radius:12px;background:#1E1F22;border:1px solid #43454A;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.35);flex:none}
+.tile img{width:30px;height:30px}
+.who{flex:1;min-width:0;padding-bottom:2px}.who b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px}
+.cmd2{display:flex;gap:2px;padding-bottom:6px;margin-left:4px}.met{display:flex;gap:22px;padding-bottom:2px}.met div{text-align:right}.met small{display:block;font-size:11px;color:#868A91;margin-bottom:2px}.met b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.body{flex:1;display:flex;min-height:0;border-top:1px solid #393B40}
+.nav{width:156px;padding:10px 8px;border-right:1px solid #393B40;flex:none}
+.nav div{display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 10px;border-radius:6px;cursor:pointer;color:#BCBEC4;margin-bottom:2px;border:1px solid transparent}
+.nav div:hover{background:rgba(255,255,255,.05)}
+.nav div.on{background:color-mix(in srgb,var(--c) 20%,#2B2D30);border-color:color-mix(in srgb,var(--c) 55%,transparent);color:#fff}
+.nav em{font-style:normal;font-size:11px;color:#868A91;font-variant-numeric:tabular-nums}.nav div.on em{color:#DFE1E5}
+.pane{flex:1;min-width:0;overflow:auto;padding:12px 18px 14px}
+.kv{display:grid;grid-template-columns:118px 1fr;row-gap:0}
+.kv>*{padding:8px 0;border-bottom:1px solid #35373B}.kv dt{color:#868A91}.kv dd{text-align:right;word-break:break-all}
+.sub{font-size:11px;color:#868A91;margin:16px 0 6px}
+.st{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #35373B}.st img{width:16px;height:16px;opacity:.85}.st span{flex:1}
+.pill{font-size:12px;padding:2px 8px;border-radius:10px;background:#393B40;color:#9DA0A8}
+.pill.on{background:color-mix(in srgb,var(--c) 24%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff)}
+.row{padding:10px 0;border-bottom:1px solid #35373B}
+.row .t{display:flex;justify-content:space-between;gap:10px}.row .t b{font-weight:600}.row .d{font-size:12px;color:#868A91;margin-top:4px;line-height:1.5}
+.row .loc{font-size:11px;color:#6F737A;margin-top:3px;font-family:"JetBrains Mono",Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{display:flex;height:6px;border-radius:3px;background:#35373B;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%}
+.n{font-size:12px;color:#9DA0A8;font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{padding:28px 0;text-align:center;color:#868A91}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div>
+<script>{{DATA}}
+let page=0,q='';
+function pages(s){const p=[['运行信息',null],['MCP',s.mcp.length+s.bad.length],['技能',s.skills.length]];if(s.tools)p.push(['工具',s.tools.length]);return p}
+function pane(s){
+ const name=pages(s)[page][0];
+ if(name==='运行信息'){
+  const kv=[['工作目录','/Users/liuyuhua/github/imux'],['当前分支','main'],['模型',`<span class="mono">${s.model}</span>`],['最近一次请求',N(s.last)+' Token'],['上下文窗口',N(s.window)+' Token']];
+  const st=[[IMG.pair,'结对编程',s.pair,s.pair!=='未开启'],[IMG.review,'审查一次',s.review,s.review!=='未预约'],[IMG.phone,'手机',s.phone,s.phone==='已绑定']];
+  return `<dl class="kv">${kv.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl><div class="sub">协作</div>${st.map(([i,k,v,on])=>`<div class="st"><img src="${i}"><span>${k}</span><em class="pill ${on?'on':''}" style="font-style:normal">${v}</em></div>`).join('')}`}
+ if(name==='MCP'){const max=Math.max(1,...s.mcp.map(m=>m[2]+m[3]));
+  return s.mcp.map(([n,d,a,b])=>`<div class="row"><div class="t"><b class="mono">${n}</b><span class="n">${b?`主对话 ${a} · 子代理 ${b}`:`调用 ${a} 次`}</span></div>${d?`<div class="d">${d}</div>`:''}<div class="bar"><i style="width:${a/max*100}%;background:var(--c)"></i><i style="width:${b/max*100}%;background:color-mix(in srgb,var(--c) 45%,#35373B)"></i></div></div>`).join('')+
+  s.bad.map(([n,d])=>`<div class="row"><div class="t"><b>${n}</b><span class="n warn">⚠ 本次会话未接入</span></div><div class="d">${d}</div></div>`).join('')}
+ const list=name==='技能'?s.skills:s.tools.map(t=>[t,'','']);
+ const f=list.filter(r=>r.join(' ').toLowerCase().includes(q.toLowerCase()));
+ return `<div class="search">⌕<input id="q" placeholder="搜索名称或功能" value="${q}"></div>`+(f.length?f.map(([n,d,l])=>`<div class="row"><div class="t"><b>${n}</b></div>${d?`<div class="d">${d}</div>`:''}${l?`<div class="loc">${l}</div>`:''}</div>`).join(''):`<div class="empty">${list.length?'没有匹配的条目':'本会话没有可用技能'}</div>`)}
+function go(){const s=SESS[cur];if(page>=pages(s).length)page=0;const p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--g',s.g);p.style.setProperty('--ink',s.ink);
+ p.innerHTML=`<div class="hd"><div class="band"></div>
+ <div class="idrow"><div class="tile"><img src="${IMG[cur]}"></div><div class="who"><b>${s.title}</b><span class="mut">${s.name} · imux</span></div>
+ <div class="met"><div><small>累计 Token</small><b>${N(s.total)}</b></div><div><small>上下文占用</small><b>${s.ctxReported?'':'≈ '}${s.ctxPct}%</b></div></div><div class="cmd2"><span class="ib" title="刷新">↻</span><span class="ib" title="关闭">✕</span></div></div></div>
+ <div class="body"><div class="nav">${pages(s).map(([n,c],i)=>`<div class="${i==page?'on':''}" onclick="page=${i};q='';go()">${n}${c==null?'':`<em>${c}</em>`}</div>`).join('')}</div><div class="pane">${pane(s)}</div></div>
+ <div class="foot"><span></span><span>更新于 14:32:08</span></div>`;
+ const i=document.getElementById('q');if(i){i.oninput=e=>{q=e.target.value;go();const j=document.getElementById('q');j.focus();j.setSelectionRange(q.length,q.length)}}
+ switcher()}
+page=+(new URLSearchParams(location.search).get('p')||0);go();
+</script></body></html>

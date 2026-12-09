@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 3 · 原生对话框精修</title><style>{{CSS}}
+.dlg{width:520px;border-radius:10px}
+.bd{padding:18px 20px 6px;display:grid;grid-template-columns:auto 1fr;column-gap:14px;row-gap:12px;align-items:start}
+.bd .l{padding-top:6px;color:#DFE1E5}
+.combo{height:30px;border:1px solid #4E5157;border-radius:6px;background:#2B2D30;display:flex;align-items:center;gap:8px;padding:0 10px;color:#DFE1E5}
+.combo img{width:16px;height:16px}.combo .v{margin-left:auto;color:#9DA0A8;font-size:10px}
+.combo .d{color:#868A91;font-size:12px}
+.full{grid-column:1/3}
+.ck{display:flex;gap:9px;align-items:flex-start;cursor:pointer}
+.ck .t i{display:block;font-style:normal;font-size:12px;color:#868A91;margin-top:3px}
+.ft{display:flex;align-items:center;gap:8px;padding:16px 20px 18px}
+.ft .n{font-size:12px;color:#868A91;margin-right:auto;max-width:280px;line-height:1.5}
+.menu{position:absolute;background:#2B2D30;border:1px solid #43454A;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.5);padding:4px;width:100%;top:34px;left:0;z-index:5}
+.menu div{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:5px}.menu img{width:16px;height:16px}
+.menu div.on{background:#2E436E}.menu .d{margin-left:auto;color:#868A91;font-size:12px}
+</style></head><body>{{BACKDROP}}
+<div class="dlg" id="dlg"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+let open=new URLSearchParams(location.search).get('o')==='1';
+function go(){const A=AGENT[author],R=AGENT[reviewer];const p=document.getElementById('dlg');
+ const menu=open?`<div class="menu">${ORDER.map(a=>`<div class="${a==reviewer?'on':''}" onclick="event.stopPropagation();open=false;setRv('${a}')"><img src="${IMG[a]}">${AGENT[a].name}${a==author?'<span class="d">本会话</span>':''}</div>`).join('')}</div>`:'';
+ const combo=enabled().length>1?`<div class="l">审查智能体：</div><div style="position:relative"><div class="combo" onclick="open=!open;go()"><img src="${IMG[reviewer]}">${R.name}${reviewer==author?'<span class="d">本会话</span>':''}<span class="v">▼</span></div>${menu}</div>`:'';
+ p.innerHTML=macbar('副驾驶审查')+`<div class="bd">${combo}
+ <div class="l">审查要求：</div><textarea class="field" rows="3" placeholder="${PH}" autofocus>${text}</textarea>
+ <div class="full ck" onclick="keep=!keep;go()"><span class="chk ${keep?'on':''}" style="margin-top:1px"></span><div class="t">${PAIR}<i>${PAIR_SUB}</i></div></div></div>
+ <div class="ft"><span class="n">${R.name} 会读这个会话的对话记录和工作区，意见发回这个终端。</span><button class="btn">取消</button><button class="btn blue">${keep?'开始审查并结对':'开始审查'}</button></div>`;
+ chrome()}
+go();
+</script></body></html>

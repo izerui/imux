@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 2 · 锚定小弹层</title><style>{{CSS}}
+.pop{top:84px;right:14px;width:372px}
+.hd{position:relative;height:64px;overflow:hidden;border-bottom:1px solid #393B40}
+.band{position:absolute;left:0;top:0;bottom:0;width:70px;background:var(--g);clip-path:polygon(0 0,100% 0,68% 100%,0 100%)}
+.tile{position:absolute;left:14px;top:14px;width:36px;height:36px;border-radius:9px;background:#2B2D30;border:1px solid #43454A;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+.tile img{width:20px;height:20px}
+.hx{position:absolute;left:78px;right:14px;top:14px}
+.hx b{font-size:14px;font-weight:600}.hx div{font-size:12px;color:#868A91;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bd{padding:12px 14px 4px}
+.seg{display:flex;gap:4px;padding:3px;border-radius:8px;background:#1E1F22;border:1px solid #393B40;margin-bottom:10px}
+.seg span{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:28px;border-radius:6px;font-size:12px;color:#BCBEC4;cursor:pointer;white-space:nowrap}
+.seg span img{width:14px;height:14px}
+.seg span.on{background:color-mix(in srgb,var(--c) 22%,#2B2D30);color:#fff;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 70%,transparent)}
+.inp{position:relative}
+.inp .field{padding-right:64px;height:32px}
+.inp i{position:absolute;right:8px;top:7px;font-style:normal}
+.row{display:flex;gap:9px;align-items:flex-start;padding:10px 2px 6px;cursor:pointer}
+.row .t{font-size:13px}.row .t i{display:block;font-style:normal;font-size:12px;color:#868A91;margin-top:2px}
+.ft{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 12px;border-top:1px solid #393B40;margin-top:6px;font-size:12px;color:#868A91}
+.ft .btn{height:26px;font-size:12px}
+.caret{position:absolute;top:78px;right:82px;width:12px;height:12px;background:#2B2D30;border-left:1px solid #43454A;border-top:1px solid #43454A;transform:rotate(45deg);z-index:2}
+</style></head><body>{{BACKDROP}}
+<div class="caret"></div><div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+function go(){const A=AGENT[author],R=AGENT[reviewer];const p=document.getElementById('pop');
+ p.style.setProperty('--c',R.color);p.style.setProperty('--ink',R.ink);p.style.setProperty('--g',R.g);
+ const seg=enabled().length>1?`<div class="seg">${ORDER.map(a=>`<span class="${a==reviewer?'on':''}" style="--c:${AGENT[a].color}" onclick="setRv('${a}')"><img src="${IMG[a]}">${AGENT[a].name}</span>`).join('')}</div>`:'';
+ p.innerHTML=`<div class="hd"><div class="band"></div><div class="tile"><img src="${IMG[reviewer]}"></div><div class="hx"><b>${R.name} 审查一次</b><div>看完把意见发回这个终端，交给 ${A.name}</div></div></div>
+ <div class="bd">${seg}<div class="inp"><input class="field" placeholder="审查要求（可留空）" value="${text}" autofocus><i class="kbd">↵ 开始</i></div>
+ <div class="row" onclick="keep=!keep;go()"><span class="chk ${keep?'on':''}" style="margin-top:2px"></span><div class="t">${PAIR}<i>${PAIR_SUB}</i></div></div></div>
+ <div class="ft"><span>Esc 关闭</span><button class="btn pri">${keep?'开始审查并结对':'开始审查'}</button></div>`;
+ chrome()}
+go();
+</script></body></html>

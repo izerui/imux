@@ -1,0 +1,40 @@
+const SP='~/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/skills/';
+const SK='~/.claude/skills/';
+const SESS={
+ claude:{name:'Claude Code',vendor:'Anthropic',color:'#D97757',g:'linear-gradient(118deg,#E8916F 0%,#D97757 45%,#9C4A35 100%)',ink:'#fff',
+  title:'新建会话弹窗改为列表＋预览',model:'claude-opus-5-5',total:1284530,last:86412,window:200000,ctxPct:43,ctxReported:false,
+  pair:'未开启',review:'Codex',phone:'已绑定',
+  mcp:[['idea','JetBrains IDE',31,9],['imux_code','附加会话工具',18,0],['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',12,0],['imux_mobile','发送文件到手机',0,0],['context7','',2,0]],
+  bad:[],
+  skills:[['huashu-design','用 HTML 做高保真原型、幻灯片、动画与专家评审，先出三个方向再执行',SK+'huashu-design/SKILL.md'],
+   ['imux-promo-video','维护并重新生成 imux 插件的宣传视频',' .claude/skills/imux-promo-video/SKILL.md'],
+   ['superpowers:brainstorming','动手做新功能前，先把需求和设计聊清楚',SP+'brainstorming/SKILL.md'],
+   ['superpowers:systematic-debugging','遇到缺陷或测试失败，先查根因再动手修',SP+'systematic-debugging/SKILL.md'],
+   ['superpowers:test-driven-development','先写测试再写实现',SP+'test-driven-development/SKILL.md'],
+   ['superpowers:verification-before-completion','说做完之前，先跑验证命令拿到证据',SP+'verification-before-completion/SKILL.md'],
+   ['superpowers:writing-plans','多步任务动手前先写实施计划',SP+'writing-plans/SKILL.md'],
+   ['design-patterns','设计模式选型、模块设计与重构',SK+'design-patterns/SKILL.md'],
+   ['agent-browser','浏览器自动化：打开网页、填表、截图、抓取',SK+'agent-browser/SKILL.md'],
+   ['manim-video','用 ManimCE 做带中文配音的教学动画',SK+'manim-video/SKILL.md'],
+   ['pptx','读取、生成、修改 .pptx 演示文稿',SK+'pptx/SKILL.md'],
+   ['skill-creator','创建、修改技能并评测效果',SK+'skill-creator/SKILL.md'],
+   ['remotion','Remotion 视频相关技能的入口',SK+'remotion/SKILL.md'],
+   ['find-skills','帮你找到并安装合适的技能',SK+'find-skills/SKILL.md']],
+  tools:null},
+ codex:{name:'Codex',vendor:'OpenAI',color:'#10A37F',g:'linear-gradient(118deg,#5BC7A6 0%,#10A37F 45%,#0B5E4B 100%)',ink:'#fff',
+  title:'菜单栏面板改为自定义状态栏',model:'gpt-5.5-codex',total:412880,last:151020,window:272000,ctxPct:56,ctxReported:true,
+  pair:'Claude Code',review:'未预约',phone:'未绑定',
+  mcp:[['idea','JetBrains IDE',14,0],['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',4,0],['imux_mobile','发送文件到手机',0,0]],
+  bad:[],
+  skills:[['imux-promo-video','维护并重新生成 imux 插件的宣传视频','.agents/skills/imux-promo-video/SKILL.md'],['skill-creator','创建、修改技能并评测效果','~/.codex/skills/.system/skill-creator/SKILL.md']],
+  tools:null},
+ pi:{name:'Pi',vendor:'Earendil Works',color:'#B9BDC8',g:'linear-gradient(118deg,#E9EBF0 0%,#B9BDC8 50%,#6F7480 100%)',ink:'#1E1F22',
+  title:'补全 Pi 会话工具清单',model:'claude-sonnet-5-5',total:96210,last:23500,window:200000,ctxPct:12,ctxReported:true,
+  pair:'未开启',review:'未预约',phone:'未绑定',
+  mcp:[['imux_session','对话中的会话指令：进度、审查、结对、朗读、听写',2,0]],
+  bad:[['发送文件到手机','重新打开会话可重试。']],
+  skills:[],
+  tools:['read','bash','edit','write','grep','find','ls']}
+};
+const N=n=>n.toLocaleString('en-US');
+const K=n=>n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?Math.round(n/1e3)+'K':String(n);

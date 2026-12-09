@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 1 · 连接卡＋换绑列表</title><style>{{CSS}}
+.pop{top:80px;width:400px}
+.card{position:relative;padding:16px 16px 14px 16px;overflow:hidden}
+.band{position:absolute;left:0;top:0;bottom:0;width:78px;background:var(--g);clip-path:polygon(0 0,100% 0,70% 100%,0 100%)}
+.cin{position:relative;display:flex;gap:14px}
+.tile{width:40px;height:40px;border-radius:10px;background:#2B2D30;border:1px solid #43454A;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.tile img{width:22px;height:22px}
+.who{flex:1;min-width:0;margin-left:22px}
+.nm{display:flex;align-items:center;gap:8px}.nm b{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{display:flex;align-items:center;gap:7px;font-size:12px;margin-top:5px;color:#BCBEC4}
+.st.warn{color:#E0A33E}.st.info{color:#7EA6F8}
+.hint{font-size:12px;color:#868A91;margin-top:8px;line-height:1.55}
+.btns{display:flex;gap:8px;margin-top:12px}
+.btn{height:26px;padding:0 12px;border-radius:6px;border:1px solid #4E5157;background:none;color:#DFE1E5;font:inherit;font-size:12px;cursor:pointer}
+.btn:hover{background:rgba(255,255,255,.06)}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink)}
+.sec{border-top:1px solid #393B40;padding:8px 6px}
+.sh{display:flex;justify-content:space-between;padding:4px 10px 6px;font-size:12px;color:#868A91}
+.row{display:flex;gap:10px;align-items:flex-start;padding:7px 10px;border-radius:6px;cursor:pointer}
+.row:hover,.row.sel{background:color-mix(in srgb,var(--c) 16%,transparent)}
+.row.dis{opacity:.5;cursor:default}.row.dis:hover{background:none}
+.row .dot{margin-top:5px}
+.row .m{flex:1;min-width:0}
+.row .l1{display:flex;align-items:center;gap:7px}.row .l1 b{font-weight:500}
+.row .sw{font-size:12px;color:#868A91;margin-left:auto;white-space:nowrap}
+.row .l2{display:flex;align-items:center;gap:5px;font-size:12px;color:#868A91;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .l2 img{width:12px;height:12px}
+.links{display:flex;gap:16px;padding:10px 16px;border-top:1px solid #393B40;font-size:12px}
+.links a{color:#BCBEC4;text-decoration:none;cursor:pointer}.links a:hover{color:#fff}
+.links a.add{margin-left:auto;color:color-mix(in srgb,var(--c) 75%,#fff)}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+let sel=-1;
+function rows(list){return list.map((r,i)=>{const [w,c]=RS[r.state];const dis=r.state==='unpaired';
+ return `<div class="row ${dis?'dis':''} ${i===sel?'sel':''}" onmouseenter="${dis?'':`sel=${i};go()`}"><span class="dot ${c}"></span><div class="m"><div class="l1"><b>${r.name}</b><span class="ch">${r.ch}</span><span class="sw">${w}</span></div>${r.session?`<div class="l2"><img src="${IMG[r.session[0]]}">${r.session[1]}</div>`:''}</div></div>`}).join('')}
+function go(){const a=AGENT[agent];const p=document.getElementById('pop');p.style.setProperty('--c',a.color);p.style.setProperty('--g',a.g);p.style.setProperty('--ink',agent==='pi'?'#1E1F22':'#fff');
+ let card;
+ if(bound()){const s=ST[state];
+  card=`<div class="card"><div class="band"></div><div class="cin"><div class="tile"><img src="${IMG.phone}"></div><div class="who">
+  <div class="nm"><b>${CUR.name}</b><span class="ch">${CUR.ch}</span></div>
+  <div class="st ${s.c}"><span class="dot ${s.c}"></span>${s.t}</div>
+  <div class="hint">${HINT}</div>
+  <div class="btns"><button class="btn ${state==='problem'?'pri':''}">重新连接</button><button class="btn">断开手机连接</button></div></div></div></div>`;
+ }else{
+  card=`<div class="card"><div class="band"></div><div class="cin"><div class="tile"><img src="${IMG.phone}"></div><div class="who">
+  <div class="nm"><b>还没连接手机</b></div><div class="hint">选一个机器人，${HINT}</div></div></div></div>`;
+ }
+ const list=bound()?ROBOTS:[{id:'fs',name:CUR.name,ch:CUR.ch,state:'idle'},...ROBOTS];
+ p.innerHTML=card+`<div class="sec"><div class="sh"><span>${bound()?'换绑到':'连到'}</span><span>${list.length} 个机器人</span></div>${rows(list)}</div>
+ <div class="links"><a>手机上能发什么…</a><a>管理通讯机器人…</a>${bound()?'':'<a class="add">＋ 添加机器人…</a>'}</div>`;
+ chrome()}
+go();
+</script></body></html>

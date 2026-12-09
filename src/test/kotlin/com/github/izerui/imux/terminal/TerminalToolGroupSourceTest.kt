@@ -130,8 +130,8 @@ class TerminalToolGroupSourceTest {
     }
 
     @Test
-    fun `审查一次对话框把“同时开启结对编程”的勾选结果交给协调器`() {
-        assertTrue(editor.normalized.contains("coordinator.reviewOnce(file.sessionKey, dialog.selectedAgent, instruction, dialog.keepPairing)"))
-        assertTrue(editor.normalized.contains("JBCheckBox(ImuxBundle.message(\"action.peer.once.input.keepPairing\"))"))
+    fun `审查一次弹层把选中的审查者、要求和“同时开启结对编程”的勾选结果交给协调器`() {
+        // 弹层自己怎样把三项填进请求，见 ReviewOncePanelTest；这里守的是编辑器把请求原样交给协调器。
+        assertTrue(editor.normalized.contains("coordinator.reviewOnce(file.sessionKey, request.reviewer, request.instruction, request.keepPairing)"))
     }
 }

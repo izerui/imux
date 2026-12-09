@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 3 · 原生菜单加强</title><style>{{CSS}}
+.pop{top:80px;width:340px;padding:0 0 6px;border-radius:8px}
+.status{position:relative;padding:12px 14px 11px;border-bottom:1px solid #393B40;overflow:hidden}
+.sband{position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--g)}
+.s1{display:flex;align-items:center;gap:8px;font-size:13px}.s1 b{font-weight:600}
+.s2{font-size:12px;color:#868A91;margin-top:4px;line-height:1.5}
+.s1 .warn{color:#E0A33E}
+.grp{font-size:12px;color:#868A91;padding:8px 14px 3px}
+.mi{display:flex;align-items:flex-start;gap:9px;padding:5px 14px;cursor:pointer;margin:0 5px;border-radius:4px}
+.mi:hover,.mi.sel{background:#2E436E}
+.mi .dot{margin-top:5px}
+.mi .m{flex:1;min-width:0}
+.mi .l1{display:flex;gap:7px;align-items:center}
+.mi .r{margin-left:auto;font-size:12px;color:#868A91;white-space:nowrap}
+.mi .l2{font-size:12px;color:#868A91;display:flex;gap:5px;align-items:center;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi .l2 img{width:12px;height:12px}
+.mi.dis{opacity:.45;cursor:default}.mi.dis:hover{background:none}
+.tag{font-size:11px;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--c) 22%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff)}
+.sep{height:1px;background:#393B40;margin:5px 0}
+.act{padding:5px 14px;margin:0 5px;border-radius:4px;cursor:pointer;display:flex;justify-content:space-between}
+.act:hover{background:#2E436E}
+.act .sc{color:#6F737A;font-size:12px}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+function go(){const a=AGENT[agent];const p=document.getElementById('pop');p.style.setProperty('--c',a.color);p.style.setProperty('--g',a.g);
+ let st;
+ if(bound()){const s=ST[state];st=`<div class="status"><div class="sband"></div><div class="s1"><span class="dot ${s.c}"></span><b>${CUR.name}</b><span class="ch">${CUR.ch}</span><span class="${s.c==='warn'?'warn':'mut'}" style="margin-left:auto;font-size:12px">${state==='problem'?'连接异常':s.t}</span></div><div class="s2">${state==='problem'?`<span style="color:#E0A33E">${s.t}</span><br>`:''}${HINT}</div></div>`}
+ else st=`<div class="status"><div class="sband"></div><div class="s1"><span class="dot idle"></span><b>未连接手机</b></div><div class="s2">${HINT}</div></div>`;
+ const list=bound()?ROBOTS:[{id:'fs',name:CUR.name,ch:CUR.ch,state:'idle'},...ROBOTS];
+ const rows=list.map((r,i)=>{const [w,c]=RS[r.state];return `<div class="mi ${r.state==='unpaired'?'dis':''} ${i===0?'sel':''}"><span class="dot ${c}"></span><div class="m"><div class="l1">${r.name}<span class="ch">${r.ch}</span><span class="r">${w}</span></div>${r.session?`<div class="l2"><img src="${IMG[r.session[0]]}">${r.session[1]}</div>`:''}</div></div>`}).join('');
+ p.innerHTML=st+`<div class="grp">${bound()?'换绑到':'连到'}</div>${rows}<div class="sep"></div>`+
+ (bound()?`<div class="act">重新连接</div><div class="act">断开手机连接</div><div class="sep"></div>`:`<div class="act">添加机器人…</div><div class="sep"></div>`)+
+ `<div class="act">手机上能发什么…</div><div class="act">管理通讯机器人…</div>`;
+ chrome()}
+go();
+</script></body></html>

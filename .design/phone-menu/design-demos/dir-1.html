@@ -1,0 +1,164 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 1 · 连接卡＋换绑列表</title><style>*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:#141517;font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+.ide{position:absolute;inset:0;background:#1E1F22;color:#BCBEC4;font-size:13px;display:flex;flex-direction:column}
+.ide-top{height:40px;background:#2B2D30;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid #1E1F22}
+.dots i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#4E5157;margin-right:7px}
+.ide-top b{color:#DFE1E5}.br{color:#868A91}.sp{flex:1}.tb{width:18px;height:18px;border-radius:4px;background:#393B40}
+.ide-body{flex:1;display:flex}
+.ide-rail{width:40px;background:#2B2D30;padding-top:10px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.ide-rail i{width:18px;height:18px;border-radius:4px;background:#43454A}
+.ide-tree{width:280px;background:#2B2D30;border-right:1px solid #1E1F22;padding:10px 0}
+.th{padding:0 14px 8px;color:#DFE1E5;font-weight:600}
+.tg{padding:6px 14px;color:#DFE1E5}.ti{padding:5px 14px 5px 34px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ti.on{background:#2E436E;color:#DFE1E5}
+.ide-main{flex:1;display:flex;flex-direction:column;position:relative}
+.tabs{height:36px;display:flex;gap:2px;background:#1E1F22;border-bottom:1px solid #2B2D30;align-items:stretch}
+.tabs span{padding:10px 16px;color:#868A91;display:flex;align-items:center;gap:7px}.tabs .on{color:#DFE1E5;border-bottom:2px solid #3574F0}
+.tabs img{width:14px;height:14px}
+.strip{position:absolute;right:10px;top:6px;display:flex;gap:4px}
+.strip b{width:24px;height:24px;border-radius:5px;display:flex;align-items:center;justify-content:center}
+.strip b.on{background:#43454A}
+.strip svg,.strip img{width:16px;height:16px}
+.code{padding:24px 28px;font:13px/1.8 "JetBrains Mono",Menlo,monospace;color:#BCBEC4;white-space:pre}
+.scrim{position:absolute;inset:0;background:rgba(10,11,13,.35);pointer-events:none}
+.pop{position:absolute;right:14px;top:120px;background:#2B2D30;border:1px solid #43454A;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);color:#DFE1E5;overflow:hidden;font-size:13px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.mut{color:#868A91}.dim{color:#6F737A}
+.ib{width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:#9DA0A8;cursor:pointer}
+.ib:hover{background:rgba(255,255,255,.08)}
+.search{display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#868A91}
+.search input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit}
+.search input::placeholder{color:#6F737A}
+.foot{display:flex;align-items:center;justify-content:space-between;padding:8px 18px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.switch{position:absolute;left:340px;bottom:22px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.switch button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.switch button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
+.switch img{width:14px;height:14px}
+.warn{color:#E0A33E}
+.strip{align-items:center}
+.pill{height:24px;border-radius:5px;display:flex;align-items:center;gap:6px;padding:0 6px;font-size:12px;color:#BCBEC4}
+.pill.on{background:#43454A}
+.pill img{width:16px;height:16px}
+.pill.ok{color:#5FB865}.pill.info{color:#548AF7}.pill.warn{color:#E0A33E}
+.sw2{position:absolute;left:340px;bottom:66px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.sw2 button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer}
+.sw2 button.on{border-color:#548AF7;background:rgba(84,138,247,.15)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+.dot.ok{background:#5FB865}.dot.info{background:#548AF7}.dot.warn{background:#E0A33E}.dot.off{background:#6F737A}.dot.idle{border:1.5px solid #6F737A;background:none;width:8px;height:8px;box-sizing:border-box}
+.ch{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid #4E5157;color:#BCBEC4;white-space:nowrap}
+.kbd{font-style:normal;display:inline-flex;min-width:18px;height:18px;padding:0 5px;align-items:center;justify-content:center;border:1px solid #4E5157;border-radius:4px;font-size:11px;color:#BCBEC4}
+.strip b.pill{width:auto}
+
+.pop{top:80px;width:400px}
+.card{position:relative;padding:16px 16px 14px 16px;overflow:hidden}
+.band{position:absolute;left:0;top:0;bottom:0;width:78px;background:var(--g);clip-path:polygon(0 0,100% 0,70% 100%,0 100%)}
+.cin{position:relative;display:flex;gap:14px}
+.tile{width:40px;height:40px;border-radius:10px;background:#2B2D30;border:1px solid #43454A;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.tile img{width:22px;height:22px}
+.who{flex:1;min-width:0;margin-left:22px}
+.nm{display:flex;align-items:center;gap:8px}.nm b{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{display:flex;align-items:center;gap:7px;font-size:12px;margin-top:5px;color:#BCBEC4}
+.st.warn{color:#E0A33E}.st.info{color:#7EA6F8}
+.hint{font-size:12px;color:#868A91;margin-top:8px;line-height:1.55}
+.btns{display:flex;gap:8px;margin-top:12px}
+.btn{height:26px;padding:0 12px;border-radius:6px;border:1px solid #4E5157;background:none;color:#DFE1E5;font:inherit;font-size:12px;cursor:pointer}
+.btn:hover{background:rgba(255,255,255,.06)}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink)}
+.sec{border-top:1px solid #393B40;padding:8px 6px}
+.sh{display:flex;justify-content:space-between;padding:4px 10px 6px;font-size:12px;color:#868A91}
+.row{display:flex;gap:10px;align-items:flex-start;padding:7px 10px;border-radius:6px;cursor:pointer}
+.row:hover,.row.sel{background:color-mix(in srgb,var(--c) 16%,transparent)}
+.row.dis{opacity:.5;cursor:default}.row.dis:hover{background:none}
+.row .dot{margin-top:5px}
+.row .m{flex:1;min-width:0}
+.row .l1{display:flex;align-items:center;gap:7px}.row .l1 b{font-weight:500}
+.row .sw{font-size:12px;color:#868A91;margin-left:auto;white-space:nowrap}
+.row .l2{display:flex;align-items:center;gap:5px;font-size:12px;color:#868A91;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .l2 img{width:12px;height:12px}
+.links{display:flex;gap:16px;padding:10px 16px;border-top:1px solid #393B40;font-size:12px}
+.links a{color:#BCBEC4;text-decoration:none;cursor:pointer}.links a:hover{color:#fff}
+.links a.add{margin-left:auto;color:color-mix(in srgb,var(--c) 75%,#fff)}
+</style></head><body><div class="ide">
+  <div class="ide-top"><span class="dots"><i></i><i></i><i></i></span><b>imux</b><span class="br">main</span><span class="sp"></span><span class="tb"></span><span class="tb"></span><span class="tb"></span></div>
+  <div class="ide-body">
+    <div class="ide-rail"><i></i><i></i><i></i><i></i></div>
+    <div class="ide-tree">
+      <div class="th">Imux</div>
+      <div class="tg">Claude Code</div>
+      <div class="ti on">新建会话弹窗改为列表＋预览</div><div class="ti">macOS 桌面监视器标签栏溢出提示</div><div class="ti">设置页新增桌面监视器分组</div><div class="ti">独立模式查找 .idea 死循环</div>
+      <div class="tg">Codex</div>
+      <div class="ti">菜单栏面板改为自定义状态栏</div><div class="ti">「做完待看」分组与四档注意力</div>
+      <div class="tg">Pi</div><div class="ti">补全 Pi 会话工具清单</div>
+    </div>
+    <div class="ide-main">
+      <div class="tabs"><span class="on"><img id="tabicon">新建会话弹窗改为列表＋预览</span><span>PhoneTool.kt</span><span>plugin.xml</span></div>
+      <div class="strip" id="strip"></div>
+      <pre class="code">● 方向 2 的布局配上方向 3 的品牌色，合成稿已经出好。
+  左边列表，右边预览，选中项用智能体自己的颜色。
+
+  Called imux_session (ctrl+o to expand)
+
+● 接下来改插件代码，再重写测试。
+
+&gt; _</pre>
+    </div>
+  </div>
+</div>
+<div class="scrim"></div>
+
+
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>const AGENT={claude:{name:'Claude Code',color:'#D97757',g:'linear-gradient(118deg,#E8916F 0%,#D97757 45%,#9C4A35 100%)'},
+ codex:{name:'Codex',color:'#10A37F',g:'linear-gradient(118deg,#5BC7A6 0%,#10A37F 45%,#0B5E4B 100%)'},
+ pi:{name:'Pi',color:'#B9BDC8',g:'linear-gradient(118deg,#E9EBF0 0%,#B9BDC8 50%,#6F7480 100%)'}};
+// 本会话连着的机器人（未连接时为 null）
+const CUR={id:'fs',name:'我的飞书',ch:'飞书'};
+// 其余机器人：state idle / other(连着别的会话) / offline / unpaired
+const ROBOTS=[
+ {id:'wc',name:'团队企微',ch:'企微',state:'other',session:['codex','菜单栏面板改为自定义状态栏']},
+ {id:'dt',name:'钉钉助手',ch:'钉钉',state:'idle'},
+ {id:'wx',name:'微信小号',ch:'微信',state:'unpaired'},
+ {id:'fs2',name:'飞书测试',ch:'飞书',state:'offline',session:['claude','设置页新增桌面监视器分组']}];
+const ST={online:{t:'在线',c:'ok'},connecting:{t:'连接中…',c:'info'},problem:{t:'连接失败，正在重试：网络不可达',c:'warn'}};
+const RS={idle:['空闲','idle'],other:['已连接','ok'],offline:['离线','off'],unpaired:['未配对','idle']};
+const HINT='手机消息会直接提交到这个终端，回复同步到手机。';
+const HELP=[['发任务',[['文字','直接提交到终端，相当于在电脑上输入后回车'],['图片 · 文件','先存进项目，再把路径交给会话']]],
+ ['停止',[['停止 · 停 · stop · esc','中断这一轮，后台任务一起停']]],
+ ['回答确认',[['允许 · 拒绝','回答这一步权限'],['选项编号','选中提问的选项，多选用空格隔开']]]];
+
+const IMG={"claude": "data:image/png;base64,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", "codex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEEklEQVR42uWXa2iXVRzHv//9/1luurCLNFOzGyyxK2H6xsKEQAjpAga+iCJKYkWUlhBFN4MIxMxyi0pJIUqDCFORKNGoVqumZiFFW0uyRrHKtEVun170PfDr7Hm21RtfdODwPM85v8v3/K7PqQA6lqNOx3iMBkDVz2mSnpb0nSQ8v5a0XNIpo+AvHJURXFCVNCDpRknPSGqQ1CVpn6QTJM2U1CjpK0ktknolNUs6Yro94aCDhRqAsln1cxF/j07gyrCe5jLKx17gOtPVFekpU15nRacDvwEfAvUZMAHXArutbDfwCHADcAvQBvzpvScKeEsBVIAxfn/MAmZkAi4CtnnvEHAnMLZA1lnA26a7owhE0cnT+4VAD9AR9k4GVgQTrwSaAk8NODG8CxgH7AeOAJNyPUXKJwKvBCXP2SoVYLvXtgAXZ+Avt6t6gZbsMAvNd3cGTrnpm4AvTLwJ+ANYG/Z7gD2Z4inAugC4188O4ArTNABHgTdyN+QAtpp5kdcGLTzRdPmUcpy0AN+b52W7bQLweAD0gk3/jTMpWXMIgKvNsCK4gmAB2QLvA7OAT4OSH4G5mWWm24oAvwK/AJuHs8BWm7wpBFwEUAX2Af1e7wfuAZZaOMBrQHMG5KqQqm9ZTiGAg8Bn4XuCmdaFurDXud1q3yfaqV7DdeNBYHzYPw5Y7f3lZWn4A9CeARh0QUkW6AY+ztKuFr53BLd0A9dHfwPvAAN2j4B/NKM+SVMk1SRVXL8rki6VNNk9Qa7pVdMd9ax5rV5St3tHvaSNkja4b1QkLbPcxUW9YJWRz/b38fY/LiItIQvqspPXvNbuaE8W3GX+0wLdQaf6EBc027/vZkG0INQGgJ3DuOATmz4F2VN248RA0+7ULSzF91vJSy4eaX0ssATo8/564Oywf6Z5BhyoVfu+zfQRwH6n8xAACfUWM33pbpc3l/Uh2u8D7nWVA/gd+DzISpmRUnuqrbxpJACHgJ/M/CZwQQZkdii5AB8Bl7lI9QS6CEDA8/6eW1aK5Vrf5cBZE5Q86eJ0CfC6174FbnOeC/jAMZBktjkGxgC3hmKlkSzQ7yxIp03R3BcAPZu14gT+QDjMGpt8e2hQJ5W14xTNS0x8TSb8Jpt3BzCzwCU7Q6tODac1AH7RqamyZpRQNQGHnXrjQylV+C1Lc3KIdICHgMZgzQ675PwCVxemYWJcbIG7snSLaXmXox5gI3BuZsnp3nsgtO/KaP4JE4iHLWDQvf52/3A+al8DvAfMK+Bt8On7XAOq/+WvWMB8p1bZWJoJrgFzQvtdUPY3nOZwF5N4mTjHjWqcLyGnSmqVdJ6kw5I6Jf0saYakM7x2s6RXw+VG//ZiolBSi/YanTGdwSIH3PenjXTy0Vjg/3E7/gu21CYNQ2pOlwAAAABJRU5ErkJggg==", "pi": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAAoElEQVRYhe2WoQ7CQBBEZwgKjUej+7MtGr6klfhqsKBrB98sSa9LuwH2yb29vZdsMjkg+Xc4LkjaATg65z5I3mfdlFTJz2nqe5tZlh8kBcIFtgW9FwCtUa/XEmhJNuOiJJdA+ApS4KsEaitzaQDg+iaiK4/AIqRAuEBJEnYA+kiBsxXFXsJXkALhAiXf8hvJ55ShkvYADsZRT3IoU0x+nRdRjYwL1jcC1QAAAABJRU5ErkJggg==", "pair": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K", "review": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTcuNSAxMi41aC01YTEgMSAwIDAgMS0xLTF2LThhMSAxIDAgMCAxIDEtMWgxMGExIDEgMCAwIDEgMSAxdjMuNSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNNCA1LjVsMS41IDEuNUw0IDguNSIvPjxjaXJjbGUgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBjeD0iMTEiIGN5PSIxMSIgcj0iMi41Ii8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGQ9Ik0xMi44IDEyLjhsMS43IDEuNyIvPjwvc3ZnPgo=", "phone": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="};
+const Q=new URLSearchParams(location.search);
+let agent=Q.get('a')||localStorage.getItem('pm-agent')||'claude', state=Q.get('s')||localStorage.getItem('pm-state')||'online';
+const STATES=[['online','已连接'],['connecting','连接中'],['problem','连接异常'],['unbound','未连接']];
+function chrome(){
+ const sw=document.getElementById('switch');
+ sw.innerHTML='智能体配色 '+['claude','codex','pi'].map(a=>`<button class="${a==agent?'on':''}" style="--c:${AGENT[a].color}" onclick="agent='${a}';localStorage.setItem('pm-agent',agent);go()"><img src="${IMG[a]}">${AGENT[a].name}</button>`).join('');
+ const s2=document.getElementById('sw2');
+ s2.innerHTML='连接情况 '+STATES.map(([k,t])=>`<button class="${k==state?'on':''}" onclick="state='${k}';localStorage.setItem('pm-state',state);go()">${t}</button>`).join('');
+ document.getElementById('tabicon').src=IMG[agent];
+ const pill=state=='online'?`<b class="pill on ok"><img src="${IMG.phone}">${CUR.ch} · ${CUR.name}</b>`:state=='connecting'?`<b class="pill on info"><img src="${IMG.phone}">连接中</b>`:state=='problem'?`<b class="pill on warn"><img src="${IMG.phone}">连接异常</b>`:`<b class="pill on"><img src="${IMG.phone}"></b>`;
+ document.getElementById('strip').innerHTML=`<b class="pill"><img src="${IMG.pair}"></b><b class="pill"><img src="${IMG.review}"></b>${pill}<b class="pill"><svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#CED0D6"/><path d="M8 7v4.5M8 4.6v.4" stroke="#CED0D6" stroke-linecap="round" stroke-width="1.3"/></svg></b>`;
+}
+const bound=()=>state!=='unbound';
+
+let sel=-1;
+function rows(list){return list.map((r,i)=>{const [w,c]=RS[r.state];const dis=r.state==='unpaired';
+ return `<div class="row ${dis?'dis':''} ${i===sel?'sel':''}" onmouseenter="${dis?'':`sel=${i};go()`}"><span class="dot ${c}"></span><div class="m"><div class="l1"><b>${r.name}</b><span class="ch">${r.ch}</span><span class="sw">${w}</span></div>${r.session?`<div class="l2"><img src="${IMG[r.session[0]]}">${r.session[1]}</div>`:''}</div></div>`}).join('')}
+function go(){const a=AGENT[agent];const p=document.getElementById('pop');p.style.setProperty('--c',a.color);p.style.setProperty('--g',a.g);p.style.setProperty('--ink',agent==='pi'?'#1E1F22':'#fff');
+ let card;
+ if(bound()){const s=ST[state];
+  card=`<div class="card"><div class="band"></div><div class="cin"><div class="tile"><img src="${IMG.phone}"></div><div class="who">
+  <div class="nm"><b>${CUR.name}</b><span class="ch">${CUR.ch}</span></div>
+  <div class="st ${s.c}"><span class="dot ${s.c}"></span>${s.t}</div>
+  <div class="hint">${HINT}</div>
+  <div class="btns"><button class="btn ${state==='problem'?'pri':''}">重新连接</button><button class="btn">断开手机连接</button></div></div></div></div>`;
+ }else{
+  card=`<div class="card"><div class="band"></div><div class="cin"><div class="tile"><img src="${IMG.phone}"></div><div class="who">
+  <div class="nm"><b>还没连接手机</b></div><div class="hint">选一个机器人，${HINT}</div></div></div></div>`;
+ }
+ const list=bound()?ROBOTS:[{id:'fs',name:CUR.name,ch:CUR.ch,state:'idle'},...ROBOTS];
+ p.innerHTML=card+`<div class="sec"><div class="sh"><span>${bound()?'换绑到':'连到'}</span><span>${list.length} 个机器人</span></div>${rows(list)}</div>
+ <div class="links"><a>手机上能发什么…</a><a>管理通讯机器人…</a>${bound()?'':'<a class="add">＋ 添加机器人…</a>'}</div>`;
+ chrome()}
+go();
+</script></body></html>

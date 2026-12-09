@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 B · 两段切换</title><style>{{CSS}}
+.pop{width:380px}
+.tabs2{display:flex;border-bottom:1px solid #393B40;padding:0 14px}
+.tabs2 span{padding:9px 2px 8px;margin-right:18px;font-size:13px;color:#9DA0A8;cursor:pointer;border-bottom:2px solid transparent}
+.tabs2 span.on{color:#DFE1E5;border-bottom-color:var(--c)}
+.agents{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+.ag{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;cursor:pointer;border:1px solid transparent}
+.ag img{width:16px;height:16px}.ag .r{margin-left:auto;font-size:12px;color:#868A91}
+.ag.on{background:color-mix(in srgb,var(--c) 16%,transparent);border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+.ag .rb{width:14px;height:14px;border-radius:50%;border:1px solid #6F737A;flex:none}
+.ag.on .rb{border:4px solid var(--c)}
+</style></head><body>{{BACKDROP}}
+<div class="caret"></div><div class="pop" id="pop"></div><div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+let mode=Q.get('m')||'once';
+function agents(mark){return `<div class="agents">${ORDER.map(a=>`<div class="ag ${a==sel?'on':''}" style="--c:${AGENT[a].color}" onclick="setSel('${a}')"><span class="rb"></span><img src="${IMG[a]}">${AGENT[a].name}<span class="r">${mark&&a==partner?'当前伙伴':a==author?'本会话':''}</span></div>`).join('')}</div>`}
+function go(){const S=AGENT[sel];const p=document.getElementById('pop');
+ p.style.setProperty('--c',S.color);p.style.setProperty('--ink',S.ink);
+ let body='',ft='',tabs='';
+ if(state=='idle'){
+  tabs=`<div class="tabs2"><span class="${mode=='once'?'on':''}" onclick="mode='once';go()">审查一次</span><span class="${mode=='pair'?'on':''}" onclick="mode='pair';go()">持续结对</span></div>`;
+  if(mode=='once'){
+   body=`<div class="bd">${agents(false)}<input class="field" placeholder="审查要求（可留空）" value="${text}">
+   <div class="ckrow" onclick="keep=!keep;go()"><span class="chk ${keep?'on':''}" style="margin-top:2px"></span><div class="t">审完后继续结对<i>之后每轮做完也自动审查</i></div></div></div>`;
+   ft=`<span>Esc 关闭 · Tab 切换</span><span class="sp"></span><button class="btn pri"><span class="k">↵</span>${keep?'审查并结对':'开始审查'}</button>`;
+  }else{
+   body=`<div class="bd">${agents(false)}<div class="note">开启后不会马上审查。你每改完一轮，${S.name} 自动看一遍，意见发回这个终端。</div></div>`;
+   ft=`<span>Esc 关闭 · Tab 切换</span><span class="sp"></span><button class="btn pri"><span class="k">↵</span>开启结对</button>`;
+  }
+ }else if(state=='paired'){
+  body=`<div class="bd"><div class="note">换伙伴</div>${agents(true)}</div>`;
+  ft=`<span>Esc 关闭</span><span class="sp"></span><button class="btn">停止结对</button>${sel!=partner?`<button class="btn pri"><span class="k">↵</span>换成 ${S.name}</button>`:''}`;
+ }else if(state=='running'){
+  ft=`<span class="sp"></span><button class="btn">取消本轮审查</button><button class="btn">停止结对</button>`;
+ }else{ ft=`<span class="sp"></span><button class="btn">取消预约</button>`; }
+ p.innerHTML=header()+tabs+lastRow()+body+`<div class="ft" ${body?'':'style="margin-top:0;border-top:none"'}>${ft}</div>`;
+ chrome()}
+go();
+</script></body></html>

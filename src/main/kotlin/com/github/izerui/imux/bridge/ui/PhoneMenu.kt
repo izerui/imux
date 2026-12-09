@@ -26,6 +26,8 @@ sealed interface PhoneMenuEntry {
         val session: String? = null,
         /** 连着的会话是哪个智能体，标题前画它的图标。 */
         val agent: AgentType? = null,
+        /** 平台简称（企微、飞书……），菜单里画成名字旁的小标签；为 null 时不画。 */
+        val channel: String? = null,
     ) : PhoneMenuEntry
 
     data object NoRobots : PhoneMenuEntry
@@ -65,8 +67,10 @@ fun phoneMenuModel(
     thisTabId: String,
     titleOf: (Binding) -> String,
     labels: MenuLabels,
-    /** 菜单里显示的机器人名，默认只用名字；IDE 里带上渠道简称，见 [robotMenuName]。 */
+    /** 菜单里显示的机器人名，默认只用名字。 */
     nameOf: (RobotRecord) -> String = { it.name },
+    /** 平台简称，IDE 里画成名字旁的小标签，见 [shortChannelLabel]；同名机器人靠它区分。 */
+    channelOf: (RobotRecord) -> String? = { null },
 ): List<PhoneMenuEntry> {
     val entries = mutableListOf<PhoneMenuEntry>()
     var currentRobot: RobotId? = null
@@ -80,7 +84,7 @@ fun phoneMenuModel(
             label: String,
             enabled: Boolean = true,
             current: Boolean = false,
-        ) = PhoneMenuEntry.Robot(robot.id, name, state, label, enabled, current, session, binding?.target?.agentType)
+        ) = PhoneMenuEntry.Robot(robot.id, name, state, label, enabled, current, session, binding?.target?.agentType, channelOf(robot))
         entries +=
             when {
                 robot.owner() == null -> row(RobotMenuState.UNPAIRED, labels.unpaired(), enabled = false)

@@ -1,0 +1,55 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 3 · 单页简介</title><style>{{CSS}}
+.pop{top:80px;width:440px;height:680px;display:flex;flex-direction:column}
+.stripe{height:6px;background:var(--g);flex:none}
+.hd{display:flex;gap:12px;align-items:center;padding:14px 16px 12px;flex:none}
+.hd img.a{width:32px;height:32px;flex:none}
+.who{flex:1;min-width:0}.who b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px}
+.sbox{padding:0 16px 10px;flex:none}
+.scroll{flex:1;overflow:auto;min-height:0;padding:0 16px 8px}
+.sec{border-top:1px solid #393B40}
+.sh{display:flex;align-items:center;gap:8px;height:34px;cursor:pointer;user-select:none}
+.sh .tri{width:0;height:0;border-left:5px solid var(--c);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.sec.open .tri{transform:rotate(90deg)}
+.sh b{font-weight:600;font-size:12px;color:#DFE1E5}
+.sh em{font-style:normal;font-size:11px;min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:color-mix(in srgb,var(--c) 22%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff);display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.sh .sum{margin-left:auto;font-size:12px;color:#868A91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.sb{display:none;padding:0 0 10px 13px}.sec.open .sb{display:block}
+.kv{display:grid;grid-template-columns:96px 1fr;row-gap:7px;font-size:12px}.kv dt{color:#868A91}.kv dd{text-align:right;word-break:break-all}
+.ctx{display:flex;gap:10px;align-items:center;margin:2px 0 10px}.ctx .t{flex:1;height:6px;border-radius:3px;background:#393B40;overflow:hidden}.ctx .t i{display:block;height:100%;background:var(--g)}
+.ctx b{font-variant-numeric:tabular-nums;font-size:12px}
+.it{padding:6px 0;font-size:12px}
+.it .l{display:flex;justify-content:space-between;gap:10px}.it .l b{font-weight:600;font-size:13px}.it .d{color:#868A91;margin-top:2px;line-height:1.5}
+.it .loc{color:#6F737A;font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .n{color:#9DA0A8;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hb{display:flex;height:4px;margin-top:5px;border-radius:2px;background:#35373B;overflow:hidden}.hb i{display:block}
+mark{background:color-mix(in srgb,var(--c) 35%,transparent);color:#fff;border-radius:2px}
+.on{color:color-mix(in srgb,var(--c) 70%,#fff)}
+.tools{display:flex;flex-wrap:wrap;gap:6px}.tools span{font-family:"JetBrains Mono",Menlo,monospace;font-size:12px;padding:2px 8px;border:1px solid #43454A;border-radius:4px}
+.empty{padding:6px 0;color:#868A91;font-size:12px}
+</style></head><body>{{BACKDROP}}
+<div class="pop" id="pop"></div><div class="switch" id="switch"></div>
+<script>{{DATA}}
+let q=new URLSearchParams(location.search).get('q')||'';const closed=new Set();
+const hl=t=>q?t.replace(new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig'),'<mark>$1</mark>'):t;
+const hit=(...a)=>!q||a.join(' ').toLowerCase().includes(q.toLowerCase());
+function sec(id,title,count,sum,body){const open=!closed.has(id)||!!q;return `<div class="sec ${open?'open':''}"><div class="sh" onclick="closed.has('${id}')?closed.delete('${id}'):closed.add('${id}');go()"><span class="tri"></span><b>${title}</b>${count==null?'':`<em>${count}</em>`}<span class="sum">${open?'':sum}</span></div><div class="sb">${body}</div></div>`}
+function go(){const s=SESS[cur];const p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--g',s.g);
+ const max=Math.max(1,...s.mcp.map(m=>m[2]+m[3]));
+ const mcp=s.mcp.filter(m=>hit(m[0],m[1])), sk=s.skills.filter(k=>hit(...k)), tl=(s.tools||[]).filter(t=>hit(t));
+ const st=[['结对编程',s.pair,s.pair!=='未开启'],['审查一次',s.review,s.review!=='未预约'],['手机',s.phone,s.phone==='已绑定']];
+ let h='';
+ if(!q){
+  h+=sec('use','用量',null,`${s.ctxReported?'':'≈ '}${s.ctxPct}% · ${K(s.total)}`,`<div class="ctx"><span class="mut" style="font-size:12px">上下文</span><span class="t"><i style="width:${s.ctxPct}%"></i></span><b>${s.ctxReported?'':'≈ '}${s.ctxPct}%</b></div><dl class="kv"><dt>累计 Token</dt><dd>${N(s.total)}</dd><dt>最近一次请求</dt><dd>${N(s.last)}</dd><dt>上下文窗口</dt><dd>${N(s.window)}</dd></dl>`);
+  h+=sec('co','协作',null,st.filter(x=>x[2]).map(x=>x[0]+' '+x[1]).join('，')||'都未开启',`<dl class="kv">${st.map(([k,v,on])=>`<dt>${k}</dt><dd class="${on?'on':''}">${v}</dd>`).join('')}</dl>`);
+  h+=sec('env','运行',null,s.model,`<dl class="kv"><dt>工作目录</dt><dd>/Users/liuyuhua/github/imux</dd><dt>当前分支</dt><dd>main</dd><dt>模型</dt><dd class="mono">${s.model}</dd></dl>`);
+ }
+ h+=sec('mcp','MCP',mcp.length+(q?0:s.bad.length),s.mcp.map(m=>m[0]).join('、'),(mcp.map(([n,d,a,b])=>`<div class="it"><div class="l"><b class="mono">${hl(n)}</b><span class="n">${b?`主对话 ${a} · 子代理 ${b}`:`调用 ${a} 次`}</span></div>${d?`<div class="d">${hl(d)}</div>`:''}<div class="hb"><i style="width:${a/max*100}%;background:var(--c)"></i><i style="width:${b/max*100}%;background:color-mix(in srgb,var(--c) 45%,#35373B)"></i></div></div>`).join('')+(q?'':s.bad.map(([n,d])=>`<div class="it"><div class="l"><b>${n}</b><span class="n warn">⚠ 未接入</span></div><div class="d">${d}</div></div>`).join('')))||'<div class="empty">没有匹配的条目</div>');
+ h+=sec('sk','技能',sk.length,s.skills.slice(0,3).map(k=>k[0].replace('superpowers:','')).join('、')+(s.skills.length>3?' …':''),sk.length?sk.map(([n,d,l])=>`<div class="it"><div class="l"><b>${hl(n)}</b></div><div class="d">${hl(d)}</div><div class="loc">${l}</div></div>`).join(''):`<div class="empty">${q?'没有匹配的条目':'本会话没有可用技能'}</div>`);
+ if(s.tools)h+=sec('tl','工具',tl.length,s.tools.join(' '),`<div class="tools">${tl.map(t=>`<span>${hl(t)}</span>`).join('')||'<span class="empty">没有匹配的条目</span>'}</div>`);
+ p.innerHTML=`<div class="stripe"></div><div class="hd"><img class="a" src="${IMG[cur]}"><div class="who"><b>${s.title}</b><span class="mut">${s.name} · imux</span></div><span class="ib">↻</span><span class="ib">✕</span></div>
+ <div class="sbox"><div class="search">⌕<input id="q" placeholder="搜索 MCP、技能、工具" value="${q}"></div></div><div class="scroll">${h}</div><div class="foot"><span></span><span>更新于 14:32:08</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{q=e.target.value;go();const j=document.getElementById('q');j.focus();j.setSelectionRange(q.length,q.length)};
+ switcher()}
+if(new URLSearchParams(location.search).get('p')==='1'){closed.add('use');closed.add('co');closed.add('env')}
+go();
+</script></body></html>

@@ -1,6 +1,5 @@
 package com.github.izerui.imux.bridge.ui
 
-import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.bridge.core.HookDecision
 import com.github.izerui.imux.bridge.core.HookReplies
 import com.github.izerui.imux.bridge.core.TerminalKeys
@@ -11,12 +10,29 @@ import java.util.Properties
 
 /** 手机端使用说明：两个菜单都能打开，各语言的说明与实际认的词对得上。 */
 class PhoneHelpTest {
-    private val phoneTool = SourceCode("src/main/kotlin/com/github/izerui/imux/bridge/ui/PhoneTool.kt")
-
     @Test
-    fun `已连接和未连接的菜单都有使用说明`() {
-        assertTrue(phoneTool.compact(phoneTool.bodyAfter("private fun showMenu(", '{')).contains("helpAction()"))
-        assertTrue(phoneTool.compact(phoneTool.bodyAfter("private fun showConnectMenu(", '{')).contains("helpAction()"))
+    fun `已连接和未连接的弹窗都有使用说明入口，点了打开说明`() {
+        val opened = mutableListOf<String>()
+        val handler = object : PhoneMenuHandler {
+            override fun bind(robotId: com.github.izerui.imux.bridge.core.RobotId) = Unit
+            override fun reconnect() = Unit
+            override fun disconnect() = Unit
+            override fun help() { opened += "help" }
+            override fun manage() = Unit
+            override fun add() = Unit
+        }
+        val bound = PhoneBindingModel(com.github.izerui.imux.bridge.core.RobotId("r"), "飞书", "名", null)
+        run {
+            javax.swing.SwingUtilities.invokeAndWait {
+                for ((name, model) in listOf("已连接" to bound, "未连接" to null)) {
+                    val panel = PhoneMenuPanel(phoneMenuContent(model, emptyList(), "在线", "连接中"), com.github.izerui.imux.model.AgentType.CLAUDE, handler)
+                    val help = panel.links.single { it.text == com.github.izerui.imux.ImuxBundle.message("bridge.help.menu") }
+                    opened.clear()
+                    help.doClick()
+                    assertTrue("$name 时点使用说明应打开说明", opened == listOf("help"))
+                }
+            }
+        }
     }
 
     @Test
