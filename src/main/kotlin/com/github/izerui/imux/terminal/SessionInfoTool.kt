@@ -49,48 +49,29 @@ internal class SessionInfoTool(
         fun render(usage: SessionUsage, branch: String? = null) {
             val number = NumberFormat.getIntegerInstance()
             val pi = file.piCapabilitiesFor(key)
-            val runtime = buildList {
-                add(InfoRow(msg("session.info.cwd"), project.basePath ?: System.getProperty("user.home")))
-                branch?.let { add(InfoRow(msg("session.info.branch"), it)) }
-                usage.model?.let { add(InfoRow(msg("session.info.model"), it)) }
-                usage.last?.let { add(InfoRow(msg("session.info.last"), number.format(it))) }
-                usage.window?.let { add(InfoRow(msg("session.info.window"), number.format(it))) }
-                add(
-                    InfoRow(
-                        msg("action.peer.group.text"),
-                        coordinator.status(key)?.targetAgentType?.displayName ?: msg("session.info.pairOff")
-                    )
-                )
-                add(
-                    InfoRow(
-                        msg("action.peer.once.hint"),
-                        coordinator.scheduledReview(key)?.displayName ?: msg("session.info.unscheduled")
-                    )
-                )
-                add(
-                    InfoRow(
-                        msg("bridge.tool.title"), msg(
-                            if (SessionDecorations.phoneConnected(project, file.tabId))
-                                "session.info.bound" else "session.info.unbound"
-                        )
-                    )
-                )
-            }
+            val pairTarget = coordinator.status(key)?.targetAgentType?.displayName
+            val reviewer = coordinator.scheduledReview(key)?.displayName
+            val phone = SessionDecorations.phoneConnected(project, file.tabId)
+            val statuses = listOf(
+                InfoStatus(AgentIcons.pair, msg("action.peer.group.text"), pairTarget ?: msg("session.info.pairOff"), pairTarget != null),
+                InfoStatus(AgentIcons.review, msg("action.peer.once.hint"), reviewer ?: msg("session.info.unscheduled"), reviewer != null),
+                InfoStatus(AgentIcons.phone, msg("bridge.tool.title"), msg(if (phone) "session.info.bound" else "session.info.unbound"), phone),
+            )
             val services = host.configuredServerNames(file.tabId).map { name ->
                 val description = host.serverLabelKey(file.tabId, name)?.let(::msg)
                     ?: if (name == "idea") "JetBrains IDE" else ""
                 // 子代理调用过才分开写「主对话 N 次 · 子代理 M 次」，没有时仍只写「调用 N 次」。
-                val calls = usage.mcpCalls?.let { main ->
-                    val sub = usage.subagentMcpCalls[name] ?: 0
-                    if (sub > 0) ImuxBundle.message("session.info.mcpCallsSplit", main[name] ?: 0, sub)
-                    else ImuxBundle.message("session.info.mcpCalls", main[name] ?: 0)
+                val main = usage.mcpCalls?.let { it[name] ?: 0 }
+                val sub = usage.subagentMcpCalls[name] ?: 0
+                val calls = main?.let {
+                    if (sub > 0) ImuxBundle.message("session.info.mcpCallsSplit", it, sub)
+                    else ImuxBundle.message("session.info.mcpCalls", it)
                 }
-                InfoRow(name, description, listOfNotNull(msg("session.info.configured"), calls).joinToString(" · "))
+                InfoRow(name, description, calls ?: msg("session.info.configured"), calls = main?.let { InfoCalls(it, sub) })
             } + host.unavailableTools(file.tabId).map {
                 InfoRow(msg(it), msg("terminal.tools.retry"), msg("terminal.tools.unavailable"), failed = true)
             }
             val sections = buildList {
-                add(InfoPage(msg("session.info.runtime"), runtime, searchable = false))
                 add(InfoPage("MCP", services))
                 val skillNames = pi?.skillNames ?: usage.skills.takeIf { usage.skillsReported }
                 add(
@@ -100,7 +81,7 @@ internal class SessionInfoTool(
                                 it, detail = pi?.skillDescriptions?.get(it) ?: usage.skillDescriptions[it].orEmpty(),
                                 location = pi?.skillLocations?.get(it) ?: usage.skillLocations[it]
                             )
-                        }, searchable = !skillNames.isNullOrEmpty(), reported = skillNames != null,
+                        }, reported = skillNames != null,
                         emptyKey = if (skillNames == null) "session.info.skillsUnknown" else "session.info.skillsEmpty"
                     )
                 )
@@ -108,33 +89,31 @@ internal class SessionInfoTool(
                     val tools = pi?.activeTools
                     add(
                         InfoPage(
-                            msg("session.info.tools"), tools.orEmpty().map(::InfoRow),
-                            searchable = !tools.isNullOrEmpty(), reported = tools != null,
-                            emptyKey = if (tools == null) "session.info.toolsUnknown" else "session.info.toolsEmpty"
+                            msg("session.info.tools"), tools.orEmpty().map(::InfoRow), reported = tools != null,
+                            emptyKey = if (tools == null) "session.info.toolsUnknown" else "session.info.toolsEmpty",
+                            chips = true,
                         )
                     )
                 }
             }
-            val context =
-                (pi?.contextPercent ?: usage.reportedContextPercent)?.let { "$it%" } ?: usage.window?.takeIf { it > 0 }
-                    ?.let { window ->
-                        usage.last?.let { last ->
-                            "≈ " + NumberFormat.getPercentInstance().format(last.toDouble() / window)
-                        }
-                    } ?: msg("session.info.contextUnknown")
-            panel.display(usage.total?.let(number::format) ?: msg("session.info.usagePending"), context, sections)
-            javax.swing.SwingUtilities.invokeLater {
-                if (popup.isDisposed || !panel.isShowing) return@invokeLater
-                panel.validate()
-                val screen = com.intellij.ui.ScreenUtil.getScreenRectangle(panel)
-                val size = popup.size
-                val available =
-                    screen.y + screen.height - panel.locationOnScreen.y - size.height - com.intellij.util.ui.JBUI.scale(
-                        4
-                    )
-                val extra = minOf(panel.missingRuntimeHeight(), available)
-                if (extra > 0) popup.setSize(java.awt.Dimension(size.width, size.height + extra))
-            }
+            // 占比优先用 CLI 自己报的；没报时拿「最近一次请求 ÷ 上下文窗口」估一个，前面加「≈」。
+            val reported = pi?.contextPercent ?: usage.reportedContextPercent
+            val estimated = usage.window?.takeIf { it > 0 }?.let { window -> usage.last?.let { it.toDouble() / window } }
+            val context = reported?.let { "$it%" }
+                ?: estimated?.let { "≈ " + NumberFormat.getPercentInstance().format(it) }
+                ?: msg("session.info.contextUnknown")
+            val header = InfoHeader(
+                cwd = project.basePath ?: System.getProperty("user.home"),
+                branch = branch,
+                model = usage.model,
+                tokens = usage.total?.let(number::format) ?: msg("session.info.usagePending"),
+                context = context,
+                contextFraction = reported?.let { it / 100.0 } ?: estimated,
+                lastRequest = usage.last?.let(number::format),
+                window = usage.window?.let(number::format),
+                statuses = statuses,
+            )
+            panel.display(header, sections)
         }
 
         fun refreshView() {
@@ -179,14 +158,12 @@ internal class SessionInfoTool(
 
         val contentLifetime = Disposer.newDisposable()
         panel = SessionInfoPanel(
-            project,
-            contentLifetime,
             file.tabTitle,
             "${file.agentType.displayName} · ${project.name}",
-            AgentIcons.forAgent(file.agentType),
+            file.agentType,
             ::reload,
             { popup.cancel() })
-        popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel)
+        popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.preferredFocus)
             .setRequestFocus(true).setResizable(true).createPopup()
         Disposer.register(parent, popup)
         Disposer.register(popup, contentLifetime)

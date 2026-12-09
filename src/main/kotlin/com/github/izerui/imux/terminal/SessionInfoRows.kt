@@ -8,7 +8,7 @@ import javax.swing.JPanel
 import javax.swing.Scrollable
 
 /** Text wraps to the viewport instead of making the viewport scroll horizontally. */
-internal class SessionInfoRows : JPanel(VerticalLayout(0)), Scrollable {
+internal open class SessionInfoRows : JPanel(VerticalLayout(0)), Scrollable {
     override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
     override fun getScrollableTracksViewportWidth() = true
     override fun getScrollableTracksViewportHeight() = false

@@ -1,104 +1,95 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
+import com.intellij.ide.ui.UISettings
+import com.github.izerui.imux.icons.AgentBrand
+import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.IconButton
+import com.intellij.openapi.util.IconLoader
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.util.text.StringUtil
+import com.intellij.ui.ColorUtil
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextArea
-import com.intellij.openapi.Disposable
-import com.intellij.openapi.project.Project
-import com.intellij.ui.tabs.JBTabsFactory
-import com.intellij.ui.tabs.TabInfo
-import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.components.panels.VerticalLayout
-import com.intellij.ui.DocumentAdapter
+import com.intellij.util.IconUtil
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import java.awt.BasicStroke
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.GradientPaint
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.Polygon
+import java.awt.RenderingHints
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 
-private const val CONTENT_INSET = 20
+private const val CONTENT_INSET = 18
 
-private data class SearchFocusState(
-    val page: String,
-    val selectionStart: Int,
-    val selectionEnd: Int,
-)
+/** 头部左侧斜切色带的宽度（未缩放）；图标块骑在色带上，标题从色带右边开始。 */
+private const val BAND_WIDTH = 96
 
-internal data class InfoRow(
-    val title: String,
-    val detail: String = "",
-    val status: String = "",
-    val failed: Boolean = false,
-    val location: String? = null
-)
-
-internal data class InfoPage(
-    val name: String,
-    val rows: List<InfoRow>,
-    val searchable: Boolean = true,
-    val reported: Boolean = true,
-    val emptyKey: String = "session.info.noData"
-)
-
-internal fun updateInfoTabContent(
-    tab: TabInfo,
-    previous: InfoPage?,
-    page: InfoPage,
-    create: (InfoPage) -> JPanel,
-): Boolean {
-    if (previous == page) return false
-    // JBTabs owns this root. Replacing it can leave the previous component attached.
-    val root = tab.component as JPanel
-    if (root is SessionRuntimeInfoPage) {
-        root.update(page.rows)
-        return true
-    }
-    val replacement = create(page)
-    val layout = replacement.layout as BorderLayout
-    val children = replacement.components.map { it to layout.getConstraints(it) }
-    root.removeAll()
-    root.layout = BorderLayout(layout.hgap, layout.vgap)
-    children.forEach { (child, constraint) -> root.add(child, constraint) }
-    root.revalidate()
-    root.repaint()
-    return true
-}
-
+/**
+ * 「会话信息」弹窗。版式（用户在三个设计方向里选定，见 commit 说明）：
+ *
+ * - 头部：左侧斜切品牌色带上骑着智能体图标；标题、「智能体 · 工程」，再下一行是工作目录、分支、模型；
+ *   右上角是结对编程 / 审查一次 / 手机三个状态图标（开着的亮品牌色并带小圆点，悬停看详情），然后是刷新、关闭。
+ * - 上下文油表：大字占比、精确的「最近一次请求 / 上下文窗口」、累计 Token，下面一根标了 50% / 80% 刻度的进度条。
+ * - 一个搜索框同时筛选下面所有可折叠分组（MCP、技能、Pi 的工具）。
+ *
+ * 平台没有带品牌色色带和刻度油表的现成组件，这两处自绘；其余用 JBLabel、SearchTextField、InplaceButton、
+ * 官方图标和主题色。生命周期：本面板不注册任何监听，随弹窗一起丢弃。
+ */
 internal class SessionInfoPanel(
-    project: Project, parent: Disposable,
-    title: String, agent: String, icon: Icon, refresh: () -> Unit, close: () -> Unit,
+    title: String,
+    subtitle: String,
+    agentType: AgentType,
+    refresh: () -> Unit,
+    close: () -> Unit,
 ) : JPanel(BorderLayout()) {
-    private val titleValue = bold(title)
+    private val accent = AgentBrand.accent(agentType)
+    private val titleValue = SelectableInfoText(title).apply { font = font.deriveFont(Font.BOLD) }
+    private val cwdValue = metaText()
+    private val branchValue = metaText()
+    private val modelValue = metaText()
+    internal val branchItem = metaItem(AllIcons.Vcs.Branch, branchValue, "session.info.branch")
+    internal val modelItem = metaItem(AllIcons.Toolwindows.ToolWindowAskAI, modelValue, "session.info.model")
+    private val statusRow = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply { isOpaque = false }
+    private val gauge = ContextGauge(agentType)
+    internal val sections = SessionInfoSections(accent)
+
+    /** 弹窗打开时拿焦点的组件：搜索框。交给面板本身的话焦点会落到头部只读的标题框里，打字没有反应。 */
+    val preferredFocus: JComponent get() = search.textEditor
+    private val scroll = JBScrollPane(sections).apply {
+        border = JBUI.Borders.empty()
+        horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+    }
+    internal val search: SearchTextField
+    private val time = secondary("")
+    private val readStatus = secondary("")
+    private var displayed: Pair<InfoHeader, List<InfoPage>>? = null
 
     fun updateTitle(value: String) {
         titleValue.text = value
         titleValue.toolTipText = value
     }
-
-    private val tokenValue = SelectableInfoText()
-    private val contextValue = SelectableInfoText()
-    private val tabs = JBTabsFactory.createEditorTabs(project, parent).apply {
-        presentation.setTabDraggingEnabled(false)
-        presentation.setFirstTabOffset(0)
-    }
-    private val time = secondary("")
-    private val filters = mutableMapOf<String, String>()
-    private val searchFields = mutableMapOf<String, SearchTextField>()
-    private val readStatus = secondary("")
-    private var displayedSections: List<InfoPage>? = null
-    private var displayRevision = 0L
 
     fun reading() {
         readStatus.text = msg("session.info.reading")
@@ -108,55 +99,73 @@ internal class SessionInfoPanel(
         readStatus.text = msg("session.info.readFailed")
     }
 
-    fun missingRuntimeHeight(): Int {
-        val viewport =
-            (tabs.getTabAt(0).component as JPanel).components.filterIsInstance<JBScrollPane>().single().viewport
-        if (viewport.extentSize.height <= 0) return 0
-        return (viewport.view.preferredSize.height - viewport.extentSize.height).coerceAtLeast(0)
-    }
-
     init {
-        tabs.addListener(object : TabsListener {
-            override fun selectionChanged(oldSelection: TabInfo?, newSelection: TabInfo?) {
-                markTab(oldSelection, false)
-                markTab(newSelection, true)
-            }
-        }, parent)
-        preferredSize = JBUI.size(430, 475)
-        val header = JPanel(VerticalLayout(0))
-        val commands = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(10), 0)).apply {
-            add(InplaceButton(IconButton(msg("action.refresh.text"), AllIcons.Actions.Refresh), { refresh() }))
-            add(InplaceButton(IconButton(msg("action.peer.close"), AllIcons.Actions.Close), { close() }))
-        }
-        header.add(JPanel(BorderLayout(JBUI.scale(9), 0)).apply {
-            border = JBUI.Borders.empty(16, CONTENT_INSET)
-            background = UIUtil.getPanelBackground()
-            commands.isOpaque = false
-            add(JBLabel(icon), BorderLayout.WEST)
-            add(JPanel(VerticalLayout(1)).apply { isOpaque = false; add(titleValue); add(secondary(agent)) })
-            add(commands, BorderLayout.EAST)
-        })
-        header.add(JPanel(java.awt.GridLayout(1, 2, JBUI.scale(14), 0)).apply {
-            background = UIUtil.getListBackground()
-            border = JBUI.Borders.compound(
-                JBUI.Borders.empty(0, CONTENT_INSET),
-                JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0),
-                JBUI.Borders.empty(9, 0),
-            )
-            fun metric(key: String, value: SelectableInfoText) = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+        preferredSize = JBUI.size(500, 620)
+        val header = BrandHeader(agentType).apply {
+            layout = BorderLayout(JBUI.scale(12), 0)
+            border = JBUI.Borders.empty(14, CONTENT_INSET, 12, 12)
+            add(JPanel(BorderLayout()).apply {
                 isOpaque = false
-                add(secondary(msg(key)), BorderLayout.WEST)
-                value.horizontalAlignment = javax.swing.SwingConstants.RIGHT
-                value.font = UIUtil.getLabelFont().deriveFont(Font.BOLD)
-                add(value)
+                // 标题从色带右边开始：图标块宽 40，后面空出到色带右缘再留一点。
+                border = JBUI.Borders.emptyRight(BAND_WIDTH - CONTENT_INSET - 40)
+                add(AgentTile(AgentIcons.forAgent(agentType)), BorderLayout.NORTH)
+            }, BorderLayout.WEST)
+            // 状态图标和刷新 / 关闭只与标题、副标题同排；运行信息那一行在它们下面，用满整个宽度。
+            val commands = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply {
+                isOpaque = false
+                add(statusRow)
+                add(JComponentSeparator())
+                add(InplaceButton(IconButton(msg("action.refresh.text"), AllIcons.Actions.Refresh)) { refresh() })
+                add(InplaceButton(IconButton(msg("action.peer.close"), AllIcons.Actions.Close)) { close() })
             }
-            add(metric("session.info.total", tokenValue))
-            add(metric("session.info.context", contextValue))
-        })
-        add(header, BorderLayout.NORTH)
+            add(JPanel(VerticalLayout(JBUI.scale(2))).apply {
+                isOpaque = false
+                add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                    isOpaque = false
+                    add(JPanel(VerticalLayout(JBUI.scale(2))).apply {
+                        isOpaque = false
+                        add(titleValue)
+                        add(secondary(subtitle))
+                    })
+                    add(JPanel(BorderLayout()).apply { isOpaque = false; add(commands, BorderLayout.NORTH) }, BorderLayout.EAST)
+                })
+                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                    isOpaque = false
+                    border = JBUI.Borders.emptyTop(4)
+                    add(metaItem(AllIcons.Nodes.Folder, cwdValue, "session.info.cwd"))
+                    add(branchItem)
+                    add(modelItem)
+                })
+            })
+        }
+        search = SearchTextField(false).apply {
+            textEditor.emptyText.text = msg("session.info.search")
+            addDocumentListener(object : DocumentAdapter() {
+                override fun textChanged(e: DocumentEvent) {
+                    sections.filter(text)
+                    scroll.verticalScrollBar.value = 0
+                }
+            })
+        }
+        add(JPanel(VerticalLayout(0)).apply {
+            add(header)
+            add(gauge.apply {
+                border = JBUI.Borders.compound(
+                    JBUI.Borders.customLine(JBColor.border(), 1, 0, 0, 0),
+                    JBUI.Borders.empty(12, CONTENT_INSET, 12, CONTENT_INSET),
+                )
+            })
+            add(JPanel(BorderLayout()).apply {
+                border = JBUI.Borders.compound(
+                    JBUI.Borders.customLine(JBColor.border(), 1, 0, 0, 0),
+                    JBUI.Borders.empty(12, CONTENT_INSET, 6, CONTENT_INSET),
+                )
+                add(search)
+            })
+        }, BorderLayout.NORTH)
         add(JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(0, CONTENT_INSET)
-            add(tabs.component)
+            add(scroll)
         })
         add(JPanel(BorderLayout()).apply {
             border = JBUI.Borders.compound(
@@ -169,181 +178,244 @@ internal class SessionInfoPanel(
         }, BorderLayout.SOUTH)
     }
 
-    fun display(tokens: String, context: String, sections: List<InfoPage>) {
-        tokenValue.text = tokens
-        tokenValue.toolTipText = tokens
-        contextValue.toolTipText = context
-        contextValue.text = context
+    fun display(header: InfoHeader, pages: List<InfoPage>) {
         readStatus.text = ""
         time.text = msg("session.info.updated") + " " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        if (displayedSections == sections) return
-        val previousPages = displayedSections.orEmpty().associateBy { it.name }
-        displayedSections = sections
-        val revision = ++displayRevision
-        val selected = tabs.selectedInfo?.`object`
-        val focusedSearch = focusedSearchState()
-        val offsets = tabs.tabs.associate { tab ->
-            tab.`object` to (tab.component as? JPanel)?.components?.filterIsInstance<JBScrollPane>()
-                ?.firstOrNull()?.verticalScrollBar?.value
-        }
-        val existingTabs = tabs.tabs.associateBy { it.`object` }
-        val pageNames = sections.map { it.name }.toSet()
-        existingTabs.filterKeys { it !in pageNames }.forEach { (name, tab) ->
-            tabs.removeTab(tab)
-            searchFields.remove(name)
-        }
-        val pendingOffsets = mutableListOf<Pair<JPanel, Int>>()
-        val changedPages = mutableSetOf<String>()
-        sections.forEachIndexed { index, page ->
-            val existing = existingTabs[page.name]
-            if (existing != null && previousPages[page.name] == page) return@forEachIndexed
-            changedPages += page.name
-            searchFields.remove(page.name)
-            val countHint = if (page.reported) "${page.name} · ${page.rows.size}" else page.name
-            val tab = if (existing == null) {
-                TabInfo(pageComponent(page)).setText(page.name).setObject(page.name).also {
-                    tabs.addTab(it, index)
-                }
-            } else {
-                updateInfoTabContent(existing, previousPages[page.name], page, ::pageComponent)
-                existing
-            }
-            tab.setTooltipText(countHint)
-            val content = tab.component as JPanel
-            markTab(tab, tabs.selectedInfo === tab)
-            if (page.name == selected) tabs.select(tab, false)
-            offsets[page.name]?.let { offset ->
-                pendingOffsets += content to offset
-            }
-        }
-        javax.swing.SwingUtilities.invokeLater {
-            if (revision != displayRevision) return@invokeLater
-            pendingOffsets.forEach { (content, offset) ->
-                val scroll = content.components.filterIsInstance<JBScrollPane>().firstOrNull() ?: return@forEach
-                if (scroll.verticalScrollBar.value == 0) scroll.verticalScrollBar.value = offset
-            }
-            if (focusedSearch?.page in changedPages) restoreSearchState(focusedSearch)
+        if (displayed == header to pages) return
+        displayed = header to pages
+        val cwd = FileUtil.getLocationRelativeToUserHome(header.cwd)
+        cwdValue.text = cwd
+        cwdValue.toolTipText = header.cwd
+        branchValue.text = header.branch.orEmpty()
+        branchItem.isVisible = header.branch != null
+        modelValue.text = header.model.orEmpty()
+        modelItem.isVisible = header.model != null
+        statusRow.removeAll()
+        header.statuses.forEach { statusRow.add(StatusIcon(it, accent)) }
+        statusRow.revalidate()
+        gauge.display(header)
+        // 刷新可能重建了某个分组，滚动条被重排回顶部；在下一次布局之后把它放回原处。
+        val offset = scroll.verticalScrollBar.value
+        sections.display(pages)
+        SwingUtilities.invokeLater {
+            if (scroll.verticalScrollBar.value == 0) scroll.verticalScrollBar.value = offset
         }
     }
 
-    private fun markTab(tab: TabInfo?, selected: Boolean) {
-        val label = tab?.let(tabs::getTabLabel) as? JComponent ?: return
-        label.border = JBUI.Borders.compound(
-            if (selected) JBUI.Borders.customLine(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0, 0, 2, 0)
-            else JBUI.Borders.emptyBottom(2),
-            JBUI.Borders.empty(7, 8),
-        )
+    private fun metaText() = SelectableInfoText().apply {
+        foreground = UIUtil.getContextHelpForeground()
+        font = JBUI.Fonts.smallFont()
     }
 
-    private fun pageComponent(page: InfoPage): JPanel {
-        if (page.name == msg("session.info.runtime")) return SessionRuntimeInfoPage(page.rows)
-        val rows = SessionInfoRows().apply { border = JBUI.Borders.empty(8, 0) }
-        fun filter(query: String) {
-            rows.removeAll()
-            page.rows.filter {
-                listOf(
-                    it.title,
-                    it.detail,
-                    it.status,
-                    it.location.orEmpty()
-                ).any { value -> value.contains(query.trim(), true) }
-            }
-                .forEach { row ->
-                    rows.add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                        border = JBUI.Borders.compound(
-                            JBUI.Borders.customLineBottom(JBColor.border()),
-                            JBUI.Borders.empty(10, 0)
-                        )
-                        val content = JPanel(BorderLayout(0, JBUI.scale(5))).apply {
-                            isOpaque = false
-                        }
-                        val nameLine = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                            isOpaque = false
-                            add(bold(row.title))
-                            if (row.status.isNotEmpty()) add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-                                isOpaque = false
-                                add(JBLabel(if (row.failed) AllIcons.General.Warning else AllIcons.General.GearPlain), BorderLayout.WEST)
-                                add(secondary(row.status))
-                            }, BorderLayout.EAST)
-                        }
-                        val heading = JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                            isOpaque = false
-                            add(nameLine, BorderLayout.NORTH)
-                            row.location?.takeIf { it.isNotBlank() }?.let { path ->
-                                add(JBTextArea(path).apply {
-                                    isEditable = false
-                                    lineWrap = true
-                                    wrapStyleWord = false
-                                    isOpaque = false
-                                    border = null
-                                    font = UIUtil.getLabelFont().deriveFont(UIUtil.getLabelFont().size2D * 0.9f)
-                                    foreground = UIUtil.getContextHelpForeground()
-                                    toolTipText = path
-                                }, BorderLayout.CENTER)
-                            }
-                        }
-                        content.add(heading, BorderLayout.NORTH)
-                        if (row.detail.isNotEmpty()) {
-                            content.add(JBTextArea(row.detail).apply {
-                                isEditable = false
-                                isFocusable = true
-                                lineWrap = true
-                                wrapStyleWord = true
-                                isOpaque = false
-                                border = null
-                                font = UIUtil.getLabelFont()
-                                foreground = UIUtil.getContextHelpForeground()
-                            }, BorderLayout.CENTER)
-                        }
-                        add(content)
-                    })
-                }
-            if (rows.componentCount == 0) rows.add(secondary(msg(if (query.isEmpty()) page.emptyKey else "session.info.noMatches")).apply {
-                border = JBUI.Borders.empty(16)
-            })
-            rows.revalidate()
-            rows.repaint()
-        }
-
-        val query = filters[page.name].orEmpty()
-        filter(query)
-        return JPanel(BorderLayout()).apply {
-            if (page.searchable) add(SearchTextField(false).apply {
-                border = JBUI.Borders.empty(12, 0, 0, 0)
-                textEditor.emptyText.text = msg("session.info.search")
-                text = query
-                addDocumentListener(object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        filters[page.name] = text
-                        filter(text)
-                    }
-                })
-                searchFields[page.name] = this
-            }, BorderLayout.NORTH)
-            add(JBScrollPane(rows).apply {
-                border = JBUI.Borders.empty()
-                horizontalScrollBarPolicy = javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-            })
-        }
+    private fun metaItem(icon: Icon, value: SelectableInfoText, key: String) = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+        isOpaque = false
+        border = JBUI.Borders.emptyRight(12)
+        toolTipText = msg(key)
+        add(JBLabel(icon).apply { toolTipText = msg(key) }, BorderLayout.WEST)
+        add(value)
     }
 
-    private fun focusedSearchState(): SearchFocusState? {
-        val (page, field) = searchFields.entries.firstOrNull { it.value.textEditor.isFocusOwner } ?: return null
-        return SearchFocusState(page, field.textEditor.selectionStart, field.textEditor.selectionEnd)
-    }
-
-    private fun restoreSearchState(state: SearchFocusState?) {
-        val field = state?.let { searchFields[it.page] } ?: return
-        val editor = field.textEditor
-        val length = editor.document.length
-        editor.select(state.selectionStart.coerceAtMost(length), state.selectionEnd.coerceAtMost(length))
-        editor.requestFocusInWindow()
-    }
-
-    private fun plain(value: String) =
-        SelectableInfoText(value)
-
-    private fun bold(value: String) = plain(value).apply { font = font.deriveFont(Font.BOLD) }
-    private fun secondary(value: String) = plain(value).apply { foreground = UIUtil.getContextHelpForeground() }
+    private fun secondary(value: String) = JBLabel(value).apply { foreground = UIUtil.getContextHelpForeground() }
     private fun msg(key: String) = ImuxBundle.message(key)
+}
+
+/** 头部背景：左侧一块左上浅、右下深的品牌色渐变，右边缘斜切，跟「新建会话」启动器的预览头部同一套色。 */
+private class BrandHeader(private val agentType: AgentType) : JPanel() {
+    init {
+        background = UIUtil.getPanelBackground()
+    }
+
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val band = JBUI.scale(BAND_WIDTH)
+            val (from, to) = AgentBrand.gradient(agentType)
+            g2.paint = GradientPaint(0f, 0f, from, band.toFloat(), height.toFloat(), to)
+            g2.fill(Polygon(intArrayOf(0, band, (band * 0.72).toInt(), 0), intArrayOf(0, 0, height, height), 4))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** 骑在色带上的图标块：面板底色的圆角方块，中间是放大到 24 的智能体图标。 */
+private class AgentTile(icon: Icon) : JComponent() {
+    private val scaled = IconUtil.scale(icon, null, 24f / 16f)
+
+    init {
+        preferredSize = JBUI.size(40, 40)
+    }
+
+    override fun paintComponent(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(10)
+            g2.color = UIUtil.getPanelBackground()
+            g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            g2.color = JBColor.border()
+            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+        } finally {
+            g2.dispose()
+        }
+        scaled.paintIcon(this, g, (width - scaled.iconWidth) / 2, (height - scaled.iconHeight) / 2)
+    }
+}
+
+/**
+ * 一个协作状态：关着的显示灰掉的图标；开着的品牌色淡底、原色图标、右上角品牌色小圆点。
+ * 具体是谁、什么状态放在悬停提示里（标签名加粗、下一行是值），读屏软件读 accessibleName。
+ */
+internal class StatusIcon(val status: InfoStatus, private val accent: Color) :
+    JBLabel(if (status.on) status.icon else IconLoader.getDisabledIcon(status.icon)) {
+
+    init {
+        horizontalAlignment = CENTER
+        preferredSize = JBUI.size(24, 24)
+        toolTipText = "<html><b>${StringUtil.escapeXmlEntities(status.label)}</b><br>${StringUtil.escapeXmlEntities(status.value)}</html>"
+        // 在 Kotlin 里写 accessibleContext 会解析成 JComponent 里尚未创建的受保护字段，必须调 getter。
+        getAccessibleContext().accessibleName = "${status.label}: ${status.value}"
+    }
+
+    override fun paintComponent(g: Graphics) {
+        if (status.on) {
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                val arc = JBUI.scale(6)
+                g2.color = ColorUtil.withAlpha(accent, 0.18)
+                g2.fillRoundRect(0, 0, width, height, arc, arc)
+                g2.color = ColorUtil.withAlpha(accent, 0.5)
+                g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            } finally {
+                g2.dispose()
+            }
+        }
+        super.paintComponent(g)
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            if (status.on) {
+                val d = JBUI.scale(6)
+                val x = width - d - JBUI.scale(2)
+                val y = JBUI.scale(2)
+                g2.color = UIUtil.getPanelBackground()
+                g2.stroke = BasicStroke(JBUIScale.scale(1.5f))
+                g2.drawOval(x, y, d, d)
+                g2.color = accent
+                g2.fillOval(x, y, d, d)
+            }
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** 状态图标与刷新按钮之间的一条竖线。 */
+private class JComponentSeparator : JComponent() {
+    init {
+        preferredSize = JBUI.size(9, 24)
+    }
+
+    override fun paintComponent(g: Graphics) {
+        g.color = JBColor.border()
+        val h = JBUI.scale(16)
+        g.drawLine(width / 2, (height - h) / 2, width / 2, (height + h) / 2)
+    }
+}
+
+/** 上下文油表：大字占比 + 精确用量 + 累计 Token，下面一根带 50% / 80% 刻度的品牌色进度条。 */
+internal class ContextGauge(private val agentType: AgentType) : JPanel(BorderLayout(0, JBUI.scale(8))) {
+    private val percent = JBLabel()
+    private val usage = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
+    private val tokens = SelectableInfoText().apply {
+        font = font.deriveFont(Font.BOLD)
+        horizontalAlignment = javax.swing.SwingConstants.RIGHT
+    }
+    internal var fraction: Double? = null
+        private set
+    private val track = object : JComponent() {
+        init {
+            preferredSize = JBUI.size(100, 28)
+        }
+
+        override fun paintComponent(g: Graphics) = paintTrack(g as Graphics2D, width)
+    }
+
+    init {
+        isOpaque = false
+        add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(percent)
+                add(usage)
+            }, BorderLayout.WEST)
+            add(JPanel(VerticalLayout(0)).apply {
+                isOpaque = false
+                add(JBLabel(ImuxBundle.message("session.info.total")).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                    horizontalAlignment = JBLabel.RIGHT
+                })
+                add(tokens)
+            }, BorderLayout.EAST)
+        }, BorderLayout.NORTH)
+        add(track, BorderLayout.CENTER)
+    }
+
+    fun display(header: InfoHeader) {
+        fraction = header.contextFraction?.coerceIn(0.0, 1.0)
+        percent.text = header.context
+        // 没有占比时是一句「未上报占比」，用正文字号，不放大成读数。
+        percent.font = if (fraction != null) JBUI.Fonts.label(22f).asBold() else UIUtil.getLabelFont()
+        val exact = listOfNotNull(header.lastRequest, header.window)
+        usage.text = if (exact.isEmpty()) ImuxBundle.message("session.info.context")
+        else ImuxBundle.message("session.info.context") + " · " + exact.joinToString(" / ")
+        usage.toolTipText = listOfNotNull(
+            header.lastRequest?.let { ImuxBundle.message("session.info.last") + ": " + it },
+            header.window?.let { ImuxBundle.message("session.info.window") + ": " + it },
+        ).joinToString("\n").ifEmpty { null }
+        tokens.text = header.tokens
+        tokens.toolTipText = header.tokens
+        track.repaint()
+    }
+
+    private fun paintTrack(g: Graphics2D, width: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            UISettings.setupAntialiasing(g2)
+            val h = JBUI.scale(8)
+            g2.translate(0, JBUI.scale(3))
+            g2.color = JBColor.namedColor("ProgressBar.trackColor", JBColor(0xDFE1E5, 0x393B40))
+            g2.fillRoundRect(0, 0, width, h, h, h)
+            fraction?.let { f ->
+                val (from, to) = AgentBrand.gradient(agentType)
+                val w = (width * f).toInt().coerceAtLeast(if (f > 0) h else 0)
+                g2.paint = GradientPaint(0f, 0f, from, width.toFloat(), 0f, to)
+                g2.fillRoundRect(0, 0, w, h, h, h)
+            }
+            g2.font = JBUI.Fonts.miniFont()
+            val fm = g2.fontMetrics
+            val baseline = h + JBUI.scale(4) + fm.ascent
+            listOf(0.0 to "0", 0.5 to "50%", 0.8 to "80%", 1.0 to "100%").forEach { (at, label) ->
+                val x = (width * at).toInt()
+                if (at > 0.0 && at < 1.0) {
+                    g2.color = JBColor.border()
+                    g2.drawLine(x, -JBUI.scale(3), x, h + JBUI.scale(2))
+                }
+                g2.color = UIUtil.getContextHelpForeground()
+                val textX = when (at) {
+                    0.0 -> 0
+                    1.0 -> width - fm.stringWidth(label)
+                    else -> x - fm.stringWidth(label) / 2
+                }
+                g2.drawString(label, textX, baseline)
+            }
+        } finally {
+            g2.dispose()
+        }
+    }
 }

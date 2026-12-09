@@ -44,7 +44,7 @@ class SessionInfoToolSourceTest {
     fun `打开弹窗立即读取并保留手动刷新入口`() {
         val perform = source.bodyAfter("override fun perform(anchor: JComponent)", '{')
         assertTrue(source.compact(perform).contains(
-            "AgentIcons.forAgent(file.agentType),::reload,{popup.cancel()}"
+            "file.agentType,::reload,{popup.cancel()}"
         ))
         assertTrue(source.compact(perform).endsWith(
             "popup.show(com.intellij.ui.awt.RelativePoint(strip,offset))reload()}"
@@ -53,6 +53,11 @@ class SessionInfoToolSourceTest {
         assertTrue(reload.contains("if (popup.isDisposed) return"))
         assertTrue(reload.contains("panel.reading()"))
         assertTrue(reload.contains("readSessionUsage(file.agentType, transcript) { ensureActive() }"))
+    }
+
+    @Test
+    fun `弹窗打开时把焦点交给面板指定的搜索框`() {
+        assertTrue(code.contains("createComponentPopupBuilder(panel, panel.preferredFocus)"))
     }
 
     @Test

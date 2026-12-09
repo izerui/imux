@@ -1,0 +1,246 @@
+package com.github.izerui.imux.terminal
+
+import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.model.AgentType
+import com.intellij.ui.components.JBTextArea
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.awt.Color
+import java.awt.Component
+import java.awt.Container
+import javax.swing.SwingUtilities
+
+class SessionInfoPanelTest {
+    private val accent = Color(0xD97757)
+
+    private fun rows(prefix: String, n: Int) = (1..n).map { InfoRow("$prefix-$it", "说明 $it", location = "/skills/$prefix-$it") }
+
+    private fun header(branch: String? = "main", model: String? = "claude-opus-5-5", fraction: Double? = 0.43) = InfoHeader(
+        cwd = "/project/imux", branch = branch, model = model, tokens = "1,284", context = "≈ 43%",
+        contextFraction = fraction, lastRequest = "86,412", window = "200,000",
+        statuses = listOf(
+            InfoStatus(AgentIcons.pair, "结对编程", "未开启", false),
+            InfoStatus(AgentIcons.review, "审查一次", "Codex", true),
+        ),
+    )
+
+    private fun <T : Component> Container.all(type: Class<T>): List<T> =
+        components.flatMap { c -> listOfNotNull(c.takeIf(type::isInstance)?.let(type::cast)) + ((c as? Container)?.all(type) ?: emptyList()) }
+
+    /** 从自己往上每一层都可见，才算用户看得见（isShowing 要求挂在窗口上，测试里没有窗口）。 */
+    private fun Component.visibleInTree(): Boolean = generateSequence(this) { it.parent }.all { it.isVisible }
+
+    @Test
+    fun `条数不超过六条的分组默认展开，超过六条的默认折叠`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("MCP", rows("mcp", 4)), InfoPage("技能", rows("skill", 9))))
+            assertTrue("4 条的 MCP 应展开", sections.isExpanded("MCP"))
+            assertEquals(4, sections.sectionComponent("MCP")!!.all(JBTextArea::class.java).count { it.text.startsWith("说明") })
+            assertFalse("9 条的技能应折叠", sections.isExpanded("技能"))
+            assertTrue(
+                "折叠的技能组不应显示任何条目",
+                sections.sectionComponent("技能")!!.all(JBTextArea::class.java).none { it.text.startsWith("说明") && it.visibleInTree() },
+            )
+        }
+    }
+
+    @Test
+    fun `技能清单晚到时按到达后的条数决定折叠，而不是沿用空清单时的展开`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("技能", emptyList(), reported = false, emptyKey = "session.info.skillsUnknown")))
+            assertTrue(sections.isExpanded("技能"))
+            sections.display(listOf(InfoPage("技能", rows("skill", 9))))
+            assertFalse(sections.isExpanded("技能"))
+        }
+    }
+
+    @Test
+    fun `用户亲手折叠或展开过的分组在刷新后保持原样`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("MCP", rows("mcp", 2)), InfoPage("技能", rows("skill", 9))))
+            sections.toggle("MCP")
+            sections.toggle("技能")
+            sections.display(listOf(InfoPage("MCP", rows("mcp", 3)), InfoPage("技能", rows("skill", 10))))
+            assertFalse("折叠过的 MCP 刷新后仍折叠", sections.isExpanded("MCP"))
+            assertTrue("展开过的技能刷新后仍展开", sections.isExpanded("技能"))
+        }
+    }
+
+    @Test
+    fun `搜索同时筛选每个分组并把它们都展开，清空后恢复原来的折叠`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(
+                listOf(
+                    InfoPage("MCP", listOf(InfoRow("idea"), InfoRow("imux_session"), InfoRow("context7"))),
+                    InfoPage("技能", rows("other", 8) + InfoRow("imux-promo-video", "宣传视频")),
+                ),
+            )
+            sections.filter("imux")
+            assertEquals(listOf("imux_session"), sections.visibleTitles("MCP"))
+            assertEquals(listOf("imux-promo-video"), sections.visibleTitles("技能"))
+            assertTrue("搜索时折叠的技能组要展开", sections.isExpanded("技能"))
+            sections.filter("")
+            assertFalse("清空搜索后技能组回到默认折叠", sections.isExpanded("技能"))
+            assertEquals(3, sections.visibleTitles("MCP").size)
+        }
+    }
+
+    @Test
+    fun `刷新只重建内容变了的分组，没变的分组里选中的文字不丢`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            val skills = InfoPage("技能", rows("skill", 2))
+            sections.display(listOf(InfoPage("MCP", listOf(InfoRow("idea", status = "调用 1 次"))), skills))
+            val description = sections.sectionComponent("技能")!!.all(JBTextArea::class.java).first { it.text == "说明 1" }
+            description.select(0, 2)
+            sections.display(listOf(InfoPage("MCP", listOf(InfoRow("idea", status = "调用 2 次"))), skills))
+            val after = sections.sectionComponent("技能")!!.all(JBTextArea::class.java).first { it.text == "说明 1" }
+            assertSame("没变的技能组不应重建", description, after)
+            assertEquals("说明", after.selectedText)
+            val statuses = sections.sectionComponent("MCP")!!.all(javax.swing.JLabel::class.java).map { it.text }
+            assertTrue("变了的 MCP 组应显示新次数", "调用 2 次" in statuses)
+            assertFalse("旧次数不应残留", "调用 1 次" in statuses)
+        }
+    }
+
+    @Test
+    fun `点标题行的箭头、名字、数量、摘要各处都能展开和折叠`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("技能", rows("skill", 9))))
+            val header = sections.headerOf("技能")!!
+            val labels = header.all(javax.swing.JLabel::class.java)
+            val title = labels.single { it.text == "技能" }
+            val count = labels.single { it.text == "9" }
+            val summary = labels.single { it.text.startsWith("skill-1") }
+            val chevron = labels.single { it.text.isNullOrEmpty() && it.icon != null }
+            fun click(c: Component) = c.dispatchEvent(
+                java.awt.event.MouseEvent(c, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false),
+            )
+            for ((part, c) in listOf("箭头" to chevron, "名字" to title, "数量" to count, "摘要" to summary)) {
+                val before = sections.isExpanded("技能")
+                click(c)
+                assertEquals("点$part 应切换展开状态", !before, sections.isExpanded("技能"))
+            }
+        }
+    }
+
+    @Test
+    fun `标题行拿到焦点后按空格和回车都能切换分组`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("MCP", rows("mcp", 2))))
+            val header = sections.headerOf("MCP")!!
+            assertTrue(header.isFocusable)
+            fun press(code: Int) {
+                val key = header.inputMap.get(javax.swing.KeyStroke.getKeyStroke(code, 0))
+                assertNotNull("这个键应有绑定", key)
+                header.actionMap.get(key).actionPerformed(java.awt.event.ActionEvent(header, 0, null))
+            }
+            press(java.awt.event.KeyEvent.VK_SPACE)
+            assertFalse("空格应折叠", sections.isExpanded("MCP"))
+            press(java.awt.event.KeyEvent.VK_ENTER)
+            assertTrue("回车应展开", sections.isExpanded("MCP"))
+        }
+    }
+
+    @Test
+    fun `弹窗的焦点交给搜索框，往搜索框里输入就筛选分组`() {
+        SwingUtilities.invokeAndWait {
+            val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
+            panel.display(header(), listOf(InfoPage("MCP", listOf(InfoRow("idea"), InfoRow("imux_session")))))
+            assertSame(panel.search.textEditor, panel.preferredFocus)
+            panel.search.textEditor.text = "imux"
+            assertEquals(listOf("imux_session"), panel.sections.visibleTitles("MCP"))
+            panel.search.textEditor.text = ""
+            assertEquals(listOf("idea", "imux_session"), panel.sections.visibleTitles("MCP"))
+        }
+    }
+
+    @Test
+    fun `展开长分组后列表停在原处，不被条目里的文字框拽到底部`() {
+        val sections = SessionInfoSections(accent)
+        val scroll = javax.swing.JScrollPane(sections)
+        fun layoutTree(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layoutTree) }
+        SwingUtilities.invokeAndWait {
+            sections.display(listOf(InfoPage("MCP", rows("mcp", 2)), InfoPage("技能", rows("skill", 40))))
+            scroll.setSize(400, 300)
+            repeat(3) { layoutTree(scroll) }
+            sections.toggle("技能")
+            repeat(3) { layoutTree(scroll) }
+        }
+        // 文字框把视图滚到光标处是排到事件队列里做的，等它们跑完再看。
+        repeat(3) { SwingUtilities.invokeAndWait { layoutTree(scroll) } }
+        SwingUtilities.invokeAndWait {
+            assertTrue("内容应比视口高，测试才有意义", sections.height > scroll.viewport.extentSize.height)
+            assertEquals("展开后应停在顶部", 0, scroll.verticalScrollBar.value)
+        }
+    }
+
+    @Test
+    fun `调用条按主对话与子代理两段记录次数`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("MCP", listOf(InfoRow("idea", calls = InfoCalls(31, 9)), InfoRow("imux_mobile", calls = InfoCalls(0))))))
+            val bars = sections.sectionComponent("MCP")!!.all(CallsBar::class.java)
+            assertEquals(listOf(InfoCalls(31, 9), InfoCalls(0)), bars.map { it.calls })
+        }
+    }
+
+    @Test
+    fun `开着和关着的状态图标都能创建，并各自带读屏名字与悬停详情`() {
+        SwingUtilities.invokeAndWait {
+            val on = StatusIcon(InfoStatus(AgentIcons.review, "审查一次", "Codex", true), accent)
+            val off = StatusIcon(InfoStatus(AgentIcons.pair, "结对编程", "未开启", false), accent)
+            assertEquals("审查一次: Codex", on.accessibleContext.accessibleName)
+            assertTrue(on.toolTipText.contains("审查一次") && on.toolTipText.contains("Codex"))
+            assertEquals("结对编程: 未开启", off.accessibleContext.accessibleName)
+            assertTrue(off.toolTipText.contains("结对编程") && off.toolTipText.contains("未开启"))
+        }
+    }
+
+    @Test
+    fun `油表有占比时按占比填充，超过百分百按满格，没有占比时留空`() {
+        SwingUtilities.invokeAndWait {
+            val gauge = ContextGauge(AgentType.CLAUDE)
+            gauge.display(header(fraction = 0.43))
+            assertEquals(0.43, gauge.fraction!!, 1e-9)
+            gauge.display(header(fraction = 1.7))
+            assertEquals(1.0, gauge.fraction!!, 1e-9)
+            gauge.display(header(fraction = null))
+            assertNull(gauge.fraction)
+        }
+    }
+
+    @Test
+    fun `头部显示工作目录、分支和模型，缺分支或模型时只隐藏对应那一项`() {
+        SwingUtilities.invokeAndWait {
+            val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
+            fun field(text: String) = panel.all(SelectableInfoText::class.java).firstOrNull { it.text == text }
+            panel.display(header(), emptyList())
+            assertNotNull(field("/project/imux"))
+            assertTrue(field("main")!!.visibleInTree())
+            assertTrue(field("claude-opus-5-5")!!.visibleInTree())
+            assertEquals(2, panel.all(StatusIcon::class.java).size)
+
+            assertTrue(panel.branchItem.isVisible && panel.modelItem.isVisible)
+
+            panel.display(header(branch = null, model = "gpt-5.5"), emptyList())
+            assertFalse("没有分支时分支那项应隐藏", panel.branchItem.isVisible)
+            assertTrue("模型仍应显示", panel.modelItem.isVisible && field("gpt-5.5")!!.visibleInTree())
+
+            panel.display(header(branch = "dev", model = null), emptyList())
+            assertTrue("分支回来后应重新显示", panel.branchItem.isVisible && field("dev")!!.visibleInTree())
+            assertFalse("没有模型时模型那项应隐藏", panel.modelItem.isVisible)
+        }
+    }
+}
