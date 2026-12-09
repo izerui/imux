@@ -6,7 +6,7 @@
 |---|---|
 | `01-sessions.png` | 会话面板：按智能体分组、运行与未读状态、双击接着聊 |
 | `02-session-trail.png` | 会话轨迹：需求变更、回滚、旁支、报错、进行中 |
-| `03-clarify.png` | 先聊再做：目标、逐题提问、推荐选项 |
+| `03-clarify.png` | 先聊再做：品牌色进度、左栏题目与已确认回答、推荐选项 |
 | `04-ide-mcp.png` | IDEA MCP：语义重命名、断点调试、数据库、IDE 检查、运行配置 |
 | `05-phone-bridge.png` | 手机桥接：手机发消息进终端、截图与文件发到手机、署名 |
 | `06-pair-programming.png` | 结对编程：审查进度、审查意见自动发回 |
@@ -14,7 +14,7 @@
 
 ## 重新生成
 
-图由 `slides.html?s=1…7` 渲染，界面复用 `docs/promo-video/assets/ui/` 的重建组件；界面或文案变了，先改那里，再重新导出。按 1.6 倍渲染 2560×1600 的原图（上传 Marketplace 用），再缩到 1520×950 并压缩成 `readme/` 下的 README 版：
+图由 `slides.html?s=1…7` 渲染。第 3 张直接使用 `docs/images/clarify.png`：运行 `./gradlew test --tests '*ClarificationViewPreviewTest'` 后，从 `build/ui-preview/default-asking-batch-830x520.png` 更新该图，它由真实 Swing 组件渲染。其余界面复用 `docs/promo-video/assets/ui/` 的重建组件；界面或文案变了，先改对应来源，再重新导出。按 1.6 倍渲染 2560×1600 的原图（上传 Marketplace 用），再缩到 1520×950 并压缩成 `readme/` 下的 README 版：
 
 ```bash
 cd docs/marketplace

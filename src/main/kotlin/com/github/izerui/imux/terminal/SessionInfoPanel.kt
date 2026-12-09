@@ -22,6 +22,7 @@ import com.intellij.util.IconUtil
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.WrapLayout
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -129,7 +130,7 @@ internal class SessionInfoPanel(
                     })
                     add(JPanel(BorderLayout()).apply { isOpaque = false; add(commands, BorderLayout.NORTH) }, BorderLayout.EAST)
                 })
-                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                add(JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
                     isOpaque = false
                     border = JBUI.Borders.emptyTop(4)
                     add(metaItem(AllIcons.Nodes.Folder, cwdValue, "session.info.cwd"))

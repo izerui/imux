@@ -94,11 +94,9 @@ const S = {
   3: {
     t: '动手之前，<em>先聊清楚</em>',
     s: '需求还模糊时，让智能体结合项目代码一题一题问你，再整理成可执行的方案',
-    ui: () => put(330, 230, UI.clarify()),
-    after: () => { $('.ui-dlg').style.width = '940px'; $('.ui-dlg .qtabs').style.padding = '0 40px'; $('.ui-dlg .qtabs').style.gap = '44px'; },
-    c: [['目标写在最上面', '.ui-dlg .goal', 'L'], ['每个问题一个标签', '.ui-dlg .qtabs', 'L'],
-        ['结合项目现状提问', '.ui-dlg .qb b', 'L'], ['选项带推荐和取舍', '.ui-dlg .opt.on', 'R', 'box'],
-        ['也可以选别的', '.ui-dlg .opt:nth-of-type(2)', 'R'], ['选好就交给它', '.ui-dlg .btn', 'R']],
+    // 直接展示当前 Swing 组件的预览，避免界面重建仍停留在旧的顶部标签页。
+    ui: () => put(270, 230, '<img src="../images/clarify.png" width="1060" alt="先聊再做：左栏题目和已确认回答，右侧推荐选项" style="display:block;border-radius:8px;box-shadow:0 24px 70px #0009">'),
+    c: [],
   },
   4: {
     t: '让 AI 用上 <em>IDE 的真本事</em>',

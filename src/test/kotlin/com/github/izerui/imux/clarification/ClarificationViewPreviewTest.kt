@@ -15,7 +15,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
+import org.junit.ClassRule
 import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runners.model.Statement
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -23,6 +26,7 @@ import java.awt.FlowLayout
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -46,6 +50,23 @@ import javax.swing.text.JTextComponent
  */
 class ClarificationViewPreviewTest {
     companion object {
+        // 类级规则同时覆盖 BeforeClass、测试实例创建、测试正文和 AfterClass，避免布局锁与 HTML 文档锁交叉等待。
+        @JvmField
+        @ClassRule
+        val onEdt = TestRule { base, _ ->
+            object : Statement() {
+                override fun evaluate() {
+                    if (SwingUtilities.isEventDispatchThread()) {
+                        base.evaluate()
+                    } else {
+                        var result: Result<Unit>? = null
+                        SwingUtilities.invokeAndWait { result = runCatching { base.evaluate() } }
+                        result!!.getOrThrow()
+                    }
+                }
+            }
+        }
+
         private val outDir = File("build/ui-preview")
         private val zh = ViewMessages { key, params -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *params) }
         private val appDisposable = Disposer.newDisposable("ClarificationViewPreviewTest")
@@ -55,6 +76,7 @@ class ClarificationViewPreviewTest {
         @JvmStatic
         @BeforeClass
         fun installLaf() {
+            assertTrue("预览初始化必须在 EDT", SwingUtilities.isEventDispatchThread())
             originalLaf = UIManager.getLookAndFeel()
             UIManager.setLookAndFeel(DarculaLaf())
             // 没有激活图标管理器时 AllIcons 全是占位的空图标；激活后预览里能看到真实的官方图标
@@ -75,6 +97,7 @@ class ClarificationViewPreviewTest {
         @JvmStatic
         @AfterClass
         fun uninstall() {
+            assertTrue("预览清理必须在 EDT", SwingUtilities.isEventDispatchThread())
             Disposer.dispose(appDisposable)
             if (activatedIcons) IconManager.deactivate()
             originalLaf?.let { UIManager.setLookAndFeel(it) }
@@ -236,8 +259,10 @@ class ClarificationViewPreviewTest {
     }
 
     private fun png(root: JRootPane, name: String): File {
-        val image = BufferedImage(root.width, root.height, BufferedImage.TYPE_INT_ARGB)
+        // 文档和商店配图复用这些预览；按双倍像素绘制，组件布局仍保持原尺寸。
+        val image = BufferedImage(root.width * 2, root.height * 2, BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
+        g.scale(2.0, 2.0)
         g.color = root.contentPane.background
         g.fillRect(0, 0, root.width, root.height)
         root.printAll(g)
@@ -460,24 +485,22 @@ class ClarificationViewPreviewTest {
 
     @Test
     fun `开放输入沿用左右编辑键且回车换行不提交`() {
-        SwingUtilities.invokeAndWait {
-            val state = ClarificationState.Asking(listOf(openQuestion, methodQuestion))
-            val view = ClarificationView(FakeCallbacks(), zh)
-            view.render(state, record, "")
-            val area = allOf<javax.swing.JTextArea>(view.component).single()
-            area.text = "一个例子"
-            val root = window(view, state, 640, 520)
-            var submissions = 0
-            root.defaultButton.addActionListener { submissions++ }
-            // 离屏组件没有真实焦点，Darcula 的光标几何位置不可靠；验证优先于祖先切题键的原生编辑绑定。
-            val focused = area.getInputMap(JComponent.WHEN_FOCUSED)
-            assertEquals("左键是文本编辑", javax.swing.text.DefaultEditorKit.backwardAction, focused.get(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0)))
-            assertEquals("右键是文本编辑", javax.swing.text.DefaultEditorKit.forwardAction, focused.get(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0)))
-            area.caretPosition = area.document.length
-            fire(area, JComponent.WHEN_FOCUSED, KeyEvent.VK_ENTER)
-            assertEquals("回车输入换行", "一个例子\n", area.text)
-            assertEquals("不触发提交", 0, submissions)
-        }
+        val state = ClarificationState.Asking(listOf(openQuestion, methodQuestion))
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(state, record, "")
+        val area = allOf<javax.swing.JTextArea>(view.component).single()
+        area.text = "一个例子"
+        val root = window(view, state, 640, 520)
+        var submissions = 0
+        root.defaultButton.addActionListener { submissions++ }
+        // 离屏组件没有真实焦点，Darcula 的光标几何位置不可靠；验证优先于祖先切题键的原生编辑绑定。
+        val focused = area.getInputMap(JComponent.WHEN_FOCUSED)
+        assertEquals("左键是文本编辑", javax.swing.text.DefaultEditorKit.backwardAction, focused.get(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0)))
+        assertEquals("右键是文本编辑", javax.swing.text.DefaultEditorKit.forwardAction, focused.get(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0)))
+        area.caretPosition = area.document.length
+        fire(area, JComponent.WHEN_FOCUSED, KeyEvent.VK_ENTER)
+        assertEquals("回车输入换行", "一个例子\n", area.text)
+        assertEquals("不触发提交", 0, submissions)
     }
 
     @Test
@@ -699,6 +722,74 @@ class ClarificationViewPreviewTest {
     }
 
     // ---- 品牌头与左栏 ----
+
+    private fun clickNavAnswer(item: NavItem) {
+        item.setSize(JBUI.size(190, 36))
+        item.doLayout()
+        item.addNotify()
+        try {
+            val answer = item.answerLabel
+            assertTrue("答案文字已有轻量 peer", answer.isLightweight)
+            assertFalse("悬浮提示使答案文字自身接收鼠标事件", answer.toolTipText.isNullOrBlank())
+            // 事件交给实际被点击的文字，不能直接发给外层题目项，否则会绕过这次缺陷。
+            answer.dispatchEvent(MouseEvent(answer, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, 2, 1, false, MouseEvent.BUTTON1))
+        } finally {
+            item.removeNotify()
+        }
+    }
+
+    @Test
+    fun `点击左栏默认答案文字切到对应问题`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        assertEquals("起初在第一题", 0, view.currentTab())
+        val second = view.navItems!![1]
+        assertEquals("第二题尚未回答", "默认", second.answerLabel.text)
+
+        clickNavAnswer(second)
+
+        assertEquals("点击默认答案切到第二题", 1, view.currentTab())
+        assertTrue("第二题在左栏选中", second.selected)
+        assertTrue("切题没有替用户作答", view.answers().isEmpty())
+    }
+
+    @Test
+    fun `点击左栏已填答案文字切题并保留选择`() {
+        val view = ClarificationView(FakeCallbacks { it.draftOf(methodQuestion).picked += "a" }, zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        val second = view.navItems!![1]
+        assertEquals("显示第二题已填的答案", "沿用 SSH 配置", second.answerLabel.text)
+
+        clickNavAnswer(second)
+
+        assertEquals("点击已填答案切到第二题", 1, view.currentTab())
+        assertEquals("原回答没有改变", Answer.Picked(listOf("a")), view.answers()[methodQuestion.id])
+        assertTrue("第二题显示原来选中的选项", view.options!!.buttons[0].isSelected)
+    }
+
+    @Test
+    fun `左栏题目只接受非弹出菜单的鼠标左键`() {
+        val callbacks = FakeCallbacks()
+        val view = ClarificationView(callbacks, zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        val second = view.navItems!![1]
+        second.addNotify()
+        try {
+            for (target in listOf<Component>(second) + second.components) {
+                for ((button, popup) in listOf(MouseEvent.BUTTON3 to false, MouseEvent.BUTTON2 to false, MouseEvent.BUTTON1 to true)) {
+                    target.dispatchEvent(MouseEvent(target, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, 2, 1, popup, button))
+                    assertEquals("${target.javaClass.simpleName}：鼠标键 $button、弹出菜单 $popup 不切题", 0, view.currentTab())
+                }
+                val before = callbacks.pageChanges
+                target.dispatchEvent(MouseEvent(target, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, 2, 1, false, MouseEvent.BUTTON1))
+                assertEquals("${target.javaClass.simpleName}：左键切到第二题", 1, view.currentTab())
+                assertEquals("${target.javaClass.simpleName}：一次点击只通知一次切题", before + 1, callbacks.pageChanges)
+                view.selectTab(0)
+            }
+        } finally {
+            second.removeNotify()
+        }
+    }
 
     @Test
     fun `左栏题目项能用键盘走到并切题，读屏当作页签且标出选中`() {

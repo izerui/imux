@@ -95,6 +95,71 @@ class SessionInfoPanelTest {
     }
 
     @Test
+    fun `搜索中点击折叠立即生效，回车重新展开，清空后恢复搜索前状态`() {
+        SwingUtilities.invokeAndWait {
+            val panel = SessionInfoPanel("标题", "Codex · imux", AgentType.CODEX, {}, {})
+            panel.display(header(), listOf(InfoPage("MCP", rows("idea", 2)), InfoPage("技能", rows("idea", 9))))
+            panel.search.textEditor.text = "idea"
+            for ((name, originallyExpanded) in listOf("MCP" to true, "技能" to false)) {
+                val sectionHeader = panel.sections.headerOf(name)!!
+                sectionHeader.dispatchEvent(java.awt.event.MouseEvent(
+                    sectionHeader, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false,
+                ))
+                assertFalse("$name 搜索中点击后应立即折叠", panel.sections.isExpanded(name))
+                val enter = sectionHeader.inputMap.get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0))
+                sectionHeader.actionMap.get(enter).actionPerformed(java.awt.event.ActionEvent(sectionHeader, 0, null))
+                assertTrue("$name 回车后应重新展开", panel.sections.isExpanded(name))
+                panel.search.textEditor.text = ""
+                assertEquals("$name 清空后恢复原来的状态", originallyExpanded, panel.sections.isExpanded(name))
+                panel.search.textEditor.text = "idea"
+            }
+        }
+    }
+
+    @Test
+    fun `修改搜索词重新展示匹配项，刷新保留当前搜索的折叠`() {
+        SwingUtilities.invokeAndWait {
+            val sections = SessionInfoSections(accent)
+            sections.display(listOf(InfoPage("MCP", rows("idea", 2))))
+            sections.filter("idea")
+            sections.toggle("MCP")
+            sections.display(listOf(InfoPage("MCP", rows("idea", 3))))
+            assertFalse("刷新不应展开刚折叠的搜索结果", sections.isExpanded("MCP"))
+            sections.filter("idea-2")
+            assertTrue("换搜索词应重新展示匹配结果", sections.isExpanded("MCP"))
+            assertEquals(listOf("idea-2"), sections.visibleTitles("MCP"))
+            sections.filter("")
+            assertTrue("退出搜索应恢复原本展开的分组", sections.isExpanded("MCP"))
+        }
+    }
+
+    @Test
+    fun 长目录下三个智能体的分支与模型在默认宽度和调整宽度后仍可见() {
+        SwingUtilities.invokeAndWait {
+            fun layoutTree(c: Container) {
+                c.doLayout()
+                c.components.filterIsInstance<Container>().forEach(::layoutTree)
+            }
+            for (agent in AgentType.entries) {
+                val panel = SessionInfoPanel("标题", "${agent.displayName} · imux", agent, {}, {})
+                panel.display(header(branch = "feature/session-info-refresh", model = "gpt-5.5").copy(
+                    cwd = "/Users/developer/work/company/imux",
+                ), emptyList())
+                for (width in listOf(500, 700, 420)) {
+                    panel.setSize(width, 620)
+                    repeat(4) { layoutTree(panel) }
+                    for (text in listOf("feature/session-info-refresh", "gpt-5.5")) {
+                        val field = panel.all(SelectableInfoText::class.java).single { it.text == text }
+                        assertTrue("$agent 宽 $width 的 $text 应有高度", field.height > 0)
+                        assertEquals("$agent 宽 $width 的 $text 不应被垂直裁掉", field.height, field.visibleRect.height)
+                        assertTrue("$agent 宽 $width 的 $text 应在窗口内", field.visibleRect.width > 0)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `刷新只重建内容变了的分组，没变的分组里选中的文字不丢`() {
         SwingUtilities.invokeAndWait {
             val sections = SessionInfoSections(accent)

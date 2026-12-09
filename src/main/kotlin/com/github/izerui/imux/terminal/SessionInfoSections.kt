@@ -49,6 +49,8 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
 
     /** 用户亲手展开 / 折叠过的分组；没碰过的按条数决定（见 [SECTION_COLLAPSE_THRESHOLD]）。 */
     private val userExpanded = mutableMapOf<String, Boolean>()
+    // 搜索中的折叠只影响当前搜索词；清空后仍恢复搜索前的状态。
+    private val searchExpanded = mutableMapOf<String, Boolean>()
     var query: String = ""
         private set
 
@@ -71,6 +73,7 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
     fun filter(value: String) {
         if (query == value.trim()) return
         query = value.trim()
+        searchExpanded.clear()
         sections.values.forEach { it.rebuild() }
         revalidate()
         repaint()
@@ -80,10 +83,12 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
 
     /** 按分组本身判断，不经 [sections] 查表：分组构造时自己还没登记进去。 */
     private fun isExpanded(page: InfoPage): Boolean =
-        query.isNotEmpty() || (userExpanded[page.name] ?: (page.rows.size <= SECTION_COLLAPSE_THRESHOLD))
+        if (query.isNotEmpty()) searchExpanded[page.name] ?: true
+        else userExpanded[page.name] ?: (page.rows.size <= SECTION_COLLAPSE_THRESHOLD)
 
     fun toggle(name: String) {
-        userExpanded[name] = !isExpanded(name)
+        val expanded = if (query.isNotEmpty()) searchExpanded else userExpanded
+        expanded[name] = !isExpanded(name)
         sections[name]?.rebuild()
         revalidate()
         repaint()

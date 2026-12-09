@@ -294,7 +294,7 @@ internal open class RoundedBox(
 
 /**
  * 左栏的一道题：编号圈（答过的铺品牌色）、短标签、答了什么（没答写「按默认」）。点一下跳到这题。
- * 不单独获得焦点：换题由 ←/→ 和数字键完成，读屏从各题的标签读到题目。
+ * 可用 Tab 聚焦，空格或回车切题；读屏从各题的标签读到题目。
  */
 internal class NavItem(
     number: String,
@@ -328,9 +328,13 @@ internal class NavItem(
         add(badge, BorderLayout.WEST)
         add(titleLabel, BorderLayout.CENTER)
         add(answerLabel, BorderLayout.EAST)
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) = onClick()
-        })
+        val click = object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (e.button == MouseEvent.BUTTON1 && !e.isPopupTrigger) onClick()
+            }
+        }
+        // 带 tooltip 的答案文字会自己接收鼠标事件，Swing 不会把点击冒泡给外层。
+        listOf(this, badge, titleLabel, answerLabel).forEach { it.addMouseListener(click) }
         // 键盘与读屏：可以用 Tab 走到，空格或回车换到这一题；读屏念「失败提示，页签」和答了什么
         isFocusable = true
         for (key in listOf(java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.VK_ENTER)) {
