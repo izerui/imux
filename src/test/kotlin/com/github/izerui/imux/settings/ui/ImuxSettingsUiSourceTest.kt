@@ -13,7 +13,7 @@ class ImuxSettingsUiSourceTest {
     fun `settings page uses semantic section headers and native control groups`() {
         assertTrue(source.contains("group(ImuxBundle.message(\"settings.group.sessions\"))"))
         assertTrue(source.contains("group(ImuxBundle.message(\"settings.group.agents\"))"))
-        assertTrue(source.contains("group(ImuxBundle.message(\"settings.group.project.window\"))"))
+        assertFalse("Project 窗口只有一个选项，已并入「会话」组", source.contains("settings.group.project.window"))
         assertTrue(
             "打开方式应使用互斥的单选组",
             source.contains("buttonsGroup(ImuxBundle.message(\"settings.open.session\"))")
@@ -39,6 +39,26 @@ class ImuxSettingsUiSourceTest {
         assertTrue(source.contains("settings.available.agents.comment"))
         assertTrue(source.contains("settings.project.new.agent.menu.comment"))
         assertTrue("至少一个智能体的错误应绑定到字段", source.contains("validationOnApply"))
+    }
+
+    /** 新建会话的两个入口（双击快捷键、Project 视图「新建」菜单）都在「会话」组里，快捷键显示当前实际键位并能跳到 Keymap。 */
+    @Test
+    fun `会话组里有新建会话快捷键与新建菜单开关，快捷键可直达 Keymap`() {
+        val sessions = source.substringAfter("group(ImuxBundle.message(\"settings.group.sessions\"))")
+            .substringBefore("group(ImuxBundle.message(\"settings.group.agents\"))")
+        assertTrue("快捷键行在会话组", sessions.contains("row(ImuxBundle.message(\"settings.sessions.new.shortcut\"))"))
+        assertTrue("快捷键文字取当前键位方案", sessions.contains("label(newSessionShortcutText())"))
+        assertTrue(
+            "自定义链接跳到 Keymap 的新建会话动作",
+            sessions.contains("openShortcutSettings(event.source as java.awt.Component, NEW_SESSION_ACTION_ID)"),
+        )
+        assertTrue("新建菜单开关在会话组", sessions.contains("checkBox(ImuxBundle.message(\"settings.project.new.agent.menu\"))"))
+        assertTrue("键位变化后靠平台事件刷新快捷键文字", source.contains("subscribe( KeymapManagerListener.TOPIC,"))
+        assertTrue("订阅挂在本页的 disposable 上，页面关了就撤", source.contains("messageBus.connect(pageDisposable)"))
+        assertTrue("只在新建会话动作的键位变化时刷新", source.contains("if (NEW_SESSION_ACTION_ID in actionIds) refreshShortcut()"))
+        assertTrue(source.contains("newSessionShortcut?.text = newSessionShortcutText()"))
+        val pluginXml = java.io.File("src/main/resources/META-INF/plugin.xml").readText()
+        assertTrue("动作 id 必须与 plugin.xml 一致", pluginXml.contains("id=\"imux.NewAgentSession\"") && source.contains("NEW_SESSION_ACTION_ID = \"imux.NewAgentSession\""))
     }
 
     /** 回复引导词、副驾驶提示词都不开放编辑：页上只留开关，不能再出现文本框或「恢复默认」。 */

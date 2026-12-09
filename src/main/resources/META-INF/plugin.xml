@@ -110,21 +110,24 @@
                 id="com.github.izerui.imux.settings"
                 displayName="Imux"/>
 
+        <!-- IDE 工具子页：IDEA MCP 连接与 imux 自带的代码查询工具。id 保持 ideaMcp 不变，免得旧链接失效。 -->
+        <applicationConfigurable
+                parentId="com.github.izerui.imux.settings"
+                instance="com.github.izerui.imux.settings.ui.ImuxIdeaMcpConfigurable"
+                id="com.github.izerui.imux.settings.ideaMcp"
+                key="settings.ide.tools.displayName"
+                bundle="messages.ImuxBundle"/>
+
         <!--
           LSP 体检子页。挂在 Imux 之下而不是 tools 根，避免在 Tools 里再多出一个
           与 imux 无关联的顶层条目。
         -->
         <applicationConfigurable
                 parentId="com.github.izerui.imux.settings"
-                instance="com.github.izerui.imux.settings.ui.ImuxIdeaMcpConfigurable"
-                id="com.github.izerui.imux.settings.ideaMcp"
-                displayName="IDEA MCP"/>
-
-        <applicationConfigurable
-                parentId="com.github.izerui.imux.settings"
                 instance="com.github.izerui.imux.settings.ui.ImuxLspConfigurable"
                 id="com.github.izerui.imux.settings.lsp"
-                displayName="LSP"/>
+                key="settings.lsp.displayName"
+                bundle="messages.ImuxBundle"/>
 
         <applicationConfigurable
                 parentId="com.github.izerui.imux.settings"

@@ -244,7 +244,7 @@ class PluginXmlRegistrationTest {
             "LSP 体检必须挂在 Imux 设置页下，否则用户找不到入口",
             pluginXml.contains("com.github.izerui.imux.settings.ui.ImuxLspConfigurable") &&
                 pluginXml.contains("parentId=\"com.github.izerui.imux.settings\"") &&
-                pluginXml.contains("displayName=\"LSP\""),
+                pluginXml.contains("key=\"settings.lsp.displayName\""),
         )
     }
 

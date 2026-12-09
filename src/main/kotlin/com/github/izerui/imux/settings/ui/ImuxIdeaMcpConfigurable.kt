@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JCheckBox
 
-/** IDEA MCP connection and agent-guidance settings. */
-class ImuxIdeaMcpConfigurable : BoundConfigurable("IDEA MCP") {
+/** IDE 工具子页：IDEA MCP 连接，以及不依赖它的 imux 代码查询工具（看大纲、查调用链）。 */
+class ImuxIdeaMcpConfigurable : BoundConfigurable(ImuxBundle.message("settings.ide.tools.displayName")) {
     private val checkGeneration = AtomicInteger()
     private var checkButton: JButton? = null
     private var checkStatus: JBLabel? = null

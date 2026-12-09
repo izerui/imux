@@ -11,21 +11,25 @@ class ImuxVoiceUiSourceTest {
     private val source =
         SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxVoiceConfigurable.kt").normalized
 
+    /** 跳到 Keymap 定位动作的逻辑与主设置页「新建会话快捷键」共用，在这个文件里。 */
+    private val shortcutLink =
+        SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ShortcutSettingsLink.kt").normalized
+
     @Test
     fun `自定义快捷键在当前设置窗口定位听写动作`() {
-        assertTrue(source.contains("""link(ImuxBundle.message("voice.settings.shortcut.configure")) { openVoiceShortcutSettings(it.source as Component) }"""))
-        assertTrue(source.contains("Settings.KEY.getData(context)"))
-        assertTrue(source.contains("settings?.find(KeymapPanel::class.java)"))
+        assertTrue(source.contains("""link(ImuxBundle.message("voice.settings.shortcut.configure")) { openShortcutSettings(it.source as Component, "imux.VoiceDictation") }"""))
+        assertTrue(shortcutLink.contains("Settings.KEY.getData(context)"))
+        assertTrue(shortcutLink.contains("settings?.find(KeymapPanel::class.java)"))
         assertTrue(
             "先初始化页面并清除筛选，再选中听写动作",
-            source.contains("""settings.select(keymap).doWhenDone { settings.getConfigurableWithInitializedUiComponent("preferences.keymap", true) clearVoiceKeymapFilters(keymap) keymap.selectAction("imux.VoiceDictation") }"""),
+            shortcutLink.contains("""settings.select(keymap).doWhenDone { settings.getConfigurableWithInitializedUiComponent("preferences.keymap", true) clearKeymapFilters(keymap) keymap.selectAction(actionId) }"""),
         )
     }
 
     @Test
     fun `定位听写动作前关闭平台原生的系统冲突筛选`() {
-        val body = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxVoiceConfigurable.kt")
-            .bodyAfter("private fun clearVoiceKeymapFilters(keymap: KeymapPanel)", '{')
+        val body = SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ShortcutSettingsLink.kt")
+            .bodyAfter("private fun clearKeymapFilters(keymap: KeymapPanel)", '{')
         assertTrue(body.contains("filter(ActionToolbar::class.java)"))
         assertTrue(body.contains("""it.place == "KeymapEdit""""))
         assertTrue(body.contains("it.actionGroup as? DefaultActionGroup"))
@@ -39,11 +43,11 @@ class ImuxVoiceUiSourceTest {
     @Test
     fun `没有当前设置窗口时按配置类打开并选中听写动作`() {
         assertTrue(
-            source.contains(
-                """ShowSettingsUtil.getInstance().showSettingsDialog(CommonDataKeys.PROJECT.getData(context), KeymapPanel::class.java) { it.selectAction("imux.VoiceDictation") }""",
+            shortcutLink.contains(
+                """ShowSettingsUtil.getInstance().showSettingsDialog(CommonDataKeys.PROJECT.getData(context), KeymapPanel::class.java) { it.selectAction(actionId) }""",
             ),
         )
-        assertFalse("设置页 ID 不能作为显示名称传入", source.contains("""showSettingsDialog(null, "preferences.keymap")"""))
+        assertFalse("设置页 ID 不能作为显示名称传入", shortcutLink.contains("""showSettingsDialog(null, "preferences.keymap")"""))
     }
 
     @Test

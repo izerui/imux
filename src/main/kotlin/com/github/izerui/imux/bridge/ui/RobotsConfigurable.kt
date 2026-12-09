@@ -65,6 +65,11 @@ class RobotsConfigurable : BoundConfigurable(ImuxBundle.message("bridge.settings
             }.apply {
                 setShowGrid(false)
                 emptyText.text = ImuxBundle.message("bridge.settings.empty")
+                // 空表时直接给出下一步：与工具栏「+」同一个添加对话框
+                emptyText.appendSecondaryText(ImuxBundle.message("bridge.action.add"), SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
+                    AddRobotDialog(null).show()
+                    refresh()
+                }
                 columnModel.getColumn(STATUS_COLUMN).cellRenderer = StatusRenderer()
                 columnModel.getColumn(AGENT_COLUMN).cellRenderer = AgentRenderer()
                 columnModel.getColumn(SESSION_COLUMN).cellRenderer = SessionRenderer()

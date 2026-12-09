@@ -5,6 +5,10 @@ import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.intellij.ide.DataManager
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.keymap.Keymap
+import com.intellij.openapi.keymap.KeymapManagerListener
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.ui.DialogPanel
@@ -17,6 +21,7 @@ import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
+import javax.swing.JLabel
 
 /** Application-level imux preferences. */
 class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
@@ -28,6 +33,33 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
     override fun createPanel(): DialogPanel {
         val settings = ImuxSettings.getInstance()
         val agentCheckBoxes = mutableMapOf<AgentType, JBCheckBox>()
+        var newSessionShortcut: JLabel? = null
+
+        // 设置窗口里切页不会重新加载这一页：在 Keymap 改了新建会话的快捷键并应用后，靠平台的键位变更事件刷新这行文字。
+        // 订阅挂在本页的 disposable 上（平台在 createPanel 之前建好、disposeUIResources 时注销），页面关了就撤。
+        disposable?.let { pageDisposable ->
+            ApplicationManager.getApplication().messageBus.connect(pageDisposable).subscribe(
+                KeymapManagerListener.TOPIC,
+                object : KeymapManagerListener {
+                    override fun activeKeymapChanged(keymap: Keymap?) = refreshShortcut()
+
+                    override fun shortcutChanged(keymap: Keymap, actionId: String, fromSettings: Boolean) {
+                        if (actionId == NEW_SESSION_ACTION_ID) refreshShortcut()
+                    }
+
+                    override fun shortcutsChanged(keymap: Keymap, actionIds: Collection<String>, fromSettings: Boolean) {
+                        if (NEW_SESSION_ACTION_ID in actionIds) refreshShortcut()
+                    }
+
+                    private fun refreshShortcut() {
+                        ApplicationManager.getApplication().invokeLater(
+                            { newSessionShortcut?.text = newSessionShortcutText() },
+                            ModalityState.any(),
+                        )
+                    }
+                },
+            )
+        }
 
         return panel {
             row(ImuxBundle.message("settings.interface.language")) {
@@ -66,6 +98,18 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                     checkBox(ImuxBundle.message("settings.confirm.before.closing.session"))
                         .bindSelected(settings.state::confirmBeforeClosingSession)
                         .comment(ImuxBundle.message("settings.confirm.before.closing.session.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                // 新建会话的两个入口放在一起：双击快捷键（只在 Keymap 里能改，这里给个直达链接）和 Project 视图的「新建」菜单
+                row(ImuxBundle.message("settings.sessions.new.shortcut")) {
+                    newSessionShortcut = label(newSessionShortcutText()).component
+                    link(ImuxBundle.message("settings.sessions.new.shortcut.configure")) { event ->
+                        openShortcutSettings(event.source as java.awt.Component, NEW_SESSION_ACTION_ID)
+                    }
+                }.rowComment(ImuxBundle.message("settings.sessions.new.shortcut.comment"))
+                row {
+                    checkBox(ImuxBundle.message("settings.project.new.agent.menu"))
+                        .bindSelected(settings.state::showProjectNewAgentMenu)
+                        .comment(ImuxBundle.message("settings.project.new.agent.menu.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
             }
             group(ImuxBundle.message("settings.group.agents")) {
@@ -116,13 +160,6 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .comment(ImuxBundle.message("settings.peer.default.partner.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
             }
-            group(ImuxBundle.message("settings.group.project.window")) {
-                row {
-                    checkBox(ImuxBundle.message("settings.project.new.agent.menu"))
-                        .bindSelected(settings.state::showProjectNewAgentMenu)
-                        .comment(ImuxBundle.message("settings.project.new.agent.menu.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
-                }
-            }
             // 桌面监视器只有 macOS 版（desktop/macos），其他系统上不显示这一组，免得给出下不了用的安装包。
             if (SystemInfo.isMac) {
                 group(ImuxBundle.message("settings.group.desktop.monitor")) {
@@ -151,6 +188,12 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
         }
     }
 }
+
+/** 双击 ⌘ / Ctrl / Alt 新建会话的动作，见 plugin.xml 的 imux.NewAgentSession。 */
+internal const val NEW_SESSION_ACTION_ID = "imux.NewAgentSession"
+
+private fun newSessionShortcutText(): String =
+    activeShortcutText(NEW_SESSION_ACTION_ID) ?: ImuxBundle.message("settings.sessions.new.shortcut.none")
 
 /**
  * 桌面监视器的固定下载地址：`.github/workflows/desktop-macos.yml` 每次把 `desktop-latest` 这个 tag 挪到最新提交，

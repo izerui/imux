@@ -80,7 +80,7 @@ import javax.swing.JPanel
  */
 internal class ImuxLspConfigurable(
     private val runDiagnostics: () -> LspReport = { diagnostics().run() },
-) : BoundConfigurable("LSP") {
+) : BoundConfigurable(ImuxBundle.message("settings.lsp.displayName")) {
     private val content = JPanel(BorderLayout())
 
     /**
