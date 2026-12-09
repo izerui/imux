@@ -1,0 +1,257 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>先聊再做 · 方向一 · 左栏迭代</title>
+<style>*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:#141517;font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+.ide{position:absolute;inset:0;background:#1E1F22;color:#BCBEC4;font-size:13px;display:flex;flex-direction:column}
+.ide-top{height:40px;background:#2B2D30;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid #1E1F22}
+.dots i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#4E5157;margin-right:7px}
+.ide-top b{color:#DFE1E5}.br{color:#868A91}.sp{flex:1}.tb{width:18px;height:18px;border-radius:4px;background:#393B40}
+.ide-body{flex:1;display:flex}
+.ide-rail{width:40px;background:#2B2D30;padding-top:10px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.ide-rail i{width:18px;height:18px;border-radius:4px;background:#43454A}
+.ide-tree{width:280px;background:#2B2D30;border-right:1px solid #1E1F22;padding:10px 0}
+.th{padding:0 14px 8px;color:#DFE1E5;font-weight:600}
+.tg{padding:6px 14px;color:#DFE1E5}.ti{padding:5px 14px 5px 34px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ti.on{background:#2E436E;color:#DFE1E5}
+.ide-main{flex:1;display:flex;flex-direction:column;position:relative}
+.tabs{height:36px;display:flex;gap:2px;background:#1E1F22;border-bottom:1px solid #2B2D30;align-items:stretch}
+.tabs span{padding:10px 16px;color:#868A91;display:flex;align-items:center;gap:7px}.tabs .on{color:#DFE1E5;border-bottom:2px solid #3574F0}
+.tabs img{width:14px;height:14px}
+.strip{position:absolute;right:10px;top:6px;display:flex;gap:4px}
+.strip b{width:24px;height:24px;border-radius:5px;display:flex;align-items:center;justify-content:center}
+.strip b.on{background:#43454A}
+.strip svg,.strip img{width:16px;height:16px}
+.code{padding:24px 28px;font:13px/1.8 "JetBrains Mono",Menlo,monospace;color:#BCBEC4;white-space:pre}
+.scrim{position:absolute;inset:0;background:rgba(10,11,13,.35);pointer-events:none}
+.pop{position:absolute;right:14px;top:120px;background:#2B2D30;border:1px solid #43454A;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);color:#DFE1E5;overflow:hidden;font-size:13px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.mut{color:#868A91}.dim{color:#6F737A}
+.ib{width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:#9DA0A8;cursor:pointer}
+.ib:hover{background:rgba(255,255,255,.08)}
+.search{display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#868A91}
+.search input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit}
+.search input::placeholder{color:#6F737A}
+.foot{display:flex;align-items:center;justify-content:space-between;padding:8px 18px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.switch{position:absolute;left:340px;bottom:22px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.switch button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.switch button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
+.switch img{width:14px;height:14px}
+.warn{color:#E0A33E}
+.strip{align-items:center}
+.pill{height:24px;border-radius:5px;display:flex;align-items:center;gap:6px;padding:0 6px;font-size:12px;color:#BCBEC4}
+.pill.on{background:#43454A}
+.pill img{width:16px;height:16px}
+.pill.ok{color:#5FB865}.pill.info{color:#548AF7}.pill.warn{color:#E0A33E}
+.sw2{position:absolute;left:340px;bottom:66px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.sw2 button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer}
+.sw2 button.on{border-color:#548AF7;background:rgba(84,138,247,.15)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+.dot.ok{background:#5FB865}.dot.info{background:#548AF7}.dot.warn{background:#E0A33E}.dot.off{background:#6F737A}.dot.idle{border:1.5px solid #6F737A;background:none;width:8px;height:8px;box-sizing:border-box}
+.ch{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid #4E5157;color:#BCBEC4;white-space:nowrap}
+.kbd{font-style:normal;display:inline-flex;min-width:18px;height:18px;padding:0 5px;align-items:center;justify-content:center;border:1px solid #4E5157;border-radius:4px;font-size:11px;color:#BCBEC4}
+.strip b.pill{width:auto}
+.dlg{position:absolute;left:50%;top:50%;transform:translate(-50%,-56%);background:#2B2D30;border:1px solid #43454A;border-radius:10px;box-shadow:0 24px 80px rgba(0,0,0,.6);color:#DFE1E5;overflow:hidden;font-size:13px}
+.mac{height:34px;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid #393B40;background:#2B2D30}
+.mac b{font-weight:600;font-size:13px;color:#DFE1E5}
+.mac .tl{position:absolute;left:12px;display:flex;gap:8px}.mac .tl i{width:12px;height:12px;border-radius:50%;display:block}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid #4E5157;background:#393B40;color:#DFE1E5;font:inherit;font-size:13px;cursor:pointer}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink);font-weight:500}
+.btn.blue{background:#3574F0;border-color:#3574F0;color:#fff}
+.field{border:1px solid #4E5157;border-radius:6px;background:#1E1F22;color:#DFE1E5;font:inherit;padding:7px 10px;outline:none;width:100%;resize:none;line-height:1.5}
+.field:focus{border-color:#3574F0;box-shadow:0 0 0 2px rgba(53,116,240,.35)}
+.field::placeholder{color:#6F737A}
+.lbl{font-size:12px;color:#9DA0A8;margin-bottom:7px}
+.chk{width:16px;height:16px;border-radius:4px;border:1px solid #6F737A;flex:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.chk.on{background:#3574F0;border-color:#3574F0}
+.chk.on::after{content:"";width:8px;height:4px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(1px,-1px)}
+.sw2 span{color:#868A91}
+
+#win{width:800px;height:600px;display:flex;flex-direction:column}
+.hd{position:relative;height:78px;display:flex;align-items:center;padding:0 18px 0 0;border-bottom:1px solid #393B40;flex:none}
+.band{position:absolute;left:0;top:0;bottom:0;width:104px;background:var(--g);clip-path:polygon(0 0,100% 0,70% 100%,0 100%)}
+.tile{position:relative;margin-left:18px;width:42px;height:42px;border-radius:10px;background:#2B2D30;border:1px solid #4E5157;display:flex;align-items:center;justify-content:center;flex:none}
+.tile img{width:24px;height:24px}
+.ht{margin-left:52px;min-width:0;flex:1}
+.ht b{font-size:15px;display:block}
+.ht .goal{margin-top:4px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px}
+.rail{display:flex;align-items:center;gap:0;font-size:12px;color:#6F737A;flex:none}
+.rail i{font-style:normal;display:flex;align-items:center;gap:6px}
+.rail i::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid #4E5157;box-sizing:border-box}
+.rail i.done{color:#9DA0A8}.rail i.done::before{background:#6F737A;border-color:#6F737A}
+.rail i.now{color:#DFE1E5;font-weight:600}.rail i.now::before{background:var(--c);border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 30%,transparent)}
+.rail s{width:22px;height:1px;background:#4E5157;margin:0 8px;text-decoration:none}
+.bd{flex:1;display:flex;min-height:0}
+.side{width:206px;border-right:1px solid #393B40;flex:none;overflow:hidden;background:#27292C;display:flex;flex-direction:column}
+.side .top{padding:14px 0 14px;flex:none;border-bottom:1px solid #393B40;background:#2A2C2F}
+.side .bottom{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:12px}
+.side .bottom.only{padding-top:14px}
+.side .scrollwrap{flex:1;min-height:0;position:relative;display:flex}
+.side .scroll{flex:1;overflow:auto;padding-bottom:12px;scrollbar-width:thin;scrollbar-color:#4E5157 transparent}
+.side .scroll::-webkit-scrollbar{width:8px}.side .scroll::-webkit-scrollbar-thumb{background:#4E5157;border-radius:4px}
+.fadeb{position:absolute;left:0;right:0;bottom:0;height:34px;background:linear-gradient(rgba(39,41,44,0),#27292C);pointer-events:none}
+.ghost{display:flex;align-items:center;gap:9px;margin:1px 8px;padding:7px 8px}
+.ghost .n{width:18px;height:18px;border-radius:50%;border:1px dashed #4E5157;flex:none}
+.ghost b{height:8px;border-radius:4px;background:#34363A}
+.ghost.pulse b{background:linear-gradient(90deg,#34363A,color-mix(in srgb,var(--c) 22%,#34363A),#34363A)}
+.empty{margin:8px 16px 0;font-size:12px;line-height:1.6;color:#868A91}
+.dots{display:inline-flex;gap:3px;margin-right:6px;vertical-align:1px}.dots i{width:4px;height:4px;border-radius:50%;background:var(--c);opacity:.5}.dots i:nth-child(2){opacity:.75}.dots i:nth-child(3){opacity:1}
+.sh{font-size:11px;color:#6F737A;padding:0 16px 6px;letter-spacing:.02em}
+.kept{padding:4px 16px 4px 16px;display:flex;gap:8px;font-size:12px;color:#9DA0A8;line-height:1.45}
+.kept::before{content:"✓";color:#5FB865;flex:none}
+.qi{margin:1px 8px;padding:7px 8px;border-radius:6px;display:flex;align-items:center;gap:9px;cursor:pointer;color:#BCBEC4}
+.qi .n{width:18px;height:18px;border-radius:50%;border:1px solid #4E5157;font-size:11px;display:flex;align-items:center;justify-content:center;color:#9DA0A8;flex:none}
+.qi.ans .n{background:color-mix(in srgb,var(--c) 30%,transparent);border-color:color-mix(in srgb,var(--c) 70%,transparent);color:#DFE1E5}
+.qi.on{background:#393B40;color:#DFE1E5}
+.qi .a{font-size:11px;color:#6F737A;margin-left:auto;max-width:76px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main{flex:1;padding:18px 22px;overflow:hidden;min-width:0}
+.ctx{display:flex;gap:10px;padding:10px 12px;border-radius:8px;background:#232427;border:1px solid #393B40;color:#9DA0A8;font-size:12.5px;line-height:1.6;margin-bottom:16px}
+.ctx img{width:16px;height:16px;margin-top:2px;flex:none}
+.qt{font-size:14px;font-weight:600;line-height:1.55;margin-bottom:12px}
+.opt{display:flex;gap:11px;padding:9px 12px;border-radius:8px;border:1px solid #393B40;margin-bottom:7px;cursor:pointer}
+.opt .r{width:16px;height:16px;border-radius:50%;border:1.5px solid #6F737A;flex:none;margin-top:2px;box-sizing:border-box}
+.opt.multi .r{border-radius:4px}
+.opt.on{border-color:color-mix(in srgb,var(--c) 75%,transparent);background:color-mix(in srgb,var(--c) 13%,transparent)}
+.opt.on .r{border:5px solid var(--c)}
+.opt.multi.on .r{border:none;background:var(--c);position:relative}
+.opt.multi.on .r::after{content:"";position:absolute;left:4px;top:4px;width:8px;height:4px;border-left:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:rotate(-45deg)}
+.opt .k{margin-left:auto;align-self:center}
+.opt .l{font-weight:500}.opt .ds{font-size:12px;color:#868A91;margin-top:3px}
+.rec{font-size:11px;padding:1px 6px;border-radius:4px;margin-left:8px;color:var(--c);border:1px solid color-mix(in srgb,var(--c) 55%,transparent);font-weight:400}
+.other{display:flex;gap:11px;align-items:center;padding:6px 12px;border:1px dashed #43454A;border-radius:8px}
+.other .r{width:16px;height:16px;border-radius:50%;border:1.5px solid #6F737A;flex:none}
+.other input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit}
+.fb{margin-top:12px;font-size:12px;color:#6F737A}
+.ft{height:54px;border-top:1px solid #393B40;display:flex;align-items:center;padding:0 16px;gap:8px;flex:none}
+.ft .hint{font-size:12px;color:#6F737A;display:flex;gap:6px;align-items:center}
+.ft .sp{flex:1}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink)}
+.center{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#9DA0A8}
+.pulse{width:58px;height:58px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:#2B2D30;border:1px solid color-mix(in srgb,var(--c) 60%,transparent);box-shadow:0 0 0 8px color-mix(in srgb,var(--c) 12%,transparent),0 0 0 18px color-mix(in srgb,var(--c) 6%,transparent)}
+.pulse img{width:30px;height:30px}
+.prog{color:#DFE1E5;font-family:"JetBrains Mono",Menlo,monospace;font-size:12.5px}
+.seg{display:flex;gap:6px;margin-top:14px}
+.seg span{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;height:34px;border:1px solid #43454A;border-radius:8px;color:#9DA0A8;cursor:pointer}
+.seg span.on{border-color:color-mix(in srgb,var(--c) 75%,transparent);background:color-mix(in srgb,var(--c) 18%,transparent);color:#DFE1E5}
+.seg img{width:16px;height:16px}
+.rv{display:grid;grid-template-columns:88px 1fr;gap:10px 14px;font-size:13px;margin-top:6px}
+.rv b{color:var(--c);font-weight:500;cursor:pointer}
+.warnbox{border:1px solid rgba(224,163,62,.45);background:rgba(224,163,62,.08);border-radius:10px;padding:16px 18px}
+.warnbox b{color:#E0A33E;font-size:14px}
+textarea.field{height:100%}
+.link{color:#548AF7;cursor:pointer}
+</style></head><body>
+<div class="ide">
+  <div class="ide-top"><span class="dots"><i></i><i></i><i></i></span><b>imux</b><span class="br">main</span><span class="sp"></span><span class="tb"></span><span class="tb"></span><span class="tb"></span></div>
+  <div class="ide-body">
+    <div class="ide-rail"><i></i><i></i><i></i><i></i></div>
+    <div class="ide-tree">
+      <div class="th">Imux</div>
+      <div class="tg">Claude Code</div>
+      <div class="ti">新建会话弹窗改为列表＋预览</div><div class="ti">macOS 桌面监视器标签栏溢出提示</div><div class="ti on">给终端增加断线重连</div><div class="ti">独立模式查找 .idea 死循环</div>
+      <div class="tg">Codex</div>
+      <div class="ti">菜单栏面板改为自定义状态栏</div><div class="ti">「做完待看」分组与四档注意力</div>
+      <div class="tg">Pi</div><div class="ti">补全 Pi 会话工具清单</div>
+    </div>
+    <div class="ide-main">
+      <div class="tabs"><span class="on"><img id="tabicon">给终端增加断线重连</span><span>PhoneTool.kt</span><span>plugin.xml</span></div>
+      <div class="strip" id="strip"></div>
+      <pre class="code">● 断线重连的需求还没定，我先不动代码。
+  右上角「先聊再做」开着，聊完会把方案交给这个终端。
+
+&gt; _</pre>
+    </div>
+  </div>
+</div>
+<div class="scrim"></div>
+
+
+<div class="dlg" id="win"></div>
+<div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>const AGENT={claude:{name:'Claude Code',color:'#D97757',ink:'#fff',g:'linear-gradient(118deg,#E8916F 0%,#D97757 45%,#9C4A35 100%)'},
+ codex:{name:'Codex',color:'#10A37F',ink:'#fff',g:'linear-gradient(118deg,#5BC7A6 0%,#10A37F 45%,#0B5E4B 100%)'},
+ pi:{name:'Pi',color:'#B9BDC8',ink:'#1E1F22',g:'linear-gradient(118deg,#E9EBF0 0%,#B9BDC8 50%,#6F7480 100%)'}};
+const ORDER=['claude','codex','pi'];
+const GOAL='给终端增加断线重连：网络抖动或远程主机重启后，会话标签页能自动恢复连接，用户不用手动关掉再开一个新标签页，也不会丢掉正在看的输出。';
+const GOAL_SHORT='给终端增加断线重连';
+const HISTORY=[['重试策略','断线后自动重连 3 次，间隔逐次加倍'],['多标签页','多个标签页同时断线时逐个重连，不并发']];
+const CONTEXT='我看了 TerminalSessionReconnector.kt：现在断线只会把标签标成灰色，没有任何重试。下面三件事决定了改动范围。';
+const QS=[
+ {h:'失败提示',t:'重连 3 次都失败后，怎么告诉用户？如果他正在别的标签页里工作，要不要打断他？',multi:false,
+  o:[['显示错误并提供重试','失败时在标签页里显示错误原因，并给出「重试」按钮',1],['只显示断开状态','标签页标题显示断开，不提供重试入口，用户自己重新打开',0],['弹出 IDE 通知','失败时弹出 IDE 通知，点击通知跳到这个标签页并显示重试',0]],
+  f:'失败时只在标签页标题上显示断开状态',pick:[0]},
+ {h:'重连方式',t:'断线后用什么方式重新连接？',multi:false,
+  o:[['沿用 SSH 配置','直接用标签页原来的 SSH 配置重连，不再询问',1],['每次询问','每次重连前弹框确认目标主机与凭据',0]],f:'沿用现有的 SSH 配置直接重连',pick:[]},
+ {h:'恢复范围',t:'重连成功后要恢复哪些内容？可以多选。',multi:true,
+  o:[['工作目录','重连后回到断线前的工作目录',1],['环境变量','重新导出断线前会话里设置的环境变量',0],['最近输出','保留断线前的输出，接在后面继续显示',0],['正在运行的命令','断线前正在运行的命令在重连后重新执行',0]],f:'只恢复连接，不恢复输出与工作目录',pick:[0,2]}];
+const RESULT=`给终端增加断线重连。
+
+1. 断线后自动重连 3 次，间隔逐次加倍；多个标签页同时断线时逐个重连，不并发。
+2. 重连沿用标签页原来的 SSH 配置，不再询问。
+3. 3 次都失败时在标签页里显示错误原因，并给出「重试」按钮。
+4. 重连成功后回到断线前的工作目录，并保留断线前的输出。`;
+const PROGRESS='读取 src/main/kot…nal/TerminalSessionReconnector.kt';
+const STAGES=[['input','输入想法'],['thinking','思考中'],['asking','提问'],['review','我的回答'],['result','讨论成果'],['failed','失败']];
+
+const IMG={"claude": "data:image/png;base64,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", "codex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEEklEQVR42uWXa2iXVRzHv//9/1luurCLNFOzGyyxK2H6xsKEQAjpAga+iCJKYkWUlhBFN4MIxMxyi0pJIUqDCFORKNGoVqumZiFFW0uyRrHKtEVun170PfDr7Hm21RtfdODwPM85v8v3/K7PqQA6lqNOx3iMBkDVz2mSnpb0nSQ8v5a0XNIpo+AvHJURXFCVNCDpRknPSGqQ1CVpn6QTJM2U1CjpK0ktknolNUs6Yro94aCDhRqAsln1cxF/j07gyrCe5jLKx17gOtPVFekpU15nRacDvwEfAvUZMAHXArutbDfwCHADcAvQBvzpvScKeEsBVIAxfn/MAmZkAi4CtnnvEHAnMLZA1lnA26a7owhE0cnT+4VAD9AR9k4GVgQTrwSaAk8NODG8CxgH7AeOAJNyPUXKJwKvBCXP2SoVYLvXtgAXZ+Avt6t6gZbsMAvNd3cGTrnpm4AvTLwJ+ANYG/Z7gD2Z4inAugC4188O4ArTNABHgTdyN+QAtpp5kdcGLTzRdPmUcpy0AN+b52W7bQLweAD0gk3/jTMpWXMIgKvNsCK4gmAB2QLvA7OAT4OSH4G5mWWm24oAvwK/AJuHs8BWm7wpBFwEUAX2Af1e7wfuAZZaOMBrQHMG5KqQqm9ZTiGAg8Bn4XuCmdaFurDXud1q3yfaqV7DdeNBYHzYPw5Y7f3lZWn4A9CeARh0QUkW6AY+ztKuFr53BLd0A9dHfwPvAAN2j4B/NKM+SVMk1SRVXL8rki6VNNk9Qa7pVdMd9ax5rV5St3tHvaSNkja4b1QkLbPcxUW9YJWRz/b38fY/LiItIQvqspPXvNbuaE8W3GX+0wLdQaf6EBc027/vZkG0INQGgJ3DuOATmz4F2VN248RA0+7ULSzF91vJSy4eaX0ssATo8/564Oywf6Z5BhyoVfu+zfQRwH6n8xAACfUWM33pbpc3l/Uh2u8D7nWVA/gd+DzISpmRUnuqrbxpJACHgJ/M/CZwQQZkdii5AB8Bl7lI9QS6CEDA8/6eW1aK5Vrf5cBZE5Q86eJ0CfC6174FbnOeC/jAMZBktjkGxgC3hmKlkSzQ7yxIp03R3BcAPZu14gT+QDjMGpt8e2hQJ5W14xTNS0x8TSb8Jpt3BzCzwCU7Q6tODac1AH7RqamyZpRQNQGHnXrjQylV+C1Lc3KIdICHgMZgzQ675PwCVxemYWJcbIG7snSLaXmXox5gI3BuZsnp3nsgtO/KaP4JE4iHLWDQvf52/3A+al8DvAfMK+Bt8On7XAOq/+WvWMB8p1bZWJoJrgFzQvtdUPY3nOZwF5N4mTjHjWqcLyGnSmqVdJ6kw5I6Jf0saYakM7x2s6RXw+VG//ZiolBSi/YanTGdwSIH3PenjXTy0Vjg/3E7/gu21CYNQ2pOlwAAAABJRU5ErkJggg==", "pi": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAAoElEQVRYhe2WoQ7CQBBEZwgKjUej+7MtGr6klfhqsKBrB98sSa9LuwH2yb29vZdsMjkg+Xc4LkjaATg65z5I3mfdlFTJz2nqe5tZlh8kBcIFtgW9FwCtUa/XEmhJNuOiJJdA+ApS4KsEaitzaQDg+iaiK4/AIqRAuEBJEnYA+kiBsxXFXsJXkALhAiXf8hvJ55ShkvYADsZRT3IoU0x+nRdRjYwL1jcC1QAAAABJRU5ErkJggg==", "pair": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K", "talk": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTIuNSAyLjVoMTFhMSAxIDAgMCAxIDEgMXY3YTEgMSAwIDAgMS0xIDFINy41bC0zIDIuNXYtMi41aC0yYTEgMSAwIDAgMS0xLTF2LTdhMSAxIDAgMCAxIDEtMXoiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTYuNiA1LjZhMS41IDEuNSAwIDEgMSAyLjEgMS40Yy0uNDUuMi0uNy41LS43Ljk1di4zIi8+PGNpcmNsZSBmaWxsPSIjQ0VEMEQ2IiBjeD0iOCIgY3k9IjkuNzUiIHI9Ii42Ii8+PC9zdmc+Cg==", "phone": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="};
+const Q=new URLSearchParams(location.search);
+let agent=Q.get('a')||'codex';
+let stage=Q.get('s')||'asking';
+let tab=+(Q.get('t')||0);
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function chrome(){
+ document.getElementById('switch').innerHTML='阶段 '+STAGES.map(([k,t])=>`<button class="${k==stage?'on':''}" style="--c:#548AF7" onclick="stage='${k}';go()">${t}</button>`).join('');
+ document.getElementById('sw2').innerHTML='和谁聊 '+ORDER.map(a=>`<button class="${a==agent?'on':''}" onclick="agent='${a}';go()"><img src="${IMG[a]}" style="width:14px;height:14px;vertical-align:-2px;margin-right:5px">${AGENT[a].name}</button>`).join('');
+ document.getElementById('tabicon').src=IMG.claude;
+ document.getElementById('strip').innerHTML=`<b class="pill"><img src="${IMG.pair}"></b><b class="pill ok on" style="background:rgba(95,184,101,.14);border:1px solid rgba(95,184,101,.45)"><img src="${IMG.talk}" style="filter:hue-rotate(0)">讨论中</b><b class="pill"><img src="${IMG.phone}"></b>`;
+}
+function macbar(t){return `<div class="mac"><span class="tl"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></span><b>${t}</b></div>`}
+function go(){chrome();document.getElementById('win').innerHTML=win();document.getElementById('win').style.setProperty('--c',AGENT[agent].color);document.getElementById('win').style.setProperty('--ink',AGENT[agent].ink);document.getElementById('win').style.setProperty('--g',AGENT[agent].g)}
+
+const RAIL=[['input','想法'],['asking','提问'],['result','成果'],['send','交给终端']];
+function railAt(){return {input:0,thinking:1,asking:1,review:1,failed:1,result:2}[stage]}
+function rail(){const at=railAt();return '<div class="rail">'+RAIL.map(([k,t],i)=>(i?'<s></s>':'')+`<i class="${i<at?'done':i==at?'now':''}">${t}</i>`).join('')+'</div>'}
+function head(title,sub){return `<div class="hd"><div class="band"></div><div class="tile"><img src="${IMG[agent]}"></div><div class="ht"><b>${title}</b><div class="goal" title="${GOAL}">${sub}</div></div>${rail()}</div>`}
+const HIST=Q.get('h')==='0'?[]:HISTORY.map(x=>x[1]).concat(Q.get('h')==='long'?['会话标签标题前加断线小圆点','断线超过 30 秒才算断开，短抖动不提示','重连时保留滚动位置，不跳回底部','Windows 上的 ConPTY 会话同样支持','重连日志写进 IDE 日志，不弹窗','设置页加一个「自动重连」开关，默认开启']:[]);
+function side(cur){
+ const A=AGENT[agent].name;
+ let top;
+ if(stage==='asking'||stage==='review'){
+   top=`<div class="sh">这一批 · ${QS.length} 题</div>`+QS.map((q,i)=>{const ans=q.pick.length>0;return `<div class="qi ${ans?'ans':''} ${cur===i?'on':''}" onclick="stage='asking';tab=${i};go()"><span class="n">${i+1}</span>${q.h}<span class="a">${ans?q.pick.map(j=>q.o[j][0]).join('、'):'默认'}</span></div>`}).join('')+
+   `<div class="qi ${cur==='rv'?'on':''}" onclick="stage='review';go()"><span class="n" style="border-style:dashed">≡</span>我的回答</div>`;
+ } else if(stage==='input'){
+   top=`<div class="sh">这一批</div><div class="ghost"><span class="n"></span><b style="width:58%"></b></div><div class="ghost"><span class="n"></span><b style="width:44%"></b></div><div class="ghost"><span class="n"></span><b style="width:52%"></b></div><div class="empty">开始聊之后，${A} 一批一批地问你，题目会排在这里，点题目就能换题。</div>`;
+ } else if(stage==='thinking'){
+   top=`<div class="sh">这一批</div><div class="ghost pulse"><span class="n"></span><b style="width:58%"></b></div><div class="ghost pulse"><span class="n"></span><b style="width:44%"></b></div><div class="ghost pulse"><span class="n"></span><b style="width:52%"></b></div><div class="empty"><span class="dots"><i></i><i></i><i></i></span>${A} ${HIST.length?'正在准备下一批问题':'正在看项目，准备第一批问题'}</div>`;
+ } else if(stage==='failed'){
+   top=`<div class="sh">这一批</div><div class="empty">这一轮没问成，重试后题目会列在这里。</div>`;
+ }
+ const title=stage==='result'?'依据的回答':'已经定下';
+ const list=HIST.length?HIST.map(a=>`<div class="kept">${a}</div>`).join(''):`<div class="empty">${stage==='input'?'还没有。你选定的答案会记在这里，聊完整理成方案时就照这些来。':'还没有。'}</div>`;
+ const bottom=`<div class="sh fixed">${title}${HIST.length?` · ${HIST.length}`:''}</div><div class="scrollwrap"><div class="scroll">${list}</div><div class="fadeb"></div></div>`;
+ return `<div class="side">${top?`<div class="top">${top}</div>`:''}<div class="bottom ${top?'':'only'}">${bottom}</div></div>`}
+function foot(left,right){return `<div class="ft">${left}<span class="sp"></span>${right}</div>`}
+const kb=(k,t)=>`<em class="kbd">${k}</em>${t}`;
+function win(){
+ const A=AGENT[agent].name;
+ if(stage==='input') return macbar('先聊再做')+head('先聊再做','从你的想法或困惑出发，结合项目实际一起探讨；聊完把方案交给这个终端')+
+  `<div class="bd">${side(null)}<div class="main" style="display:flex;flex-direction:column"><div class="lbl">你想探讨什么？</div><textarea class="field" style="flex:1" placeholder="一个目标、一段描述或文档路径">${GOAL}</textarea>
+  <div class="lbl" style="margin-top:16px;margin-bottom:0">用哪个智能体聊</div><div class="seg">${ORDER.map(a=>`<span class="${a==agent?'on':''}" onclick="agent='${a}';go()"><img src="${IMG[a]}">${AGENT[a].name}</span>`).join('')}</div></div></div>`+
+  foot(`<span class="hint">${kb('←','')}${kb('→','')} 换智能体</span>`,`<button class="btn pri">开始聊</button>`);
+ if(stage==='thinking') return macbar('先聊再做 · '+GOAL_SHORT)+head('和 '+A+' 聊',GOAL)+`<div class="bd">${side(null)}<div class="main"><div class="center"><div class="pulse"><img src="${IMG[agent]}"></div><div class="prog">${PROGRESS}</div><div style="font-size:12px">已用 42 秒 · 窗口可以先放着，问题来了按钮会提示</div></div></div></div>`+foot('',`<button class="btn">取消</button>`);
+ if(stage==='asking'){const q=QS[tab]||QS[0];
+  return macbar('先聊再做 · '+GOAL_SHORT)+head('和 '+A+' 聊',GOAL)+`<div class="bd">${side(tab)}<div class="main">
+  ${tab===0?`<div class="ctx"><img src="${IMG[agent]}"><span>${CONTEXT}</span></div>`:''}
+  <div class="qt">${q.t}</div>
+  ${q.o.map((o,i)=>`<div class="opt ${q.multi?'multi':''} ${q.pick.includes(i)?'on':''}"><span class="r"></span><div><div class="l">${o[0]}${o[2]?'<span class="rec">推荐</span>':''}</div><div class="ds">${o[1]}</div></div><em class="kbd k">${i+1}</em></div>`).join('')}
+  <div class="other"><span class="r" style="${q.multi?'border-radius:4px':''}"></span><span class="mut">其他：</span><input placeholder="都不合适就自己写"></div>
+  <div class="fb">不回答则按默认处理：${q.f}</div></div></div>`+
+  foot(`<span class="hint">${kb('1–'+q.o.length,'选')}&nbsp;&nbsp;${kb('←','')}${kb('→','')} 换题</span>`,`<button class="btn pri">${tab<QS.length-1?'接着说':'看一眼'}</button>`)}
+ if(stage==='review') return macbar('先聊再做 · '+GOAL_SHORT)+head('和 '+A+' 聊',GOAL)+`<div class="bd">${side('rv')}<div class="main"><div class="qt">这一批的回答</div><div class="mut" style="font-size:12px;margin:-6px 0 14px">点题目可回去改；点「好，接着聊」后 ${A} 会接着想，可能还会再问。</div>
+  <div class="rv">${QS.map(q=>`<b>${q.h}</b><span>${q.pick.length?q.pick.map(j=>q.o[j][0]).join(' · '):`<span class="dim">不回答 · 按默认处理：${q.f}</span>`}</span>`).join('')}</div></div></div>`+
+  foot('',`<button class="btn pri">好，接着聊</button>`);
+ if(stage==='result') return macbar('先聊再做 · '+GOAL_SHORT)+head('讨论成果',`和 ${A} 聊了 ${HISTORY.length+3} 个问题 · 可以直接改，改好交给这个终端`)+`<div class="bd">${side(null)}<div class="main" style="display:flex;flex-direction:column"><textarea class="field" style="flex:1;line-height:1.7">${RESULT}</textarea></div></div>`+
+  foot(`<button class="btn">继续聊</button><button class="btn">复制</button>`,`<button class="btn pri" style="--c:${AGENT.claude.color};--ink:#fff;display:flex;align-items:center;gap:7px"><img src="${IMG.claude}" style="width:14px;height:14px">发给 Claude Code</button>`);
+ if(stage==='failed') return macbar('先聊再做 · '+GOAL_SHORT)+head('和 '+A+' 聊',GOAL)+`<div class="bd">${side(null)}<div class="main"><div class="warnbox"><b>⚠ 600 秒后超时</b><div class="mut" style="margin-top:8px;line-height:1.6">可以重试，或把已有的输入和回答直接整理成文字——整理不会再调用 ${A}。</div><div style="margin-top:12px"><span class="link">查看 ${A} 的输出</span></div></div></div></div>`+
+  foot(`<button class="btn">整理已有内容</button>`,`<button class="btn pri">重试</button>`);
+}
+go();
+</script></body></html>

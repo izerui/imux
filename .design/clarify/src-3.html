@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>先聊再做 · 方向三 原生精修</title>
+<style>{{CSS}}
+#win{width:760px;height:560px;display:flex;flex-direction:column}
+.goalrow{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid #393B40;flex:none}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 6px;border-radius:12px;border:1px solid color-mix(in srgb,var(--c) 60%,transparent);background:color-mix(in srgb,var(--c) 12%,transparent);font-size:12px;flex:none}
+.chip img{width:14px;height:14px}
+.goalrow .g{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#BCBEC4;flex:1}
+.goalrow .k{font-size:12px;color:#6F737A;flex:none}
+.tabs2{display:flex;gap:2px;padding:0 14px;border-bottom:1px solid #393B40;flex:none}
+.tabs2 span{padding:9px 12px;color:#9DA0A8;display:flex;align-items:center;gap:7px;border-bottom:2px solid transparent;cursor:pointer}
+.tabs2 span.on{color:#DFE1E5;border-bottom-color:#3574F0}
+.tabs2 .n{width:16px;height:16px;border-radius:50%;border:1px solid #5A5D63;font-size:10px;display:flex;align-items:center;justify-content:center}
+.tabs2 .n.ok{background:#5FB865;border-color:#5FB865;color:#1E1F22}
+.body{flex:1;padding:16px 20px;overflow:hidden}
+.ctx{border-left:2px solid #4E5157;padding:2px 0 2px 12px;color:#9DA0A8;font-size:12.5px;line-height:1.6;margin-bottom:14px}
+.qt{font-weight:600;font-size:13.5px;line-height:1.55;margin-bottom:10px}
+.opt{display:flex;gap:10px;padding:6px 0}
+.opt .r{width:15px;height:15px;border-radius:50%;border:1.5px solid #6F737A;flex:none;margin-top:2px;box-sizing:border-box}
+.opt.on .r{border:4.5px solid #3574F0}
+.opt .l{color:#DFE1E5}.opt .ds{color:#868A91;font-size:12px;margin-top:2px}
+.tag{font-size:10.5px;padding:0 5px;border-radius:3px;background:rgba(95,184,101,.16);color:#5FB865;margin-left:7px;vertical-align:1px}
+.kn{color:#6F737A;font-size:12px;width:14px;flex:none;text-align:right;margin-top:1px}
+.fb{display:flex;gap:6px;align-items:center;margin-top:12px;font-size:12px;color:#868A91}
+.ft{height:52px;display:flex;align-items:center;padding:0 16px;gap:8px;flex:none}
+.ft .sp{flex:1}.ft .hint{font-size:12px;color:#6F737A}
+.center{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#9DA0A8}
+.spin{width:18px;height:18px;border-radius:50%;border:2px solid #43454A;border-top-color:#9DA0A8}
+.link{color:#548AF7;cursor:pointer}
+</style></head><body>
+{{BACKDROP}}
+<div class="dlg" id="win"></div>
+<div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+const A=()=>AGENT[agent].name;
+function goal(){return `<div class="goalrow"><span class="chip"><img src="${IMG[agent]}">${A()}</span><span class="g" title="${GOAL}">${GOAL}</span><span class="k">已定 ${HISTORY.length} 项</span></div>`}
+function tabs(cur){return `<div class="tabs2">${QS.map((q,i)=>`<span class="${cur===i?'on':''}" onclick="stage='asking';tab=${i};go()"><i class="n ${q.pick.length?'ok':''}">${q.pick.length?'✓':i+1}</i>${q.h}</span>`).join('')}<span class="${cur==='rv'?'on':''}" onclick="stage='review';go()">我的回答</span></div>`}
+function ft(l,r){return `<div class="ft">${l}<span class="sp"></span>${r}</div>`}
+function win(){
+ const t='先聊再做 · '+GOAL_SHORT+(agent!=='claude'?' · '+A():'');
+ if(stage==='input') return macbar('先聊再做')+`<div class="body" style="display:flex;flex-direction:column"><div class="qt">你想探讨什么？</div><div class="mut" style="font-size:12px;margin:-4px 0 12px">从你的想法或困惑出发，结合项目实际一起探讨；聊完会把方案交给这个终端。</div><textarea class="field" style="flex:1" placeholder="一个目标、一段描述或文档路径">${GOAL}</textarea>
+  <div style="display:flex;align-items:center;gap:10px;margin-top:14px"><span class="mut">用哪个智能体聊</span><span class="field" style="width:auto;display:inline-flex;gap:7px;align-items:center;padding:4px 10px"><img src="${IMG[agent]}" style="width:14px;height:14px">${A()} <span class="dim">▾</span></span></div></div>`+ft('',`<button class="btn blue">开始聊</button>`);
+ if(stage==='thinking') return macbar(t)+goal()+`<div class="body"><div class="center"><div class="spin"></div><div class="mono" style="color:#DFE1E5;font-size:12.5px">${PROGRESS}</div><div style="font-size:12px">${A()} 正在查项目 · 已用 42 秒</div></div></div>`+ft('',`<button class="btn">取消</button>`);
+ if(stage==='asking'){const q=QS[tab]||QS[0];return macbar(t)+goal()+tabs(tab)+`<div class="body">${tab===0?`<div class="ctx">${CONTEXT}</div>`:''}<div class="qt">${q.t}</div>${q.o.map((o,i)=>`<div class="opt ${q.pick.includes(i)?'on':''}"><span class="kn">${i+1}</span><span class="r" style="${q.multi?'border-radius:4px':''}"></span><div><div class="l">${o[0]}${o[2]?'<span class="tag">推荐</span>':''}</div><div class="ds">${o[1]}</div></div></div>`).join('')}
+  <div class="opt"><span class="kn">${q.o.length+1}</span><span class="r"></span><span class="mut">其他：</span><input class="field" style="flex:1;padding:3px 8px" ></div><div class="fb">ⓘ 不回答则按默认处理：${q.f}</div></div>`+ft(`<span class="hint">数字键选择 · ←/→ 换题</span>`,`<button class="btn blue">${tab<QS.length-1?'接着说':'看一眼'}</button>`)}
+ if(stage==='review') return macbar(t)+goal()+tabs('rv')+`<div class="body"><div class="mut" style="font-size:12px;margin-bottom:12px">点标签可回去改；点「好，接着聊」后 ${A()} 会接着想，可能还会再问。</div><table style="border-collapse:collapse;width:100%">${QS.map(q=>`<tr style="border-bottom:1px solid #34363A"><td style="padding:9px 0;color:#548AF7;width:96px">${q.h}</td><td>${q.pick.length?q.pick.map(j=>q.o[j][0]).join('、'):`<span class="dim">不回答 · 按默认：${q.f}</span>`}</td></tr>`).join('')}</table></div>`+ft('',`<button class="btn blue">好，接着聊</button>`);
+ if(stage==='result') return macbar(t)+`<div class="body" style="display:flex;flex-direction:column"><div style="display:flex;align-items:baseline;gap:10px;margin-bottom:10px"><span class="qt" style="margin:0">讨论成果</span><span class="mut" style="font-size:12px">根据你的 5 条回答整理 · 可以直接修改</span></div><textarea class="field" style="flex:1;line-height:1.7">${RESULT}</textarea></div>`+ft(`<button class="btn">继续聊</button><button class="btn">复制</button>`,`<button class="btn blue">发给 Claude Code</button>`);
+ if(stage==='failed') return macbar(t)+goal()+`<div class="body"><div class="center" style="justify-content:flex-start;padding-top:70px;text-align:center"><div style="font-size:22px;color:#E0A33E">⚠</div><div style="color:#DFE1E5;font-weight:600">600 秒后超时</div><div style="font-size:12px;max-width:380px;line-height:1.6">可以重试，或把已有的输入和回答直接整理成文字；整理不会再调用 ${A()}。</div><span class="link" style="font-size:12px;margin-top:4px">查看 ${A()} 的输出</span></div></div>`+ft(`<button class="btn">整理已有内容</button>`,`<button class="btn blue">重试</button>`);
+}
+go();
+</script></body></html>

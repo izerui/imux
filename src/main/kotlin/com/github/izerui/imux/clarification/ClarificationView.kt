@@ -1,26 +1,33 @@
 package com.github.izerui.imux.clarification
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.AgentBrand
+import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.AgentSegment
+import com.github.izerui.imux.icons.keyBadge
 import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.IdeActions
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.ColorUtil
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
+import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.AlignY
+import com.intellij.ui.dsl.builder.BottomGap
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.Panel
 import com.intellij.ui.dsl.builder.RightGap
@@ -29,20 +36,30 @@ import com.intellij.ui.dsl.builder.RowLayout
 import com.intellij.ui.dsl.builder.TopGap
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.rows
-import com.intellij.util.ui.EmptyIcon
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
+import java.awt.GradientPaint
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.GridBagConstraints
+import java.awt.GridBagLayout
 import java.awt.KeyboardFocusManager
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.ItemEvent
 import java.awt.event.KeyEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
+import javax.swing.AbstractButton
+import javax.swing.ButtonGroup
 import javax.swing.JComponent
 import javax.swing.JEditorPane
-import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JToggleButton
 import javax.swing.JViewport
@@ -50,6 +67,7 @@ import javax.swing.KeyStroke
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.UIManager
 import javax.swing.event.DocumentEvent
 import javax.swing.text.JTextComponent
 
@@ -67,6 +85,9 @@ internal interface ClarificationViewCallbacks {
 
     /** 提问页换了标签（另一题或提交页），按钮栏要跟着换。 */
     fun askingPageChanged()
+
+    /** 输入页换了和谁聊：主按钮的品牌色要跟着换。 */
+    fun chatAgentChanged() = Unit
 
     fun showAgentOutput(raw: String)
 
@@ -122,7 +143,10 @@ internal enum class AskingPage { SINGLE, QUESTION, LAST_QUESTION, REVIEW }
  * 需求澄清窗口的内容区：只依据（状态、澄清记录）构建与更新组件，不依赖 Project 与服务，
  * 底部按钮由对话框按 [buttonBar] 显示。
  *
- * 不反复渲染：头部（需求与已确认）只在内容变化时重建；中间区域只在 [needsCenterRebuild] 为真时重建，
+ * 布局（用户选定的「品牌头 + 左侧题目栏」）：[header] 是滚动区外的品牌色头部（和谁聊、目标、四站进度），由对话框摆在上方；
+ * 滚动区里左边是左栏（你答过的、这一批几题、我的回答），右边是当前页。窗口太窄时左栏让出位置。
+ *
+ * 不反复渲染：头部只在标题、目标、智能体或所在站变化时更新；中间区域只在 [needsCenterRebuild] 为真时重建，
  * 调查进度、已用秒数、发送原因只改各自的标签；提问页里只有当前题目区域随换标签重建，
  * 回答存在 [BatchDrafts] 里，切回来原样恢复。三处重建各有计数，供测试断言。
  */
@@ -130,23 +154,31 @@ internal class ClarificationView(
     private val callbacks: ClarificationViewCallbacks,
     private val messages: ViewMessages = pluginMessages,
 ) {
-    private val header = JPanel(BorderLayout()).apply { isOpaque = false }
-    private val body = JPanel(BorderLayout()).apply { isOpaque = false }
+    /** 品牌色头部；不在滚动区里，色带贴着窗口边缘。 */
+    val header = ClarificationHeader(messages)
+    private val side = SideColumn()
+    // 内边距放在滚动内容上而不是滚动面板上：窗口边缘与内容之间始终留白，滚动条（New UI 下浮在内容上）落在留白里。
+    // 左栏贴着窗口左缘、上下通到头部和按钮栏（原型如此），留白各自在左栏和当前页里
+    private val body =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(BODY_PADDING_TOP, BODY_PADDING_LEFT, BODY_PADDING_BOTTOM, CONTENT_PADDING_H)
+        }
     private val content =
         FillViewportPanel().apply {
-            // 内边距放在滚动内容上而不是滚动面板上：窗口边缘与内容之间始终留白，滚动条（New UI 下浮在内容上）落在留白里
-            border = JBUI.Borders.empty(CONTENT_PADDING_V, CONTENT_PADDING_H)
-            add(header, BorderLayout.NORTH)
             add(body, BorderLayout.CENTER)
         }
 
-    /** 整个内容区放在滚动面板里：窗口缩小时内容滚动，底部按钮栏始终可见。 */
+    /** 当前页放在滚动面板里：窗口缩小时内容滚动，底部按钮栏始终可见。左栏不在这里面，不跟着滚。 */
     val component: JBScrollPane =
         JBScrollPane(content).apply {
             border = JBUI.Borders.empty()
             viewportBorder = null
             horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER
         }
+
+    /** 头部下方的整块：左栏（自己滚动）+ 当前页（[component]）。对话框把它放在头部下面。 */
+    val root: JPanel = SplitRoot(side, component)
 
     // ---- 重建计数（测试用） ----
     internal var headerRebuilds = 0
@@ -157,25 +189,31 @@ internal class ClarificationView(
         private set
 
     private var headerKey: Any? = null
+    private var sideKey: Any? = null
     private var renderedState: ClarificationState? = null
+    private var renderedRecord: ClarificationRecord = ClarificationRecord("")
+    private var chatAgent: AgentType? = null
 
     // ---- 各页保持的组件，供对话框读取输入与就地更新 ----
     private var inputArea: JBTextArea? = null
-    private var agentCombo: ComboBox<AgentType>? = null
+    internal var agentSegment: AgentSegment? = null
+        private set
     private var enabledAgentTypes: List<AgentType> = emptyList()
     private var defaultAgentType: AgentType? = null
     private var progressLabel: JBLabel? = null
     private var elapsedComment: JEditorPane? = null
+
     private var investigationKind = InvestigationKind.ROUND
     private var investigationStartedAt = 0L
     private var resultArea: JBTextArea? = null
 
     // ---- 提问页 ----
     private var drafts: BatchDrafts? = null
-    internal var tabs: JBTabbedPane? = null
+
+    /** 左栏的题目项：这一批每题一项，多题时最后一项是「我的回答」；不在提问页时为 null。 */
+    internal var navItems: List<NavItem>? = null
         private set
     private val questionArea = JPanel(BorderLayout()).apply { isOpaque = false }
-    private val unansweredIcon by lazy { EmptyIcon.create(AllIcons.General.GreenCheckmark) }
     internal var options: OptionWidgets? = null
         private set
     private var openAnswerArea: JBTextArea? = null
@@ -184,26 +222,33 @@ internal class ClarificationView(
     internal class OptionWidgets(val buttons: List<JToggleButton>, val otherButton: JToggleButton, val otherField: JBTextField)
 
     init {
-        // 数字键选择选项、←/→ 换标签：焦点在内容区任何位置（输入框除外）都可用
-        val map = component.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-        for (n in 1..9) {
-            map.put(KeyStroke.getKeyStroke(KeyEvent.VK_0 + n, 0), "imux.choose$n")
-            map.put(KeyStroke.getKeyStroke(KeyEvent.VK_NUMPAD0 + n, 0), "imux.choose$n")
-            component.actionMap.put("imux.choose$n", keyAction { if (!typingInText()) choose(n - 1) })
+        // 数字键选择选项、←/→ 换题：焦点在当前页或左栏任何位置（输入框除外）都可用。
+        // 两处都装：焦点在当前页时由当前页接，在左栏题目项上时由外层接
+        for (target in listOf(component, root)) {
+            val map = target.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+            for (n in 1..9) {
+                map.put(KeyStroke.getKeyStroke(KeyEvent.VK_0 + n, 0), "imux.choose$n")
+                map.put(KeyStroke.getKeyStroke(KeyEvent.VK_NUMPAD0 + n, 0), "imux.choose$n")
+                target.actionMap.put("imux.choose$n", keyAction { if (!typingInText()) choose(n - 1) })
+            }
+            installTabKeys(target)
         }
-        installTabKeys(component)
     }
 
     fun render(
         state: ClarificationState,
         record: ClarificationRecord,
         inputPrefill: String,
+        chatAgent: AgentType? = null,
     ) {
-        renderHeader(state, record)
+        this.chatAgent = chatAgent
+        renderedRecord = record
         val old = renderedState
         renderedState = state
+        renderHeader(state, record)
         if (!needsCenterRebuild(old, state)) {
             updateInPlace(state)
+            renderSide(state, record)
             return
         }
         centerRebuilds++
@@ -219,6 +264,7 @@ internal class ClarificationView(
             }
         body.removeAll()
         body.add(page, BorderLayout.CENTER)
+        renderSide(state, record)
         content.revalidate()
         content.repaint()
         if (state is ClarificationState.Asking) focusCurrent()
@@ -249,7 +295,7 @@ internal class ClarificationView(
     fun inputText(): String = inputArea?.text.orEmpty()
 
     /** 用户在输入页选的 Agent 类型；没有 combo（只有一种）或不在输入页时为 null。 */
-    fun selectedAgentType(): AgentType? = (agentCombo?.selectedItem as? AgentType) ?: defaultAgentType
+    fun selectedAgentType(): AgentType? = agentSegment?.selected ?: defaultAgentType
 
     /** 设置可用的 Agent 类型和默认选中项；由对话框在创建视图后调用。 */
     fun setAgentTypes(enabled: List<AgentType>, default: AgentType) {
@@ -274,10 +320,20 @@ internal class ClarificationView(
         selectTab((drafts?.tab ?: return) - 1)
     }
 
+    /** 换到第 [index] 题（等于题数时是「我的回答」）；只有一题、或已经停在那里时不动。 */
     fun selectTab(index: Int) {
-        val strip = tabs ?: return
-        if (index in 0 until strip.tabCount) strip.selectedIndex = index
+        val d = drafts ?: return
+        val items = navItems ?: return
+        if (index !in items.indices || index == d.tab) return
+        d.tab = index
+        items.forEachIndexed { i, item -> item.selected = i == index }
+        rebuildQuestionArea()
+        focusCurrent()
+        callbacks.askingPageChanged()
     }
+
+    /** 提问页当前停在第几项（测试用）；不在提问页时为 null。 */
+    internal fun currentTab(): Int? = drafts?.takeIf { renderedState is ClarificationState.Asking }?.tab
 
     private fun clearWidgets() {
         inputArea = null
@@ -285,7 +341,8 @@ internal class ClarificationView(
         elapsedComment = null
         resultArea = null
         drafts = null
-        tabs = null
+        navItems = null
+        agentSegment = null
         options = null
         openAnswerArea = null
         questionArea.removeAll()
@@ -298,79 +355,162 @@ internal class ClarificationView(
         }
     }
 
-    // ---- 头部：目标一行 ----
+    // ---- 头部：品牌色带 + 和谁聊 + 目标 + 四站进度 ----
+
+    /** 头部显示的智能体：对话已经开始就是选定的那个，输入页是分段切换当前选的。 */
+    private fun headerAgent(): AgentType = chatAgent ?: selectedAgentType() ?: AgentType.CLAUDE
 
     private fun renderHeader(state: ClarificationState, record: ClarificationRecord) {
-        val shown = state is ClarificationState.Investigating || state is ClarificationState.Asking || state is ClarificationState.Failed
-        val key: Any = if (shown) record.requirement else Unit
+        val agent = headerAgent()
+        val input = state is ClarificationState.Input
+        val goal = record.requirement.replace(Regex("\\s+"), " ").trim()
+        val result = state is ClarificationState.Result && state.origin == ContentOrigin.AGENT
+        val title =
+            when {
+                input -> messages.get("clarify.action.text")
+                result -> messages.get("clarify.header.result")
+                else -> messages.get("clarify.header.chat", agent.displayName)
+            }
+        val subtitle =
+            when {
+                input -> messages.get("clarify.input.comment")
+                result -> messages.get("clarify.header.result.sub", agent.displayName, record.history.size)
+                goal.isEmpty() -> messages.get("clarify.action.description")
+                else -> goal
+            }
+        val stage = stageOf(state)
+        val key = listOf(title, subtitle, agent, stage)
         if (key == headerKey) return
         headerKey = key
         headerRebuilds++
-        header.removeAll()
-        if (shown) header.add(headerPanel(record.requirement), BorderLayout.CENTER)
-        header.revalidate()
-        header.repaint()
+        header.update(title, subtitle, if (input || goal.isEmpty()) subtitle else requirementTooltip(record.requirement), agent, stage)
     }
 
-    private fun headerPanel(requirement: String): DialogPanel =
-        panel {
-            row {
-                cell(EllipsisLabel(messages.get("clarify.header.requirement", requirement.replace(Regex("\\s+"), " ").trim())))
-                    .applyToComponent { toolTipText = requirementTooltip(requirement) }
-                    .resizableColumn()
-                    .align(AlignX.FILL)
+    // ---- 左栏：上段这一批（固定）、下段已经定下（自己滚动） ----
+
+    private fun renderSide(state: ClarificationState, record: ClarificationRecord) {
+        val answered = record.recordedAnswers()
+        val batch = (state as? ClarificationState.Asking)?.batch
+        val agentName = headerAgent().displayName
+        val key = listOf(state::class, answered, batch, agentName, navItems)
+        if (key == sideKey) return
+        sideKey = key
+        // 上段「这一批」：固定不滚，当前要答的题永远看得见；还没有题时用占位行和一句话说明会出现什么
+        side.top.removeAll()
+        when {
+            state is ClarificationState.Asking && navItems != null -> {
+                side.top.add(sideHeading(messages.get("clarify.side.batch", state.batch.size)))
+                navItems!!.forEach(side.top::add)
             }
-            separator()
+            state is ClarificationState.Input -> sideEmptyBatch(messages.get("clarify.side.batch.empty.input", agentName), pending = false)
+            state is ClarificationState.Investigating ->
+                sideEmptyBatch(messages.get(if (answered.isEmpty()) "clarify.side.batch.empty.first" else "clarify.side.batch.empty.next", agentName), pending = true)
+            state is ClarificationState.Failed -> sideEmptyBatch(messages.get("clarify.side.batch.empty.failed"), pending = false)
+        }
+        side.top.isVisible = side.top.componentCount > 0
+        // 下段「已经定下 · N」：自己滚动；成果页列的是这份成果依据的回答
+        val title = messages.get(if (state is ClarificationState.Result || state is ClarificationState.Sending) "clarify.side.basis" else "clarify.side.answered")
+        side.bottomHeading.removeAll()
+        side.bottomHeading.add(sideHeading(if (answered.isEmpty()) title else "$title · ${answered.size}"))
+        side.list.removeAll()
+        if (answered.isEmpty()) {
+            side.list.add(sideNote(messages.get(if (state is ClarificationState.Input) "clarify.side.answered.empty.input" else "clarify.side.answered.empty")))
+        } else {
+            side.list.add(
+                panel {
+                    answered.forEach { line ->
+                        row {
+                            icon(AllIcons.General.GreenCheckmark).align(AlignY.TOP).gap(RightGap.SMALL)
+                            text(html(line), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL)
+                                .applyToComponent { font = JBFont.small(); foreground = UIUtil.getContextHelpForeground() }
+                        }.layout(RowLayout.PARENT_GRID)
+                    }
+                }.apply { isOpaque = false }.let(::indented),
+            )
+        }
+        side.refresh()
+    }
+
+    /** 上段还没有题时：三行虚线占位（思考中时淡淡带上品牌色）+ 一句说明。 */
+    private fun sideEmptyBatch(note: String, pending: Boolean) {
+        side.top.add(sideHeading(messages.get("clarify.side.batch.title")))
+        listOf(0.58, 0.44, 0.52).forEach { side.top.add(GhostRow(it, if (pending) ::accent else null)) }
+        side.top.add(sideNote(note))
+    }
+
+    private fun sideNote(text: String): JComponent =
+        indented(
+            panel { row { comment(html(text), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) } }.apply { isOpaque = false },
+        ).apply { border = JBUI.Borders.empty(6, SIDE_TEXT_INDENT, 0, SIDE_TEXT_INDENT) }
+
+    private fun sideHeading(text: String, top: Int = 0, plain: Boolean = false): JComponent =
+        indented(
+            JBLabel(text).apply {
+                font = if (plain) JBFont.label() else JBFont.small()
+                foreground = UIUtil.getContextHelpForeground()
+            },
+        ).apply { border = JBUI.Borders.empty(top, SIDE_TEXT_INDENT, 4, 0) }
+
+    private fun indented(c: JComponent): JPanel =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.emptyLeft(SIDE_TEXT_INDENT)
+            add(c, BorderLayout.CENTER)
         }
 
     // ---- 各状态的中间区域 ----
 
     private fun inputPage(prefill: String): DialogPanel {
-        val combo =
+        val segment =
             if (enabledAgentTypes.size > 1) {
-                ComboBox(enabledAgentTypes.toTypedArray()).apply {
-                    renderer = javax.swing.DefaultListCellRenderer().let { base ->
-                        javax.swing.ListCellRenderer<Any?> { list, value, index, sel, focus ->
-                            base.getListCellRendererComponent(list, value, index, sel, focus).also {
-                                if (value is AgentType) (it as? JLabel)?.text = value.displayName
-                            }
-                        }
-                    }
-                    selectedItem = defaultAgentType ?: enabledAgentTypes.first()
+                AgentSegment(enabledAgentTypes, defaultAgentType ?: enabledAgentTypes.first(), messages.get("clarify.input.agent.label")) {
+                    // 换了和谁聊，头部的色带、图标和左栏说明里的名字跟着换
+                    renderHeader(ClarificationState.Input, renderedRecord)
+                    renderSide(ClarificationState.Input, renderedRecord)
+                    callbacks.chatAgentChanged()
                 }
             } else null
-        agentCombo = combo
+        agentSegment = segment
+        // 说明写在头部副标题里，这里只留一行小标题、输入框和选智能体
         return panel {
-            row { label(messages.get("clarify.input.title")).bold() }
-            row { comment(messages.get("clarify.input.comment"), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) }
+            row { cell(fieldLabel(messages.get("clarify.input.title"))) }
             row { inputArea = multiline(prefill, 5).applyToComponent { emptyText.text = messages.get("clarify.input.placeholder") }.component }
                 .resizableRow()
-                .topGap(TopGap.SMALL)
-            if (combo != null) {
-                row {
-                    label(messages.get("clarify.input.agent.label"))
-                    cell(combo)
-                }
+            if (segment != null) {
+                row { cell(fieldLabel(messages.get("clarify.input.agent.label"))) }.topGap(TopGap.MEDIUM)
+                row { cell(segment).align(AlignX.FILL) }
             }
         }
     }
 
-    private fun investigatingPage(state: ClarificationState.Investigating, kind: InvestigationKind): DialogPanel {
+    /** 输入框上方的小标题：小一号的说明色文字。 */
+    private fun fieldLabel(text: String) =
+        JBLabel(text).apply {
+            font = JBFont.small()
+            foreground = UIUtil.getContextHelpForeground()
+        }
+
+    private fun investigatingPage(state: ClarificationState.Investigating, kind: InvestigationKind): JComponent {
         investigationKind = kind
         investigationStartedAt = state.startedAt
-        val label = EllipsisLabel("")
+        val label =
+            EllipsisLabel("").apply {
+                horizontalAlignment = SwingConstants.CENTER
+                // 进度多是读哪个文件、跑哪条命令，用等宽字
+                font = java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, JBFont.label().size)
+            }
         setProgress(label, state.progress)
         progressLabel = label
-        return panel {
-            row {
-                icon(AnimatedIcon.Default.INSTANCE).align(AlignY.TOP).gap(RightGap.SMALL)
-                elapsedComment =
-                    cell(label)
-                        .resizableColumn()
-                        .align(AlignX.FILL)
-                        .comment(elapsedText(System.currentTimeMillis()), MAX_LINE_LENGTH_WORD_WRAP)
-                        .comment
-            }
+        // 居中：和谁聊的图标块带品牌色光圈，下面一行进度、一行已用秒数
+        val column =
+            panel {
+                row { cell(ThinkingTile(::headerAgent)).align(AlignX.CENTER) }.bottomGap(BottomGap.SMALL)
+                row { cell(label).resizableColumn().align(AlignX.FILL) }
+                row { elapsedComment = comment(elapsedText(System.currentTimeMillis())).align(AlignX.CENTER).component }
+            }.apply { isOpaque = false }
+        return JPanel(GridBagLayout()).apply {
+            isOpaque = false
+            add(column, GridBagConstraints().apply { fill = GridBagConstraints.HORIZONTAL; weightx = 1.0 })
         }
     }
 
@@ -390,62 +530,36 @@ internal class ClarificationView(
         return messages.get(key, seconds)
     }
 
-    // ---- 提问页：标签条 + 当前题目（或提交页） ----
+    // ---- 提问页：左栏题目项 + 当前题目（或「我的回答」） ----
 
     private fun askingPage(state: ClarificationState.Asking): JComponent {
         val d = callbacks.draftsFor(state.batch)
         drafts = d
-        val page = JPanel(BorderLayout()).apply { isOpaque = false }
-        if (state.batch.size > 1) {
-            val strip = tabStrip(d)
-            tabs = strip
-            page.add(strip, BorderLayout.NORTH)
-            questionArea.border = JBUI.Borders.emptyTop(6)
-        } else {
-            d.tab = 0
-            questionArea.border = null
-        }
-        page.add(questionArea, BorderLayout.CENTER)
-        rebuildQuestionArea()
-        return page
-    }
-
-    private fun tabStrip(d: BatchDrafts): JBTabbedPane {
-        val strip = TabStrip()
-        for (q in d.batch) {
-            strip.addTab(truncateCodePoints(q.header, MAX_HEADER_CHARS), unansweredIcon, emptyTab(), headerTooltip(q))
-        }
-        // 提交页也占同样的图标位，各标签间距一致
-        strip.addTab(messages.get("clarify.question.review.tab"), unansweredIcon, emptyTab(), null)
-        d.batch.indices.forEach { updateTabMark(strip, d, it) }
-        d.tab = d.tab.coerceIn(0, d.batch.size)
-        strip.selectedIndex = d.tab
-        strip.addChangeListener {
-            val index = strip.selectedIndex
-            if (index >= 0 && index != d.tab) {
-                d.tab = index
-                rebuildQuestionArea()
-                focusCurrent()
-                callbacks.askingPageChanged()
+        // 左栏每题一项；多题时最后加「我的回答」，只有一题时直接提交、没有这一项
+        val multi = state.batch.size > 1
+        d.tab = if (multi) d.tab.coerceIn(0, d.batch.size) else 0
+        val questions =
+            d.batch.mapIndexed { i, q ->
+                NavItem((i + 1).toString(), truncateCodePoints(q.header, MAX_HEADER_CHARS), headerTooltip(q), ::accent) { selectTab(i) }
             }
-        }
-        return strip
+        val items = if (multi) questions + NavItem("≡", messages.get("clarify.question.review.tab"), null, ::accent) { selectTab(d.batch.size) } else questions
+        items.forEachIndexed { i, item -> item.selected = i == d.tab }
+        navItems = items
+        d.batch.indices.forEach { updateNavItem(d, it) }
+        rebuildQuestionArea()
+        return questionArea
     }
 
-    /** 标签条只要一行标签，内容区由下面的题目区域承担。 */
-    private fun emptyTab(): JComponent = JPanel().apply {
-        isOpaque = false
-        preferredSize = Dimension(0, 0)
-    }
+    private fun accent() = AgentBrand.accent(headerAgent())
 
-    /** 答过的题打 ✓；没答的放同样大小的空图标，标签不会因此左右跳动。 */
-    private fun updateTabMark(strip: JBTabbedPane, d: BatchDrafts, index: Int) {
+    /** 左栏这一题的编号圈与答案预览：答了染品牌色、写答了什么；没答写「默认」。 */
+    private fun updateNavItem(d: BatchDrafts, index: Int) {
+        val item = navItems?.getOrNull(index) ?: return
         val q = d.batch[index]
-        val icon = if (d.draftOf(q).toAnswer(q) != null) AllIcons.General.GreenCheckmark else unansweredIcon
-        if (strip.getIconAt(index) == icon) return
-        strip.setIconAt(index, icon)
-        // JBTabbedPane 用 JLabel 作标签组件显示标题，setIconAt 不会同步到它
-        (strip.getTabComponentAt(index) as? JLabel)?.icon = icon
+        val answer = d.draftOf(q).toAnswer(q)
+        item.answered = answer != null
+        item.setAnswer(if (answer != null) answerSummary(q, answer) else messages.get("clarify.side.unanswered"))
+        item.accessibleContext.accessibleDescription = item.answerLabel.text
     }
 
     private fun rebuildQuestionArea() {
@@ -466,19 +580,38 @@ internal class ClarificationView(
         val multi = question.multiSelect
         fun toggle(text: String): JToggleButton = if (multi) JBCheckBox(text) else JBRadioButton(text)
         val buttons =
-            question.options.mapIndexed { i, option ->
+            question.options.map { option ->
                 val label = truncateCodePoints(option.label, LABEL_CHARS)
-                val text = "${i + 1}. " + if (option.recommended) messages.get("clarify.question.recommended", label) else label
-                toggle(text).apply {
+                toggle(label).apply {
                     if (label != option.label) toolTipText = option.label
                     isSelected = option.id in draft.picked
+                    isOpaque = false
+                    // 推荐在旁边的小签上，读屏照旧念出来
+                    if (option.recommended) accessibleContext.accessibleName = messages.get("clarify.question.recommended", label)
                 }
             }
-        val otherButton = toggle("${question.options.size + 1}. " + messages.get("clarify.question.other")).apply { isSelected = draft.other }
-        val otherField = JBTextField(draft.otherText)
+        val otherButton =
+            toggle(messages.get("clarify.question.other")).apply {
+                isSelected = draft.other
+                isOpaque = false
+                foreground = UIUtil.getContextHelpForeground()
+            }
+        // 「其他」的输入框不带框，嵌在虚线卡片里，空着时写提示
+        val otherField =
+            JBTextField(draft.otherText).apply {
+                border = JBUI.Borders.empty()
+                isOpaque = false
+                emptyText.text = messages.get("clarify.question.other.placeholder")
+            }
+        // 单选题的互斥：原来由 UI DSL 的按钮组负责，选项改成各自一张卡片后在这里建组
+        if (!multi) ButtonGroup().apply { (buttons + otherButton).forEach(::add) }
+        val cards =
+            question.options.mapIndexed { i, option -> optionCard(buttons[i], option.description, option.recommended, i + 1) } +
+                optionCard(otherButton, null, false, question.options.size + 1, otherField)
 
         fun changed() {
-            tabs?.let { updateTabMark(it, d, d.tab) }
+            updateNavItem(d, d.tab)
+            cards.forEach(JComponent::repaint)
         }
         buttons.forEachIndexed { i, button ->
             val id = question.options[i].id
@@ -518,18 +651,10 @@ internal class ClarificationView(
         val fallback = question.fallback
         return panel {
             questionHeading(question)
-            // 单选题放进 UI DSL 的按钮组（互斥由它负责），多选题是独立的复选框
-            val optionRows: Panel.() -> Unit = {
-                question.options.forEachIndexed { i, option ->
-                    row { cell(buttons[i]).comment(html(option.description), MAX_LINE_LENGTH_WORD_WRAP) }
-                        .topGap(if (i == 0) TopGap.SMALL else TopGap.NONE)
-                }
-                row {
-                    cell(otherButton).gap(RightGap.SMALL)
-                    cell(otherField).resizableColumn().align(AlignX.FILL)
-                }
-            }
-            if (multi) optionRows() else buttonsGroup(init = optionRows)
+            // 卡片之间留一道窄缝：DSL 的行距最小一档也嫌宽，卡片放进一列竖排
+            val column = JPanel(VerticalLayout(JBUI.scale(7))).apply { isOpaque = false }
+            cards.forEach(column::add)
+            row { cell(column).resizableColumn().align(AlignX.FILL) }.topGap(TopGap.SMALL)
             if (fallback.isNotBlank()) {
                 row { comment(html(messages.get("clarify.question.unanswered", fallback)), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) }
                     .topGap(TopGap.SMALL)
@@ -537,12 +662,120 @@ internal class ClarificationView(
         }
     }
 
+    /** 选项按钮里文字的起点：复选框用平台的计算；单选按钮按同样的算法（左内边距 + 图标宽 + 图标与文字间距）。 */
+    private fun textOffset(button: JToggleButton): Int =
+        if (button is JBCheckBox) UIUtil.getCheckBoxTextHorizontalOffset(button)
+        else button.insets.left + (UIManager.getIcon("RadioButton.icon")?.iconWidth ?: JBUI.scale(16)) + button.iconTextGap
+
+    /**
+     * 按钮栏左边的键盘提示（键帽 + 说明）：输入页可换智能体时是 ←/→ 换智能体；提问页是数字键选、多题时 ←/→ 换题；
+     * 「我的回答」和其他页没有。
+     */
+    fun keyHints(): List<KeyHint> {
+        val state = renderedState
+        if (state is ClarificationState.Input) return if (agentSegment != null) listOf(KeyHint(listOf("←", "→"), messages.get("clarify.hint.agent"))) else emptyList()
+        val d = drafts?.takeIf { state is ClarificationState.Asking } ?: return emptyList()
+        if (d.tab >= d.batch.size) return emptyList()
+        val q = d.batch[d.tab]
+        val hints = mutableListOf<KeyHint>()
+        if (q.kind == QuestionKind.CHOICE) hints += KeyHint(listOf("1–${q.options.size + 1}"), messages.get("clarify.hint.pick"))
+        // 开放题在输入框里打字，←/→ 是移动光标，不提示换题
+        if (d.batch.size > 1 && q.kind == QuestionKind.CHOICE) hints += KeyHint(listOf("←", "→"), messages.get("clarify.hint.question"))
+        return hints
+    }
+
+    /**
+     * 一个选项的卡片：选中时铺品牌色淡底、描品牌色边；「其他」那张是虚线边、带输入框。
+     * 点卡片空白处或说明文字等于点选项本身；右边是它的数字键。
+     */
+    private fun optionCard(button: JToggleButton, description: String?, recommended: Boolean, key: Int, field: JBTextField? = null): RoundedBox {
+        val card =
+            RoundedBox(
+                tint = { if (button.isSelected) ColorUtil.withAlpha(accent(), 0.13) else null },
+                outline = { if (button.isSelected) ColorUtil.withAlpha(accent(), 0.75) else JBColor.border() },
+                dashed = field != null,
+            )
+        card.border = JBUI.Borders.empty(OPTION_PADDING_V, 12, OPTION_PADDING_V, 10)
+        // 单选按钮不能放进 UI DSL 的单元格（DSL 要求它属于 DSL 自己的按钮组），卡片用普通布局摆
+        val top =
+            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(button, BorderLayout.WEST)
+                when {
+                    field != null -> add(field, BorderLayout.CENTER)
+                    recommended ->
+                        add(
+                            JPanel(BorderLayout()).apply {
+                                isOpaque = false
+                                add(
+                                    JBLabel(messages.get("clarify.question.recommended.tag")).apply {
+                                        font = JBFont.small()
+                                        foreground = accent()
+                                        border = JBUI.Borders.compound(RoundedLineBorder(ColorUtil.withAlpha(accent(), 0.55), JBUI.scale(6)), JBUI.Borders.empty(0, 5))
+                                    },
+                                    BorderLayout.WEST,
+                                )
+                            },
+                            BorderLayout.CENTER,
+                        )
+                }
+            }
+        val inner =
+            JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(top, BorderLayout.NORTH)
+                if (description != null) {
+                    add(
+                        panel { row { comment(html(description), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) } }.apply {
+                            isOpaque = false
+                            // 说明与选项文字对齐
+                            border = JBUI.Borders.emptyLeft(textOffset(button))
+                        },
+                        BorderLayout.CENTER,
+                    )
+                }
+            }
+        card.add(inner, BorderLayout.CENTER)
+        // 右侧数字键帽，竖直居中
+        card.add(
+            JPanel(GridBagLayout()).apply {
+                isOpaque = false
+                border = JBUI.Borders.emptyLeft(8)
+                add(keyBadge(key.toString(), UIUtil.getContextHelpForeground()))
+            },
+            BorderLayout.EAST,
+        )
+        val click =
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (!button.isSelected || button is JBCheckBox) button.doClick()
+                }
+            }
+        tree(card).filter { (it !== button && it !is JTextComponent) || it is JEditorPane }.forEach { it.addMouseListener(click) }
+        return card
+    }
+
     private fun Panel.questionHeading(question: Question) {
         if (question.context.isNotBlank()) {
-            row { text(html(question.context), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) }
+            row { cell(contextNote(question.context)).resizableColumn().align(AlignX.FILL) }.bottomGap(BottomGap.SMALL)
         }
         row { text(html(question.text), MAX_LINE_LENGTH_WORD_WRAP).bold().resizableColumn().align(AlignX.FILL) }
     }
+
+    /** 对话者的看法：一张带它图标的圆角卡片，和下面要你回答的问题分开。 */
+    private fun contextNote(context: String): RoundedBox =
+        RoundedBox(tint = { SIDE_BACKGROUND }, outline = { JBColor.border() }).apply {
+            border = JBUI.Borders.empty(10, 12)
+            add(
+                panel {
+                    row {
+                        icon(AgentIcons.forAgent(headerAgent())).align(AlignY.TOP).gap(RightGap.SMALL)
+                        text(html(context), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL)
+                    }
+                }.apply { isOpaque = false },
+                BorderLayout.CENTER,
+            )
+        }
 
     private fun openQuestionPanel(d: BatchDrafts, question: Question): DialogPanel =
         panel {
@@ -554,7 +787,7 @@ internal class ClarificationView(
                     document.addDocumentListener(object : DocumentAdapter() {
                         override fun textChanged(e: DocumentEvent) {
                             draft.text = text
-                            tabs?.let { updateTabMark(it, d, d.tab) }
+                            updateNavItem(d, d.tab)
                         }
                     })
                 }
@@ -570,15 +803,19 @@ internal class ClarificationView(
     /** 提交页：逐题列出回答，点标签回到那一题修改。 */
     private fun reviewPanel(d: BatchDrafts): DialogPanel =
         panel {
-            row { label(messages.get("clarify.review.title")).bold() }
+            row { label(messages.get("clarify.review.batch.title")).bold() }
             row { comment(messages.get("clarify.review.comment"), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) }
             d.batch.forEachIndexed { i, q ->
                 val answer = d.draftOf(q).toAnswer(q)
                 row {
+                    // 题目名是品牌色的链接，点了回到那一题
                     link(truncateCodePoints(q.header, MAX_HEADER_CHARS)) { selectTab(i) }
                         .align(AlignY.TOP)
                         .gap(RightGap.SMALL)
-                        .applyToComponent { toolTipText = headerTooltip(q) }
+                        .applyToComponent {
+                            toolTipText = headerTooltip(q)
+                            foreground = accent()
+                        }
                     if (answer != null) {
                         text(html(answerSummary(q, answer)), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL)
                     } else {
@@ -605,7 +842,8 @@ internal class ClarificationView(
         }
         val w = options
         if (w == null) {
-            tabs?.requestFocusInWindow()
+            // 「我的回答」页：焦点落在第一个题目链接上，←/→ 和回车照样能用
+            (tree(questionArea).firstOrNull { it is AbstractButton && it.isFocusable && it.isShowing } ?: component).requestFocusInWindow()
             return
         }
         ((w.buttons + w.otherButton).firstOrNull { it.isSelected } ?: w.buttons.firstOrNull())?.requestFocusInWindow()
@@ -679,8 +917,9 @@ internal class ClarificationView(
 
     private fun resultPage(state: ClarificationState.Result): DialogPanel =
         panel {
-            row { label(messages.get(if (state.origin == ContentOrigin.NOTES) "clarify.notes.title" else "clarify.result.title")).bold() }
+            // 讨论成果的标题在头部；待整理的记录不是成果，正文里写明
             if (state.origin == ContentOrigin.NOTES) {
+                row { label(messages.get("clarify.notes.title")).bold() }
                 row { comment(messages.get("clarify.notes.hint"), MAX_LINE_LENGTH_WORD_WRAP).resizableColumn().align(AlignX.FILL) }
             }
             if (state.comparisonFailed) {
@@ -712,24 +951,41 @@ internal class ClarificationView(
                 FailureReason.PROTOCOL -> messages.get("clarify.failed.protocol")
                 FailureReason.AGENT_ERROR -> messages.get("clarify.failed.error", state.detail)
             }
+        val inner =
+            panel {
+                row {
+                    icon(AllIcons.General.Warning).align(AlignY.TOP).gap(RightGap.SMALL)
+                    text(html(message), MAX_LINE_LENGTH_WORD_WRAP)
+                        .bold()
+                        .resizableColumn()
+                        .align(AlignX.FILL)
+                        .applyToComponent { foreground = JBUI.CurrentTheme.Label.warningForeground() }
+                        .comment(messages.get("clarify.failed.hint.agent", headerAgent().displayName), MAX_LINE_LENGTH_WORD_WRAP)
+                }.layout(RowLayout.PARENT_GRID)
+                state.raw?.let { raw ->
+                    // 第一列留空，链接与上面的文字对齐
+                    row {
+                        cell()
+                        link(messages.get("clarify.failed.raw.agent", headerAgent().displayName)) { callbacks.showAgentOutput(raw) }
+                    }.layout(RowLayout.PARENT_GRID)
+                }
+            }.apply { isOpaque = false }
+        // 失败说明放进与平台提示条同色的警告卡片
         return panel {
             row {
-                icon(AllIcons.General.Warning).align(AlignY.TOP).gap(RightGap.SMALL)
-                text(html(message), MAX_LINE_LENGTH_WORD_WRAP)
-                    .resizableColumn()
-                    .align(AlignX.FILL)
-                    .comment(messages.get("clarify.failed.hint"), MAX_LINE_LENGTH_WORD_WRAP)
-            }.layout(RowLayout.PARENT_GRID)
-            state.raw?.let { raw ->
-                // 第一列留空，链接与上面的文字对齐
-                row {
-                    cell()
-                    link(messages.get("clarify.failed.raw")) { callbacks.showAgentOutput(raw) }
-                }.layout(RowLayout.PARENT_GRID)
+                cell(
+                    RoundedBox(tint = { JBUI.CurrentTheme.Banner.WARNING_BACKGROUND }, outline = { JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR }).apply {
+                        border = JBUI.Borders.empty(12, 14)
+                        add(inner, BorderLayout.CENTER)
+                    },
+                ).resizableColumn().align(AlignX.FILL)
             }
         }
     }
 }
+
+/** 按钮栏左边的一条键盘提示：几个键帽和一句说明。 */
+internal data class KeyHint(val keys: List<String>, val text: String)
 
 /** 调查的种类：决定已用时间后面的说明。 */
 internal enum class InvestigationKind { FIRST_ROUND, ROUND }
@@ -754,7 +1010,8 @@ private const val MAX_PATH_CHARS = 48
 
 /** 内容区的内边距（未缩放）：与原生对话框按钮栏的左右留白一致。 */
 internal const val CONTENT_PADDING_H = 16
-internal const val CONTENT_PADDING_V = 10
+
+private fun tree(c: Component): List<Component> = listOf(c) + ((c as? Container)?.components?.flatMap(::tree) ?: emptyList())
 
 /** 交给 UI DSL 的文字按 HTML 显示：转义并保留换行。 */
 private fun html(text: String): String = StringUtil.escapeXmlEntities(text).replace("\n", "<br>")
@@ -801,30 +1058,120 @@ private class FillViewportPanel : JPanel(BorderLayout()), Scrollable {
 }
 
 /**
- * 只用作标签条的 [JBTabbedPane]（各标签的内容都是空的，题目区域在它下面）。标签多或窗口窄时折成多行，不截断；
- * 平台算首选高度时按"内容宽度"（这里是 0）折行，会多出一大片空白，所以首选高度改按当前宽度下标签实际占的高度，
- * 宽度变了再重新布局一次。
+ * 头部下方的整块：左栏 + 当前页的滚动面板。窗口窄于 [SIDE_MIN_CONTENT_WIDTH] 时左栏让出位置。
+ * 左栏与当前页各自滚动：当前页往下滚时左栏不动。
  */
-private class TabStrip : JBTabbedPane() {
-    private var laidOutWidth = -1
-
+private class SplitRoot(private val side: SideColumn, center: JComponent) : JPanel(BorderLayout()) {
     init {
-        tabLayoutPolicy = WRAP_TAB_LAYOUT
-        addComponentListener(
-            object : java.awt.event.ComponentAdapter() {
-                override fun componentResized(e: java.awt.event.ComponentEvent) {
-                    if (width != laidOutWidth) revalidate()
-                }
-            },
-        )
+        isOpaque = false
+        add(side, BorderLayout.WEST)
+        add(center, BorderLayout.CENTER)
     }
 
-    override fun getPreferredSize(): Dimension {
-        val natural = super.getPreferredSize()
-        if (width <= 0 || tabCount == 0) return natural
-        laidOutWidth = width
-        val bottom = (0 until tabCount).maxOf { i -> getBoundsAt(i)?.let { it.y + it.height } ?: 0 }
-        return Dimension(natural.width, bottom + insets.bottom + JBUI.scale(1))
+    override fun doLayout() {
+        val show = width == 0 || width >= JBUI.scale(SIDE_MIN_CONTENT_WIDTH)
+        if (side.isVisible != show) side.isVisible = show
+        super.doLayout()
     }
 }
 
+/**
+ * 左栏：固定宽度、深一档底色、右边一条分隔线。上段 [top]（这一批）固定不滚、底色浅一档；
+ * 下段是 [bottomHeading]（已经定下 · N）加独立滚动的 [list]，内容多时自己出滚动条，底部渐隐提示下面还有。
+ */
+private class SideColumn : JPanel(BorderLayout()) {
+    val top = JPanel(VerticalLayout(JBUI.scale(2))).apply {
+        isOpaque = true
+        background = UIUtil.getPanelBackground()
+        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(14, SIDE_PADDING, 14, SIDE_PADDING))
+    }
+    val bottomHeading = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(12, SIDE_PADDING, 0, SIDE_PADDING)
+    }
+    val list = ScrollColumn().apply { border = JBUI.Borders.empty(0, SIDE_PADDING, 12, SIDE_PADDING) }
+    private val scroll =
+        JBScrollPane(list).apply {
+            border = JBUI.Borders.empty()
+            viewportBorder = null
+            isOpaque = false
+            viewport.isOpaque = false
+            horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+            viewport.addChangeListener { this@SideColumn.repaint() }
+        }
+
+    init {
+        isOpaque = true
+        background = SIDE_BACKGROUND
+        border = JBUI.Borders.customLineRight(JBColor.border())
+        add(top, BorderLayout.NORTH)
+        add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(bottomHeading, BorderLayout.NORTH)
+            add(scroll, BorderLayout.CENTER)
+        }, BorderLayout.CENTER)
+    }
+
+    fun refresh() {
+        revalidate()
+        repaint()
+    }
+
+    /** 下段还有没露出来的内容时，在底边画一道渐隐，看得出能往下滚。 */
+    override fun paintChildren(g: Graphics) {
+        super.paintChildren(g)
+        val vp = scroll.viewport
+        val view = vp.view ?: return
+        if (vp.viewPosition.y + vp.height >= view.height) return
+        val r = SwingUtilities.convertRectangle(vp.parent, vp.bounds, this)
+        val h = JBUI.scale(30)
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.paint = GradientPaint(0f, (r.y + r.height - h).toFloat(), ColorUtil.withAlpha(SIDE_BACKGROUND, 0.0), 0f, (r.y + r.height).toFloat(), SIDE_BACKGROUND)
+            g2.fillRect(r.x, r.y + r.height - h, r.width, h)
+        } finally {
+            g2.dispose()
+        }
+    }
+
+    override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(SIDE_WIDTH), super.getPreferredSize().height)
+
+    override fun getMinimumSize(): Dimension = Dimension(JBUI.scale(SIDE_WIDTH), 0)
+}
+
+/** 左栏下段滚动区里的一列：宽度跟随视口，文字按左栏宽度换行。 */
+private class ScrollColumn : JPanel(VerticalLayout(JBUI.scale(2))), Scrollable {
+    init {
+        isOpaque = false
+    }
+
+    override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+
+    override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int = JBUI.scale(16)
+
+    override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int = visibleRect.height
+
+    override fun getScrollableTracksViewportWidth(): Boolean = true
+
+    override fun getScrollableTracksViewportHeight(): Boolean = false
+}
+
+/**
+ * 左栏宽度与显示它需要的最小内容宽度（未缩放）。左栏两侧留 [SIDE_PADDING]：题目项的选中底色从这里开始，
+ * 小标题和回答再缩进一档，与题目项里的编号圈对齐在 16。
+ */
+private const val SIDE_WIDTH = 206
+private const val SIDE_PADDING = 8
+private const val SIDE_TEXT_INDENT = 8
+internal const val SIDE_MIN_CONTENT_WIDTH = 580
+
+/** 当前页的留白（未缩放）；右边与窗口边缘的留白用 [CONTENT_PADDING_H]。 */
+private const val BODY_PADDING_TOP = 18
+private const val BODY_PADDING_LEFT = 22
+private const val BODY_PADDING_BOTTOM = 12
+
+/** 选项卡片的上下内边距（未缩放）。 */
+private const val OPTION_PADDING_V = 9
+
+/** 左栏与看法卡片的底色：比面板深一档，随主题变。 */
+private val SIDE_BACKGROUND = JBColor.lazy { ColorUtil.darker(UIUtil.getPanelBackground(), 1) }

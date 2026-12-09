@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.util.ui.JBUI
+import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
@@ -45,6 +46,9 @@ internal class ClarificationDialog(
 
     private val actions: Map<BarButton, BarAction> = (LEFT_ORDER + RIGHT_ORDER).associateWith { BarAction(it) }
     private val buttonPanels = mutableListOf<JPanel>()
+
+    /** 按钮栏左边的键盘提示（键帽 + 说明），随所在页更新；要在 init() 建按钮栏之前就有。 */
+    private val hintPanel = keyHintPanel()
     private var lastBar: ButtonBar? = null
     private var shown: ClarificationState = ClarificationState.Input
     private var shownRecord: ClarificationRecord = flow.record
@@ -65,7 +69,25 @@ internal class ClarificationDialog(
 
     override fun createButtonsPanel(buttons: List<JButton>): JPanel = super.createButtonsPanel(buttons).also { buttonPanels += it }
 
-    override fun createCenterPanel(): JComponent = view.component
+    /** 主操作画成品牌色：发送用会话里那个智能体的颜色（交给它），其余用陪聊的智能体的颜色。 */
+    override fun createJButtonForAction(action: Action): JButton =
+        BrandDefaultButton(action) { if ((action as? BarAction)?.button == BarButton.SEND) defaultAgentType else chatAgent() }
+
+    private fun chatAgent(): AgentType = flow.chosenAgentType() ?: view.selectedAgentType() ?: defaultAgentType
+
+    override fun createSouthAdditionalPanel(): JPanel = hintPanel
+
+    private fun updateHints() = fillKeyHints(hintPanel, view.keyHints())
+
+    /** 品牌色头部贴着窗口边缘放在上方，下面是左栏和可滚动的当前页（两边各自滚动）。 */
+    override fun createCenterPanel(): JComponent =
+        JPanel(BorderLayout()).apply {
+            add(view.header, BorderLayout.NORTH)
+            add(view.root, BorderLayout.CENTER)
+        }
+
+    /** 紧凑样式：内容区不加窗口内边距（头部色带才能贴边），按钮栏上方有一条分隔线、自带留白。 */
+    override fun getStyle(): DialogStyle = DialogStyle.COMPACT
 
     /**
      * 打开时算一次的初始尺寸（之后不随状态变化改窗口大小，免得窗口跳来跳去）：宽 [INITIAL_WIDTH]，
@@ -110,8 +132,10 @@ internal class ClarificationDialog(
     private fun render() {
         shown = flow.state
         shownRecord = flow.record
-        view.render(shown, shownRecord, shownRecord.requirement)
+        view.render(shown, shownRecord, shownRecord.requirement, flow.chosenAgentType())
         updateButtons()
+        updateHints()
+        buttonPanels.forEach(JPanel::repaint)
         updateTitle()
     }
 
@@ -155,19 +179,27 @@ internal class ClarificationDialog(
         }
     }
 
-    private inner class BarAction(private val button: BarButton) : AbstractAction(ImuxBundle.message(button.labelKey)) {
+    /** 发送写明交给谁：讨论成果交给这个会话终端里的智能体，它不一定是陪你聊的那个。 */
+    // 用平台的 DialogWrapperAction：窗口已关、或上一次还在执行时不再响应（连点不会发两次）。
+    // 按钮是自己画的品牌色按钮，平台给普通动作包的那层防重入不在了，靠它补上
+    private inner class BarAction(val button: BarButton) : DialogWrapperAction(barLabel(button, defaultAgentType)) {
         init {
             putValue(MAC_ACTION_ORDER, MAC_ORDER_PRIMARY)
         }
 
-        override fun actionPerformed(e: ActionEvent) = perform(button)
+        override fun doAction(e: ActionEvent) = perform(button)
     }
 
     private inner class ViewCallbacks : ClarificationViewCallbacks {
         override fun draftsFor(batch: List<Question>): BatchDrafts =
             flow.drafts?.takeIf { it.batch == batch } ?: BatchDrafts(batch).also { flow.drafts = it }
 
-        override fun askingPageChanged() = updateButtons()
+        override fun chatAgentChanged() = buttonPanels.forEach(JPanel::repaint)
+
+        override fun askingPageChanged() {
+            updateButtons()
+            updateHints()
+        }
 
         override fun resultEdited(text: String) {
             flow.editResult(text)
@@ -246,6 +278,10 @@ internal fun closeNeedsConfirmation(
 /** 初始高度：内容高度加窗口其余部分，限制在 [MIN_INITIAL_HEIGHT]～[MAX_INITIAL_HEIGHT]（缩放后）。 */
 internal fun initialHeight(contentHeight: Int, restOfWindow: Int): Int =
     (contentHeight + restOfWindow).coerceIn(JBUI.scale(MIN_INITIAL_HEIGHT), JBUI.scale(MAX_INITIAL_HEIGHT))
+
+/** 按钮文字；「发送」写明交给哪个智能体。 */
+internal fun barLabel(button: BarButton, sessionAgent: AgentType): String =
+    if (button == BarButton.SEND) ImuxBundle.message("clarify.result.send.to", sessionAgent.displayName) else ImuxBundle.message(button.labelKey)
 
 /** 底部按钮栏的按钮。 */
 internal enum class BarButton(val labelKey: String) {

@@ -29,7 +29,9 @@ class ClarificationDialogSourceTest {
         assertTrue("隐藏而不是禁用", update.contains(".isVisible = button in visible"))
         assertFalse("不靠禁用按钮表达不可用", update.contains("isEnabled"))
         assertTrue("切换默认按钮，没有默认按钮时清空", update.contains("rootPane?.defaultButton = bar.default?.let(::buttonOf)"))
-        assertTrue("换标签时更新按钮栏", dialog.normalized.contains("override fun askingPageChanged() = updateButtons()"))
+        val changed = dialog.bodyAfter("override fun askingPageChanged()", '{')
+        assertTrue("换题时更新按钮栏", changed.contains("updateButtons()"))
+        assertTrue("换题时更新键盘提示", changed.contains("updateHints()"))
     }
 
     @Test
@@ -57,12 +59,28 @@ class ClarificationDialogSourceTest {
     }
 
     @Test
-    fun `标签条用平台的 JBTabbedPane，内容区用 UI DSL 且没有写死颜色`() {
-        assertTrue(view.normalized.contains("JBTabbedPane()"))
+    fun `内容区用 UI DSL，已答用官方图标，颜色只取品牌色与主题色`() {
         assertTrue(view.normalized.contains("import com.intellij.ui.dsl.builder.panel"))
-        assertTrue("已答标记用官方图标", view.normalized.contains("AllIcons.General.GreenCheckmark"))
+        assertTrue("你答过的用官方图标", view.normalized.contains("AllIcons.General.GreenCheckmark"))
+        assertTrue("强调色来自品牌色", view.normalized.contains("AgentBrand.accent("))
         assertFalse("不写死颜色", view.normalized.contains("Color("))
         assertFalse("不写死颜色", view.normalized.contains("JBColor("))
+        assertFalse("不再用标签页换题", view.normalized.contains("JBTabbedPane"))
+    }
+
+    @Test
+    fun `按钮动作用平台的 DialogWrapperAction，窗口已关或上一次还在执行时不再响应`() {
+        assertTrue(dialog.normalized.contains("private inner class BarAction(val button: BarButton) : DialogWrapperAction("))
+        assertTrue(dialog.normalized.contains("override fun doAction(e: ActionEvent) = perform(button)"))
+    }
+
+    @Test
+    fun `品牌色头部贴边放在内容区上方，窗口用紧凑样式`() {
+        val center = dialog.bodyAfter("override fun createCenterPanel()", '{')
+        assertTrue("头部在上", center.contains("add(view.header, BorderLayout.NORTH)"))
+        assertTrue("左栏和当前页在中间", center.contains("add(view.root, BorderLayout.CENTER)"))
+        assertTrue("紧凑样式：内容不加窗口内边距", dialog.normalized.contains("override fun getStyle(): DialogStyle = DialogStyle.COMPACT"))
+        assertTrue("头部用陪聊的智能体", dialog.normalized.contains("view.render(shown, shownRecord, shownRecord.requirement, flow.chosenAgentType())"))
     }
 
     @Test

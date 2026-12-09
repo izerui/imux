@@ -14,6 +14,17 @@ class ClarificationDialogHelpersTest {
     private fun q(id: String, multi: Boolean = false) =
         Question(id, "H$id", "Q$id", multi, listOf(ChoiceOption("a", "A", "DA", true), ChoiceOption("b", "B", "DB", false)))
 
+    // ---- 按钮文字 ----
+
+    @Test
+    fun `发送按钮写明交给会话里的智能体，其他按钮照旧`() {
+        val claude = com.github.izerui.imux.model.AgentType.CLAUDE
+        val codex = com.github.izerui.imux.model.AgentType.CODEX
+        assertEquals(com.github.izerui.imux.ImuxBundle.message("clarify.result.send.to", "Claude Code"), barLabel(BarButton.SEND, claude))
+        assertTrue("写的是会话里的 Codex", barLabel(BarButton.SEND, codex).contains("Codex"))
+        assertEquals(com.github.izerui.imux.ImuxBundle.message("clarify.retry"), barLabel(BarButton.RETRY, codex))
+    }
+
     // ---- requirementTooltip ----
 
     @Test

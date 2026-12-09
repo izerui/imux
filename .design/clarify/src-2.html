@@ -1,0 +1,82 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>先聊再做 · 方向二 对话流</title>
+<style>{{CSS}}
+#win{width:700px;height:640px;display:flex;flex-direction:column}
+.top{position:relative;height:46px;display:flex;align-items:center;gap:10px;padding:0 14px 0 0;border-bottom:1px solid #393B40;flex:none;overflow:hidden}
+.top .band{width:64px;align-self:stretch;background:var(--g);clip-path:polygon(0 0,100% 0,72% 100%,0 100%);display:flex;align-items:center;padding-left:14px}
+.top .band img{width:20px;height:20px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.top b{font-size:13px}.top .mut{font-size:12px}
+.stream{flex:1;overflow:hidden;padding:18px 22px 10px;display:flex;flex-direction:column;gap:14px;position:relative}
+.me{align-self:flex-end;max-width:78%;background:#2E436E;border-radius:12px 12px 3px 12px;padding:9px 13px;line-height:1.6;color:#DFE1E5}
+.me .who{font-size:11px;color:#8FA9DD;margin-bottom:3px}
+.ag{display:flex;gap:10px;align-items:flex-start}
+.av{width:28px;height:28px;border-radius:8px;flex:none;background:#2B2D30;border:1px solid color-mix(in srgb,var(--c) 65%,transparent);display:flex;align-items:center;justify-content:center}
+.av img{width:16px;height:16px}
+.ab{flex:1;min-width:0}
+.ab .who{font-size:11px;color:#868A91;margin-bottom:4px}
+.said{color:#BCBEC4;line-height:1.65}
+.qa{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12.5px;padding:8px 12px;border-radius:8px;background:#26282B;border:1px solid #34363A}
+.qa .h{color:#868A91}.qa .a{color:#DFE1E5}
+.qa .a::before{content:"你：";color:#6F737A}
+.card{border:1px solid color-mix(in srgb,var(--c) 45%,#393B40);border-radius:10px;overflow:hidden;background:#27292C}
+.qc{padding:12px 14px;border-top:1px solid #34363A}
+.qc:first-child{border-top:none}
+.qc .qt{font-weight:600;line-height:1.5;margin-bottom:8px;display:flex;gap:8px}
+.qc .qt .n{color:var(--c);flex:none}
+.row{display:flex;gap:9px;align-items:flex-start;padding:5px 6px;border-radius:6px;margin-left:16px}
+.row.on{background:color-mix(in srgb,var(--c) 13%,transparent)}
+.row .r{width:15px;height:15px;border-radius:50%;border:1.5px solid #6F737A;flex:none;margin-top:2px;box-sizing:border-box}
+.row.multi .r{border-radius:4px}
+.row.on .r{border:5px solid var(--c)}
+.row.multi.on .r{border:none;background:var(--c);position:relative}
+.row.multi.on .r::after{content:"";position:absolute;left:4px;top:3.5px;width:7px;height:3.5px;border-left:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:rotate(-45deg)}
+.row .l{color:#DFE1E5}.row .ds{color:#868A91;font-size:12px}
+.rec{font-size:11px;color:var(--c);margin-left:6px}
+.qc .fb{margin:6px 0 0 22px;font-size:11.5px;color:#6F737A}
+.qc.dim{opacity:.62}
+.composer{flex:none;border-top:1px solid #393B40;padding:10px 14px;display:flex;align-items:center;gap:10px;background:#2B2D30}
+.composer .st{font-size:12px;color:#868A91;flex:1}
+.btn.pri{background:var(--c);border-color:var(--c);color:var(--ink)}
+.typing{display:flex;gap:4px;align-items:center;height:18px}
+.typing i{width:6px;height:6px;border-radius:50%;background:var(--c);opacity:.4}
+.typing i:nth-child(2){opacity:.7}.typing i:nth-child(3){opacity:1}
+.mono{font-family:"JetBrains Mono",Menlo,monospace;font-size:12px;color:#9DA0A8}
+.fade{position:absolute;left:0;right:0;top:0;height:28px;background:linear-gradient(#2B2D30,transparent);pointer-events:none}
+.inbox{flex:none;border-top:1px solid #393B40;padding:12px 14px;background:#2B2D30}
+.inbox textarea{height:84px}
+.chips{display:flex;gap:6px;align-items:center;margin-top:10px;font-size:12px;color:#868A91}
+.chips span{display:flex;gap:6px;align-items:center;padding:4px 9px;border-radius:14px;border:1px solid #43454A;color:#BCBEC4;cursor:pointer}
+.chips span.on{border-color:color-mix(in srgb,var(--c) 75%,transparent);background:color-mix(in srgb,var(--c) 16%,transparent);color:#DFE1E5}
+.chips img{width:14px;height:14px}
+.res{border:1px solid color-mix(in srgb,var(--c) 60%,transparent);border-radius:10px;background:#232427}
+.res .rh{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid #34363A;font-size:12px;color:#868A91}
+.res .rh b{color:#DFE1E5;font-size:13px}
+.res textarea{border:none;background:none;height:150px;line-height:1.7;border-radius:0}
+.res textarea:focus{box-shadow:none}
+.warn{border:1px solid rgba(224,163,62,.45);background:rgba(224,163,62,.08);border-radius:10px;padding:11px 13px;line-height:1.6}
+.link{color:#548AF7;cursor:pointer}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#868A91;text-align:center;padding:0 60px;line-height:1.7}
+.empty .big{width:52px;height:52px;border-radius:14px;background:var(--g);display:flex;align-items:center;justify-content:center;margin-bottom:6px}
+.empty .big img{width:28px;height:28px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.empty b{color:#DFE1E5;font-size:16px}
+</style></head><body>
+{{BACKDROP}}
+<div class="dlg" id="win"></div>
+<div class="switch" id="switch"></div><div class="sw2" id="sw2"></div>
+<script>{{DATA}}
+function topbar(){const A=AGENT[agent].name;return macbar('先聊再做 · '+GOAL_SHORT)}
+function me(){return `<div class="me"><div class="who">你想探讨</div>${GOAL}</div>`}
+function past(){const A=AGENT[agent].name;return `<div class="ag"><div class="av"><img src="${IMG[agent]}"></div><div class="ab"><div class="who">${A} · 第一批问题</div><div class="qa">${HISTORY.map(([h,a])=>`<span class="h">${h}</span><span class="a">${a}</span>`).join('')}</div></div></div>`}
+function batch(dimOthers){const A=AGENT[agent].name;return `<div class="ag"><div class="av"><img src="${IMG[agent]}"></div><div class="ab"><div class="who">${A}</div><div class="said" style="margin-bottom:10px">${CONTEXT}</div><div class="card">${QS.map((q,i)=>`<div class="qc"><div class="qt"><span class="n">${i+1}</span>${q.t}</div>${q.o.map((o,j)=>`<div class="row ${q.multi?'multi':''} ${q.pick.includes(j)?'on':''}"><span class="r"></span><div><span class="l">${o[0]}</span>${o[2]?'<span class="rec">推荐</span>':''}<div class="ds">${o[1]}</div></div></div>`).join('')}<div class="row ${q.multi?'multi':''}"><span class="r"></span><span class="mut">其他：</span><input style="flex:1;background:none;border:none;border-bottom:1px solid #43454A;outline:none;color:#DFE1E5;font:inherit" placeholder="都不合适就自己写"></div><div class="fb">不答就按默认：${q.f}</div></div>`).join('')}</div></div></div>`}
+function stream(inner,scrollTo){return `<div class="stream" style="${scrollTo?'justify-content:flex-end':''}">${inner}${scrollTo?'<div class="fade"></div>':''}</div>`}
+function win(){
+ const A=AGENT[agent].name;
+ if(stage==='input') return macbar('先聊再做')+`<div class="empty"><div class="big"><img src="${IMG[agent]}"></div><b>你想探讨什么？</b><div>从你的想法或困惑出发，${A} 会结合项目代码一批一批地问你关键问题，聊完把方案交给这个终端。</div></div>`+
+  `<div class="inbox"><textarea class="field" placeholder="一个目标、一段描述或文档路径">${GOAL}</textarea><div class="chips">和谁聊${ORDER.map(a=>`<span class="${a==agent?'on':''}" onclick="agent='${a}';go()"><img src="${IMG[a]}">${AGENT[a].name}</span>`).join('')}<span style="border:none;flex:1"></span><button class="btn pri">开始聊</button></div></div>`;
+ if(stage==='thinking') return topbar()+stream(me()+past()+`<div class="ag"><div class="av"><img src="${IMG[agent]}"></div><div class="ab"><div class="who">${A} · 正在想 · 已用 42 秒</div><div class="typing"><i></i><i></i><i></i></div><div class="mono" style="margin-top:6px">${PROGRESS}</div></div></div>`,true)+`<div class="composer"><span class="st">窗口可以先放着，问题来了右上角按钮会提示</span><button class="btn">取消</button></div>`;
+ if(stage==='asking'||stage==='review') return topbar()+stream(past()+batch(),false)+`<div class="composer"><span class="st">答了 2 / 3 题 · 没答的按默认处理</span><button class="btn pri">好，接着聊</button></div>`;
+ if(stage==='result') return topbar()+stream(me()+past()+`<div class="me"><div class="who">你的回答</div>失败提示：显示错误并提供重试<br>重连方式：没答，按默认沿用 SSH 配置<br>恢复范围：工作目录、最近输出</div>`+`<div class="ag"><div class="av"><img src="${IMG[agent]}"></div><div class="ab"><div class="who">${A} · 整理好了</div><div class="res"><div class="rh"><b>讨论成果</b>可以直接改</div><textarea class="field">${RESULT}</textarea></div></div></div>`,true)+
+  `<div class="composer"><button class="btn">继续聊</button><button class="btn">复制</button><span class="st"></span><button class="btn pri" style="--c:${AGENT.claude.color};--ink:#fff">发给 Claude Code</button></div>`;
+ if(stage==='failed') return topbar()+stream(me()+past()+`<div class="ag"><div class="av" style="border-color:rgba(224,163,62,.6)"><img src="${IMG[agent]}"></div><div class="ab"><div class="who">${A}</div><div class="warn"><b style="color:#E0A33E">600 秒后超时</b><div class="mut">可以重试，或把已有的输入和回答直接整理成文字（不会再调用 ${A}）。<span class="link">查看输出</span></div></div></div></div>`,true)+`<div class="composer"><button class="btn">整理已有内容</button><span class="st"></span><button class="btn pri">重试</button></div>`;
+}
+go();
+</script></body></html>

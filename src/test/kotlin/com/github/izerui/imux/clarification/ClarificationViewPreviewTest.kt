@@ -95,6 +95,12 @@ class ClarificationViewPreviewTest {
             pageChanges++
         }
 
+        var agentChanges = 0
+
+        override fun chatAgentChanged() {
+            agentChanges++
+        }
+
         override fun showAgentOutput(raw: String) = Unit
     }
 
@@ -173,13 +179,24 @@ class ClarificationViewPreviewTest {
         fun buttons(list: List<BarButton>) =
             JPanel(FlowLayout(FlowLayout.LEADING, JBUI.scale(8), 0)).apply {
                 isOpaque = false
-                list.forEach { add(JButton(ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, it.labelKey)).apply { name = it.name }) }
+                // 与真实窗口一样用品牌色默认按钮；发送写明交给会话里的 Claude Code
+                list.forEach { b ->
+                    val text =
+                        if (b == BarButton.SEND) ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, "clarify.result.send.to", "Claude Code")
+                        else ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, b.labelKey)
+                    val action = object : javax.swing.AbstractAction(text) { override fun actionPerformed(e: ActionEvent) = Unit }
+                    add(BrandDefaultButton(action) { com.github.izerui.imux.model.AgentType.CLAUDE }.apply { name = b.name })
+                }
             }
         // 与 DialogWrapper 的按钮栏一样，留白属于按钮栏自己
         return JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.empty(12, 16)
-            add(buttons(bar.left), BorderLayout.WEST)
+            add(JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(keyHintPanel().also { fillKeyHints(it, view.keyHints()) }, BorderLayout.WEST)
+                add(buttons(bar.left), BorderLayout.EAST)
+            }, BorderLayout.WEST)
             add(buttons(bar.right), BorderLayout.EAST)
         }
     }
@@ -190,7 +207,8 @@ class ClarificationViewPreviewTest {
         // 与真实窗口一致：内容区直接贴着窗口边缘放，不额外加边框——内边距必须来自视图自己
         val content =
             JPanel(BorderLayout()).apply {
-                add(view.component, BorderLayout.CENTER)
+                add(view.header, BorderLayout.NORTH)
+                add(view.root, BorderLayout.CENTER)
                 add(bar, BorderLayout.SOUTH)
             }
         val root = JRootPane().apply { contentPane = content }
@@ -244,7 +262,7 @@ class ClarificationViewPreviewTest {
 
     /**
      * 文字组件不得被横向截断：每个可见的标签、按钮、文本组件都落在滚动视口的可见宽度内，
-     * 不换行的标签与按钮拿到的宽度不小于首选宽度（需求行、进度行按设计省略显示，除外）。
+     * 不换行的标签与按钮拿到的宽度不小于首选宽度（进度行、左栏题目项按设计省略显示，除外）。
      */
     private fun assertNoHorizontalClipping(view: ClarificationView, root: JRootPane, name: String) {
         val viewport = view.component.viewport
@@ -257,7 +275,7 @@ class ClarificationViewPreviewTest {
             val label = (c as? JLabel)?.text ?: (c as? AbstractButton)?.text ?: c.javaClass.simpleName
             assertTrue("$name：「$label」左边越界 x=${r.x}", r.x >= 0)
             assertTrue("$name：「$label」右边超出视口 ${r.x + r.width} > $visibleWidth", r.x + r.width <= visibleWidth)
-            val ellipsized = c.javaClass.simpleName == "EllipsisLabel"
+            val ellipsized = c.javaClass.simpleName in setOf("EllipsisLabel", "NavLabel")
             if ((c is JLabel || c is AbstractButton) && !ellipsized) {
                 assertTrue("$name：「$label」被截断 ${c.width} < ${c.preferredSize.width}", c.width >= c.preferredSize.width)
             }
@@ -341,18 +359,23 @@ class ClarificationViewPreviewTest {
     }
 
     @Test
-    fun `想下一步时显示进度与秒数但不显示已确认内容`() {
+    fun `想下一步时显示进度与秒数，左栏列出你答过的两条`() {
         val state = ClarificationState.Investigating("读取 src/main/kotlin/com/github/izerui/imux/terminal/TerminalSessionReconnector.kt", System.currentTimeMillis() - 42_000, run = 3)
         val view = check("investigating-640x520", state, record, 640, 520)
-        val texts = allOf<javax.swing.JEditorPane>(view.component).map { it.document.getText(0, it.document.length) }
-        assertFalse("已确认内容不在界面上", texts.any { it.contains("断线后自动重连 3 次") })
+        val texts = allOf<javax.swing.JEditorPane>(view.root).filter { showing(it, view.root) }.map { it.document.getText(0, it.document.length) }
+        assertTrue("左栏有第一条", texts.any { it.contains("断线后自动重连 3 次") })
+        assertTrue("左栏有第二条", texts.any { it.contains("多个标签页同时断线时逐个重连") })
+        assertTrue("左栏标题是已经定下，带条数", allOf<JLabel>(view.root).any { it.text == "已经定下 · 2" })
+        assertTrue("这一批写明正在准备下一批", texts.any { it.contains("正在准备下一批问题") })
         assertTrue("显示已用秒数", texts.any { it.contains("42") })
     }
 
     @Test
-    fun `只有一题时没有标签条且题目与选项不用滚动`() {
+    fun `只有一题时左栏只列这一题、没有我的回答，题目与选项不用滚动`() {
         val view = check("asking-single-640x520", ClarificationState.Asking(listOf(methodQuestion)), record, 640, 520)
-        assertEquals("一题没有标签条", null, view.tabs)
+        assertEquals("左栏只有这一题", 1, view.navItems!!.size)
+        assertTrue("这一题在左栏可见", showing(view.navItems!![0], view.root))
+        assertFalse("没有我的回答这一项", view.navItems!!.any { it.titleLabel.text == "我的回答" })
         assertEquals("主按钮是好接着聊", AskingPage.SINGLE, view.askingPage())
         assertQuestionFits(view, "asking-single-640x520")
     }
@@ -407,10 +430,10 @@ class ClarificationViewPreviewTest {
         val state = ClarificationState.Asking(mixed)
         val view = ClarificationView(FakeCallbacks(), zh)
         view.render(state, record, "")
-        val blankIcon = view.tabs!!.getIconAt(0)
+        assertFalse("开始时未答", view.navItems!![0].answered)
         val text = "我不认同。\n问题是打断正在做的事。"
         allOf<javax.swing.JTextArea>(view.component).single().text = text
-        assertTrue("开放题标为已答", blankIcon !== view.tabs!!.getIconAt(0))
+        assertTrue("开放题标为已答", view.navItems!![0].answered)
         view.selectTab(1)
         view.options!!.buttons[0].isSelected = true
         view.selectTab(2)
@@ -431,7 +454,8 @@ class ClarificationViewPreviewTest {
         view.selectTab(0)
         allOf<javax.swing.JTextArea>(view.component).single().text = " \n "
         assertFalse("清空后不再是已填回答", view.answers().containsKey(openQuestion.id))
-        assertEquals("清空后标签恢复未答", blankIcon, view.tabs!!.getIconAt(0))
+        assertFalse("清空后题目项恢复未答", view.navItems!![0].answered)
+        assertEquals("未答的预览写默认", "默认", view.navItems!![0].answerLabel.text)
     }
 
     @Test
@@ -458,35 +482,42 @@ class ClarificationViewPreviewTest {
 
     @Test
     fun `三题一批的长问题在两种尺寸下换行且不截断`() {
-        // 第二题已经答过，标签上应有 ✓
+        // 第二题已经答过，左栏这一项染色并写出答了什么
         val drafts: (BatchDrafts) -> Unit = { it.draftOf(methodQuestion).picked += "a" }
         val big = check("asking-batch-640x520", ClarificationState.Asking(batch), record, 640, 520, drafts = drafts)
-        val strip = big.tabs!!
-        assertEquals("标签条：三题加我的回答页", 4, strip.tabCount)
-        for (i in 0 until strip.tabCount) {
-            val icon = (strip.getTabComponentAt(i) as JLabel).icon
-            assertNotNull("第 ${i + 1} 个标签有图标位", icon)
-            assertEquals("第 ${i + 1} 个标签的图标位宽度一致", JBUI.scale(16), icon.iconWidth)
-        }
-        assertEquals("tooltip 是完整标签与问句", "失败提示 — " + longQuestion.text, strip.getToolTipTextAt(0))
+        val items = big.navItems!!
+        assertEquals("左栏：三题加我的回答", 4, items.size)
+        assertTrue("左栏在 640 宽时显示", items.all { showing(it, big.root) })
+        assertFalse("第一题没答", items[0].answered)
+        assertTrue("第二题答过", items[1].answered)
+        assertEquals("第二题写出答了什么", "沿用 SSH 配置", items[1].answerLabel.text)
+        assertEquals("tooltip 是完整标签与问句", "失败提示 — " + longQuestion.text, items[0].toolTipText)
         assertQuestionFits(big, "asking-batch-640x520")
         check("asking-batch-460x400", ClarificationState.Asking(batch), record, 460, 400, drafts = drafts)
     }
 
     @Test
-    fun `多选题渲染为复选框且其他是额外一项`() {
-        val view =
-            check("asking-multi-640x520", ClarificationState.Asking(batch), record, 640, 520) { v ->
-                v.selectTab(2)
-                v.options!!.buttons[0].isSelected = true
-                v.options!!.buttons[2].isSelected = true
-                v.options!!.otherField.text = "终端标题也恢复"
-            }
+    fun `多选题渲染为复选框且其他是额外一项，按打开时的默认尺寸不用滚动`() {
+        val prepare: (ClarificationView) -> Unit = { v ->
+            v.selectTab(2)
+            v.options!!.buttons[0].isSelected = true
+            v.options!!.buttons[2].isSelected = true
+            v.options!!.otherField.text = "终端标题也恢复"
+        }
+        // 选项卡片按原型的留白，五项的多选题在 640×520 的最小窗口里要滚动；窗口打开时按内容定高（520～720），以这个尺寸验收
+        val state = ClarificationState.Asking(batch)
+        val width = JBUI.scale(ClarificationDialog.INITIAL_WIDTH)
+        val probe = ClarificationView(FakeCallbacks(), zh).also { it.render(state, record, ""); prepare(it) }
+        val rest = barFor(probe, state).preferredSize.height + probe.header.preferredSize.height
+        val height = initialHeight(probe.preferredContentHeight(width), rest)
+        val view = check("asking-multi-default-${width}x$height", state, record, width, height, prepare = prepare)
         val w = view.options!!
         assertTrue("多选题用复选框", w.buttons.all { it is javax.swing.JCheckBox })
         assertTrue("其他也是复选框", w.otherButton is javax.swing.JCheckBox)
         assertEquals(Answer.Picked(listOf("a", "c"), "终端标题也恢复"), view.answers()["d5"])
-        assertQuestionFits(view, "asking-multi-640x520")
+        assertQuestionFits(view, "asking-multi-default")
+        // 最小窗口里不截断，只是要滚动
+        check("asking-multi-640x520", state, record, 640, 520, prepare = prepare)
     }
 
     @Test
@@ -530,12 +561,12 @@ class ClarificationViewPreviewTest {
     // ---- 不反复渲染 ----
 
     @Test
-    fun `仅启用 Codex 时没有下拉框也返回 Codex`() {
+    fun `仅启用 Codex 时没有切换也返回 Codex`() {
         val view = ClarificationView(FakeCallbacks(), zh)
         val enabled = listOf(com.github.izerui.imux.model.AgentType.CODEX)
         view.setAgentTypes(enabled, defaultAgentSelection(enabled, com.github.izerui.imux.model.AgentType.CLAUDE))
         view.render(ClarificationState.Input, record, "")
-        assertTrue(allOf<javax.swing.JComboBox<*>>(view.component).isEmpty())
+        assertEquals("只有一个可选时不显示切换", null, view.agentSegment)
         assertEquals(com.github.izerui.imux.model.AgentType.CODEX, view.selectedAgentType())
     }
 
@@ -605,7 +636,7 @@ class ClarificationViewPreviewTest {
     }
 
     @Test
-    fun `目标不变时头部不重建，增加已确认也不重建`() {
+    fun `目标不变时头部不重建，多答了一条也不重建`() {
         val view = ClarificationView(FakeCallbacks(), zh)
         view.render(ClarificationState.Asking(batch), record, "")
         val headers = view.headerRebuilds
@@ -613,7 +644,7 @@ class ClarificationViewPreviewTest {
         assertEquals("目标不变：头部不重建", headers, view.headerRebuilds)
         val more = record.copy(history = record.history + confirmedAnswer("失败时显示错误并提供重试"))
         view.render(ClarificationState.Investigating(null, 5L, run = 9), more, "")
-        assertEquals("已确认多了一条但头部不再显示它：头部不重建", headers, view.headerRebuilds)
+        assertEquals("多答了一条：头部不重建（回答在左栏）", headers, view.headerRebuilds)
     }
 
     @Test
@@ -654,17 +685,174 @@ class ClarificationViewPreviewTest {
     }
 
     @Test
-    fun `选项上的左右键换标签，单选题回车选中焦点所在的选项`() {
+    fun `选项上的左右键换题，单选题回车选中焦点所在的选项`() {
         val view = ClarificationView(FakeCallbacks(), zh)
         view.render(ClarificationState.Asking(batch), record, "")
         val second = view.options!!.buttons[1]
         fire(second, JComponent.WHEN_FOCUSED, KeyEvent.VK_ENTER)
         assertTrue("回车选中焦点所在的选项", second.isSelected)
         fire(second, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyEvent.VK_RIGHT)
-        assertEquals("→ 到第二题", 1, view.tabs!!.selectedIndex)
+        assertEquals("→ 到第二题", 1, view.currentTab())
         fire(view.options!!.buttons[0], JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyEvent.VK_LEFT)
-        assertEquals("← 回到第一题", 0, view.tabs!!.selectedIndex)
+        assertEquals("← 回到第一题", 0, view.currentTab())
         assertTrue("回来后选择还在", view.options!!.buttons[1].isSelected)
+    }
+
+    // ---- 品牌头与左栏 ----
+
+    @Test
+    fun `左栏题目项能用键盘走到并切题，读屏当作页签且标出选中`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        val second = view.navItems!![1]
+        assertTrue("能获得焦点", second.isFocusable)
+        assertEquals(javax.accessibility.AccessibleRole.PAGE_TAB, second.accessibleContext.accessibleRole)
+        assertEquals("读屏名是题目标签", "重连方式", second.accessibleContext.accessibleName)
+        fire(second, JComponent.WHEN_FOCUSED, KeyEvent.VK_ENTER)
+        assertEquals("回车换到这一题", 1, view.currentTab())
+        assertTrue("读屏状态：选中", second.accessibleContext.accessibleStateSet.contains(javax.accessibility.AccessibleState.SELECTED))
+        fire(view.navItems!![2], JComponent.WHEN_FOCUSED, KeyEvent.VK_SPACE)
+        assertEquals("空格也能换", 2, view.currentTab())
+        fire(view.root, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, KeyEvent.VK_LEFT)
+        assertEquals("焦点在左栏时 ← 也能换题", 1, view.currentTab())
+    }
+
+    @Test
+    fun `按钮栏的键盘提示：选择题有数字键和换题，开放题不提示换题，输入页可换智能体时提示，我的回答页没有`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(ClarificationState.Asking(listOf(openQuestion, methodQuestion)), record, "")
+        assertEquals("开放题：没有提示", emptyList<KeyHint>(), view.keyHints())
+        view.selectTab(1)
+        assertEquals(listOf(KeyHint(listOf("1–3"), "选"), KeyHint(listOf("←", "→"), "换题")), view.keyHints())
+        view.selectTab(2)
+        assertEquals("我的回答页：没有提示", emptyList<KeyHint>(), view.keyHints())
+
+        val input = ClarificationView(FakeCallbacks(), zh)
+        input.setAgentTypes(com.github.izerui.imux.model.AgentType.entries, com.github.izerui.imux.model.AgentType.CLAUDE)
+        input.render(ClarificationState.Input, ClarificationRecord(""), "")
+        assertEquals(listOf(KeyHint(listOf("←", "→"), "换智能体")), input.keyHints())
+    }
+
+    @Test
+    fun `输入页换智能体时通知窗口重画主按钮的品牌色`() {
+        val callbacks = FakeCallbacks()
+        val view = ClarificationView(callbacks, zh)
+        view.setAgentTypes(com.github.izerui.imux.model.AgentType.entries, com.github.izerui.imux.model.AgentType.CLAUDE)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "")
+        view.agentSegment!!.select(com.github.izerui.imux.model.AgentType.CODEX)
+        assertEquals(1, callbacks.agentChanges)
+    }
+
+
+    @Test
+    fun `第一次打开就有左栏提示，第一轮思考中写明正在准备第一批`() {
+        val first = ClarificationRecord(requirement)
+        fun sideTexts(v: ClarificationView) =
+            allOf<javax.swing.JEditorPane>(v.root).filter { showing(it, v.root) && !SwingUtilities.isDescendingFrom(it, v.component) }
+                .map { it.document.getText(0, it.document.length) }
+        fun sideLabels(v: ClarificationView) = allOf<JLabel>(v.root).filter { showing(it, v.root) && !SwingUtilities.isDescendingFrom(it, v.component) }.map { it.text }
+
+        val input = check("input-side-640x520", ClarificationState.Input, first, 640, 520)
+        assertTrue("输入页：这一批的标题", "这一批" in sideLabels(input))
+        assertTrue("输入页：说明题目会排在这里", sideTexts(input).any { it.contains("题目会排在这里") })
+        assertTrue("输入页：已经定下写明还没有", sideTexts(input).any { it.contains("还没有。你选定的答案") })
+        assertEquals("输入页：三行占位", 3, allOf<GhostRow>(input.root).size)
+
+        val thinking = check("investigating-first-640x520", ClarificationState.Investigating(null, System.currentTimeMillis(), run = 1), first, 640, 520)
+        assertTrue("第一轮：正在准备第一批", sideTexts(thinking).any { it.contains("准备第一批问题") })
+        assertTrue("第一轮：已经定下还没有", sideTexts(thinking).any { it.trim() == "还没有" })
+    }
+
+    @Test
+    fun `左栏独立滚动：当前页滚到底左栏不动，回答多时左栏下段自己出滚动条，上段这一批始终可见`() {
+        val many = ClarificationRecord(requirement, (1..30).map { confirmedAnswer("第 $it 条定下的回答，写得稍微长一些好换行") })
+        val state = ClarificationState.Asking(batch)
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(state, many, "")
+        val root = window(view, state, 830, 520)
+        png(root, "asking-side-scroll-830x520")
+        val sideScroll = allOf<JScrollPane>(view.root).single { it !== view.component && !SwingUtilities.isDescendingFrom(it, view.component) }
+        assertFalse("左栏不在当前页的滚动面板里", SwingUtilities.isDescendingFrom(sideScroll, view.component))
+        assertTrue("左栏下段内容比可视区高：要自己滚动", sideScroll.viewport.view.preferredSize.height > sideScroll.viewport.height)
+        assertTrue("这一批的题目项都在可视区", view.navItems!!.all { showing(it, view.root) && SwingUtilities.convertRectangle(it.parent, it.bounds, root).let { r -> r.y + r.height <= root.height } })
+        assertFalse("题目项不在左栏的滚动区里", view.navItems!!.any { SwingUtilities.isDescendingFrom(it, sideScroll) })
+    }
+
+    @Test
+    fun `头部写明和谁聊与目标，进度在输入、提问、成果、发送各停在对应一站`() {
+        val codex = com.github.izerui.imux.model.AgentType.CODEX
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.setAgentTypes(listOf(codex), codex)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "")
+        assertEquals("输入页标题是功能名", "先聊再做", view.header.title.text)
+        assertEquals("输入：想法", ClarifyStage.IDEA, view.header.rail.stage)
+
+        view.render(ClarificationState.Asking(batch), record, "", codex)
+        assertEquals("和 Codex 聊", view.header.title.text)
+        assertTrue("副标题是目标：${view.header.subtitle.text}", view.header.subtitle.text.startsWith("给终端增加断线重连"))
+        assertEquals("色带用陪聊的智能体", codex, view.header.agent)
+        assertEquals("提问：提问", ClarifyStage.ASKING, view.header.rail.stage)
+
+        view.render(ClarificationState.Result(resultText), record, "", codex)
+        assertEquals("成果：成果", ClarifyStage.RESULT, view.header.rail.stage)
+
+        view.render(ClarificationState.Sending(resultText), record, "", codex)
+        assertEquals("发送：交给终端", ClarifyStage.SEND, view.header.rail.stage)
+        assertEquals("读屏念当前站", "交给终端", view.header.rail.accessibleContext.accessibleName)
+    }
+
+    @Test
+    fun `输入页换智能体后头部色带跟着换，开始时交出选中的那个`() {
+        val all = com.github.izerui.imux.model.AgentType.entries
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.setAgentTypes(all, com.github.izerui.imux.model.AgentType.CLAUDE)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "")
+        assertEquals(com.github.izerui.imux.model.AgentType.CLAUDE, view.header.agent)
+        view.agentSegment!!.select(com.github.izerui.imux.model.AgentType.PI)
+        assertEquals("头部换成 Pi", com.github.izerui.imux.model.AgentType.PI, view.header.agent)
+        assertEquals("开始时用 Pi", com.github.izerui.imux.model.AgentType.PI, view.selectedAgentType())
+    }
+
+    @Test
+    fun `窄窗口里左栏让位给题目，题目与选项仍不用滚动`() {
+        val view = check("asking-batch-narrow-460x400", ClarificationState.Asking(batch), record, 460, 400)
+        assertFalse("460 宽时左栏不显示", view.navItems!!.any { showing(it, view.root) })
+        assertTrue("换题仍可用", view.currentTab() == 0)
+        view.selectTab(1)
+        assertEquals(1, view.currentTab())
+    }
+
+    private fun cardOf(button: Component): Container = SwingUtilities.getAncestorOfClass(RoundedBox::class.java, button)!!
+
+    private fun clickDescription(button: Component) {
+        val description = allOf<javax.swing.JEditorPane>(cardOf(button)).single()
+        description.dispatchEvent(java.awt.event.MouseEvent(description, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, java.awt.event.MouseEvent.BUTTON1))
+    }
+
+    @Test
+    fun `点选项卡片的说明文字等于点选项：单选选中，多选再点取消`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        clickDescription(view.options!!.buttons[1])
+        assertTrue("单选：点说明选中", view.options!!.buttons[1].isSelected)
+        assertEquals(Answer.Picked(listOf("b")), view.answers()["d3"])
+        view.selectTab(2)
+        val first = view.options!!.buttons[0]
+        clickDescription(first)
+        assertTrue("多选：点一下勾上", first.isSelected)
+        clickDescription(first)
+        assertFalse("多选：再点取消", first.isSelected)
+    }
+
+    @Test
+    fun `推荐写在小签上，读屏仍念出推荐`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        view.render(ClarificationState.Asking(batch), record, "")
+        val recommended = view.options!!.buttons[0]
+        assertEquals("按钮文字只有选项名", "显示错误并提供重试", recommended.text)
+        assertEquals("读屏名带推荐", "显示错误并提供重试（推荐）", recommended.accessibleContext.accessibleName)
+        assertTrue("卡片上有推荐小签", allOf<JLabel>(cardOf(recommended)).any { it.text == "推荐" })
+        assertFalse("没推荐的卡片没有小签", allOf<JLabel>(cardOf(view.options!!.buttons[1])).any { it.text == "推荐" })
     }
 
     // ---- 默认尺寸 ----

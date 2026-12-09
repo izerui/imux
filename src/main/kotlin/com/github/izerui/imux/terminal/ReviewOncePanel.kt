@@ -3,9 +3,9 @@ package com.github.izerui.imux.terminal
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentBrand
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.AgentSegment
 import com.github.izerui.imux.icons.BrandButton
 import com.github.izerui.imux.model.AgentType
-import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
@@ -23,14 +23,7 @@ import java.awt.Graphics2D
 import java.awt.Polygon
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
-import java.awt.event.FocusEvent
-import java.awt.event.FocusListener
 import java.awt.event.KeyEvent
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
-import java.awt.geom.RoundRectangle2D
-import javax.accessibility.AccessibleContext
-import javax.accessibility.AccessibleRole
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -72,7 +65,8 @@ internal class ReviewOncePanel(
     }
 
     /** 只启用一个智能体时为 null：没得选就不占地方。 */
-    internal val segment: AgentSegment? = if (targets.size > 1) AgentSegment() else null
+    internal val segment: AgentSegment? =
+        if (targets.size > 1) AgentSegment(targets, reviewer, msg("action.peer.once.popup.agent")) { select(it) } else null
     internal val startButton = BrandButton(reviewer, msg("action.peer.once.popup.start")) { start() }
     private val header = Header()
 
@@ -130,8 +124,7 @@ internal class ReviewOncePanel(
         reviewer = agent
         startButton.agent = agent
         header.refresh()
-        segment?.repaint()
-        segment?.refreshAccessibleName()
+        segment?.select(agent)
     }
 
     internal fun start() {
@@ -208,100 +201,6 @@ internal class ReviewOncePanel(
                 g2.dispose()
             }
             icon.paintIcon(this, g, (width - icon.iconWidth) / 2, (height - icon.iconHeight) / 2)
-        }
-    }
-
-    /**
-     * 审查者分段切换：一排等宽的「图标 + 名字」，选中的铺审查者品牌色淡底并描边。
-     *
-     * 平台没有可单独使用的分段控件（UI DSL 的 segmentedButton 只能放在 DSL 面板里），所以自己画；
-     * 整排是一个可获得焦点的组件：左右键切换、点击切换，读屏念「审查智能体：Codex」。
-     */
-    internal inner class AgentSegment : JComponent() {
-        init {
-            isFocusable = true
-            preferredSize = Dimension(JBUI.scale(300), JBUI.scale(34))
-            font = JBFont.small().biggerOn(1f)
-            addMouseListener(object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) {
-                    indexAt(e.x)?.let { select(targets[it]) }
-                    requestFocusInWindow()
-                }
-            })
-            addFocusListener(object : FocusListener {
-                override fun focusGained(e: FocusEvent) = repaint()
-                override fun focusLost(e: FocusEvent) = repaint()
-            })
-            listOf(KeyEvent.VK_LEFT to -1, KeyEvent.VK_RIGHT to 1).forEach { (key, step) ->
-                val id = "imux.reviewOnce.move$step"
-                getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
-                actionMap.put(id, object : AbstractAction() {
-                    override fun actionPerformed(e: ActionEvent) = move(step)
-                })
-            }
-            refreshAccessibleName()
-        }
-
-        internal fun move(step: Int) {
-            val next = (targets.indexOf(reviewer) + step).coerceIn(0, targets.lastIndex)
-            select(targets[next])
-        }
-
-        private fun cellWidth() = (width - JBUI.scale(6)) / targets.size
-
-        private fun indexAt(x: Int): Int? = ((x - JBUI.scale(3)) / cellWidth().coerceAtLeast(1)).takeIf { it in targets.indices }
-
-        fun refreshAccessibleName() {
-            getAccessibleContext().accessibleName = msg("action.peer.once.popup.agent") + ": " + reviewer.displayName
-        }
-
-        override fun getAccessibleContext(): AccessibleContext {
-            if (accessibleContext == null) {
-                accessibleContext = object : AccessibleJComponent() {
-                    override fun getAccessibleRole() = AccessibleRole.COMBO_BOX
-                }
-            }
-            return accessibleContext
-        }
-
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-                val arc = JBUI.scale(8).toFloat()
-                val outer = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
-                g2.color = UIUtil.getTextFieldBackground()
-                g2.fill(outer)
-                g2.color = if (isFocusOwner) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
-                g2.draw(outer)
-                val pad = JBUI.scale(3)
-                val w = cellWidth()
-                g2.font = font
-                val fm = g2.fontMetrics
-                targets.forEachIndexed { i, agent ->
-                    val x = pad + i * w
-                    if (agent == reviewer) {
-                        val accent = AgentBrand.accent(agent)
-                        val cell = RoundRectangle2D.Float(x.toFloat(), pad.toFloat(), w.toFloat(), (height - 2 * pad).toFloat(), arc - 2, arc - 2)
-                        g2.color = ColorUtil.withAlpha(accent, 0.22)
-                        g2.fill(cell)
-                        g2.color = ColorUtil.withAlpha(accent, 0.7)
-                        g2.draw(cell)
-                    }
-                    val icon = AgentIcons.forAgent(agent)
-                    val gap = JBUI.scale(6)
-                    val name = agent.displayName
-                    val textWidth = fm.stringWidth(name)
-                    val total = icon.iconWidth + gap + textWidth
-                    val startX = x + maxOf(0, (w - total) / 2)
-                    icon.paintIcon(this, g2, startX, (height - icon.iconHeight) / 2)
-                    g2.color = if (agent == reviewer) UIUtil.getLabelForeground() else UIUtil.getLabelInfoForeground()
-                    g2.drawString(name, startX + icon.iconWidth + gap, (height - fm.height) / 2 + fm.ascent)
-                }
-            } finally {
-                g2.dispose()
-            }
         }
     }
 
