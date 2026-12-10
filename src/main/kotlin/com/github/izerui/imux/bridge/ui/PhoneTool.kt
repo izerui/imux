@@ -272,7 +272,7 @@ class PhoneTool(
             override fun bind(robotId: RobotId) = then { PhoneOperations.bind(project, file, robotId) }
             override fun reconnect() = then { boundRobot()?.let { RobotManager.getInstance().reconnect(it) } }
             override fun disconnect() = then { boundRobot()?.let { PhoneOperations.disconnect(project, it) } }
-            override fun help() = then { PhoneHelpDialog(project).show() }
+            override fun help() = then { PhoneHelpDialog(project, file.agentType, load().card).show() }
             override fun manage() = then { showRobotSettings(project) }
             override fun add() = then { AddRobotDialog(project).show() }
         }

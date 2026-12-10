@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>手机端使用说明 · 新风格原型</title>
+<style>
+:root{--bg:#2b2d30;--line:#393b40;--fg:#dfe1e5;--gray:#868a91;--chip:#43454a;--blue:#548af7}
+*{box-sizing:border-box}
+body{margin:0;background:#151618;color:var(--fg);font:13px -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 28px 60px}
+h1{font-size:16px;margin:0 0 4px}.note{color:var(--gray);margin:0 0 14px;line-height:1.7;max-width:1180px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:18px}
+.bar button{background:#2b2d30;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+.bar button.on{border-color:#3574f0;background:#2e436e}
+.cols{display:grid;grid-template-columns:600px 600px;gap:28px;align-items:start}
+.lbl{color:var(--gray);font-size:12px;margin-bottom:6px}
+/* 对话框外壳 */
+.dlg{background:var(--bg);border:1px solid #4e5157;border-radius:10px;overflow:hidden;box-shadow:0 10px 30px #0009}
+.tbar{height:30px;display:flex;align-items:center;justify-content:center;color:#b4b8bf;font-size:12.5px;position:relative;border-bottom:1px solid #1e1f22;background:#2b2d30}
+.tbar i{position:absolute;left:10px;top:10px;display:flex;gap:7px}.tbar i b{width:11px;height:11px;border-radius:50%;background:#55585e}
+.scroll{height:520px;overflow:auto}
+.foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.okbtn{background:#3574f0;color:#fff;border-radius:6px;padding:5px 18px;font-size:12.5px}
+.brandbtn{background:var(--btn);color:#fff;border-radius:6px;padding:5px 18px;font-weight:600;font-size:12.5px}
+/* 现在 */
+.old{padding:14px 18px}
+.old .intro{color:var(--gray);font-size:12px;margin-bottom:10px;line-height:1.6}
+.old .g{margin:14px 0 6px;display:flex;align-items:center;gap:8px;font-size:12.5px}.old .g::after{content:"";flex:1;height:1px;background:var(--line)}
+.old .sub{font-weight:600;margin:8px 0 4px;font-size:12.5px}
+.row{display:grid;grid-template-columns:200px 1fr;gap:10px;align-items:baseline;padding:3px 0;font-size:12.5px;line-height:1.55}
+.chip{display:inline-block;background:var(--chip);border-radius:5px;padding:0 7px;margin-right:4px;font-size:12.5px;line-height:20px;white-space:nowrap}
+.cm{color:var(--gray);font-size:12px;line-height:1.6}
+/* 新版：头部 */
+.head{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px 14px 0;min-height:64px;border-bottom:1px solid var(--line)}
+.band{position:absolute;left:0;top:0;bottom:0;width:78px;background:linear-gradient(120deg,var(--g1),var(--g2));clip-path:polygon(0 0,100% 0,70% 100%,0 100%)}
+.tile{position:relative;margin-left:14px;width:36px;height:36px;border-radius:9px;background:var(--tile);display:grid;place-items:center;color:var(--ac);font-weight:800;font-size:18px;box-shadow:0 1px 4px #0007;flex:none}
+.ttl{padding-left:26px;min-width:0}.ttl b{display:block;font-size:14px;margin-bottom:3px}.ttl span{display:block;color:var(--gray);font-size:12px;line-height:1.55}
+/* 新版：分组卡 */
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{border:1px solid var(--line);border-radius:8px;padding:10px 12px 10px}
+.sec h4{margin:0 0 6px;font-size:12.5px;display:flex;align-items:center;gap:8px}
+.sec h4 .ic{width:18px;height:18px;border-radius:5px;background:#393b40;display:grid;place-items:center;font-size:11px;color:#b4b8bf}
+.sec h4 .scope{margin-left:auto;font-weight:400;color:var(--gray);font-size:11.5px}
+.sub2{color:#b4b8bf;font-size:12px;margin:8px 0 2px}
+.sec .row{grid-template-columns:170px 1fr}
+.say{display:flex;flex-direction:column;gap:8px}
+.say .q{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:2px}
+.bubble{background:var(--chip);border-radius:10px 10px 10px 3px;padding:3px 10px;font-size:12.5px}
+.tip{color:var(--gray);font-size:11.5px;line-height:1.6;margin-top:8px}
+.muted{background:#2f3136;border:1px dashed #4a4d53;border-radius:6px;padding:8px 10px;color:#b4b8bf;font-size:12px;line-height:1.6}
+.legend{margin-top:30px;color:var(--gray);line-height:1.8;max-width:1230px;font-size:12.5px}.legend b{color:var(--fg)}
+</style></head><body>
+<h1>手机端使用说明 · 按新风格重做的原型</h1>
+<p class="note">入口：会话标签上的手机图标 → 弹窗底部「手机上能发什么…」。这个弹窗本来就知道是哪个会话、哪个智能体，所以新版和会话轨迹、连接卡一样：左上角斜切品牌色条 + 智能体图标块，底部按钮用品牌色。
+「发出去的词」仍是灰底标签（这是内容，不是装饰，不换品牌色）。文案全部沿用现有中文文案，只多一句副标题。上面切换智能体看三种样子——Codex、Pi 那一节的变化是这次唯一的内容改动，见下方第 4 条。</p>
+<div class="bar"><span style="color:var(--gray)">会话的智能体：</span>
+ <button data-a="claude" class="on">Claude Code</button><button data-a="codex">Codex</button><button data-a="pi">Pi</button>
+</div>
+<div class="cols">
+ <div><div class="lbl">现在</div><div class="dlg" id="old"></div></div>
+ <div><div class="lbl">新版</div><div class="dlg" id="neu"></div></div>
+</div>
+<div class="legend">
+<b>改动要点</b><br>
+1. <b>头部</b>：原来只有一行灰字说明；新版是品牌色条 + 智能体图标 + 标题「手机上能发什么」，副标题写「通过 <i>机器人名</i>（平台）发给这个 <i>智能体</i> 会话」；没连接时写「连上机器人后，在聊天里发这些」。原来的说明句挪到副标题下面一行。<br>
+2. <b>四块分组改成四张带边框的小卡片</b>，每张左上一个小图标（发任务、停止、回答确认、直接说），比原来一条条分隔线更好扫；行的左列（要发的词）照旧对齐成一列。<br>
+3. <b>「直接对会话说」</b>：整句话原来也是方标签，读着像命令；新版改成聊天气泡的样子，暗示「意思对就行，照这样说」。<br>
+4. <b>回答确认（唯一的内容改动）</b>：现在不管哪个智能体都把 Claude 的权限 / 提问 / 计划三套回法全列出来，最后才一句「Codex、Pi 请在 IDE 中处理」。新版按当前会话走：Claude Code 照旧全列；Codex、Pi 这一节收成一个虚线框，直接说「这个会话的确认框在手机上答不了，请到 IDE 中处理；框开着时手机上发的话不会发出，机器人会回一句提醒」——不再列一堆用不上的回法。<br>
+5. <b>底部按钮</b>：原来蓝色「OK」；新版品牌色「知道了」。<br>
+不动的：弹窗大小（600×480 可滚动、宽度跟窗口走）、每一行的文案与对应的实际行为、多语言。
+</div>
+<script>
+const AG={
+ claude:{name:'Claude Code',ac:'#D97757',g1:'#E8916F',g2:'#9C4A35',tile:'#1e1f22',btn:'#A9503A',ic:'✳'},
+ codex:{name:'Codex',ac:'#10A37F',g1:'#5BC7A6',g2:'#0B5E4B',tile:'#ffffff',btn:'#0B7A5F',ic:'◎'},
+ pi:{name:'Pi',ac:'#C9CCD6',g1:'#E9EBF0',g2:'#6F7480',tile:'#1e1f22',btn:'#4A4F5A',ic:'π'},
+};
+let cur='claude';
+const c=ws=>ws.map(w=>`<span class="chip">${w}</span>`).join('');
+const r=(ws,d)=>`<div class="row"><div>${c(ws)}</div><div>${d}</div></div>`;
+const TASK=[r(['文字'],'直接提交到终端，相当于在电脑上输入后回车'),r(['图片','文件'],'先存进项目，再把路径交给会话')];
+const STOP=[r(['停止','停','stop','esc'],'只发其中一个：中断这一轮（同按 Esc），后台任务一起停')];
+const PERM=[r(['1','允许'],'只允许这一次'),r(['2','拒绝'],'不执行这一步'),r(['其他话'],'放弃这一步，让 Claude 按你的话换个做法')];
+const QUES=[r(['选项编号'],'选中对应选项，多选用空格隔开，如 1 3'),r(['其他话'],'原样作为答案')];
+const PLAN=[r(['1'],'执行（自动模式）'),r(['2'],'执行，改动逐个确认'),r(['不执行'],'不执行这个计划'),r(['其他话'],'作为修改意见，Claude 改完重新提交')];
+const ASK=[[['把截图发我手机','把这个文件发给我'],'会话把本地的图片、视频、文件发过来'],[['开启结对编程','关闭结对编程'],'开关结对编程，开启后每一轮都会审查'],[['做完让副驾驶审查一次'],'这一轮结束后审查一次，审完自动解除'],[['手机连着吗'],'查询连着哪个机器人、文件大小上限']];
+function oldDlg(){return `<div class="tbar"><i><b></b><b></b><b></b></i>手机端使用说明</div><div class="scroll"><div class="old">
+ <div class="intro">在连着的机器人聊天里发这些内容，不用记命令，标签里的词原样发即可。</div>
+ <div class="g">发任务</div>${TASK.join('')}
+ <div class="g">停止</div>${STOP.join('')}
+ <div class="g">回答确认（Claude）</div><div class="sub">权限</div>${PERM.join('')}<div class="sub">提问</div>${QUES.join('')}<div class="sub">计划</div>${PLAN.join('')}
+ <div class="cm" style="margin-top:6px">有确认在等你时，发的话都当作对它的回答。Codex、Pi 的选择框和确认框请在 IDE 中处理。</div>
+ <div class="g">直接对会话说</div>${ASK.map(([k,d])=>`<div style="margin:6px 0 0">${c(k)}</div><div class="cm">${d}</div>`).join('')}
+ <div class="cm" style="margin-top:6px">意思对就行，不必一字不差。</div>
+</div></div><div class="foot"><span class="okbtn">OK</span></div>`}
+function newDlg(a){
+ const confirm = a.name==='Claude Code'
+  ? `<div class="sub2">权限</div>${PERM.join('')}<div class="sub2">提问</div>${QUES.join('')}<div class="sub2">计划</div>${PLAN.join('')}<div class="tip">有确认在等你时，发的话都当作对它的回答。</div>`
+  : a.name==='Codex' ? `<div class="muted">Codex 用 /review 打开的审查菜单会发到手机上，回编号选择、回 0 取消或返回上一级。其他选择框和确认框在手机上答不了，请到 IDE 中处理；框开着时手机上发的话不会发出，机器人会回一句提醒你。</div>`
+  : `<div class="muted">${a.name} 的选择框和确认框在手机上答不了，请到 IDE 中处理。框开着时手机上发的话不会发出，机器人会回一句提醒你。</div>`;
+ return `<div class="tbar"><i><b></b><b></b><b></b></i>手机端使用说明</div>
+ <div class="head"><div class="band"></div><div class="tile">${a.ic}</div><div class="ttl"><b>手机上能发什么</b><span>通过「研发助手」（飞书）发给这个 ${a.name} 会话</span></div></div>
+ <div class="scroll" style="height:456px"><div class="body">
+  <div class="cm">在连着的机器人聊天里发这些内容，不用记命令，标签里的词原样发即可。</div>
+  <div class="sec"><h4><span class="ic">↵</span>发任务</h4>${TASK.join('')}</div>
+  <div class="sec"><h4><span class="ic">■</span>停止</h4>${STOP.join('')}</div>
+  <div class="sec"><h4><span class="ic">?</span>回答确认<span class="scope">${a.name==='Claude Code'?'Claude Code 会话':a.name==='Codex'?'仅 /review 审查菜单':'这个会话不支持'}</span></h4>${confirm}</div>
+  <div class="sec"><h4><span class="ic">“</span>直接对会话说</h4><div class="say">${ASK.map(([k,d])=>`<div><div class="q">${k.map(w=>`<span class="bubble">${w}</span>`).join('')}</div><div class="cm">${d}</div></div>`).join('')}</div><div class="tip">意思对就行，不必一字不差。</div></div>
+ </div></div><div class="foot"><span class="brandbtn">知道了</span></div>`}
+function render(){const a=AG[cur];const s=document.documentElement.style;['ac','g1','g2','tile','btn'].forEach(k=>s.setProperty('--'+k,a[k]));
+ document.getElementById('old').innerHTML=oldDlg();document.getElementById('neu').innerHTML=newDlg(a)}
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{cur=b.dataset.a;document.querySelectorAll('[data-a]').forEach(x=>x.classList.toggle('on',x==b));render()});
+render();
+</script></body></html>
