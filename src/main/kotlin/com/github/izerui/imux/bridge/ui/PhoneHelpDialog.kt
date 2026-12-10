@@ -1,8 +1,7 @@
 package com.github.izerui.imux.bridge.ui
 
 import com.github.izerui.imux.ImuxBundle
-import com.github.izerui.imux.icons.AgentBrand
-import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.icons.BrandDialogHeader
 import com.github.izerui.imux.icons.BrandButton
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.PluginLanguage
@@ -29,10 +28,8 @@ import java.awt.BorderLayout
 import java.awt.Component.BaselineResizeBehavior
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.GradientPaint
 import java.awt.Graphics
 import java.awt.Graphics2D
-import java.awt.Polygon
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.KeyEvent
@@ -66,7 +63,7 @@ internal class PhoneHelpDialog(
     // 头部固定在上面；内容比一屏长，定高加滚动，宽度跟着窗口走，说明随之重新折行
     override fun createCenterPanel(): JComponent =
         JPanel(BorderLayout()).apply {
-            add(PhoneHelpHeader(agent, phoneHelpSubtitle(agent, connection)), BorderLayout.NORTH)
+            add(BrandDialogHeader(agent, ImuxBundle.message("bridge.help.heading"), phoneHelpSubtitle(agent, connection)), BorderLayout.NORTH)
             add(
                 JBScrollPane(ViewportWidth(phoneHelpPanel(agent = agent))).apply {
                     border = JBUI.Borders.empty()
@@ -210,76 +207,6 @@ private val ASK_ROWS = listOf("file", "pair", "review", "status")
 private val CHIP_BACKGROUND = JBColor.namedColor("Tag.background", JBColor(0xE4E6EB, 0x43454A))
 private val ICON_TILE_BACKGROUND = JBColor(0xEBECF0, 0x393B40)
 private val NOTE_BACKGROUND = JBColor(0xF7F8FA, 0x2F3136)
-
-/** 头部：左侧斜切品牌色条，上面骑一个智能体图标块，右边是标题和副标题。与会话信息、会话轨迹同一套做法。 */
-internal class PhoneHelpHeader(private val agent: AgentType, subtitle: String) : JPanel(BorderLayout(JBUI.scale(12), 0)) {
-    // 机器人名很长时省略显示，悬停看全文
-    val subtitleLabel = JBLabel(subtitle).apply {
-        foreground = UIUtil.getContextHelpForeground()
-        toolTipText = subtitle
-    }
-
-    init {
-        border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(14, 14, 14, 16))
-        add(
-            JPanel(BorderLayout()).apply {
-                isOpaque = false
-                // 标题从色带右边开始：图标块宽 36，后面空出到色带右缘再留一点
-                border = JBUI.Borders.emptyRight(HEADER_BAND - 14 - 36 + 14)
-                add(AgentTile(AgentIcons.forAgent(agent)), BorderLayout.CENTER)
-            },
-            BorderLayout.WEST,
-        )
-        add(
-            JPanel(VerticalLayout(JBUI.scale(3))).apply {
-                isOpaque = false
-                add(JBLabel(ImuxBundle.message("bridge.help.heading")).apply { font = JBFont.label().biggerOn(1f).asBold() })
-                add(subtitleLabel)
-            },
-            BorderLayout.CENTER,
-        )
-    }
-
-    override fun paintComponent(g: Graphics) {
-        super.paintComponent(g)
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            val band = JBUI.scale(HEADER_BAND)
-            val (from, to) = AgentBrand.gradient(agent)
-            g2.paint = GradientPaint(0f, 0f, from, band.toFloat(), height.toFloat(), to)
-            g2.fill(Polygon(intArrayOf(0, band, (band * 0.7).toInt(), 0), intArrayOf(0, 0, height, height), 4))
-        } finally {
-            g2.dispose()
-        }
-    }
-}
-
-private const val HEADER_BAND = 78
-
-/** 骑在色带上的图标块：面板底色的圆角方块，中间是放大的智能体图标。 */
-private class AgentTile(icon: Icon) : JComponent() {
-    private val scaled = IconUtil.scale(icon, null, 22f / 16f)
-
-    init {
-        preferredSize = JBUI.size(36, 36)
-    }
-
-    override fun paintComponent(g: Graphics) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            val arc = JBUI.scale(9)
-            g2.color = UIUtil.getPanelBackground()
-            g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
-            g2.color = JBColor.border()
-            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
-        } finally {
-            g2.dispose()
-        }
-        scaled.paintIcon(this, g, (width - scaled.iconWidth) / 2, (height - scaled.iconHeight) / 2)
-    }
-}
 
 /** 卡片标题：灰底小图标块 + 加粗标题，[scope] 给了就灰字靠右（「回答确认」写适用于哪个会话）。 */
 internal class SectionTitle(icon: Icon, title: String, scope: String?) : JPanel(BorderLayout(JBUI.scale(8), 0)) {

@@ -4,6 +4,7 @@ import com.github.izerui.imux.bridge.core.HookDecision
 import com.github.izerui.imux.bridge.core.HookReplies
 import com.github.izerui.imux.bridge.core.TerminalKeys
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.BrandDialogHeader
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.PluginLanguage
 import org.junit.Assert.assertEquals
@@ -139,9 +140,10 @@ class PhoneHelpTest {
 
     @Test
     fun `头部写标题和副标题`() {
-        val header = onEdt { PhoneHelpHeader(AgentType.CODEX, "副标题") }
+        val header = onEdt { BrandDialogHeader(AgentType.CODEX, ImuxBundle.message("bridge.help.heading"), "副标题") }
         val texts = descendants(header).filterIsInstance<JLabel>().map { it.text }
         assertTrue(ImuxBundle.message("bridge.help.heading") in texts)
+        assertEquals(ImuxBundle.message("bridge.help.heading"), header.titleLabel.text)
         assertEquals("副标题", header.subtitleLabel.text)
     }
 

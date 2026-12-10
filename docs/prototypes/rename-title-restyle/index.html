@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>重命名会话标题 · 新风格原型</title>
+<style>
+:root{--bg:#2b2d30;--line:#393b40;--fg:#dfe1e5;--gray:#868a91;--field:#1e1f22;--blue:#3574f0}
+*{box-sizing:border-box}
+body{margin:0;background:#151618;color:var(--fg);font:13px -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 28px 60px}
+h1{font-size:16px;margin:0 0 4px}.note{color:var(--gray);margin:0 0 14px;line-height:1.7;max-width:1100px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.bar button{background:#2b2d30;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+.bar button.on{border-color:var(--blue);background:#2e436e}
+.cols{display:grid;grid-template-columns:520px 520px;gap:28px;align-items:start;margin-top:8px}
+.lbl{color:var(--gray);font-size:12px;margin-bottom:6px}
+.dlg{background:var(--bg);border:1px solid #4e5157;border-radius:10px;overflow:hidden;box-shadow:0 10px 30px #0009}
+.tbar{height:30px;display:flex;align-items:center;justify-content:center;color:#b4b8bf;font-size:12.5px;position:relative;border-bottom:1px solid #1e1f22}
+.tbar i{position:absolute;left:10px;top:10px;display:flex;gap:7px}.tbar i b{width:11px;height:11px;border-radius:50%;background:#55585e}
+.foot{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
+.btn{border:1px solid #4e5157;border-radius:6px;padding:4px 14px;font-size:12.5px;color:var(--fg)}
+.btn.def{background:var(--blue);border-color:var(--blue);color:#fff}
+.brandbtn{background:var(--btn);color:#fff;border-radius:6px;padding:5px 12px 5px 16px;font-weight:600;font-size:12.5px;display:flex;gap:8px;align-items:center}
+.brandbtn kbd{font:11px inherit;border:1px solid #fff6;border-radius:4px;padding:0 4px}
+.input{flex:1;background:var(--field);border:1px solid #4e5157;border-radius:6px;padding:6px 9px;font-size:13px;min-width:0}
+.input.focus{border-color:var(--btn);box-shadow:0 0 0 2px color-mix(in srgb,var(--btn) 35%,transparent)}
+.input.dis{color:var(--gray)}
+.err{color:#f0817a;font-size:12px;margin-top:6px}
+/* 现在 */
+.old{padding:16px 18px;display:flex;gap:8px;align-items:center}
+/* 新版 */
+.head{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px 14px 0;min-height:64px;border-bottom:1px solid var(--line)}
+.band{position:absolute;left:0;top:0;bottom:0;width:78px;background:linear-gradient(120deg,var(--g1),var(--g2));clip-path:polygon(0 0,100% 0,70% 100%,0 100%)}
+.tile{position:relative;margin-left:14px;width:36px;height:36px;border-radius:9px;background:var(--tile);display:grid;place-items:center;color:var(--ac);font-weight:800;font-size:18px;box-shadow:0 1px 4px #0007;flex:none}
+.ttl{padding-left:26px;min-width:0}.ttl b{display:block;font-size:14px;margin-bottom:3px}
+.ttl span{display:block;color:var(--gray);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}
+.body{padding:16px}
+.fl{color:#b4b8bf;font-size:12px;margin-bottom:6px}
+.line{display:flex;gap:8px;align-items:center}
+.gen{border:1px solid #4e5157;border-radius:6px;padding:5px 10px;font-size:12.5px;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.gen .spark{color:var(--ac)}
+.gen.busy{color:var(--gray)}
+.spin{width:12px;height:12px;border:2px solid #4e5157;border-top-color:var(--ac);border-radius:50%;animation:s 0.8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.hint{color:var(--gray);font-size:11.5px;margin-top:8px;line-height:1.6}
+.legend{margin-top:26px;color:var(--gray);line-height:1.8;max-width:1100px;font-size:12.5px}.legend b{color:var(--fg)}
+</style></head><body>
+<h1>重命名会话标题 · 按新风格重做的原型</h1>
+<p class="note">入口有三个：会话面板右键、会话列表上的重命名、终端右键菜单，三个入口打开的都是同一个窗口，改一处三处都变。上面两排按钮分别切换智能体和窗口状态。</p>
+<div class="bar"><span style="color:var(--gray)">智能体：</span><button data-a="claude" class="on">Claude Code</button><button data-a="codex">Codex</button><button data-a="pi">Pi</button></div>
+<div class="bar"><span style="color:var(--gray)">状态：</span><button data-s="idle" class="on">正在输入</button><button data-s="busy">自动生成中</button><button data-s="err">生成失败</button><button data-s="empty">标题为空</button></div>
+<div class="cols"><div><div class="lbl">现在</div><div class="dlg" id="old"></div></div><div><div class="lbl">新版</div><div class="dlg" id="neu"></div></div></div>
+<div class="legend"><b>改动要点</b><br>
+1. <b>头部</b>：品牌色条、智能体图标块，加上标题「重命名会话标题」；副标题写「Claude Code 会话 · 改名会写回 CLI，在 CLI 里也能看到」，让用户知道改的是哪个会话、会改到哪里。<br>
+2. <b>输入框</b>：标签挪到框的上方，框占满整行，长标题显示得更全；获得焦点时描边用品牌色。<br>
+3. <b>「自动生成」</b>：图标从「刷新」换成「魔法棒」（平台图标，语义是“生成”）；生成中按钮里转圈、文字改为「生成中…」，输入框暂时变灰，和现在的行为一样。框下面加一行小字说明：生成的标题只会填进框里，可以再改，按保存才会生效。现在这条规则用户看不到。<br>
+4. <b>底部</b>：「保存」用品牌色（仍是平台默认按钮，回车即保存，不另画键帽）；「取消」保留平台的普通按钮。生成中「保存」置灰，和现在一样。<br>
+5. <b>错误</b>：生成失败、标题为空的红字位置不变，仍由平台的校验提示显示，不自己画。<br>
+不动的：保存逻辑（写回 CLI）、生成逻辑、关窗即取消生成、各入口、多语言里已有的文案。新增文案有副标题、说明小字、「保存」和「生成中…」四条，10 种语言都已补。
+</div>
+<script>
+const AG={claude:{name:'Claude Code',ac:'#D97757',g1:'#E8916F',g2:'#9C4A35',tile:'#1e1f22',btn:'#A9503A',ic:'✳'},
+ codex:{name:'Codex',ac:'#10A37F',g1:'#5BC7A6',g2:'#0B5E4B',tile:'#ffffff',btn:'#0B7A5F',ic:'◎'},
+ pi:{name:'Pi',ac:'#C9CCD6',g1:'#E9EBF0',g2:'#6F7480',tile:'#1e1f22',btn:'#4A4F5A',ic:'π'}};
+let a='claude',st='idle';
+const T='修复手机桥接在会话重启后丢失绑定的问题';
+function oldDlg(){const busy=st==='busy',v=st==='empty'?'':T;
+ return `<div class="tbar"><i><b></b><b></b><b></b></i>重命名会话标题</div>
+ <div class="old"><span>会话标题：</span><div class="input ${busy?'dis':''}">${v||'&nbsp;'}</div><div class="btn" style="display:flex;gap:5px;align-items:center">${busy?'<span class="spin" style="border-top-color:#b4b8bf"></span>':'⟳'} 自动生成</div></div>
+ ${st==='err'?'<div class="err" style="padding:0 18px 10px">生成标题失败：CLI 没有返回内容</div>':''}${st==='empty'?'<div class="err" style="padding:0 18px 10px">标题不能为空</div>':''}
+ <div class="foot"><span class="btn">取消</span><span class="btn def" style="${busy?'opacity:.5':''}">OK</span></div>`}
+function newDlg(g){const busy=st==='busy',v=st==='empty'?'':T;
+ return `<div class="tbar"><i><b></b><b></b><b></b></i>重命名会话标题</div>
+ <div class="head"><div class="band"></div><div class="tile">${g.ic}</div><div class="ttl"><b>重命名会话标题</b><span>${g.name} 会话 · 改名会写回 CLI，在 CLI 里也能看到</span></div></div>
+ <div class="body"><div class="fl">会话标题</div>
+  <div class="line"><div class="input ${busy?'dis':'focus'}">${v||'&nbsp;'}</div>
+   <div class="gen ${busy?'busy':''}">${busy?'<span class="spin"></span>生成中…':'<span class="spark">✦</span>自动生成'}</div></div>
+  ${st==='err'?'<div class="err">生成标题失败：CLI 没有返回内容</div>':''}${st==='empty'?'<div class="err">标题不能为空</div>':''}
+  <div class="hint">「自动生成」让 ${g.name} 根据对话内容拟一个标题，只填进框里，可以再改，按保存才生效。</div></div>
+ <div class="foot"><span class="btn">取消</span><span class="brandbtn" style="${busy?'opacity:.45':''}">保存</span></div>`}
+function render(){const g=AG[a],s=document.documentElement.style;['ac','g1','g2','tile','btn'].forEach(k=>s.setProperty('--'+k,g[k]));
+ document.getElementById('old').innerHTML=oldDlg();document.getElementById('neu').innerHTML=newDlg(g)}
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{a=b.dataset.a;document.querySelectorAll('[data-a]').forEach(x=>x.classList.toggle('on',x==b));render()});
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{st=b.dataset.s;document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x==b));render()});
+render();
+</script></body></html>

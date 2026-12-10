@@ -1,5 +1,6 @@
 package com.github.izerui.imux.clarification
 
+import com.github.izerui.imux.icons.BrandDefaultButton
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
