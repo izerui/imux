@@ -100,10 +100,10 @@ class CodeMcpProtocolTest {
     @Test fun `四个工具的说明各自在第一句讲什么时候用`() {
         val d = descriptions()
         fun first(name: String) = d.getValue(name).substringBefore(". ")
-        assertTrue(first("find_references").contains("call it before changing one, and when reviewing or debugging code that uses it"))
-        assertTrue(first("call_hierarchy").contains("call it before changing a function or method, and when tracing how a behavior is reached"))
-        assertTrue(first("type_hierarchy").contains("call it before changing a method signature, an interface or a base class, and to find which implementation can actually run"))
-        assertTrue(first("file_outline").contains("call it first on an unfamiliar or long file to decide what to read"))
+        assertTrue(first("find_references").contains("call it whenever you need that answer, whatever the task"))
+        assertTrue(first("call_hierarchy").contains("call it whenever you need to know what calls something or what it calls, whatever the task"))
+        assertTrue(first("type_hierarchy").contains("call it whenever you need any of that, or which implementation can actually run, whatever the task"))
+        assertTrue(first("file_outline").contains("call it whenever you need to know what a code file contains or where something is in it"))
     }
 
     @Test fun `四个工具的说明各自讲清比文字搜索可靠在哪`() {

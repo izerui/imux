@@ -197,14 +197,14 @@ class AgentGuidanceTest {
     }
 
     @Test
-    fun `摸清链路一节在两种语言下都随查代码开关出现，审查改动的那条只给只查不改的角色，按入口定范围的那条只给干活的`() {
+    fun `摸清链路一节在两种语言下都随查代码开关出现，下结论前先查用法的那条只给只查不改的角色，按入口定范围的那条只给干活的`() {
         for (zh in listOf(true, false)) for (idea in listOf(true, false)) for (role in GuidanceRole.entries) {
             val header = if (zh) "## 摸清链路" else "## Map the chain"
-            val reviewing = if (zh) "审查改动时，先查它涉及的函数、类、字段被谁在用" else "When reviewing a change, first trace who uses the functions, classes and fields it touches"
+            val reviewing = if (zh) "下结论前，先查清涉及的函数、类、字段被谁在用" else "Before concluding, trace who uses the functions, classes and fields involved"
             val text = agentGuidance(zh, idea, true, role)!!
             assertTrue(text.contains(header))
             assertEquals(role == GuidanceRole.INVESTIGATOR, text.contains(reviewing))
-            val scope = if (zh) "据此确定要检查、修改和验证的范围" else "use that to decide what to inspect, change and verify"
+            val scope = if (zh) "要改时据此确定修改和验证的范围" else "when changing it, that sets what to change and verify"
             assertEquals("干活的按入口确定范围", role == GuidanceRole.WORKER, text.contains(scope))
             assertFalse(agentGuidance(zh, idea, false, role).orEmpty().contains(header))
         }
@@ -341,24 +341,24 @@ class AgentGuidanceTest {
     }
 
     @Test
-    fun `干活的中文引导词紧接开头讲什么时候用哪个，找名字、看大纲、改前、改名、改完各有一条`() {
+    fun `干活的中文引导词紧接开头讲什么时候用哪个，找名字、看大纲、查用法、改名、改完各有一条`() {
         val section = priorities(zhFull, chinese = true)
         assertTrue(zhFull.indexOf("## 什么时候用哪个") < zhFull.indexOf("## 摸清链路"))
         assertTrue("找名字", section.contains("找函数、类、字段定义在哪：`idea` 的 `search_symbol`"))
-        assertTrue("看大纲", section.contains("打开不熟或较长的文件：先用 `imux_code` 的 `file_outline`"))
-        assertTrue("改前", section.contains("改一个已有的函数、方法、类或字段之前（改名、加减参数、改返回值或行为、删除）：`imux_code` 的 `find_references`、`call_hierarchy`、`type_hierarchy`"))
+        assertTrue("看大纲", section.contains("想知道一个代码文件里有什么、要找的东西在哪几行：`imux_code` 的 `file_outline`"))
+        assertTrue("查用法", section.contains("想知道某个函数、类或字段谁在用、谁调用、它调用谁、谁实现或继承它：`imux_code` 的 `find_references`、`call_hierarchy`（一次看几层）、`type_hierarchy`。只要需要这个答案就用，不管手头在做什么。"))
         assertTrue("改名", section.contains("改名：`idea` 的 `rename_refactoring`"))
         assertTrue("改完", section.contains("改完、说做完之前：`idea` 的 `lint_files` 查改过的文件，改了别处在用的东西就连调用方的文件一起查，牵涉其他文件时再 `build_project`"))
         assertTrue("改完的理由", section.contains("能查出通用工具查不出的编译和框架问题"))
     }
 
     @Test
-    fun `干活的英文引导词紧接开头讲什么时候用哪个，找名字、看大纲、改前、改名、改完各有一条`() {
+    fun `干活的英文引导词紧接开头讲什么时候用哪个，找名字、看大纲、查用法、改名、改完各有一条`() {
         val section = priorities(enFull, chinese = false)
         assertTrue(enFull.indexOf("## Which tool when") < enFull.indexOf("## Map the chain"))
         assertTrue("找名字", section.contains("Finding where a function, class or field is defined: `search_symbol` from `idea`"))
-        assertTrue("看大纲", section.contains("Opening an unfamiliar or long file: `file_outline` from `imux_code` first"))
-        assertTrue("改前", section.contains("Before changing an existing function, method, class or field (renaming, adding or removing parameters, changing its return value or behavior, deleting): `find_references`, `call_hierarchy` and `type_hierarchy` from `imux_code`"))
+        assertTrue("看大纲", section.contains("What a code file contains, and on which lines: `file_outline` from `imux_code`"))
+        assertTrue("查用法", section.contains("Who uses or calls a function, class or field, what it calls, what implements or extends it: `find_references`, `call_hierarchy` (several levels at once) and `type_hierarchy` from `imux_code`. Use them whenever you need that answer, whatever the task."))
         assertTrue("改名", section.contains("Renaming: `rename_refactoring` from `idea`"))
         assertTrue("改完", section.contains("After changing code, before saying it is done: `lint_files` from `idea` on the changed files, plus the callers' files when you changed something used elsewhere, and `build_project` when the change reaches other files"))
         assertTrue("改完的理由", section.contains("they catch compiler and framework problems generic checkers miss"))
@@ -378,11 +378,11 @@ class AgentGuidanceTest {
     }
 
     @Test
-    fun `只查不改的什么时候用哪个讲判断影响、认定错误、按规矩检查，不讲改前、改名、改完`() {
+    fun `只查不改的什么时候用哪个讲查用法、认定错误、按规矩检查，不讲改前、改名、改完`() {
         val zh = priorities(investigator(chinese = true, ideaMcp = true, codeTools = true), chinese = true)
         val en = priorities(investigator(chinese = false, ideaMcp = true, codeTools = true), chinese = false)
-        assertTrue(zh.contains("判断改动影响多大、或认定代码没人用之前"))
-        assertTrue(en.contains("Before judging how far a change reaches, or concluding that code is unused"))
+        assertTrue(zh.contains("想知道某个函数、类或字段谁在用、谁调用、它调用谁、谁实现或继承它：`imux_code` 的 `find_references`"))
+        assertTrue(en.contains("Who uses or calls a function, class or field, what it calls, what implements or extends it: `find_references`"))
         assertTrue(zh.contains("认定某处有错之前：`idea` 的 `lint_files`"))
         assertTrue(en.contains("Before claiming something is an error: `lint_files` from `idea`"))
         assertTrue(zh.contains("`run_inspection_kts`（只支持 Java 和 Kotlin，一次一个文件）"))

@@ -34,7 +34,7 @@ enum class GuidanceRole {
  * 写法参照 Claude Code（Opus 5.5 精简版）、Codex、Pi、FreeHand 的官方系统提示词（见 docs/提示词）：
  * - 精简：每条一两句，只写模型自己判断不了的事——哪个时刻用哪个工具、为什么比文字搜索可靠、结果的边界；
  *   不写导航句（「下一节讲……」），不讲大道理，同一件事只说一次。
- * - 「什么时候用哪个」放最前、写成具体动作（「改一个已有的函数……之前」），不写「改签名」这类要它自己归类的说法：
+ * - 「什么时候用哪个」放最前、按智能体想知道的事写（「想知道谁在用、谁调用……」），不按它在做什么列场景，也不写「改签名」这类要它自己归类的说法：
  *   实测里客气的建议会被跳过，转头就用文字搜索。
  * - 和工具说明分工：结果里各个标记是什么意思写在工具说明里（用到时才读），这里只讲何时用、下结论前注意什么。
  * - 三个 CLI 共用一份：只说「自带的文字搜索」这类通用办法，不点任何一家自带工具或扩展的名字。
@@ -105,19 +105,19 @@ private object ZH : GuidanceText {
     override fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
         append("## 什么时候用哪个\n")
         if (ideaMcp) append("\n- 找函数、类、字段定义在哪：`idea` 的 `search_symbol`。文字搜索会混进注释、字符串和同名的东西。")
-        if (codeTools) append("\n- 打开不熟或较长的文件：先用 `$CODE_TOOLS_SERVER` 的 `file_outline` 看结构，再决定读哪里。")
+        if (codeTools) append("\n- 想知道一个代码文件里有什么、要找的东西在哪几行：`$CODE_TOOLS_SERVER` 的 `file_outline`，再按行号读。")
+        val who = if (codeTools) "某个函数、类或字段谁在用、谁调用、它调用谁、谁实现或继承它" else "某个函数或方法被谁调用"
         val usage =
-            if (codeTools) "`$CODE_TOOLS_SERVER` 的 `find_references`、`call_hierarchy`、`type_hierarchy`，查清谁在用、谁调用、谁实现"
+            if (codeTools) "`$CODE_TOOLS_SERVER` 的 `find_references`、`call_hierarchy`（一次看几层）、`type_hierarchy`"
             else "`idea` 的 `analyze_calls`，查清谁调用它（按完整限定名定位，返回 `No callable symbol found` 是没定位到，不是没人调用）"
-        val missed = "文字搜索会漏掉经过接口、父类和改名导入的用法。"
+        val missed = "文字搜索遇到常见名字会混进同名的东西，也会漏掉经过接口、父类和改名导入的用法。"
+        append("\n- 想知道$who：$usage。只要需要这个答案就用，不管手头在做什么。$missed")
         if (worker) {
-            append("\n- 改一个已有的函数、方法、类或字段之前（改名、加减参数、改返回值或行为、删除）：$usage。$missed")
             if (ideaMcp) {
                 append("\n- 改名：`idea` 的 `rename_refactoring`；手改容易漏改、错改。")
                 append("\n- 改完、说做完之前：`idea` 的 `lint_files` 查改过的文件，改了别处在用的东西就连调用方的文件一起查，牵涉其他文件时再 `build_project`。它们按工程的完整配置检查，能查出通用工具查不出的编译和框架问题。")
             }
         } else {
-            append("\n- 判断改动影响多大、或认定代码没人用之前：$usage。$missed")
             if (ideaMcp) {
                 append("\n- 认定某处有错之前：`idea` 的 `lint_files` 查那个文件。")
                 append("\n- 按项目规矩检查文字搜索判断不了的写法：`idea` 的 `run_inspection_kts`（只支持 Java 和 Kotlin，一次一个文件）。")
@@ -130,7 +130,7 @@ private object ZH : GuidanceText {
 
     override fun chain(worker: Boolean): String = buildString {
         append("## 摸清链路\n")
-        append(if (worker) "\n- 顺着查到的调用方弄清各个入口怎样走到这段逻辑，据此确定要检查、修改和验证的范围。" else "\n- 审查改动时，先查它涉及的函数、类、字段被谁在用，包括差异之外的代码。")
+        append(if (worker) "\n- 顺着查到的调用方弄清各个入口怎样走到这段逻辑；要改时据此确定修改和验证的范围。" else "\n- 下结论前，先查清涉及的函数、类、字段被谁在用，包括改动差异之外的代码。")
         append("\n- 查到的位置要读完整再下判断；调用关系不代表当前路径一定执行它。")
         append("\n- 查不到只说明这次没找到，不等于没人用；结论依赖它时，沿接口、父类、注册位置或回调再核对。标了 `via` 的调用，落到哪个实现要看实际传入的对象。")
         append("\n- 追状态时看谁写、谁读、谁清理，以及异常退出会不会漏掉清理。改了返回值或字段的含义，沿调用处查哪些地方还按旧意思处理。")
@@ -173,19 +173,19 @@ private object EN : GuidanceText {
     override fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
         append("## Which tool when\n")
         if (ideaMcp) append("\n- Finding where a function, class or field is defined: `search_symbol` from `idea`. Text search mixes in comments, strings and unrelated things with the same name.")
-        if (codeTools) append("\n- Opening an unfamiliar or long file: `file_outline` from `$CODE_TOOLS_SERVER` first, then decide what to read.")
+        if (codeTools) append("\n- What a code file contains, and on which lines: `file_outline` from `$CODE_TOOLS_SERVER`, then read by line.")
+        val who = if (codeTools) "who uses or calls a function, class or field, what it calls, what implements or extends it" else "who calls a function or method"
         val usage =
-            if (codeTools) "`find_references`, `call_hierarchy` and `type_hierarchy` from `$CODE_TOOLS_SERVER`, to see who uses, calls and implements it"
+            if (codeTools) "`find_references`, `call_hierarchy` (several levels at once) and `type_hierarchy` from `$CODE_TOOLS_SERVER`"
             else "`analyze_calls` from `idea`, to see who calls it (it locates by fully qualified name; `No callable symbol found` means it could not find the target, not that nothing calls it)"
-        val missed = "Text search misses uses through interfaces, base types and renamed imports."
+        val missed = "Text search mixes in same-named things and misses uses via interfaces, base types and renamed imports."
+        append("\n- ${who.replaceFirstChar(Char::uppercase)}: $usage. Use ${if (codeTools) "them" else "it"} whenever you need that answer, whatever the task. $missed")
         if (worker) {
-            append("\n- Before changing an existing function, method, class or field (renaming, adding or removing parameters, changing its return value or behavior, deleting): $usage. $missed")
             if (ideaMcp) {
                 append("\n- Renaming: `rename_refactoring` from `idea`; renaming by hand misses or breaks some uses.")
                 append("\n- After changing code, before saying it is done: `lint_files` from `idea` on the changed files, plus the callers' files when you changed something used elsewhere, and `build_project` when the change reaches other files. They use the project's full configuration, so they catch compiler and framework problems generic checkers miss.")
             }
         } else {
-            append("\n- Before judging how far a change reaches, or concluding that code is unused: $usage. $missed")
             if (ideaMcp) {
                 append("\n- Before claiming something is an error: `lint_files` from `idea` on that file.")
                 append("\n- Checking a project rule that text search cannot decide: `run_inspection_kts` from `idea` (Java and Kotlin only, one file per run).")
@@ -198,7 +198,7 @@ private object EN : GuidanceText {
 
     override fun chain(worker: Boolean): String = buildString {
         append("## Map the chain\n")
-        append(if (worker) "\n- Follow the callers you find to see how each entry point reaches this code, and use that to decide what to inspect, change and verify." else "\n- When reviewing a change, first trace who uses the functions, classes and fields it touches, including code outside the diff.")
+        append(if (worker) "\n- Follow the callers you find to see how each entry point reaches this code; when changing it, that sets what to change and verify." else "\n- Before concluding, trace who uses the functions, classes and fields involved, including code outside the diff.")
         append("\n- Read the locations you find in full before concluding; a call relationship does not prove the current path executes it.")
         append("\n- An empty result means this query found nothing, not that the code is unused; when the conclusion depends on it, check interfaces, base methods, registrations or callbacks. For a call marked `via`, inspect the receiver before claiming which implementation runs.")
         append("\n- When tracing state, check who writes, reads and clears it, and whether exceptional exits skip the cleanup. When the meaning of a return value or field changes, check the call sites for code that still assumes the old meaning.")

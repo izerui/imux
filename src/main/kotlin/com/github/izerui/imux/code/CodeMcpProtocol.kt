@@ -144,7 +144,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
         fun tools(): JsonArray = JsonArray().apply {
             add(tool(
                 FIND_REFERENCES,
-                "Who uses a function, method, type, field, variable or constant: call it before changing one, and when reviewing or debugging code that uses it. " +
+                "Who uses a function, method, type, field, variable or constant: call it whenever you need that answer, whatever the task. " +
                     "It resolves each usage through the IDE's Find Usages index instead of matching text, and needs nothing installed on your side. " +
                     LOCATE +
                     "Returns each usage with its line and enclosing function or class, plus related `tests` (`tested_code` when the symbol is itself a test). " +
@@ -156,7 +156,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             ))
             add(tool(
                 CALL_HIERARCHY,
-                "Real calls up (`direction: callers`, default 3 levels) or down (`callees`, default 1): call it before changing a function or method, and when tracing how a behavior is reached. " +
+                "Real calls up (`direction: callers`, default 3 levels) or down (`callees`, default 1): call it whenever you need to know what calls something or what it calls, whatever the task. " +
                     "Unlike text search it follows interfaces, base methods and renaming imports; needs nothing installed on your side. " +
                     LOCATE +
                     "Each node carries file, line and column for a follow-up query. " +
@@ -178,7 +178,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             add(tool(
                 TYPE_HIERARCHY,
                 "The whole inheritance, up (`direction: supers`: what it overrides, implements or extends) or down (`implementations`: what overrides, implements or extends it): " +
-                    "call it before changing a method signature, an interface or a base class, and to find which implementation can actually run. " +
+                    "call it whenever you need any of that, or which implementation can actually run, whatever the task. " +
                     "A declaration names only its direct parents; this walks the rest through the IDE's index. Members that override or implement each other must change together. " +
                     LOCATE +
                     LIMITS,
@@ -197,7 +197,7 @@ class CodeMcpProtocol(private val backend: CodeToolsBackend, private val scope: 
             addProperty("name", FILE_OUTLINE)
             addProperty(
                 "description",
-                "A file's declarations as a tree: call it first on an unfamiliar or long file to decide what to read. " +
+                "A file's declarations as a tree: call it whenever you need to know what a code file contains or where something is in it, before reading it and instead of listing declarations with text search. " +
                     "It comes from the IDE's structure view, needs nothing installed on your side, and works while the IDE is still indexing (then without parents, marked `supers_skipped`). " +
                     "Each entry has its signature, kind, line, column and end line; types also list the parents they declare (`supers`). " +
                     "Pass an entry's `line`, `column` and plain name as `symbol` to `find_references`, `call_hierarchy` or `type_hierarchy`. " +
