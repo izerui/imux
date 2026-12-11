@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
 import com.intellij.ui.components.JBTextArea
@@ -21,9 +22,11 @@ class SessionInfoPanelTest {
 
     private fun rows(prefix: String, n: Int) = (1..n).map { InfoRow("$prefix-$it", "说明 $it", location = "/skills/$prefix-$it") }
 
-    private fun header(branch: String? = "main", model: String? = "claude-opus-5-5", fraction: Double? = 0.43) = InfoHeader(
+    private fun header(
+        branch: String? = "main", model: String? = "claude-opus-5-5", fraction: Double? = 0.43, compactable: Boolean = false,
+    ) = InfoHeader(
         cwd = "/project/imux", branch = branch, model = model, tokens = "1,284", context = "≈ 43%",
-        contextFraction = fraction, lastRequest = "86,412", window = "200,000",
+        contextFraction = fraction, lastRequest = "86,412", window = "200,000", compactable = compactable,
         statuses = listOf(
             InfoStatus(AgentIcons.pair, "结对编程", "未开启", false),
             InfoStatus(AgentIcons.review, "审查一次", "Codex", true),
@@ -225,7 +228,9 @@ class SessionInfoPanelTest {
             val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
             panel.display(header(), emptyList())
             val status = panel.all(StatusIcon::class.java).first()
+            // 油表里的压缩按钮不在头部，另有用例。
             val buttons = panel.all(com.intellij.openapi.actionSystem.impl.ActionButton::class.java)
+                .filter { it !== panel.gauge.compactButton }
             assertEquals(listOf("刷新", "关闭").size, buttons.size)
             buttons.forEach { button ->
                 assertEquals("和状态图标一样大", status.preferredSize, button.preferredSize)
@@ -336,6 +341,43 @@ class SessionInfoPanelTest {
             panel.display(header(branch = "dev", model = null), emptyList())
             assertTrue("分支回来后应重新显示", panel.branchItem.isVisible && field("dev")!!.visibleInTree())
             assertFalse("没有模型时模型那项应隐藏", panel.modelItem.isVisible)
+        }
+    }
+
+    @Test
+    fun `压缩按钮紧跟大字占比，悬停说明会发什么，终端运行时可点、未运行时置灰`() {
+        SwingUtilities.invokeAndWait {
+            val gauge = ContextGauge(AgentType.CODEX)
+            val row = gauge.compactButton.parent.components.toList()
+            assertEquals("按钮应排在大字占比之后、用量说明之前", 1, row.indexOf(gauge.compactButton))
+            assertEquals(ImuxBundle.message("session.info.compact"), gauge.compactButton.presentation.text)
+            assertEquals(ImuxBundle.message("session.info.compact.tip", "Codex"), gauge.compactButton.presentation.description)
+            assertTrue(gauge.compactButton.presentation.description.contains("/compact"))
+            assertFalse("取得数据之前应置灰", gauge.compactButton.presentation.isEnabled)
+            gauge.display(header(compactable = true))
+            assertTrue("终端运行时应可点", gauge.compactButton.presentation.isEnabled)
+            gauge.display(header(compactable = false))
+            assertFalse("终端未运行时应置灰", gauge.compactButton.presentation.isEnabled)
+        }
+    }
+
+    @Test
+    fun `点压缩按钮会调用发送，发出去时底栏不提示，没发出去时底栏说明原因，置灰时不发`() {
+        SwingUtilities.invokeAndWait {
+            var calls = 0
+            var sent = true
+            val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {}, { calls++; sent })
+            panel.display(header(compactable = true), emptyList())
+            panel.gauge.requestCompact()
+            assertEquals(1, calls)
+            assertEquals("发出去了就不提示", "", panel.readStatus.text)
+            sent = false
+            panel.gauge.requestCompact()
+            assertEquals(2, calls)
+            assertEquals(ImuxBundle.message("session.info.compact.failed"), panel.readStatus.text)
+            panel.display(header(compactable = false), emptyList())
+            panel.gauge.requestCompact()
+            assertEquals("置灰时不应发送", 2, calls)
         }
     }
 }

@@ -50,4 +50,6 @@ internal data class InfoHeader(
     val lastRequest: String?,
     val window: String?,
     val statuses: List<InfoStatus>,
+    /** 会话终端正在运行，可以往里发 `/compact`；否则「压缩上下文」置灰。 */
+    val compactable: Boolean = false,
 )

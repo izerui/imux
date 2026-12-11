@@ -6,6 +6,7 @@ import com.github.izerui.imux.icons.AgentBrand
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ex.ActionButtonLook
 import com.intellij.openapi.actionSystem.impl.ActionButton
@@ -60,7 +61,8 @@ private const val HEADER_ACTION_PLACE = "imuxSessionInfoHeader"
  *
  * - 头部：左侧斜切品牌色带上骑着智能体图标；标题、「智能体 · 工程」，再下一行是工作目录、分支、模型；
  *   右上角是结对编程 / 审查一次 / 手机三个状态图标（开着的亮品牌色并带小圆点，悬停看详情），然后是刷新、关闭。
- * - 上下文油表：大字占比、精确的「最近一次请求 / 上下文窗口」、累计 Token，下面一根标了 50% / 80% 刻度的进度条。
+ * - 上下文油表：大字占比、精确的「最近一次请求 / 上下文窗口」、累计 Token，下面一根标了 50% / 80% 刻度的进度条，
+ *   大字占比右边是「压缩上下文」图标按钮：点了由 [compact] 往会话终端发 `/compact`，没发出去时在底栏说明原因。
  * - 一个搜索框同时筛选下面所有可折叠分组（MCP、技能、Pi 的工具）。
  *
  * 平台没有带品牌色色带和刻度油表的现成组件，这两处自绘；其余用 JBLabel、SearchTextField、ActionButton、
@@ -72,6 +74,7 @@ internal class SessionInfoPanel(
     agentType: AgentType,
     refresh: () -> Unit,
     close: () -> Unit,
+    compact: () -> Boolean = { false },
 ) : JPanel(BorderLayout()) {
     private val accent = AgentBrand.accent(agentType)
     private val titleValue = SelectableInfoText(title).apply { font = font.deriveFont(Font.BOLD) }
@@ -81,7 +84,9 @@ internal class SessionInfoPanel(
     internal val branchItem = metaItem(AllIcons.Vcs.Branch, branchValue, "session.info.branch")
     internal val modelItem = metaItem(AllIcons.Toolwindows.ToolWindowAskAI, modelValue, "session.info.model")
     private val statusRow = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply { isOpaque = false }
-    private val gauge = ContextGauge(agentType)
+    internal val gauge = ContextGauge(agentType) {
+        if (!compact()) readStatus.text = msg("session.info.compact.failed")
+    }
     internal val sections = SessionInfoSections(accent)
 
     /**
@@ -107,7 +112,7 @@ internal class SessionInfoPanel(
     }
     internal val search: SearchTextField
     private val time = secondary("")
-    private val readStatus = secondary("")
+    internal val readStatus = secondary("")
     private var displayed: Pair<InfoHeader, List<InfoPage>>? = null
 
     fun updateTitle(value: String) {
@@ -368,8 +373,15 @@ private class JComponentSeparator : JComponent() {
     }
 }
 
-/** 上下文油表：大字占比 + 精确用量 + 累计 Token，下面一根带 50% / 80% 刻度的品牌色进度条。 */
-internal class ContextGauge(private val agentType: AgentType) : JPanel(BorderLayout(0, JBUI.scale(8))) {
+/**
+ * 上下文油表：大字占比 + 精确用量 + 累计 Token，下面一根带 50% / 80% 刻度的品牌色进度条，
+ * 大字占比紧跟一个「压缩上下文」图标按钮（[onCompact]）：品牌色的向内收拢箭头，与头部按钮同为 24×24；
+ * 会话终端没在运行时置灰，悬停说明会发什么、什么时候不能点。用 ActionButton 而不是自绘，悬停、按下、禁用态都走平台。
+ */
+internal class ContextGauge(
+    private val agentType: AgentType,
+    private val onCompact: () -> Unit = {},
+) : JPanel(BorderLayout(0, JBUI.scale(8))) {
     private val percent = JBLabel()
     private val usage = JBLabel().apply { foreground = UIUtil.getContextHelpForeground() }
     private val tokens = SelectableInfoText().apply {
@@ -378,6 +390,30 @@ internal class ContextGauge(private val agentType: AgentType) : JPanel(BorderLay
     }
     internal var fraction: Double? = null
         private set
+    private var compactable = false
+    private val compactAction = object : DumbAwareAction(
+        ImuxBundle.message("session.info.compact"), ImuxBundle.message("session.info.compact.tip", agentType.displayName),
+        IconUtil.colorize(AllIcons.General.CollapseComponent, AgentBrand.accent(agentType)),
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = compactable
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = requestCompact()
+    }
+    internal val compactButton = ActionButton(
+        compactAction, compactAction.templatePresentation.clone(), HEADER_ACTION_PLACE, JBUI.size(24, 24),
+    ).apply {
+        setLook(ActionButtonLook.SYSTEM_LOOK)
+        isFocusable = false
+        presentation.isEnabled = false
+    }
+
+    /** 按钮点下去走这里；置灰时（终端没在运行）不发。 */
+    internal fun requestCompact() {
+        if (compactable) onCompact()
+    }
     private val track = object : JComponent() {
         init {
             preferredSize = JBUI.size(100, 28)
@@ -393,6 +429,7 @@ internal class ContextGauge(private val agentType: AgentType) : JPanel(BorderLay
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
                 isOpaque = false
                 add(percent)
+                add(compactButton)
                 add(usage)
             }, BorderLayout.WEST)
             add(JPanel(VerticalLayout(0)).apply {
@@ -421,6 +458,9 @@ internal class ContextGauge(private val agentType: AgentType) : JPanel(BorderLay
         ).joinToString("\n").ifEmpty { null }
         tokens.text = header.tokens
         tokens.toolTipText = header.tokens
+        compactable = header.compactable
+        // 悬停说明是固定的一句（含「终端未在运行时不可用」）：运行中改说明会让 ActionButton 重建提示，置灰已足够表达不可用。
+        compactButton.presentation.isEnabled = compactable
         track.repaint()
     }
 

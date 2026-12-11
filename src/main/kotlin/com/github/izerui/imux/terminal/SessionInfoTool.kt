@@ -16,6 +16,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
+import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -43,6 +44,9 @@ internal class SessionInfoTool(
         val snapshot = SessionInfoSnapshot()
         val coordinator = monitor.peerCoordinator
         val projectPath = project.basePath?.let { runCatching { Path.of(it) }.getOrNull() }
+        // 终端还活着才能往里发命令：未启动、已退出都按不可用处理，按钮置灰。
+        fun terminalRunning() = file.terminalView.sessionState.value is TerminalViewSessionState.Running
+
         fun transcript(): Path? =
             monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
 
@@ -112,6 +116,7 @@ internal class SessionInfoTool(
                 lastRequest = usage.last?.let(number::format),
                 window = usage.window?.let(number::format),
                 statuses = statuses,
+                compactable = terminalRunning(),
             )
             panel.display(header, sections)
         }
@@ -124,6 +129,18 @@ internal class SessionInfoTool(
             panel.updateTitle(file.tabTitle)
             render(snapshot.usage, snapshot.branch)
             if (snapshot.readFailed) panel.readFailed()
+        }
+
+        /**
+         * 「压缩上下文」：往会话终端发 `/compact`，三个 CLI（Claude Code、Codex、Pi）都用这条内置命令压缩上下文。
+         * 与手机、先聊再做发消息走同一条路（括号粘贴后回车）；正在执行一轮时排队还是拒绝由 CLI 自己决定并在终端里提示。
+         * 发出后关掉弹窗，让用户直接看到终端里的压缩过程；没发出去（终端已退出、括号粘贴未开启）返回 false，由面板在底栏说明。
+         */
+        fun compact(): Boolean {
+            if (popup.isDisposed || file.sessionKey != key || !terminalRunning()) return false
+            if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
+            popup.cancel()
+            return true
         }
 
         fun reload() {
@@ -162,7 +179,8 @@ internal class SessionInfoTool(
             "${file.agentType.displayName} · ${project.name}",
             file.agentType,
             ::reload,
-            { popup.cancel() })
+            { popup.cancel() },
+            ::compact)
         popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.preferredFocus)
             .setRequestFocus(true).setResizable(true).createPopup()
         Disposer.register(parent, popup)
@@ -187,3 +205,7 @@ internal class SessionInfoTool(
 
     private fun msg(key: String) = ImuxBundle.message(key)
 }
+
+/** 三个 CLI 共用的上下文压缩命令。 */
+internal const val COMPACT_COMMAND = "/compact"
+

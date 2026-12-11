@@ -1,6 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.SourceCode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,5 +71,27 @@ class SessionInfoToolSourceTest {
         assertFalse(perform.contains("addSessionInfoChangedListener("))
         assertFalse(perform.contains("SessionDecorationsListener"))
         assertFalse(perform.contains("TurnProgressStore"))
+    }
+
+    @Test
+    fun `压缩上下文只在终端运行时往本会话终端发送 compact 命令，发出后关闭弹窗`() {
+        assertEquals("/compact", COMPACT_COMMAND)
+        val compact = source.bodyAfter("fun compact(): Boolean", '{')
+        source.assertSameCode(
+            "先确认弹窗、会话和终端都还在，再用括号粘贴发出命令，发出后才关弹窗",
+            """
+            {
+                if (popup.isDisposed || file.sessionKey != key || !terminalRunning()) return false
+                if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
+                popup.cancel()
+                return true
+            }
+            """.trimIndent(),
+            compact,
+        )
+        assertTrue(code.contains("compactable = terminalRunning()"))
+        assertTrue(source.compact(source.bodyAfter("override fun perform(anchor: JComponent)", '{')).contains(
+            "file.agentType,::reload,{popup.cancel()},::compact)"
+        ))
     }
 }
