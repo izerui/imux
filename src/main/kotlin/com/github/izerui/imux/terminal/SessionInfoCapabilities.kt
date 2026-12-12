@@ -22,7 +22,6 @@ internal fun sessionInfoPages(
     val labels = SessionToolLabels(ImuxBundle.currentLanguage())
     val tools = pi?.activeTools?.distinct()?.sorted()
     val byServer = tools.orEmpty().groupBy { mcpServerOf(it) }
-    val hasSubagents = agent != AgentType.PI
     val history = (usage.toolCalls.orEmpty().keys + usage.subagentToolCalls.keys)
         .filterNot { agent == AgentType.CLAUDE && it == "Skill" }.sorted().groupBy { mcpServerOf(it) }
     fun toolPage(name: String, names: List<String>?) = InfoPage(
@@ -32,18 +31,14 @@ internal fun sessionInfoPages(
                 calls = usage.toolCalls?.let { InfoCalls(it[id] ?: 0, usage.subagentToolCalls[id] ?: 0) })
         }, reported = names != null,
         emptyKey = if (names == null) "session.info.toolsUnknown" else "session.info.toolsEmpty",
-        description = ImuxBundle.message("session.info.toolsScope"),
-        initiallyOpen = false, showCalls = true, hasSubagents = hasSubagents,
+        showCalls = true,
     )
     val knownServers = services.filterNot { it.failed }.map { it.title }.toSet()
     // 用户自己配置的 MCP 也会出现在 Pi 清单中，不能把它们误归为内置工具或丢掉。
     val discovered = (byServer.keys + history.keys).filterNotNull().filter { it !in knownServers }.map { name ->
         val main = usage.mcpCalls?.let { it[name] ?: 0 }
         val sub = usage.subagentMcpCalls[name] ?: 0
-        val status = main?.let {
-            if (sub > 0) ImuxBundle.message("session.info.mcpCallsSplit", it, sub)
-            else ImuxBundle.message("session.info.mcpCalls", it)
-        }.orEmpty()
+        val status = main?.let { ImuxBundle.message("session.info.mcpCalls", it + sub) }.orEmpty()
         InfoRow(name, status = status, calls = main?.let { InfoCalls(it, sub) })
     }
     val mcp = (services + discovered).map { row ->
@@ -52,16 +47,11 @@ internal fun sessionInfoPages(
         val names = if (catalog == null && tools == null) null else
             (catalog.orEmpty().map { "mcp__${row.title}__$it" } + byServer[row.title].orEmpty()).distinct().sorted()
         val child = toolPage(ImuxBundle.message("session.info.tools"), names ?: history[row.title])
-        row.copy(label = labels.server(row.title), children = if (catalog == null) child.copy(
-            historyOnly = names == null && child.reported,
-        ) else child.copy(
-            description = ImuxBundle.message("session.info.catalogScope"),
-            emptyKey = "session.info.catalogEmpty",
-        ))
+        row.copy(label = labels.server(row.title), children = if (catalog == null) child else child.copy(emptyKey = "session.info.catalogEmpty"))
     }
     val skills = (pi?.skillNames ?: usage.skills.takeIf { usage.skillsReported })?.distinct()?.sorted()
     return listOf(
-        InfoPage("MCP", mcp, initiallyOpen = true, showCalls = true, hasSubagents = hasSubagents),
+        InfoPage("MCP", mcp, showCalls = true),
         InfoPage(
             ImuxBundle.message("session.info.skills"), skills.orEmpty().map {
                 InfoRow(
@@ -72,9 +62,8 @@ internal fun sessionInfoPages(
                 )
             }, reported = skills != null,
             emptyKey = if (skills == null) "session.info.skillsUnknown" else "session.info.skillsEmpty",
-            initiallyOpen = true, showCalls = true, hasSubagents = hasSubagents,
+            showCalls = true,
         ),
-        toolPage(ImuxBundle.message("session.info.otherTools"), tools?.let { byServer[null].orEmpty() } ?: history[null])
-            .copy(historyOnly = tools == null && history[null] != null),
+        toolPage(ImuxBundle.message("session.info.otherTools"), tools?.let { byServer[null].orEmpty() } ?: history[null]),
     )
 }

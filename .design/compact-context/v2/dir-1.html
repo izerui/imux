@@ -1,0 +1,220 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 1 · 安静清单</title><style>*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:#141517;font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+.ide{position:absolute;inset:0;background:#1E1F22;color:#BCBEC4;font-size:13px;display:flex;flex-direction:column}
+.ide-top{height:40px;background:#2B2D30;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid #1E1F22}
+.dots i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#4E5157;margin-right:7px}
+.ide-top b{color:#DFE1E5}.br{color:#868A91}.sp{flex:1}.tb{width:18px;height:18px;border-radius:4px;background:#393B40}
+.ide-body{flex:1;display:flex}
+.ide-rail{width:40px;background:#2B2D30;padding-top:10px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.ide-rail i{width:18px;height:18px;border-radius:4px;background:#43454A}
+.ide-tree{width:280px;background:#2B2D30;border-right:1px solid #1E1F22;padding:10px 0}
+.th{padding:0 14px 8px;color:#DFE1E5;font-weight:600}
+.tg{padding:6px 14px;color:#DFE1E5}.ti{padding:5px 14px 5px 34px;color:#9DA0A8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ti.on{background:#2E436E;color:#DFE1E5}
+.ide-main{flex:1;display:flex;flex-direction:column;position:relative}
+.tabs{height:36px;display:flex;gap:2px;background:#1E1F22;border-bottom:1px solid #2B2D30;align-items:stretch}
+.tabs span{padding:10px 16px;color:#868A91;display:flex;align-items:center;gap:7px}.tabs .on{color:#DFE1E5;border-bottom:2px solid #3574F0}
+.tabs img{width:14px;height:14px}
+.strip{position:absolute;right:10px;top:6px;display:flex;gap:4px}
+.strip b{width:24px;height:24px;border-radius:5px;display:flex;align-items:center;justify-content:center}
+.strip b.on{background:#43454A}
+.strip svg,.strip img{width:16px;height:16px}
+.code{padding:24px 28px;font:13px/1.8 "JetBrains Mono",Menlo,monospace;color:#BCBEC4;white-space:pre}
+.scrim{position:absolute;inset:0;background:rgba(10,11,13,.35);pointer-events:none}
+.pop{position:absolute;right:14px;top:120px;background:#2B2D30;border:1px solid #43454A;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);color:#DFE1E5;overflow:hidden;font-size:13px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.mut{color:#868A91}.dim{color:#6F737A}
+.ib{width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:#9DA0A8;cursor:pointer}
+.ib:hover{background:rgba(255,255,255,.08)}
+.search{display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#868A91}
+.search input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit}
+.search input::placeholder{color:#6F737A}
+.foot{display:flex;align-items:center;justify-content:space-between;padding:8px 18px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.switch{position:absolute;left:340px;bottom:22px;display:flex;gap:6px;align-items:center;color:#868A91;font-size:12px;background:#2B2D30;border:1px solid #393B40;border-radius:8px;padding:6px 8px}
+.switch button{background:none;border:1px solid transparent;color:#BCBEC4;font:inherit;padding:4px 10px;border-radius:5px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.switch button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
+.switch img{width:14px;height:14px}
+.warn{color:#E0A33E}
+
+#states{left:340px;bottom:18px;flex-wrap:wrap;max-width:1080px}
+#states img{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+mark{background:color-mix(in srgb,var(--c) 38%,transparent);color:#fff;border-radius:2px}
+
+.pop{right:14px;top:46px;width:500px;height:760px;display:flex;flex-direction:column;background:#2B2D30}
+.ico{width:14px;height:14px;flex:none}
+.hd{padding:14px 16px 10px}
+.hr{display:flex;align-items:center;gap:10px}
+.hr .ag{width:32px;height:32px;flex:none}
+.who{flex:1;min-width:0}.who b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who span{font-size:12px;color:#868A91}
+.sts{display:flex;gap:2px;align-items:center}
+.st{position:relative;width:26px;height:26px;border-radius:6px;display:grid;place-items:center}.st img{width:16px;height:16px;opacity:.38}
+.st.on{background:color-mix(in srgb,var(--c) 16%,transparent)}.st.on img{opacity:1}
+.st.on::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1.5px #2B2D30}
+.vsep{width:1px;height:16px;background:#43454A;margin:0 4px}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#868A91;cursor:pointer}.ib:hover{background:rgba(255,255,255,.07);color:#DFE1E5}
+.meta{display:flex;gap:14px;margin:8px 0 0 42px;font-size:12px;color:#9DA0A8;white-space:nowrap;overflow:hidden}
+.meta span{display:inline-flex;gap:5px;align-items:center}.meta .ico{width:13px;height:13px;color:#7A7E85}.meta .mono{font-size:11.5px}
+.ga{padding:12px 16px 12px;border-top:1px solid #393B40}
+.gl{display:flex;align-items:baseline;gap:8px}
+.big{font-size:24px;font-weight:600;letter-spacing:-.3px;font-variant-numeric:tabular-nums;transition:color .2s}
+.big.hot{color:color-mix(in srgb,var(--c) 82%,#fff)}
+.use{font-size:12px;color:#868A91;font-variant-numeric:tabular-nums}
+.tot{margin-left:auto;font-size:12px;color:#868A91}.tot b{color:#DFE1E5;font-weight:500;margin-left:6px;font-variant-numeric:tabular-nums}
+.br{display:flex;align-items:center;gap:12px;margin-top:9px}
+.trk{flex:1;height:6px;border-radius:3px;background:#393B40;position:relative;overflow:hidden}
+.trk i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:color-mix(in srgb,var(--c) 70%,#5A5D63);transition:width .3s}
+.trk.hot i{background:var(--c)}
+.cb{flex:none;height:26px;padding:0 10px 0 8px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;font:500 12px Inter,-apple-system,"PingFang SC",sans-serif;cursor:pointer;border:1px solid #4E5157;background:transparent;color:#DFE1E5;transition:background .15s,border-color .15s}
+.cb .ico{color:color-mix(in srgb,var(--c) 80%,#fff)}
+.cb:hover{background:rgba(255,255,255,.06)}
+.cb.hot,.cb.sent{background:var(--c);border-color:var(--c);color:var(--ink)}.cb.hot .ico,.cb.sent .ico{color:var(--ink)}
+.cb.hot:hover{background:color-mix(in srgb,var(--c) 86%,#fff)}
+.cb.off{border-color:#393B40;color:#5F6268;cursor:default}.cb.off .ico{color:#5F6268}.cb.off:hover{background:transparent}
+.note{margin-top:8px;font-size:12px;color:#9DA0A8;line-height:1.5}.note.off{color:#868A91}
+.sr{padding:0 16px 10px}
+.sx{display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#6F737A}
+.sx input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit;font-size:13px}.sx input::placeholder{color:#6F737A}
+.tabs2{display:flex;align-items:flex-end;gap:18px;padding:0 16px;border-bottom:1px solid #393B40}
+.tab{padding:8px 0 7px;font-size:13px;color:#9DA0A8;cursor:pointer;border-bottom:2px solid transparent;display:flex;gap:6px;align-items:center}
+.tab em{font-style:normal;font-size:11px;color:#868A91;font-variant-numeric:tabular-nums}
+.tab.on{color:#DFE1E5;border-color:var(--c)}
+.leg{margin-left:auto;padding-bottom:9px;font-size:11.5px;display:flex;gap:10px;color:#868A91}.leg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}
+.body{flex:1;overflow:auto;min-height:0}
+.src{display:flex;align-items:center;gap:10px;padding:8px 16px}
+.dd{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 10px;border:1px solid #43454A;border-radius:5px;font-size:12px;color:#DFE1E5;background:#2B2D30}
+.src small{margin-left:auto;color:#868A91;font-size:12px}
+.row{display:grid;grid-template-columns:16px 1fr auto 44px 44px;gap:8px;align-items:center;padding:7px 16px;cursor:pointer}
+.row:hover{background:rgba(255,255,255,.035)}
+.row .chev{width:14px;height:14px;color:#868A91;transition:transform .15s}.row.open .chev{transform:rotate(90deg)}
+.row b{font-weight:600;font-size:13px}.row .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px;color:#6F737A;margin-left:6px}
+.row .it{font-size:12px;color:#868A91}
+.n{text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px}.n.m{color:color-mix(in srgb,var(--c) 85%,#fff)}.n.s{color:#7FA7E8}.n.z{color:#5F6268}
+.nosub .row,.nosub .tl{grid-template-columns:16px 1fr auto 44px}.nosub .n.s,.nosub .leg .sl{display:none}
+.kids{background:#26282B;border-top:1px solid #313337;border-bottom:1px solid #313337;padding:4px 0 6px}
+.scope{padding:4px 16px 4px 40px;font-size:11.5px;color:#6F737A}
+.tl{display:grid;grid-template-columns:16px 1fr auto 44px 44px;gap:8px;padding:5px 16px}
+.tl .nm{padding-left:24px;min-width:0}.tl .nm b{font-weight:500;font-size:12.5px}.tl .nm .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:#6F737A;margin-left:6px}
+.tl .nm p{font-size:12px;color:#868A91;margin-top:1px;line-height:1.45}
+.more{padding:4px 16px 4px 40px;font-size:12px;color:color-mix(in srgb,var(--c) 75%,#fff);cursor:pointer}
+.sk{display:grid;grid-template-columns:1fr 44px 44px;gap:8px;padding:8px 16px;border-bottom:1px solid #313337}
+.nosub .sk{grid-template-columns:1fr 44px}
+.sk b{font-weight:600;font-size:13px}.sk .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px;color:#6F737A;margin-left:6px}.sk p{font-size:12px;color:#9DA0A8;margin-top:2px}.sk .loc{font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:#6F737A;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid #43454A;color:#9DA0A8;margin:8px 16px 2px}
+.empty{padding:14px 16px;color:#868A91;font-size:12px}
+.ft{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 16px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.ft .msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ft .msg.err{color:#E0A33E}
+</style></head><body><div class="ide">
+  <div class="ide-top"><span class="dots"><i></i><i></i><i></i></span><b>imux</b><span class="br">main</span><span class="sp"></span><span class="tb"></span><span class="tb"></span><span class="tb"></span></div>
+  <div class="ide-body">
+    <div class="ide-rail"><i></i><i></i><i></i><i></i></div>
+    <div class="ide-tree">
+      <div class="th">Imux</div>
+      <div class="tg">Claude Code</div>
+      <div class="ti on">新建会话弹窗改为列表＋预览</div><div class="ti">macOS 桌面监视器标签栏溢出提示</div><div class="ti">设置页新增桌面监视器分组</div><div class="ti">独立模式查找 .idea 死循环</div>
+      <div class="tg">Codex</div>
+      <div class="ti">菜单栏面板改为自定义状态栏</div><div class="ti">「做完待看」分组与四档注意力</div>
+      <div class="tg">Pi</div><div class="ti">补全 Pi 会话工具清单</div>
+    </div>
+    <div class="ide-main">
+      <div class="tabs"><span class="on"><img id="tabicon">新建会话弹窗改为列表＋预览</span><span>SessionInfoPanel.kt</span><span>plugin.xml</span></div>
+      <div class="strip">
+        <b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K"></b><b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTcuNSAxMi41aC01YTEgMSAwIDAgMS0xLTF2LThhMSAxIDAgMCAxIDEtMWgxMGExIDEgMCAwIDEgMSAxdjMuNSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNNCA1LjVsMS41IDEuNUw0IDguNSIvPjxjaXJjbGUgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBjeD0iMTEiIGN5PSIxMSIgcj0iMi41Ii8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGQ9Ik0xMi44IDEyLjhsMS43IDEuNyIvPjwvc3ZnPgo="></b><b><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="></b>
+        <b class="on"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#CED0D6"/><path d="M8 7v4.5M8 4.6v.4" stroke="#CED0D6" stroke-linecap="round" stroke-width="1.3"/></svg></b>
+      </div>
+      <pre class="code">● 会话信息页的三个方向已经出好，压缩上下文放在油表里。
+
+  Called imux_session (ctrl+o to expand)
+
+● 等你选定方向后再改插件代码。
+
+&gt; _</pre>
+    </div>
+  </div>
+</div>
+<div class="scrim"></div>
+<div class="pop" id="pop"></div>
+<script>// 内容全部取自插件的真实功能与文案（SessionToolLabels_zh_CN、ImuxBundle_zh_CN），调用次数为示例。
+const IDEA=[['search_symbol','查找符号','按名称查找类、方法或字段。',9,2],['read_file','读取文件','按行读取项目文件或依赖源码。',3,1],['lint_files','批量检查文件','对多个文件执行代码检查，可按严重程度筛选。',2,0],['build_project','构建项目','编译项目或指定文件，返回错误和警告。',1,0],['get_file_problems','检查单个文件','列出文件中的问题、严重程度和位置。',0,0],['search_text','搜索文字','查找指定文本并返回行列位置。',0,0],['rename_refactoring','重命名','修改符号名称，并同步更新相关引用。',0,0],['execute_run_configuration','运行配置','启动已有配置或指定行上的可运行入口。',0,0]];
+const CODE=[['find_references','查找用法','查找引用位置和相关测试。',12,5],['call_hierarchy','追踪调用链','向上查谁调用了它，向下查它又调用了谁。',8,3],['file_outline','浏览文件结构','按层级列出文件里的声明、签名和所在行号。',5,0],['type_hierarchy','查看继承关系','查找父类、接口、实现和被重写的方法。',1,0]];
+const SESSION=[['report_progress','上报进度','在会话顶部显示当前动作与预计完成百分比。',7,0],['review_once','审查一次','本轮结束后请搭档审查改动，不开启持续结对。',1,0],['enable_pair_programming','开启结对','每轮结束后由搭档审查并反馈，可指定搭档。',0,0],['disable_pair_programming','关闭结对','停止持续审查，同时取消正在进行或已预约的审查。',0,0],['get_pair_status','查看结对状态','查看当前搭档、审查进度和单次预约。',0,0],['enable_read_aloud','开启朗读','通过电脑扬声器朗读本会话的新回复。',0,0],['disable_read_aloud','停止朗读','立即停止当前朗读，并关闭后续自动朗读。',0,0],['get_read_aloud_status','查看朗读状态','查看是否开启、是否正在朗读和最近的失败原因。',0,0],['continuous_dictation','连续听写','查看或切换发送后继续听写的偏好，不直接开启麦克风。',0,0]];
+const MOBILE=[['send_file','发送文件','把本机文件发到当前绑定的手机聊天，支持音频。',1,0],['send_image','发送图片','把本机图片发到手机，平台不支持时改发文件。',0,0],['send_video','发送视频','把视频发到手机，支持附带封面和时长。',0,0],['get_mobile_status','查看手机连接','查看绑定的聊天、连接状态和媒体大小限制。',0,0]];
+const SKILLS=[['huashu-design','界面设计','制作可交互的界面原型，比较不同设计方向。','~/.claude/skills/huashu-design/SKILL.md',3,0],['agent-browser','浏览器操作','操作网页、填写表单、截图并验证交互。','~/.agents/skills/agent-browser/SKILL.md',2,1],['systematic-debugging','系统排错','遇到缺陷或测试失败，先查根因再动手修。','superpowers/skills/systematic-debugging/SKILL.md',0,0],['test-driven-development','测试驱动开发','先写测试再写实现。','superpowers/skills/test-driven-development/SKILL.md',0,0],['verification-before-completion','交付前验证','说做完之前，先跑验证命令拿到证据。','superpowers/skills/verification-before-completion/SKILL.md',1,0],['design-patterns','设计模式','设计模式选型、模块设计与重构。','~/.claude/skills/design-patterns/SKILL.md',0,0]];
+const OTHER=[['Read','读取文件','查看本地文件的内容。',61,30],['Bash','执行命令','在终端运行命令并读取输出。',42,12],['Edit','编辑文件','在文件中替换指定片段。',23,0],['Write','写入文件','创建文件或写入完整内容。',4,0],['Agent','','',3,0]];
+const MCP=s=>[{id:'imux_code',label:'代码导航',tools:CODE,total:4},{id:'idea',label:'IDE 工具',tools:IDEA,total:58},{id:'imux_session',label:'会话控制',tools:SESSION,total:9},{id:'imux_mobile',label:'手机传送',tools:MOBILE,total:4}].map(m=>s.noSub?{...m,tools:m.tools.map(t=>[t[0],t[1],t[2],t[3]+t[4],0])}:m);
+const SESS={
+ claude:{name:'Claude Code',color:'#D97757',g:'linear-gradient(118deg,#E8916F 0%,#D97757 45%,#9C4A35 100%)',ink:'#fff',title:'会话信息页加压缩上下文',model:'claude-opus-5-5',total:'1,284,530',window:200000,est:true},
+ codex:{name:'Codex',color:'#10A37F',g:'linear-gradient(118deg,#5BC7A6 0%,#10A37F 45%,#0B5E4B 100%)',ink:'#fff',title:'菜单栏面板改为自定义状态栏',model:'gpt-5.5-codex',total:'412,880',window:272000,est:true},
+ pi:{name:'Pi',color:'#B9BDC8',g:'linear-gradient(118deg,#E4E6EB 0%,#B9BDC8 45%,#6E7380 100%)',ink:'#1E1F22',title:'补全 Pi 会话工具清单',model:'claude-sonnet-5-5',total:'96,210',window:200000,est:false,noSub:true},
+};
+const STATUS={claude:[['结对编程','未开启',0],['审查一次','Codex',1],['手机','已绑定',1]],codex:[['结对编程','Claude Code',1],['审查一次','未预约',0],['手机','未绑定',0]],pi:[['结对编程','未开启',0],['审查一次','未预约',0],['手机','未绑定',0]]};
+
+const IMG={"claude": "data:image/png;base64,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", "codex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEEklEQVR42uWXa2iXVRzHv//9/1luurCLNFOzGyyxK2H6xsKEQAjpAga+iCJKYkWUlhBFN4MIxMxyi0pJIUqDCFORKNGoVqumZiFFW0uyRrHKtEVun170PfDr7Hm21RtfdODwPM85v8v3/K7PqQA6lqNOx3iMBkDVz2mSnpb0nSQ8v5a0XNIpo+AvHJURXFCVNCDpRknPSGqQ1CVpn6QTJM2U1CjpK0ktknolNUs6Yro94aCDhRqAsln1cxF/j07gyrCe5jLKx17gOtPVFekpU15nRacDvwEfAvUZMAHXArutbDfwCHADcAvQBvzpvScKeEsBVIAxfn/MAmZkAi4CtnnvEHAnMLZA1lnA26a7owhE0cnT+4VAD9AR9k4GVgQTrwSaAk8NODG8CxgH7AeOAJNyPUXKJwKvBCXP2SoVYLvXtgAXZ+Avt6t6gZbsMAvNd3cGTrnpm4AvTLwJ+ANYG/Z7gD2Z4inAugC4188O4ArTNABHgTdyN+QAtpp5kdcGLTzRdPmUcpy0AN+b52W7bQLweAD0gk3/jTMpWXMIgKvNsCK4gmAB2QLvA7OAT4OSH4G5mWWm24oAvwK/AJuHs8BWm7wpBFwEUAX2Af1e7wfuAZZaOMBrQHMG5KqQqm9ZTiGAg8Bn4XuCmdaFurDXud1q3yfaqV7DdeNBYHzYPw5Y7f3lZWn4A9CeARh0QUkW6AY+ztKuFr53BLd0A9dHfwPvAAN2j4B/NKM+SVMk1SRVXL8rki6VNNk9Qa7pVdMd9ax5rV5St3tHvaSNkja4b1QkLbPcxUW9YJWRz/b38fY/LiItIQvqspPXvNbuaE8W3GX+0wLdQaf6EBc027/vZkG0INQGgJ3DuOATmz4F2VN248RA0+7ULSzF91vJSy4eaX0ssATo8/564Oywf6Z5BhyoVfu+zfQRwH6n8xAACfUWM33pbpc3l/Uh2u8D7nWVA/gd+DzISpmRUnuqrbxpJACHgJ/M/CZwQQZkdii5AB8Bl7lI9QS6CEDA8/6eW1aK5Vrf5cBZE5Q86eJ0CfC6174FbnOeC/jAMZBktjkGxgC3hmKlkSzQ7yxIp03R3BcAPZu14gT+QDjMGpt8e2hQJ5W14xTNS0x8TSb8Jpt3BzCzwCU7Q6tODac1AH7RqamyZpRQNQGHnXrjQylV+C1Lc3KIdICHgMZgzQ675PwCVxemYWJcbIG7snSLaXmXox5gI3BuZsnp3nsgtO/KaP4JE4iHLWDQvf52/3A+al8DvAfMK+Bt8On7XAOq/+WvWMB8p1bZWJoJrgFzQvtdUPY3nOZwF5N4mTjHjWqcLyGnSmqVdJ6kw5I6Jf0saYakM7x2s6RXw+VG//ZiolBSi/YanTGdwSIH3PenjXTy0Vjg/3E7/gu21CYNQ2pOlwAAAABJRU5ErkJggg==", "pi": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAAoElEQVRYhe2WoQ7CQBBEZwgKjUej+7MtGr6klfhqsKBrB98sSa9LuwH2yb29vZdsMjkg+Xc4LkjaATg65z5I3mfdlFTJz2nqe5tZlh8kBcIFtgW9FwCtUa/XEmhJNuOiJJdA+ApS4KsEaitzaQDg+iaiK4/AIqRAuEBJEnYA+kiBsxXFXsJXkALhAiXf8hvJ55ShkvYADsZRT3IoU0x+nRdRjYwL1jcC1QAAAABJRU5ErkJggg==", "pair": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTUuNSA5LjVoLTNhMSAxIDAgMCAxLTEtMXYtNmExIDEgMCAwIDEgMS0xaDdhMSAxIDAgMCAxIDEgMXYzIi8+PHJlY3QgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHg9IjUuNSIgeT0iNS41IiB3aWR0aD0iOSIgaGVpZ2h0PSI5IiByeD0iMSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNOCA4LjVsMS41IDEuNUw4IDExLjVNMTEgMTEuNWgxLjUiLz48L3N2Zz4K", "review": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiNDRUQwRDYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZD0iTTcuNSAxMi41aC01YTEgMSAwIDAgMS0xLTF2LThhMSAxIDAgMCAxIDEtMWgxMGExIDEgMCAwIDEgMSAxdjMuNSIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBkPSJNNCA1LjVsMS41IDEuNUw0IDguNSIvPjxjaXJjbGUgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBjeD0iMTEiIGN5PSIxMSIgcj0iMi41Ii8+PHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlPSIjQ0VEMEQ2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGQ9Ik0xMi44IDEyLjhsMS43IDEuNyIvPjwvc3ZnPgo=", "phone": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cmVjdCB4PSI0LjUiIHk9IjEuNSIgd2lkdGg9IjciIGhlaWdodD0iMTMiIHJ4PSIxLjUiIHN0cm9rZT0iI0NFRDBENiIvPgogIDxwYXRoIGQ9Ik03IDEySDkiIHN0cm9rZT0iI0NFRDBENiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="};
+const P=new URLSearchParams(location.search);
+const AG=['claude','codex','pi'];let cur=P.get('a')||'claude';
+let ST={lv:P.get('lv')||'high',term:P.get('term')!=='0',fail:P.get('fail')==='1',sent:false,q:P.get('q')||''};
+const LV={low:38,high:86};
+const N=n=>n.toLocaleString('en-US');
+function S(){const s={...SESS[cur]};s.pct=LV[ST.lv];s.last=Math.round(s.window*s.pct/100);s.hot=s.pct>=80;s.ok=ST.term;
+ s.mcp=MCP(s);s.skills=SKILLS;s.other=OTHER;s.st=STATUS[cur];s.mcpTools=s.mcp.reduce((a,m)=>a+m.total,0);
+ const sum=l=>l.reduce((a,t)=>[a[0]+t[t.length-2],a[1]+t[t.length-1]],[0,0]);s.sum={mcp:sum(s.mcp.flatMap(m=>m.tools)),skills:sum(SKILLS),other:sum(OTHER)};
+ if(s.noSub){for(const k in s.sum)s.sum[k]=[s.sum[k][0]+s.sum[k][1],0]}return s}
+const pctText=s=>`${s.est?'≈ ':''}${s.pct}%`;
+const hit=(...a)=>!ST.q||a.join(' ').toLowerCase().includes(ST.q.toLowerCase());
+const hl=t=>ST.q&&t?String(t).replace(new RegExp('('+ST.q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig'),'<mark>$1</mark>'):t;
+const ICON=`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5l4-4M6.5 13V9.5H3M13.5 2.5l-4 4M9.5 3v3.5H13"/></svg>`;
+const CHECK=`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7"/></svg>`;
+const SVG={
+ folder:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3h-4a1 1 0 0 0-1 1.5z"/></svg>`,
+ branch:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4"/></svg>`,
+ chip:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></svg>`,
+ close:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
+ refresh:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></svg>`,
+ search:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3" stroke-linecap="round"/></svg>`,
+ chev:`<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>`,
+ down:`<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`,
+ warn:`<svg class="ico" viewBox="0 0 16 16"><path d="M8 1.8l6.6 11.7H1.4z" fill="#E0A33E"/><path d="M8 6v4M8 11.6v.4" stroke="#1E1F22" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+};
+const STIMG=()=>[IMG.pair,IMG.review,IMG.phone];
+// 状态切换条
+function states(){let b=document.getElementById('states');if(!b){b=document.createElement('div');b.id='states';document.body.appendChild(b)}
+ const g=(k,o)=>`<span class="grp">${o.map(([v,t])=>`<button class="${ST[k]===v?'on':''}" onclick='ST.${k}=${JSON.stringify(v)};reset()'>${t}</button>`).join('')}</span>`;
+ b.innerHTML='演示 '+g('lv',[['low','占比 38%'],['high','86%']])+g('term',[[true,'终端运行'],[false,'终端已退出']])+g('fail',[[false,'发送成功'],[true,'发送失败']])+`<button class="again" onclick="reset()">重置</button>`+
+ ' <span class="grp">'+AG.map(a=>`<button class="${a==cur?'on':''}" onclick="cur='${a}';reset()"><img src="${IMG[a]}">${SESS[a].name}</button>`).join('')+'</span>';
+ const t=document.getElementById('tabicon');if(t)t.src=IMG[cur]}
+let footMsg='';
+function reset(){ST.sent=false;footMsg='';const p=document.getElementById('pop');p.classList.remove('gone');const c=document.querySelector('.code');if(c.dataset.orig)c.innerHTML=c.dataset.orig;render()}
+// 压缩：成功 → 按钮「已发送」→ 弹窗关闭、终端出现 /compact；失败 → 底栏说明，弹窗不关
+function compact(){const s=S();if(!s.ok||ST.sent)return;
+ if(ST.fail){footMsg='没有发出：终端未在运行或尚未就绪，请稍后再试';render();return}
+ ST.sent=true;render();setTimeout(()=>{document.getElementById('pop').classList.add('gone');const c=document.querySelector('.code');c.dataset.orig=c.dataset.orig||c.innerHTML;c.innerHTML=c.dataset.orig.replace('&gt; _','&gt; /compact\n\n<span class="cli">'+SESS[cur].name+' 在终端里显示压缩过程</span>\n\n&gt; _')},520)}
+if(P.get('send')==='1')setTimeout(compact,80);
+
+let tab=0;const open=new Set(['imux_code']);
+function counts(m,sb,sub){return `<span class="n m ${m?'':'z'}">${m}</span>`+(sub?'':`<span class="n s ${sb?'':'z'}">${sb}</span>`)}
+function render(){const s=S(),p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--ink',s.ink);p.classList.toggle('nosub',!!s.noSub);
+ const st=s.ok?(ST.sent?'sent':s.hot?'hot':''):'off';
+ const note=!s.ok?`<div class="note off">${s.hot?'快满了，但终端未在运行，无法压缩。':'终端未在运行，无法压缩。'}</div>`:s.hot&&!ST.sent?`<div class="note">快满了。压缩会把之前的对话换成一段摘要，部分细节可能丢失。</div>`:'';
+ const tip=`向 ${s.name} 发送 /compact，把之前的对话压缩成摘要，腾出上下文空间。正在执行时是排队还是拒绝，由 ${s.name} 决定。终端未在运行时不可用。`;
+ const mcp=s.mcp.map(m=>({...m,tools:m.tools.filter(t=>hit(m.id,m.label,...t))})).filter(m=>hit(m.id,m.label)||m.tools.length);
+ const sk=s.skills.filter(k=>hit(...k)),ot=s.other.filter(k=>hit(...k));
+ const tabsDef=[['MCP',ST.q?mcp.length:s.mcp.length],['技能',sk.length],['其他工具',ot.length]];
+ let body='';
+ if(tab===0){body=`<div class="src"><span class="dd">全部 MCP 服务 ${SVG.down}</span><small>${s.mcp.length} 个服务，${s.mcpTools} 个工具</small></div>`+(mcp.map(m=>{const o=open.has(m.id)||!!ST.q;const c=m.tools.reduce((a,t)=>[a[0]+t[3],a[1]+t[4]],[0,0]);
+  const shown=o?m.tools.slice(0,ST.q?99:6):[];
+  return `<div class="row ${o?'open':''}" onclick="open.has('${m.id}')?open.delete('${m.id}'):open.add('${m.id}');render()">${SVG.chev}<span><b>${hl(m.label)}</b><span class="id">${hl(m.id)}</span></span><span class="it">${m.total} 项</span>${counts(c[0],c[1],s.noSub)}</div>`+
+  (o?`<div class="kids"><div class="scope">服务提供的工具，不代表 CLI 已全部启用。</div>${shown.map(t=>`<div class="tl"><span></span><span class="nm"><b>${hl(t[1])}</b><span class="id">${hl(t[0])}</span><p>${hl(t[2])}</p></span><span></span>${counts(t[3],t[4],s.noSub)}</div>`).join('')}${m.total>shown.length&&!ST.q?`<div class="more">显示全部 ${m.total} 个工具</div>`:''}</div>`:'')}).join('')||'<div class="empty">没有匹配的条目</div>')}
+ if(tab===1)body=sk.map(k=>`<div class="sk"><div><b>${hl(k[1])}</b><span class="id">${hl(k[0])}</span><p>${hl(k[2])}</p><div class="loc">${k[3]}</div></div>${counts(k[4],k[5],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>';
+ if(tab===2)body=`<span class="tag">仅已调用</span>`+(ot.map(k=>`<div class="sk"><div><b>${hl(k[1]||k[0])}</b>${k[1]?`<span class="id">${hl(k[0])}</span>`:''}${k[2]?`<p>${hl(k[2])}</p>`:''}</div>${counts(k[3],k[4],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>');
+ p.innerHTML=`<div class="hd"><div class="hr"><img class="ag" src="${IMG[cur]}"><div class="who"><b>${s.title}</b><span>${s.name} · imux</span></div>
+  <div class="sts">${s.st.map((x,i)=>`<span class="st ${x[2]?'on':''}" title="${x[0]}：${x[1]}"><img src="${STIMG()[i]}"></span>`).join('')}</div><span class="vsep"></span><span class="ib" title="关闭">${SVG.close}</span></div>
+  <div class="meta"><span title="工作目录">${SVG.folder}~/github/imux</span><span title="当前分支">${SVG.branch}main</span><span class="mono" title="模型">${SVG.chip}${s.model}</span></div></div>
+ <div class="ga"><div class="gl"><span class="big ${s.hot?'hot':''}">${pctText(s)}</span><span class="use" title="最近一次请求（Token）/ 上下文窗口（Token）">上下文占用 ${N(s.last)} / ${N(s.window)}</span><span class="tot">累计 Token<b>${s.total}</b></span></div>
+  <div class="br"><div class="trk ${s.hot?'hot':''}"><i style="width:${s.pct}%"></i></div><button class="cb ${st}" title="${tip}" onclick="compact()">${ST.sent?CHECK+'已发送':ICON+'压缩上下文'}</button></div>${note}</div>
+ <div class="sr"><div class="sx">${SVG.search}<input id="q" placeholder="搜索服务、工具、技能或用途" value="${ST.q}"></div></div>
+ <div class="tabs2">${tabsDef.map(([t,n],i)=>`<span class="tab ${i===tab?'on':''}" onclick="tab=${i};render()">${t}<em>${n}</em></span>`).join('')}<span class="leg"><span><i style="background:var(--c)"></i>主对话</span><span class="sl"><i style="background:#7FA7E8"></i>子代理</span></span></div>
+ <div class="body">${body}</div>
+ <div class="ft"><span class="msg ${footMsg?'err':''}">${footMsg}</span><span>更新于 18:01:12</span><span class="ib" title="刷新">${SVG.refresh}</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{ST.q=e.target.value;render();const j=document.getElementById('q');j.focus();j.setSelectionRange(ST.q.length,ST.q.length)};
+ states()}
+render();
+</script></body></html>

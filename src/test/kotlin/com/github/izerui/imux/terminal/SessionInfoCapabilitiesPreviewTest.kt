@@ -73,14 +73,18 @@ class SessionInfoCapabilitiesPreviewTest {
             output.parentFile.mkdirs()
             ImageIO.write(image, "png", output)
             assertEquals(4, panel.all().filterIsInstance<CallsBar>().count { it.visibleRect.height > 0 })
-            val titles = panel.all().filterIsInstance<SelectableInfoText>()
-            assertTrue(titles.any { it.text == "Browser automation" && it.visibleRect.height > 0 })
-            assertTrue(titles.none { it.text == "agent-browser" })
-            assertEquals(1, panel.all().filterIsInstance<javax.swing.JButton>().count { it.text == "agent-browser" })
-            val labels = panel.sections.headerOf("MCP")!!.all().filterIsInstance<JLabel>().map { it.text }
-            assertTrue(ImuxBundle.message("session.info.catalog", 4, 75) in labels)
-            assertTrue(ImuxBundle.message("session.info.times", 50) in labels)
-            assertTrue(ImuxBundle.message("session.info.times", 11) in labels)
+            // 每个服务只写合计次数（主对话＋子代理）。
+            val labels = panel.all().filterIsInstance<JLabel>().filter { it.isShowingInTree() }.map { it.text }
+            assertTrue("代码导航 26＋8", ImuxBundle.message("session.info.times", 34) in labels)
+            assertTrue("IDE 工具 15＋3", ImuxBundle.message("session.info.times", 18) in labels)
+            assertTrue(ImuxBundle.message("session.info.times", 26) !in labels)
+            // 技能在自己的分段里。
+            panel.tabs.select(1)
+            repeat(6) { layoutTree(panel) }
+            // agent-browser 有路径，可以展开：名字是带箭头的按钮；原名只在名字后面出现一次。
+            assertEquals(1, panel.all().filterIsInstance<javax.swing.JButton>().count { it.text == "Browser automation" && it.isShowingInTree() })
+            assertEquals(1, panel.all().filterIsInstance<JLabel>().count { it.text == "agent-browser" && it.isShowingInTree() })
+            assertTrue(panel.all().filterIsInstance<SelectableInfoText>().none { it.text == "agent-browser" })
         }
     }
 
@@ -98,9 +102,12 @@ class SessionInfoCapabilitiesPreviewTest {
                         pi, listOf(InfoRow("idea", "JetBrains IDE", "Configured"), InfoRow("imux_code", "Code navigation", "Configured")),
                         mapOf("idea" to listOf("read_file", longName.removePrefix("mcp__idea__")),
                             "imux_code" to com.github.izerui.imux.code.CodeLaunchContributor().catalog().map { it.asJsonObject["name"].asString })))
-                assertTrue(agent.name, panel.sections.sectionComponent("MCP") != null)
-                assertTrue(agent.name, panel.sections.sectionComponent(ImuxBundle.message("session.info.skills")) != null)
-                assertTrue(agent.name, panel.sections.sectionComponent(ImuxBundle.message("session.info.otherTools")) != null)
+                // 三端同样分成 MCP / 技能 / 其他工具 三段，每段切过去都有内容。
+                listOf("MCP", ImuxBundle.message("session.info.skills"), ImuxBundle.message("session.info.otherTools")).forEachIndexed { i, name ->
+                    panel.tabs.select(i)
+                    assertTrue("${agent.name} $name", panel.sections.sectionComponent(name) != null)
+                }
+                panel.tabs.select(0)
                 val enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0)
                 val toolsHeader = panel.all().filterIsInstance<JComponent>().first {
                     it.accessibleContext?.accessibleName == "idea" && it.inputMap.get(enter) != null
@@ -132,6 +139,8 @@ class SessionInfoCapabilitiesPreviewTest {
         c.doLayout()
         c.components.filterIsInstance<Container>().forEach(::layoutTree)
     }
+
+    private fun Component.isShowingInTree(): Boolean = generateSequence(this) { it.parent }.all { it.isVisible }
 
     private fun Container.all(): List<Component> =
         components.flatMap { listOf(it) + (it as? Container)?.all().orEmpty() }

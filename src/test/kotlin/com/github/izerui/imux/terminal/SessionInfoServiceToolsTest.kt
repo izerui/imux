@@ -113,7 +113,7 @@ class SessionInfoServiceToolsTest {
             pressEnter(sections.toolHeaders().single())
             assertFalse(sections.visibleText("mcp__idea__build_project"))
             val summary = sections.toolHeaders().single().all().filterIsInstance<JLabel>().map { it.text.orEmpty() }
-            assertTrue("服务行保留命中数", "1" in summary)
+            assertTrue("服务行保留命中数", ImuxBundle.message("session.info.items", 1) in summary)
             assertFalse("折叠后不显示未匹配项", summary.any { it.contains("read_file") })
             sections.filter("read_file")
             assertTrue(sections.visibleText("mcp__idea__read_file"))
@@ -143,12 +143,12 @@ class SessionInfoServiceToolsTest {
             sections.display(listOf(InfoPage("MCP", listOf(InfoRow("idea", children = unknown)))))
             pressEnter(sections.toolHeaders().single())
             assertTrue(sections.visibleText(ImuxBundle.message("session.info.toolsUnknown")))
-            assertFalse(sections.toolHeaders().single().all().filterIsInstance<JLabel>().any { it.text == "0" && it.visibleInTree() })
+            assertFalse("未知清单不写 0 项", sections.toolHeaders().single().all().filterIsInstance<JLabel>().any { it.text == ImuxBundle.message("session.info.items", 0) && it.visibleInTree() })
             sections.display(listOf(InfoPage("MCP", listOf(InfoRow("idea",
                 children = unknown.copy(reported = true, emptyKey = "session.info.toolsEmpty"))))))
             assertFalse(sections.visibleText(ImuxBundle.message("session.info.toolsUnknown")))
             assertTrue(sections.visibleText(ImuxBundle.message("session.info.toolsEmpty")))
-            assertTrue(sections.toolHeaders().single().all().filterIsInstance<JLabel>().any { it.text == "0" && it.visibleInTree() })
+            assertTrue("确认是空清单写 0 项", sections.toolHeaders().single().all().filterIsInstance<JLabel>().any { it.text == ImuxBundle.message("session.info.items", 0) && it.visibleInTree() })
         }
     }
 

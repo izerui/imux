@@ -1,0 +1,120 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>会话信息 · 方向一 · 插件统一样式</title><style>{{CSS}}
+/* 插件统一样式：取自已实现弹窗的真实色值（Darcula）：面板 #3C3F41、正文 #BBBBBB、次要 #8C8C8C、分隔 #323232、输入框 #45494A、次要按钮 #4C5052 */
+.pop{right:14px;top:40px;width:500px;height:780px;display:flex;flex-direction:column;background:#3C3F41;color:#BBBBBB;border:1px solid #2B2B2B;border-radius:8px;font-size:13px}
+.ico{width:14px;height:14px;flex:none}
+.sep{height:1px;background:#323232;flex:none}
+.mut{color:#8C8C8C}
+/* 头部：斜切品牌色带＋图标块（BrandDialogHeader 同款） */
+.hd{position:relative;padding:14px 12px 12px 16px;overflow:hidden;flex:none}
+.band{position:absolute;left:0;top:0;bottom:0;width:96px;background:var(--g);clip-path:polygon(0 0,100% 0,72% 100%,0 100%)}
+.hr{position:relative;display:flex;gap:12px;align-items:flex-start}
+.tile{width:40px;height:40px;border-radius:10px;background:#3C3F41;border:1px solid #2B2B2B;display:grid;place-items:center;flex:none}.tile img{width:24px;height:24px}
+.who{flex:1;min-width:0;margin-left:28px}.who b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#BBBBBB}.who>span{font-size:12px;color:#8C8C8C}
+.meta{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px;font-size:12px;color:#8C8C8C;white-space:nowrap}.meta span{display:inline-flex;gap:5px;align-items:center;flex:none}.meta .ico{width:13px;height:13px}.meta .mono{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px}
+.cmds{display:flex;gap:2px;align-items:center;flex:none}
+.st{position:relative;width:24px;height:24px;border-radius:6px;display:grid;place-items:center}.st img{width:16px;height:16px;opacity:.35}
+.st.on{background:color-mix(in srgb,var(--c) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 50%,transparent)}.st.on img{opacity:1}
+.st.on::after{content:"";position:absolute;right:2px;top:2px;width:6px;height:6px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1.5px #3C3F41}
+.vs{width:1px;height:16px;background:#515151;margin:0 4px}
+.ib{width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:#8C8C8C;cursor:pointer}.ib:hover{background:#4C5052}
+/* 油表：大字占比＋用量＋累计；带 50/80 刻度的品牌色条，条子右端是压缩 */
+.ga{padding:12px 16px 10px;flex:none}
+.gl{display:flex;align-items:flex-end;gap:8px}
+.big{font-size:24px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;color:#BBBBBB}
+.use{font-size:12px;color:#8C8C8C;padding-bottom:2px;font-variant-numeric:tabular-nums}
+.tot{margin-left:auto;text-align:right;font-size:12px;color:#8C8C8C;line-height:1.35}.tot b{display:block;color:#BBBBBB;font-size:13px;font-variant-numeric:tabular-nums}
+.br{display:flex;gap:12px;align-items:flex-start;margin-top:10px}
+.bw{flex:1;min-width:0;padding-top:9px}
+.trk{position:relative;height:8px;border-radius:4px;background:#555555}
+.trk i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--g1),var(--g2))}
+.trk u{position:absolute;top:-3px;bottom:-3px;width:1px;background:#6E6E6E}
+.tk{position:relative;height:14px;margin-top:4px;font-size:10.5px;color:#8C8C8C}.tk span{position:absolute;transform:translateX(-50%)}
+/* 按钮：次要＝平台按钮 #4C5052；快满＝品牌主按钮（BrandButton，无回车键帽） */
+.btn{height:28px;padding:0 12px 0 10px;border-radius:5px;display:inline-flex;align-items:center;gap:6px;font:13px Inter,-apple-system,"PingFang SC",sans-serif;cursor:pointer;background:#4C5052;border:1px solid #5E6060;color:#BBBBBB;white-space:nowrap;position:relative}
+.btn:hover{background:#53585A}
+.btn .ico{color:var(--c)}
+.btn.brand,.btn.sent{background:var(--bb);border-color:var(--bb);color:var(--bf)}.btn.brand .ico,.btn.sent .ico{color:var(--bf)}
+.btn.brand:hover{filter:brightness(1.08)}
+.btn.off{background:#3C3F41;border-color:#4C5052;color:#6E6E6E;cursor:default}.btn.off .ico{color:#6E6E6E}
+.btn .tip{display:none;position:absolute;right:0;top:34px;width:270px;white-space:normal;text-align:left;background:#4B4D4D;border:1px solid #5E6060;color:#BBBBBB;padding:7px 9px;border-radius:4px;font-size:12px;line-height:1.5;z-index:9;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.btn:hover .tip,.tipon .btn .tip{display:block}
+.hint{margin-top:8px;font-size:12px;color:#8C8C8C;display:flex;gap:6px;align-items:center}.hint .ico{color:var(--c)}.hint.off .ico{color:#6E6E6E}
+/* 搜索 */
+.sr{padding:10px 16px;flex:none}
+.sx{display:flex;align-items:center;gap:8px;height:28px;border:1px solid #5E6060;border-radius:4px;padding:0 8px;background:#45494A;color:#787878}
+.sx input{flex:1;background:none;border:none;outline:none;color:#BBBBBB;font:inherit;font-size:13px}.sx input::placeholder{color:#787878}
+/* 分段切换（审查一次、结对弹层同款） */
+.segw{padding:0 16px 10px;flex:none}
+.seg{display:flex;border:1px solid #323232;border-radius:6px;background:#45494A;padding:2px;gap:2px}
+.sg{flex:1;height:28px;border-radius:4px;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;color:#8C8C8C;border:1px solid transparent}
+.sg em{font-style:normal;font-size:11px;min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:#3C3F41;color:#8C8C8C;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.sg.on{color:#BBBBBB;background:color-mix(in srgb,var(--c) 22%,#3C3F41);border-color:color-mix(in srgb,var(--c) 70%,#3C3F41)}
+.sg.on em{background:color-mix(in srgb,var(--c) 30%,transparent);color:color-mix(in srgb,var(--c) 60%,#fff)}
+/* 列表 */
+.lh{display:flex;align-items:center;gap:10px;padding:6px 16px;font-size:12px;color:#8C8C8C;background:#313335;border-top:1px solid #323232;border-bottom:1px solid #323232;flex:none}
+.lh .lg{margin-left:auto;display:flex;gap:12px}.lh .lg i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
+.body{flex:1;overflow:auto;min-height:0}
+.flt{display:flex;align-items:center;gap:10px;padding:8px 16px 4px}
+.dd{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 10px;border:1px solid #5E6060;border-radius:4px;background:#4C5052;font-size:12px;color:#BBBBBB}
+.flt small{margin-left:auto;font-size:12px;color:#8C8C8C}
+.row{display:grid;grid-template-columns:14px 1fr auto 56px;gap:8px;align-items:center;padding:8px 16px 4px;cursor:pointer}
+.row:hover,.tl:hover,.sk:hover{background:#414547}
+.row .chev{width:13px;height:13px;color:#8C8C8C;transition:transform .15s}.row.open .chev{transform:rotate(90deg)}
+.row b,.sk b{font-weight:600;color:#BBBBBB}.id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px;color:#8C8C8C;margin-left:6px}
+.row .it{font-size:12px;color:#8C8C8C}
+.cbar{display:flex;height:4px;border-radius:2px;background:#555555;overflow:hidden;margin:2px 16px 8px 38px}.cbar i{display:block}
+.n{text-align:right;font-variant-numeric:tabular-nums}.n.m{color:color-mix(in srgb,var(--c) 75%,#fff)}.n.s{color:#7FA7E8}.n.z{color:#5E6060}
+
+.kids{padding:0 0 6px}
+.scope{padding:2px 16px 4px 38px;font-size:12px;color:#8C8C8C}
+.tl{display:grid;grid-template-columns:1fr 56px;gap:8px;padding:5px 16px 5px 38px}
+.tl b{font-weight:400;color:#BBBBBB}.tl p,.sk p{font-size:12px;color:#8C8C8C;margin-top:1px;line-height:1.45}
+.more{padding:2px 16px 6px 38px;font-size:12px;color:#589DF6;cursor:pointer}
+.sk{display:grid;grid-template-columns:1fr 56px;gap:8px;padding:8px 16px;border-bottom:1px solid #323232}
+.sk .loc{font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:#787878;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-block;margin:8px 16px 4px;font-size:11px;padding:1px 6px;border:1px solid #5E6060;border-radius:3px;color:#8C8C8C}
+.empty{padding:14px 16px;color:#8C8C8C;font-size:12px}
+.ft{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 16px;font-size:12px;color:#8C8C8C;flex:none}
+.ft .msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ft .msg.err{color:#D9A343}
+mark{background:color-mix(in srgb,var(--c) 40%,transparent);color:#fff;border-radius:2px}
+</style></head><body>{{BACKDROP}}<div class="pop" id="pop"></div>
+<script>{{JS}}
+const BTN={claude:['#A9503A','#fff'],codex:['#0B7A5F','#fff'],pi:['#C9CCD6','#1E1F22']};
+const GR={claude:['#E8916F','#B85A40'],codex:['#5BC7A6','#0D8A6B'],pi:['#E4E6EB','#8E93A0']};
+let tab=+(P.get('tab')||0);const open=new Set(['imux_code']);
+// 主对话与子代理合并成一个次数
+const C=(m,sb)=>`<span class="n m ${m+sb?'':'z'}">${m+sb} 次</span>`;
+function render(){const s=S(),p=document.getElementById('pop');
+ for(const [k,v] of Object.entries({'--c':s.color,'--g':s.g,'--bb':BTN[cur][0],'--bf':BTN[cur][1],'--g1':GR[cur][0],'--g2':GR[cur][1]}))p.style.setProperty(k,v);
+ p.classList.toggle('nosub',!!s.noSub);p.classList.toggle('tipon',P.get('tip')==='1');
+ const st=!s.ok?'off':ST.sent?'sent':s.hot?'brand':'';
+ const tip=`向 ${s.name} 发送 /compact，把之前的对话压缩成摘要，腾出上下文空间。正在执行时是排队还是拒绝，由 ${s.name} 决定。终端未在运行时不可用。`;
+ const hint=!s.ok?`<div class="hint off">${ICON}${s.hot?'快满了，但终端未在运行，无法压缩。':'终端未在运行，无法压缩。'}</div>`:s.hot&&!ST.sent?`<div class="hint">${ICON}快满了。压缩会把之前的对话换成一段摘要，部分细节可能丢失。</div>`:'';
+ const mcp=s.mcp.map(m=>({...m,tools:m.tools.filter(t=>hit(m.id,m.label,...t))})).filter(m=>hit(m.id,m.label)||m.tools.length);
+ const sk=s.skills.filter(k=>hit(...k)),ot=s.other.filter(k=>hit(...k));
+ const max=Math.max(1,...s.mcp.map(m=>m.tools.reduce((a,t)=>a+t[3]+t[4],0)));
+ let body='';
+ if(tab===0)body=`<div class="flt"><span class="dd">全部 MCP 服务 ${SVG.down}</span><small>${s.mcp.length} 个服务，${s.mcpTools} 个工具</small></div>`+(mcp.map(m=>{const o=open.has(m.id)||!!ST.q;const c=m.tools.reduce((a,t)=>[a[0]+t[3],a[1]+t[4]],[0,0]);const sh=o?m.tools.slice(0,ST.q?99:5):[];
+  return `<div class="row ${o?'open':''}" onclick="open.has('${m.id}')?open.delete('${m.id}'):open.add('${m.id}');render()">${SVG.chev}<span><b>${hl(m.label)}</b><span class="id">${hl(m.id)}</span></span><span class="it">${m.total} 项</span>${C(c[0],c[1],s.noSub)}</div><div class="cbar"><i style="width:${(c[0]+c[1])/max*100}%;background:var(--c)"></i></div>`+
+  (o?`<div class="kids"><div class="scope">服务提供的工具，不代表 CLI 已全部启用。</div>${sh.map(t=>`<div class="tl"><div><b>${hl(t[1])}</b><span class="id">${hl(t[0])}</span><p>${hl(t[2])}</p></div>${C(t[3],t[4],s.noSub)}</div>`).join('')}${m.total>sh.length&&!ST.q?`<div class="more">显示全部 ${m.total} 个工具</div>`:''}</div>`:'')}).join('')||'<div class="empty">没有匹配的条目</div>');
+ if(tab===1)body=sk.map(k=>`<div class="sk"><div><b>${hl(k[1])}</b><span class="id">${hl(k[0])}</span><p>${hl(k[2])}</p><div class="loc">${k[3]}</div></div>${C(k[4],k[5],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>';
+ if(tab===2)body=`<span class="tag">仅已调用</span>`+(ot.map(k=>`<div class="sk"><div><b>${hl(k[1]||k[0])}</b>${k[1]?`<span class="id">${hl(k[0])}</span>`:''}${k[2]?`<p>${hl(k[2])}</p>`:''}</div>${C(k[3],k[4],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>');
+ const segs=[['MCP',ST.q?mcp.length:s.mcp.length],['技能',sk.length],['其他工具',ot.length]];
+ p.innerHTML=`<div class="hd"><div class="band"></div><div class="hr"><div class="tile"><img src="${IMG[cur]}"></div>
+  <div class="who"><b>${s.title}</b><span>${s.name} · imux</span><div class="meta"><span title="工作目录">${SVG.folder}~/github/imux</span><span title="当前分支">${SVG.branch}main</span><span class="mono" title="模型">${SVG.chip}${s.model}</span></div></div>
+  <div class="cmds">${s.st.map((x,i)=>`<span class="st ${x[2]?'on':''}" title="${x[0]}：${x[1]}"><img src="${STIMG()[i]}"></span>`).join('')}<span class="vs"></span><span class="ib" title="关闭">${SVG.close}</span></div></div></div>
+ <div class="sep"></div>
+ <div class="ga"><div class="gl"><span class="big">${pctText(s)}</span><span class="use" title="最近一次请求（Token）/ 上下文窗口（Token）">上下文占用 · ${N(s.last)} / ${N(s.window)}</span><span class="tot">累计 Token<b>${s.total}</b></span></div>
+  <div class="br"><div class="bw"><div class="trk"><i style="width:${s.pct}%"></i><u style="left:50%"></u><u style="left:80%"></u></div><div class="tk"><span style="left:0;transform:none">0</span><span style="left:50%">50%</span><span style="left:80%">80%</span><span style="right:0;transform:none">100%</span></div></div>
+  <button class="btn ${st}" onclick="compact()">${ST.sent?CHECK+'已发送':ICON+'压缩上下文'}<span class="tip">${tip}</span></button></div>${hint}</div>
+ <div class="sep"></div>
+ <div class="sr"><div class="sx">${SVG.search}<input id="q" placeholder="搜索服务、工具、技能或用途" value="${ST.q}"></div></div>
+ <div class="segw"><div class="seg">${segs.map(([t,n],i)=>`<span class="sg ${i===tab?'on':''}" onclick="tab=${i};render()">${t}<em>${n}</em></span>`).join('')}</div></div>
+ <div class="lh">本会话调用次数${s.noSub?"":`<span class="lg">含子代理</span>`}</div>
+ <div class="body">${body}</div>
+ <div class="sep"></div>
+ <div class="ft"><span class="msg ${footMsg?'err':''}">${footMsg||'Esc 关闭'}</span><span>更新于 18:01:12</span><span class="ib" title="刷新">${SVG.refresh}</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{ST.q=e.target.value;render();const j=document.getElementById('q');j.focus();j.setSelectionRange(ST.q.length,ST.q.length)};
+ states()}
+render();
+</script></body></html>

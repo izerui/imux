@@ -1,0 +1,82 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 3 · 环形身份＋目录树</title><style>{{CSS}}
+.pop{right:14px;top:46px;width:540px;height:760px;display:flex;flex-direction:column;background:#2B2D30}
+.ico{width:14px;height:14px;flex:none}
+.hd{display:grid;grid-template-columns:76px 1fr auto;gap:14px;padding:16px 38px 14px 16px;align-items:center;border-bottom:1px solid #393B40;position:relative}
+.ring{--p:0;position:relative;width:76px;height:76px;border-radius:50%;background:conic-gradient(var(--fill) calc(var(--p)*1%),#393B40 0);display:grid;place-items:center}
+.ring::before{content:"";position:absolute;inset:6px;border-radius:50%;background:#2B2D30}
+.ring img{position:relative;width:34px;height:34px}
+.ring u{position:absolute;inset:0;border-radius:50%}
+.who{min-width:0}.who b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who>span{font-size:12px;color:#868A91}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:7px;font-size:12px;color:#9DA0A8}.meta span{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}.meta .ico{width:13px;height:13px;color:#7A7E85}.meta .mono{font-size:11.5px}
+.sts{display:flex;gap:4px;margin-top:9px}
+.st{position:relative;height:22px;padding:0 7px 0 5px;border-radius:11px;display:inline-flex;gap:5px;align-items:center;font-size:11.5px;color:#6F737A;border:1px solid #393B40}.st img{width:13px;height:13px;opacity:.4}
+.st.on{color:#DFE1E5;border-color:color-mix(in srgb,var(--c) 50%,transparent);background:color-mix(in srgb,var(--c) 14%,transparent)}.st.on img{opacity:1}
+.rd{text-align:right;align-self:start;padding-top:2px}
+.big{font-size:30px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums;line-height:1.05}.big.hot{color:color-mix(in srgb,var(--c) 82%,#fff)}
+.rd p{font-size:11.5px;color:#868A91;margin-top:4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cb{margin-top:10px;height:26px;padding:0 10px 0 8px;border-radius:13px;display:inline-flex;align-items:center;gap:5px;font:500 12px Inter,-apple-system,"PingFang SC",sans-serif;cursor:pointer;border:1px solid #4E5157;background:transparent;color:#DFE1E5}
+.cb .ico{color:color-mix(in srgb,var(--c) 80%,#fff)}.cb:hover{background:rgba(255,255,255,.06)}
+.cb.hot,.cb.sent{background:var(--c);border-color:var(--c);color:var(--ink)}.cb.hot .ico,.cb.sent .ico{color:var(--ink)}
+.cb.off{border-color:#393B40;color:#5F6268;cursor:default}.cb.off .ico{color:#5F6268}
+.x{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:#868A91}
+.note{display:flex;gap:8px;align-items:center;padding:8px 16px;font-size:12px;color:#BCBEC4;background:color-mix(in srgb,var(--c) 10%,#2B2D30);border-bottom:1px solid color-mix(in srgb,var(--c) 30%,#393B40)}
+.note.off{background:#2E3033;color:#9DA0A8;border-bottom-color:#393B40}.note .ico{color:color-mix(in srgb,var(--c) 80%,#fff)}.note.off .ico{color:#868A91}
+.sr{display:flex;gap:8px;padding:10px 16px}
+.sx{flex:1;display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#6F737A}
+.sx input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit;font-size:13px}.sx input::placeholder{color:#6F737A}
+.dd{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 10px;border:1px solid #43454A;border-radius:6px;font-size:12px;color:#DFE1E5;white-space:nowrap}
+.th{display:grid;grid-template-columns:1fr 48px 60px 56px;gap:8px;padding:5px 16px;font-size:11px;color:#6F737A;border-bottom:1px solid #393B40;border-top:1px solid #393B40}
+.th span{text-align:right}.th .m{color:color-mix(in srgb,var(--c) 80%,#fff)}.th .s{color:#7FA7E8}
+.nosub .th,.nosub .tr{grid-template-columns:1fr 48px 60px}.nosub .n.s,.nosub .th .s{display:none}
+.body{flex:1;overflow:auto;min-height:0}
+.tr{display:grid;grid-template-columns:1fr 48px 60px 56px;gap:8px;align-items:center;padding:6px 16px;cursor:default}
+.tr:hover{background:rgba(255,255,255,.03)}
+.tr .nm{display:flex;align-items:center;gap:6px;min-width:0}
+.tr .chev{width:13px;height:13px;color:#868A91;flex:none;transition:transform .15s}.tr.open .chev{transform:rotate(90deg)}.tr .sp{width:13px;flex:none}
+.tr b{font-weight:600;font-size:13px;white-space:nowrap}.tr .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px;color:#6F737A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr.l0{background:#2E3033;border-top:1px solid #393B40;cursor:pointer}.tr.l0 b{font-size:12.5px}
+.tr.l1{cursor:pointer}.tr.l2 b{font-weight:500;font-size:12.5px}
+.tr .ds{font-size:12px;color:#868A91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr .it{text-align:right;font-size:12px;color:#868A91}
+.n{text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px}.n.m{color:color-mix(in srgb,var(--c) 85%,#fff)}.n.s{color:#7FA7E8}.n.z{color:#5F6268}
+.scope{padding:2px 16px 4px 54px;font-size:11.5px;color:#6F737A}
+.tag{font-size:10.5px;padding:0 5px;border-radius:4px;border:1px solid #43454A;color:#9DA0A8;font-weight:400;margin-left:4px}
+.empty{padding:10px 16px 10px 40px;color:#868A91;font-size:12px}
+.ft{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 16px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.ft .msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ft .msg.err{color:#E0A33E}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#868A91}
+</style></head><body>{{BACKDROP}}<div class="pop" id="pop"></div>
+<script>{{JS}}
+const open=new Set(['g-mcp','imux_code','g-sk']);
+const T=id=>`onclick="open.has('${id}')?open.delete('${id}'):open.add('${id}');render()"`;
+const C=(m,sb)=>`<span class="n m ${m?'':'z'}">${m}</span><span class="n s ${sb?'':'z'}">${sb}</span>`;
+function render(){const s=S(),p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--ink',s.ink);p.classList.toggle('nosub',!!s.noSub);
+ const st=s.ok?(ST.sent?'sent':s.hot?'hot':''):'off';
+ const note=!s.ok?(s.hot?'快满了，但终端未在运行，无法压缩。':''):s.hot&&!ST.sent?'快满了。压缩会把之前的对话换成一段摘要，部分细节可能丢失。':'';
+ const tip=`向 ${s.name} 发送 /compact，把之前的对话压缩成摘要，腾出上下文空间。正在执行时是排队还是拒绝，由 ${s.name} 决定。终端未在运行时不可用。`;
+ const O=id=>open.has(id)||!!ST.q;
+ const mcp=s.mcp.map(m=>({...m,tools:m.tools.filter(t=>hit(m.id,m.label,...t))})).filter(m=>hit(m.id,m.label)||m.tools.length);
+ const sk=s.skills.filter(k=>hit(...k)),ot=s.other.filter(k=>hit(...k));
+ const g=(id,t,extra,n,sum)=>`<div class="tr l0 ${O(id)?'open':''}" ${T(id)}><span class="nm">${SVG.chev}<b>${t}</b>${extra}</span><span class="it">${n}</span>${C(sum[0],sum[1])}</div>`;
+ let b=g('g-mcp','MCP',`<span class="ds">${s.mcp.length} 个服务</span>`,s.mcpTools,s.sum.mcp);
+ if(O('g-mcp'))b+=mcp.map(m=>{const c=m.tools.reduce((a,t)=>[a[0]+t[3],a[1]+t[4]],[0,0]);return `<div class="tr l1 ${O(m.id)?'open':''}" ${T(m.id)} style="padding-left:30px"><span class="nm">${SVG.chev}<b>${hl(m.label)}</b><span class="id">${hl(m.id)}</span></span><span class="it">${m.total}</span>${C(c[0],c[1])}</div>`+
+  (O(m.id)?`<div class="scope">服务提供的工具，不代表 CLI 已全部启用。</div>`+m.tools.slice(0,ST.q?99:6).map(t=>`<div class="tr l2" style="padding-left:52px" title="${t[2]}"><span class="nm"><b>${hl(t[1])}</b><span class="ds">${hl(t[2])}</span></span><span></span>${C(t[3],t[4])}</div>`).join(''):'')}).join('')||'<div class="empty">没有匹配的条目</div>';
+ b+=g('g-sk','技能','',s.skills.length,s.sum.skills);
+ if(O('g-sk'))b+=sk.map(k=>`<div class="tr l2" style="padding-left:30px" title="${k[3]}"><span class="nm"><span class="sp"></span><b>${hl(k[1])}</b><span class="ds">${hl(k[2])}</span></span><span></span>${C(k[4],k[5])}</div>`).join('')||'<div class="empty">没有匹配的条目</div>';
+ b+=g('g-ot','其他工具','<span class="tag">仅已调用</span>',s.other.length,s.sum.other);
+ if(O('g-ot'))b+=ot.map(k=>`<div class="tr l2" style="padding-left:30px"><span class="nm"><span class="sp"></span><b>${hl(k[1]||k[0])}</b><span class="id">${k[1]?hl(k[0]):''}</span></span><span></span>${C(k[3],k[4])}</div>`).join('')||'<div class="empty">没有匹配的条目</div>';
+ const fill=s.hot?'var(--c)':`color-mix(in srgb,var(--c) 60%,#55585E)`;
+ p.innerHTML=`<div class="hd"><div class="ring" style="--p:${s.pct};--fill:${fill}" title="上下文占用 ${s.pct}%"><img src="${IMG[cur]}"></div>
+  <div class="who"><b>${s.title}</b><span>${s.name} · imux</span><div class="meta"><span>${SVG.folder}~/github/imux</span><span>${SVG.branch}main</span><span class="mono">${SVG.chip}${s.model}</span></div>
+  <div class="sts">${s.st.map((x,i)=>`<span class="st ${x[2]?'on':''}" title="${x[0]}：${x[1]}"><img src="${STIMG()[i]}">${x[2]?x[1]:x[0]}</span>`).join('')}</div></div>
+  <div class="rd"><div class="big ${s.hot?'hot':''}">${pctText(s)}</div><p title="最近一次请求（Token）/ 上下文窗口（Token）">上下文 ${N(s.last)} / ${N(s.window)}</p><p>累计 Token ${s.total}</p><button class="cb ${st}" title="${tip}" onclick="compact()">${ST.sent?CHECK+'已发送':ICON+'压缩上下文'}</button></div>
+  <span class="x" title="关闭">${SVG.close}</span></div>
+ ${note?`<div class="note ${s.ok?'':'off'}">${ICON}${note}</div>`:''}
+ <div class="sr"><div class="sx">${SVG.search}<input id="q" placeholder="搜索服务、工具、技能或用途" value="${ST.q}"></div><span class="dd">全部 MCP 服务 ${SVG.down}</span></div>
+ <div class="th"><span style="text-align:left">本会话调用次数</span><span>工具</span><span class="m">主对话</span><span class="s">子代理</span></div>
+ <div class="body">${b}</div>
+ <div class="ft"><span class="msg ${footMsg?'err':''}">${footMsg}</span><span>更新于 18:01:12</span><span class="ib" title="刷新">${SVG.refresh}</span></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{ST.q=e.target.value;render();const j=document.getElementById('q');j.focus();j.setSelectionRange(ST.q.length,ST.q.length)};
+ states()}
+render();
+</script></body></html>

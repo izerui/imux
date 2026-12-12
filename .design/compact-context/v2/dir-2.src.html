@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>方向 2 · 油箱侧栏</title><style>{{CSS}}
+.pop{right:14px;top:46px;width:640px;height:720px;display:flex;background:#2B2D30}
+.ico{width:14px;height:14px;flex:none}
+.side{width:200px;flex:none;background:#26282B;border-right:1px solid #393B40;display:flex;flex-direction:column;padding:16px 16px 14px}
+.idt{display:flex;gap:10px;align-items:flex-start}.idt img{width:30px;height:30px;flex:none}
+.idt b{display:block;font-size:13.5px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.idt span{font-size:12px;color:#868A91}
+.sts{display:flex;gap:4px;margin-top:12px}
+.st{position:relative;width:26px;height:26px;border-radius:6px;display:grid;place-items:center;border:1px solid #393B40}.st img{width:15px;height:15px;opacity:.38}
+.st.on{background:color-mix(in srgb,var(--c) 16%,transparent);border-color:color-mix(in srgb,var(--c) 45%,transparent)}.st.on img{opacity:1}
+.tank{position:relative;margin:20px 0 0;display:flex;gap:12px;align-items:stretch;flex:1;min-height:0}
+.cyl{position:relative;width:58px;border-radius:12px;background:#1E1F22;box-shadow:inset 0 0 0 1px #393B40;overflow:hidden}
+.cyl i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(0deg,color-mix(in srgb,var(--c) 55%,#2B2D30),color-mix(in srgb,var(--c) 85%,#fff));transition:height .4s cubic-bezier(.2,.8,.2,1)}
+.cyl.cool i{background:linear-gradient(0deg,#3A3D42,color-mix(in srgb,var(--c) 45%,#55585E))}
+.cyl u{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,.14)}
+.cyl em{position:absolute;right:-1px;font-style:normal}
+.scale{position:relative;font-size:11px;color:#6F737A;width:30px}.scale span{position:absolute;left:0;transform:translateY(50%)}
+.rd{margin-top:14px}
+.rd .big{font-size:30px;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums;line-height:1}
+.rd .big.hot{color:color-mix(in srgb,var(--c) 82%,#fff)}
+.rd p{font-size:12px;color:#868A91;margin-top:6px;font-variant-numeric:tabular-nums;line-height:1.5}.rd p b{color:#DFE1E5;font-weight:500}
+.note{font-size:12px;color:#9DA0A8;line-height:1.5;margin-top:10px}
+.cb{margin-top:10px;width:100%;height:32px;border-radius:7px;display:flex;align-items:center;justify-content:center;gap:6px;font:600 12.5px Inter,-apple-system,"PingFang SC",sans-serif;cursor:pointer;border:1px solid #4E5157;background:transparent;color:#DFE1E5}
+.cb .ico{color:color-mix(in srgb,var(--c) 80%,#fff)}
+.cb:hover{background:rgba(255,255,255,.06)}
+.cb.hot,.cb.sent{background:var(--c);border-color:var(--c);color:var(--ink)}.cb.hot .ico,.cb.sent .ico{color:var(--ink)}
+.cb.off{border-color:#393B40;color:#5F6268;cursor:default}.cb.off .ico{color:#5F6268}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px}
+.meta{flex:1;min-width:0;display:flex;gap:12px;font-size:12px;color:#9DA0A8;white-space:nowrap;overflow:hidden}.meta span{display:inline-flex;gap:5px;align-items:center}.meta .ico{width:13px;height:13px;color:#7A7E85}.meta .mono{font-size:11.5px}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#868A91;cursor:pointer}.ib:hover{background:rgba(255,255,255,.07)}
+.sr{padding:0 16px 10px;display:flex;gap:8px}
+.sx{flex:1;display:flex;align-items:center;gap:8px;height:30px;border:1px solid #43454A;border-radius:6px;padding:0 10px;background:#1E1F22;color:#6F737A}
+.sx input{flex:1;background:none;border:none;outline:none;color:#DFE1E5;font:inherit;font-size:13px}.sx input::placeholder{color:#6F737A}
+.dd{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 10px;border:1px solid #43454A;border-radius:6px;font-size:12px;color:#DFE1E5;white-space:nowrap}
+.body{flex:1;overflow:auto;min-height:0;border-top:1px solid #393B40}
+.sh{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:1fr 72px 64px;gap:8px;align-items:center;padding:8px 16px;background:#2E3033;border-bottom:1px solid #393B40;font-size:12px}
+.nosub .sh,.nosub .rw{grid-template-columns:1fr 72px}.nosub .n.s,.nosub .hs{display:none}
+.sh b{font-size:12.5px;font-weight:600}.sh small{color:#868A91;margin-left:8px;font-size:12px}.sh .hn{text-align:right;color:#868A91;font-size:11px}
+.sh .hm{color:color-mix(in srgb,var(--c) 85%,#fff)}.sh .hs{color:#7FA7E8}
+.rw{display:grid;grid-template-columns:1fr 72px 64px;gap:8px;padding:8px 16px;border-bottom:1px solid #313337;cursor:default}
+.rw.srv{cursor:pointer}.rw.srv:hover{background:rgba(255,255,255,.03)}
+.rw b{font-weight:600;font-size:13px}.rw .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11.5px;color:#6F737A;margin-left:6px}.rw p{font-size:12px;color:#9DA0A8;margin-top:2px}
+.rw .loc{font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:#6F737A;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw .it{font-size:12px;color:#868A91;margin-left:8px}
+.bar{display:flex;height:3px;border-radius:2px;background:#35373B;overflow:hidden;margin-top:6px;max-width:260px}.bar i{display:block}
+.kid{padding:6px 16px 6px 30px;display:grid;grid-template-columns:1fr 72px 64px;gap:8px;background:#26282B;border-bottom:1px solid #2E3033}
+.nosub .kid{grid-template-columns:1fr 72px}
+.kid b{font-weight:500;font-size:12.5px}.kid .id{font-family:"JetBrains Mono",Menlo,monospace;font-size:11px;color:#6F737A;margin-left:6px}.kid p{font-size:12px;color:#868A91;margin-top:1px}
+.scope{padding:6px 16px 4px 30px;font-size:11.5px;color:#6F737A;background:#26282B}
+.n{text-align:right;font-variant-numeric:tabular-nums;font-size:12.5px}.n.m{color:color-mix(in srgb,var(--c) 85%,#fff)}.n.s{color:#7FA7E8}.n.z{color:#5F6268}
+.tag{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid #43454A;color:#9DA0A8;margin-left:8px;font-weight:400}
+.empty{padding:12px 16px;color:#868A91;font-size:12px}
+.ft{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 16px;border-top:1px solid #393B40;font-size:12px;color:#868A91}
+.ft .msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ft .msg.err{color:#E0A33E}
+</style></head><body>{{BACKDROP}}<div class="pop" id="pop"></div>
+<script>{{JS}}
+const open=new Set(['imux_code']);
+const C=(m,sb,ns)=>`<span class="n m ${m?'':'z'}">${m}</span>`+(ns?'':`<span class="n s ${sb?'':'z'}">${sb}</span>`);
+function render(){const s=S(),p=document.getElementById('pop');p.style.setProperty('--c',s.color);p.style.setProperty('--ink',s.ink);p.classList.toggle('nosub',!!s.noSub);
+ const st=s.ok?(ST.sent?'sent':s.hot?'hot':''):'off';
+ const note=!s.ok?(s.hot?'快满了，但终端未在运行，无法压缩。':'终端未在运行，无法压缩。'):s.hot&&!ST.sent?'快满了。压缩会把之前的对话换成一段摘要，部分细节可能丢失。':'';
+ const tip=`向 ${s.name} 发送 /compact，把之前的对话压缩成摘要，腾出上下文空间。正在执行时是排队还是拒绝，由 ${s.name} 决定。终端未在运行时不可用。`;
+ const mcp=s.mcp.map(m=>({...m,tools:m.tools.filter(t=>hit(m.id,m.label,...t))})).filter(m=>hit(m.id,m.label)||m.tools.length);
+ const sk=s.skills.filter(k=>hit(...k)),ot=s.other.filter(k=>hit(...k));
+ const max=Math.max(1,...s.mcp.map(m=>m.tools.reduce((a,t)=>a+t[3]+t[4],0)));
+ const head=(t,n,sum)=>`<div class="sh"><span><b>${t}</b><small>${n}</small></span><span class="hn hm">主对话 ${sum[0]}</span><span class="hn hs">子代理 ${sum[1]}</span></div>`;
+ let body=head('MCP',`${s.mcp.length} 个服务，${s.mcpTools} 个工具`,s.sum.mcp)+(mcp.map(m=>{const o=open.has(m.id)||!!ST.q;const c=m.tools.reduce((a,t)=>[a[0]+t[3],a[1]+t[4]],[0,0]);
+  return `<div class="rw srv" onclick="open.has('${m.id}')?open.delete('${m.id}'):open.add('${m.id}');render()"><div><b>${hl(m.label)}</b><span class="id">${hl(m.id)}</span><span class="it">${m.total} 项 ${o?'▾':'▸'}</span><div class="bar"><i style="width:${c[0]/max*100}%;background:var(--c)"></i><i style="width:${c[1]/max*100}%;background:#7FA7E8"></i></div></div>${C(c[0],c[1],s.noSub)}</div>`+
+  (o?`<div class="scope">服务提供的工具，不代表 CLI 已全部启用。</div>`+m.tools.slice(0,ST.q?99:5).map(t=>`<div class="kid"><div><b>${hl(t[1])}</b><span class="id">${hl(t[0])}</span><p>${hl(t[2])}</p></div>${C(t[3],t[4],s.noSub)}</div>`).join(''):'')}).join('')||'<div class="empty">没有匹配的条目</div>');
+ body+=head('技能',`${s.skills.length} 项`,s.sum.skills)+(sk.map(k=>`<div class="rw"><div><b>${hl(k[1])}</b><span class="id">${hl(k[0])}</span><p>${hl(k[2])}</p><div class="loc">${k[3]}</div></div>${C(k[4],k[5],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>');
+ body+=head('其他工具<span class="tag">仅已调用</span>',`${s.other.length} 项`,s.sum.other)+(ot.map(k=>`<div class="rw"><div><b>${hl(k[1]||k[0])}</b>${k[1]?`<span class="id">${hl(k[0])}</span>`:''}${k[2]?`<p>${hl(k[2])}</p>`:''}</div>${C(k[3],k[4],s.noSub)}</div>`).join('')||'<div class="empty">没有匹配的条目</div>');
+ p.innerHTML=`<div class="side"><div class="idt"><img src="${IMG[cur]}"><div><b>${s.title}</b><span>${s.name} · imux</span></div></div>
+  <div class="sts">${s.st.map((x,i)=>`<span class="st ${x[2]?'on':''}" title="${x[0]}：${x[1]}"><img src="${STIMG()[i]}"></span>`).join('')}</div>
+  <div class="tank"><div class="cyl ${s.hot?'':'cool'}"><i style="height:${s.pct}%"></i><u style="bottom:50%"></u><u style="bottom:80%"></u></div><div class="scale"><span style="bottom:100%">100%</span><span style="bottom:80%">80%</span><span style="bottom:50%">50%</span><span style="bottom:0">0</span></div></div>
+  <div class="rd"><div class="big ${s.hot?'hot':''}">${pctText(s)}</div><p>上下文占用<br><b>${N(s.last)}</b> / ${N(s.window)}<br>累计 Token <b>${s.total}</b></p></div>
+  ${note?`<div class="note">${note}</div>`:''}<button class="cb ${st}" title="${tip}" onclick="compact()">${ST.sent?CHECK+'已发送':ICON+'压缩上下文'}</button></div>
+ <div class="main"><div class="top"><div class="meta"><span>${SVG.folder}~/github/imux</span><span>${SVG.branch}main</span><span class="mono">${SVG.chip}${s.model}</span></div><span class="ib" title="关闭">${SVG.close}</span></div>
+  <div class="sr"><div class="sx">${SVG.search}<input id="q" placeholder="搜索服务、工具、技能或用途" value="${ST.q}"></div><span class="dd">全部 MCP 服务 ${SVG.down}</span></div>
+  <div class="body">${body}</div>
+  <div class="ft"><span class="msg ${footMsg?'err':''}">${footMsg}</span><span>更新于 18:01:12</span><span class="ib" title="刷新">${SVG.refresh}</span></div></div>`;
+ const i=document.getElementById('q');i.oninput=e=>{ST.q=e.target.value;render();const j=document.getElementById('q');j.focus();j.setSelectionRange(ST.q.length,ST.q.length)};
+ states()}
+render();
+</script></body></html>

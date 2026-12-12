@@ -30,25 +30,23 @@ import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.text.DefaultCaret
 
-/** 分组超过这么多条时默认折起来，免得一个长清单把下面的分组挤出窗口（实际上是 Claude 的技能，常有十几个）。 */
-internal const val SECTION_COLLAPSE_THRESHOLD = 6
-
 private const val TOGGLE_ACTION = "imux.sessionInfo.toggleSection"
 
 /**
- * 会话信息下半部分：一列可折叠分组，被顶上的一个搜索框同时筛选。
+ * 会话信息弹窗的列表：一次显示一个分段（MCP、技能或其他工具）的条目，被上方搜索框筛选。
+ * 分段本身没有标题行、始终展开；MCP 服务这一层可折叠，展开后是它的工具。
  *
- * 平台没有「可折叠分组 + 跨组筛选」的现成组件（`CollapsiblePanel` 只在 UI DSL 表单里），所以分组标题行自己拼，
- * 使用 JBLabel、官方 Chevron 图标与主题色，调用条按图例分成主对话与子代理两段。
+ * 平台没有「可折叠行 + 跨层筛选」的现成组件（`CollapsiblePanel` 只在 UI DSL 表单里），所以服务行自己拼，
+ * 使用 JBLabel、官方 Chevron 图标与主题色；次数和调用条只显示合计（主对话＋子代理），用品牌色 [accent]。
  *
- * 刷新时只重建内容变了的分组，没变的分组原样保留，里面选中的文字不会丢。
+ * 刷新时只重建内容变了的分段，没变的原样保留，里面选中的文字不会丢。
  */
 internal class SessionInfoSections(private val accent: Color) : SessionInfoRows() {
     private val sections = linkedMapOf<String, Section>()
 
-    /** 用户亲手展开 / 折叠过的分组；没碰过的按条数决定（见 [SECTION_COLLAPSE_THRESHOLD]）。 */
+    /** 用户亲手展开过的服务（默认收起）。 */
     private val userExpanded = mutableMapOf<String, Boolean>()
-    // 搜索中的折叠只影响当前搜索词；清空后仍恢复搜索前的状态。
+    // 搜索中的展开 / 收起只影响当前搜索词；清空后仍恢复搜索前的状态。搜索时命中的服务默认展开。
     private val searchExpanded = mutableMapOf<String, Boolean>()
     private val openDetails = mutableSetOf<Pair<String, String>>()
     private val searchDetails = mutableMapOf<Pair<String, String>, Boolean>()
@@ -81,28 +79,16 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         repaint()
     }
 
-    fun isExpanded(name: String): Boolean = sections[name]?.expanded() ?: false
+    /** 搜索后这个分段还剩几条（服务按自身或任一工具命中算）；分段按钮上的数量用它。 */
+    fun matchingCount(page: InfoPage): Int = page.rows.count(::matches)
 
-    /** 按分组本身判断，不经 [sections] 查表：分组构造时自己还没登记进去。 */
-    private fun isExpanded(page: InfoPage, key: String, nested: Boolean): Boolean =
-        if (query.isNotEmpty()) searchExpanded[key] ?: true
-        else userExpanded[key] ?: (!nested && (page.initiallyOpen ?: (page.rows.size <= SECTION_COLLAPSE_THRESHOLD)))
+    private fun isServiceExpanded(key: String): Boolean =
+        if (query.isNotEmpty()) searchExpanded[key] ?: true else userExpanded[key] ?: false
 
-    fun toggle(name: String) {
-        val expanded = if (query.isNotEmpty()) searchExpanded else userExpanded
-        expanded[name] = !isExpanded(name)
-        sections[name]?.rebuild()
-        revalidate()
-        repaint()
-    }
-
-    /** 测试用：某个分组当前显示的行标题。 */
+    /** 测试用：某个分段当前显示的条目。 */
     internal fun visibleTitles(name: String): List<String> = sections[name]?.visible().orEmpty().map { it.title }
 
     internal fun sectionComponent(name: String): JComponent? = sections[name]
-
-    /** 测试用：分组的标题行。 */
-    internal fun headerOf(name: String): JPanel? = sections[name]?.header
 
     private fun matches(row: InfoRow): Boolean =
         matchesOwn(row) || row.children?.rows.orEmpty().any(::matches)
@@ -111,6 +97,9 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         query.isEmpty() || listOf(row.title, row.label.orEmpty(), row.detail, row.status, row.location.orEmpty())
             .any { it.contains(query, ignoreCase = true) }
 
+    /**
+     * 一个分段（[service] 为 null，没有标题行、始终展开），或分段里的一个 MCP 服务（有标题行，可折叠，展开后是工具）。
+     */
     private inner class Section(
         page: InfoPage,
         private val key: String = page.name,
@@ -123,16 +112,28 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         private val chevron = JBLabel()
         val header: JPanel
         private val count = secondary("").apply { font = JBUI.Fonts.smallFont() }
-        private val summary = secondary("")
         private val numbers = JPanel(BorderLayout()).apply { isOpaque = false }
         private val body = JPanel(VerticalLayout(0)).apply {
             isOpaque = false
             if (service != null) border = JBUI.Borders.emptyLeft(22)
         }
 
+        // 整行任何一处都能点：标题行和它里面的每个子组件都挂同一个监听，不依赖事件能否冒泡到外层。
+        // 次数是每次刷新重建的，重建后也要挂上（见 [rebuild]）。
+        private val click = object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                header.requestFocusInWindow()
+                toggleSection()
+            }
+        }
+
+        private fun listen(c: Component) {
+            c.addMouseListener(click)
+            (c as? Container)?.components?.forEach(::listen)
+        }
+
         init {
             isOpaque = false
-            border = JBUI.Borders.customLineTop(JBColor.border())
             // 标题用普通 JBLabel：可选中的文字框会把鼠标点击吃掉，点名字就展不开了。
             val title = JBLabel(service?.label ?: service?.title ?: page.name).apply {
                 font = font.deriveFont(Font.BOLD)
@@ -144,74 +145,57 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                 }
             }
             header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = service == null
-                background = JBColor(0xE8EAED, 0x2E3034)
-                isFocusable = true
-                border = JBUI.Borders.empty(12, if (service == null) 10 else 16, 12, 16)
+                isOpaque = false
+                isFocusable = service != null
+                border = JBUI.Borders.empty(12, 16, 12, 16)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 getAccessibleContext().accessibleName = service?.title ?: page.name
-                toolTipText = page.description
                 add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                     isOpaque = false
                     add(chevron)
                 }, BorderLayout.WEST)
                 add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
                     isOpaque = false
-                    if (service == null) {
-                        add(title, BorderLayout.WEST)
-                        add(count)
-                        add(summary, BorderLayout.EAST)
-                    } else {
-                        add(JPanel(VerticalLayout(JBUI.scale(5))).apply {
+                    add(JPanel(VerticalLayout(JBUI.scale(5))).apply {
+                        isOpaque = false
+                        add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
                             isOpaque = false
-                            add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
-                                isOpaque = false
-                                if (service.label == null) add(title)
-                                else {
-                                    add(title, BorderLayout.WEST)
-                                    add(secondary(service.title).apply { font = JBUI.Fonts.smallFont() })
-                                }
-                            })
-                            service.calls?.let { add(CallsBar(it, maxCalls, mainCallsColor)) }
+                            if (service?.label == null) add(title)
+                            else {
+                                add(title, BorderLayout.WEST)
+                                add(secondary(service.title).apply { font = JBUI.Fonts.smallFont() })
+                            }
                         })
-                        add(count, BorderLayout.EAST)
-                    }
+                        service?.calls?.let { add(CallsBar(it, maxCalls, accent)) }
+                    })
+                    add(count, BorderLayout.EAST)
                 })
                 add(numbers, BorderLayout.EAST)
-                // 标题行拿到焦点（Tab 过来）时，空格和回车都切换展开。
+                // 服务行拿到焦点（Tab 过来）时，空格和回车都切换展开。
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), TOGGLE_ACTION)
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), TOGGLE_ACTION)
                 actionMap.put(TOGGLE_ACTION, object : AbstractAction() {
                     override fun actionPerformed(e: ActionEvent) = toggleSection()
                 })
             }
-            // 整行任何一处都能点：标题行和它里面的每个子组件都挂同一个监听，不依赖事件能否冒泡到外层。
-            val click = object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) {
-                    header.requestFocusInWindow()
-                    toggleSection()
-                }
+            if (service != null) {
+                border = JBUI.Borders.customLineTop(JBColor.border())
+                listen(header)
+                add(header, BorderLayout.NORTH)
             }
-            fun listen(c: Component) {
-                c.addMouseListener(click)
-                (c as? JComponent)?.toolTipText = page.description
-                (c as? Container)?.components?.forEach(::listen)
-            }
-            listen(header)
-            add(header, BorderLayout.NORTH)
             add(body, BorderLayout.CENTER)
             rebuild()
         }
 
         fun update(next: InfoPage) {
             page = next
-            header.toolTipText = next.description
             rebuild()
         }
 
-        fun expanded(): Boolean = isExpanded(page, key, service != null)
+        fun expanded(): Boolean = service == null || isServiceExpanded(key)
 
         private fun toggleSection() {
+            if (service == null) return
             val states = if (query.isNotEmpty()) searchExpanded else userExpanded
             states[key] = !expanded()
             rebuild()
@@ -224,35 +208,15 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         fun rebuild() {
             val expanded = expanded()
             val rows = visible()
-            chevron.icon = if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight
-            val catalogs = rows.mapNotNull { it.children }
-            count.text = when {
-                !page.reported -> if (service != null) msg(page.emptyKey) else ""
-                !page.showCalls -> rows.size.toString()
-                catalogs.isNotEmpty() && catalogs.all { it.reported && !it.historyOnly } ->
-                    ImuxBundle.message("session.info.catalog", catalogs.size, rows.sumOf { row ->
-                        row.children?.rows.orEmpty().count { matchesOwn(row) || matchesOwn(it) }
-                    })
-                catalogs.isNotEmpty() -> ImuxBundle.message("session.info.servers", catalogs.size)
-                page.historyOnly -> "${msg("session.info.used")} · ${rows.size}"
-                else -> ImuxBundle.message("session.info.items", rows.size)
+            if (service != null) {
+                chevron.icon = if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight
+                count.text = if (!page.reported) msg(page.emptyKey) else ImuxBundle.message("session.info.items", rows.size)
+                count.toolTipText = count.text
+                numbers.removeAll()
+                if (service.calls == null && service.status.isNotEmpty()) numbers.add(secondary(service.status))
+                else numbers.add(callNumbers(service.calls, accent))
+                numbers.components.forEach(::listen)
             }
-            count.toolTipText = count.text
-            numbers.removeAll()
-            if (page.showCalls && (service != null || rows.isNotEmpty())) {
-                val calls = if (service != null) service.calls
-                    else sumCalls(rows.filterNot { it.failed }.map(::visibleCalls))
-                if (service != null && service.calls == null && service.status.isNotEmpty())
-                    numbers.add(secondary(service.status))
-                else numbers.add(callNumbers(calls, page.hasSubagents))
-            }
-            summary.text = when {
-                expanded || service != null -> ""
-                page.showCalls && page.reported -> ""
-                !page.reported || page.rows.isEmpty() -> msg(page.emptyKey)
-                else -> rows.joinToString(" · ") { it.title }
-            }
-            summary.horizontalAlignment = JBLabel.RIGHT
             body.removeAll()
             body.isVisible = expanded
             if (expanded) {
@@ -263,11 +227,11 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                         border = JBUI.Borders.empty(6, 16, 10, 16)
                     })
                     else -> {
-                        val max = rows.mapNotNull(::visibleCalls).maxOfOrNull { it.main + it.sub }?.coerceAtLeast(1) ?: 1
+                        val max = rows.mapNotNull(::visibleCalls).maxOfOrNull { it.total }?.coerceAtLeast(1) ?: 1
                         rows.forEach { row ->
                             if (row.children != null) body.add(Section(row.children, "$key/${row.title}",
                                 row.copy(calls = visibleCalls(row), status = if (matchesOwn(row)) row.status else ""), max, matchesOwn(row)))
-                            else body.add(rowComponent(row, max, page, ::rebuild))
+                            else body.add(rowComponent(row, max, page))
                         }
                     }
                 }
@@ -286,57 +250,102 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         return InfoCalls(values.sumOf { it!!.main }, values.sumOf { it!!.sub })
     }
 
-    private fun rowComponent(row: InfoRow, maxCalls: Int, page: InfoPage, refresh: () -> Unit): JComponent = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+    private fun rowComponent(row: InfoRow, maxCalls: Int, page: InfoPage): JComponent = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
         border = JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.empty(10, 16))
-        if (page.showCalls && !row.failed) add(callNumbers(row.calls, page.hasSubagents), BorderLayout.EAST)
-        add(rowContent(row, maxCalls, page, refresh))
+        // 次数与名字同一行对齐，不随说明、路径的行数往下居中。
+        if (page.showCalls && !row.failed) add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(callNumbers(row.calls, accent), BorderLayout.NORTH)
+        }, BorderLayout.EAST)
+        // 展开 / 收起一项只重建这一项的内容；整段重建会让别的项一起重排、丢掉选中的文字。
+        fun fill(content: JComponent? = null) {
+            content?.let(::remove)
+            lateinit var next: JComponent
+            next = rowContent(row, maxCalls, page) { fill(next) }
+            add(next, BorderLayout.CENTER)
+        }
+        fill()
     }
 
+    /** 带路径或长说明的项可以展开。 */
+    private fun expandable(row: InfoRow, page: InfoPage) = page.showCalls && (row.location != null || row.detail.length > 100)
+
+    /**
+     * 一项的固定版式，每一项都一样：第一行［展开箭头］名字＋原名，第二行说明，第三行文件路径。
+     * 能展开的项，箭头一律在最前面、和名字一起是一个按钮（与 MCP 服务行的箭头位置一致）；同一列表里不能展开的项
+     * 前面空出箭头的宽度，名字上下对齐。收起时说明截短、不显示路径。没有中文名时名字就是原名；MCP 工具全名在悬停里。
+     */
     private fun rowContent(row: InfoRow, maxCalls: Int, page: InfoPage, refresh: () -> Unit) = JPanel(VerticalLayout(JBUI.scale(3))).apply {
         isOpaque = false
-        val expandable = page.showCalls && (row.location != null || row.detail.length > 100)
-        val headerToggle = expandable && row.label == null && !row.title.startsWith("mcp__")
-        if (!headerToggle) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        val expandable = expandable(row, page)
+        val indent = !expandable && page.rows.any { expandable(it, page) }
+        val key = page.name to row.title
+        val expanded = if (query.isEmpty()) key in openDetails else searchDetails[key] ?: true
+        val mcpTool = row.title.startsWith("mcp__")
+        val chevron = AllIcons.General.ChevronRight
+        val gap = JBUI.scale(4)
+        // 第一行：［箭头］名字＋原名，右边是状态。
+        add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(bold(row.label ?: if (row.title.startsWith("mcp__")) row.title.substringAfterLast("__") else row.title))
+            // 名字和原名一起排一行，放不下时两者一起收窄，不会被硬裁。
+            add(JPanel(ShrinkRowLayout()).apply {
+                isOpaque = false
+                val name = row.label ?: if (mcpTool && !expandable) null else row.title
+                when {
+                    expandable -> add(object : javax.swing.JButton(name ?: row.title, if (expanded) AllIcons.General.ChevronDown else chevron) {
+                        // 平台按钮外观自带内边距和最小宽度，会让后面的原名比别的行多空一截；按内容算宽度。
+                        override fun getPreferredSize(): Dimension {
+                            val fm = getFontMetrics(font)
+                            return Dimension((icon?.iconWidth ?: 0) + iconTextGap + fm.stringWidth(text) + insets.left + insets.right,
+                                maxOf(fm.height, icon?.iconHeight ?: 0) + insets.top + insets.bottom)
+                        }
+                    }.apply {
+                        isContentAreaFilled = false
+                        isBorderPainted = false
+                        border = JBUI.Borders.emptyRight(6)
+                        iconTextGap = gap
+                        horizontalAlignment = javax.swing.SwingConstants.LEFT
+                        foreground = UIUtil.getLabelForeground()
+                        font = UIUtil.getLabelFont().deriveFont(Font.BOLD)
+                        toolTipText = row.location ?: row.title
+                        addActionListener {
+                            if (query.isNotEmpty()) searchDetails[key] = !expanded
+                            else if (!openDetails.add(key)) openDetails.remove(key)
+                            refresh()
+                            this@SessionInfoSections.revalidate()
+                            this@SessionInfoSections.repaint()
+                        }
+                    })
+                    // 没有中文名的 MCP 工具：名字就是全名，太长时省略，悬停看全。
+                    name == null -> add(idLabel(row.title).apply { font = font.deriveFont(Font.BOLD); foreground = UIUtil.getLabelForeground() })
+                    // 与能展开那几项的名字按钮同样的字体和右边距，名字和原名之间的空隙一样宽。
+                    else -> add(JBLabel(name).apply {
+                        font = UIUtil.getLabelFont().deriveFont(Font.BOLD)
+                        border = JBUI.Borders.emptyRight(6)
+                        toolTipText = name
+                    })
+                }
+                // 有中文名时后面跟原名（MCP 工具去掉「mcp__服务__」前缀）。
+                if (row.label != null) add(idLabel(row.title, row.title.substringAfterLast("__")))
+            }.apply { if (indent) border = JBUI.Borders.emptyLeft(chevron.iconWidth + gap) })
             if (row.status.isNotEmpty()) add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
                 isOpaque = false
                 if (row.failed) add(JBLabel(AllIcons.General.Warning), BorderLayout.WEST)
                 add(secondary(row.status))
             }, BorderLayout.EAST)
         })
-        val key = page.name to row.title
-        val expanded = if (query.isEmpty()) key in openDetails else searchDetails[key] ?: true
+        // 说明和路径与名字左对齐（能展开的项让开箭头的宽度）。
+        val textIndent = if (expandable || indent) chevron.iconWidth + gap else 0
+        // 第二行：说明。
         val description = if (expandable && !expanded && row.detail.length > 100) row.detail.take(98) + "…" else row.detail
-        if (description.isNotEmpty()) add(wrapped(description, wordWrap = true))
-        if (expandable) {
-            val toggle = javax.swing.JButton(row.title, if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight).apply {
-                isContentAreaFilled = false
-                isBorderPainted = false
-                border = JBUI.Borders.empty()
-                horizontalAlignment = javax.swing.SwingConstants.LEFT
-                foreground = if (headerToggle) UIUtil.getLabelForeground() else subCallsColor
-                font = if (headerToggle) UIUtil.getLabelFont().deriveFont(Font.BOLD) else JBUI.Fonts.smallFont()
-                toolTipText = row.location ?: row.title
-                addActionListener {
-                    if (query.isNotEmpty()) searchDetails[key] = !expanded
-                    else if (!openDetails.add(key)) openDetails.remove(key)
-                    refresh()
-                    this@SessionInfoSections.revalidate()
-                    this@SessionInfoSections.repaint()
-                }
-            }
-            if (headerToggle) add(toggle, 0) else add(toggle)
-        } else if (row.label != null || row.title.startsWith("mcp__")) add(JBLabel(row.title).apply {
-            toolTipText = row.title
-            foreground = subCallsColor
-            font = JBUI.Fonts.create(Font.MONOSPACED, UIUtil.getLabelFont().size - 1)
-        })
+        if (description.isNotEmpty()) add(wrapped(description, wordWrap = true).apply { border = JBUI.Borders.emptyLeft(textIndent) })
+        // 第三行：文件路径（可展开的项展开后才显示）。
         row.location?.takeIf { it.isNotBlank() && (!expandable || expanded) }?.let { path ->
             add(wrapped(path, wordWrap = false).apply {
                 font = UIUtil.getLabelFont().deriveFont(UIUtil.getLabelFont().size2D * 0.9f)
                 toolTipText = path
+                border = JBUI.Borders.emptyLeft(textIndent)
             })
         }
         if (!page.showCalls) row.calls?.let { add(CallsBar(it, maxCalls, accent)) }
@@ -356,12 +365,19 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         foreground = UIUtil.getContextHelpForeground()
     }
 
-    private fun bold(value: String) = SelectableInfoText(value).apply { font = font.deriveFont(Font.BOLD) }
+
+    /** 等宽小字的原名；放不下时显示省略号，悬停看全名。 */
+    private fun idLabel(value: String, shown: String = value) = JBLabel(shown).apply {
+        toolTipText = value
+        foreground = UIUtil.getContextHelpForeground()
+        font = JBUI.Fonts.create(Font.MONOSPACED, UIUtil.getLabelFont().size - 1)
+    }
+
     private fun secondary(value: String) = JBLabel(value).apply { foreground = UIUtil.getContextHelpForeground() }
     private fun msg(key: String) = ImuxBundle.message(key)
 }
 
-/** MCP 调用次数横条：主对话实色、子代理淡色，长度按本组最多的那个服务归一。 */
+/** MCP 调用次数横条：一根品牌色的条，长度是合计次数按本组最多的那个服务归一。 */
 internal class CallsBar(val calls: InfoCalls, private val max: Int, private val accent: Color) : JComponent() {
     init {
         preferredSize = Dimension(JBUI.scale(100), JBUI.scale(4))
@@ -375,12 +391,9 @@ internal class CallsBar(val calls: InfoCalls, private val max: Int, private val 
             val arc = height
             g2.color = JBColor.namedColor("ProgressBar.trackColor", JBColor(0xDFE1E5, 0x393B40))
             g2.fillRoundRect(0, 0, width, height, arc, arc)
-            val main = (width * calls.main.toDouble() / max).toInt()
-            val sub = (width * calls.sub.toDouble() / max).toInt()
-            g2.color = subCallsColor
-            if (sub > 0) g2.fillRoundRect(0, 0, main + sub, height, arc, arc)
+            val filled = (width * calls.total.toDouble() / max).toInt().coerceAtMost(width)
             g2.color = accent
-            if (main > 0) g2.fillRoundRect(0, 0, main, height, arc, arc)
+            if (filled > 0) g2.fillRoundRect(0, 0, filled, height, arc, arc)
         } finally {
             g2.dispose()
         }

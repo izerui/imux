@@ -242,6 +242,9 @@ private fun parseUsage(
         }
         val message = row.obj("message") ?: continue
         if (message.text("role") != "assistant") continue
+        // Claude Code 恢复会话、出错时补的占位回复：model 写 <synthetic>、用量全 0，不是真的请求。
+        // 算进来会把模型显示成 <synthetic>、最近一次请求显示成 0（TranscriptDecoders 也跳过它）。
+        if (message.text("model") == SYNTHETIC_MODEL) continue
         val sidechain = row.get("isSidechain")?.toString() == "true"
         // Claude 的回复行类型是 assistant（另有 api-request-blob 等副本行要跳过）；Pi 是 message。
         if (row.text("type") == (if (agent == AgentType.PI) "message" else "assistant")) {
@@ -273,6 +276,7 @@ private fun parseUsage(
 }
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+private const val SYNTHETIC_MODEL = "<synthetic>"
 private val ROOT_ENTRY = Regex("""- `([^`]+)` = `([^`]+)`""")
 private fun JsonObject.text(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 private fun JsonObject.number(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()?.takeIf { it >= 0 }

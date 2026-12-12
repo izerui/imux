@@ -2,8 +2,10 @@ package com.github.izerui.imux.terminal
 
 import javax.swing.Icon
 
-/** MCP 服务的调用次数：主对话与子代理分开计，画成一根两段的横条。 */
-internal data class InfoCalls(val main: Int, val sub: Int = 0)
+/** 调用次数：会话记录里主对话与子代理分开计，界面上只显示合计 [total]。 */
+internal data class InfoCalls(val main: Int, val sub: Int = 0) {
+    val total: Int get() = main + sub
+}
 
 internal data class InfoRow(
     val title: String,
@@ -18,21 +20,16 @@ internal data class InfoRow(
 )
 
 /**
- * 会话信息里的一个可折叠分组（MCP、技能、工具）。
+ * 会话信息里的一个分段（MCP、技能、其他工具），或某个 MCP 服务下的工具清单。
  *
- * [reported] 为 false 表示 CLI 还没报上来这类清单，此时显示 [emptyKey] 对应的「尚未取得」，标题旁不写数量；
- * [initiallyOpen] 设置产品中的默认展开状态，用户的选择优先。
+ * [reported] 为 false 表示 CLI 还没报上来这类清单：列表显示 [emptyKey] 对应的「尚未取得」，分段上不写数量。
  */
 internal data class InfoPage(
     val name: String,
     val rows: List<InfoRow>,
     val reported: Boolean = true,
     val emptyKey: String = "session.info.noData",
-    val description: String? = null,
-    val initiallyOpen: Boolean? = null,
     val showCalls: Boolean = false,
-    val historyOnly: Boolean = false,
-    val hasSubagents: Boolean = true,
 )
 
 /** 头部的一个协作状态图标：结对编程、审查一次、手机。 */

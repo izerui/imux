@@ -64,13 +64,10 @@ internal class SessionInfoTool(
             val services = host.configuredServerNames(file.tabId).map { name ->
                 val description = host.serverLabelKey(file.tabId, name)?.let(::msg)
                     ?: if (name == "idea") "JetBrains IDE" else ""
-                // 子代理调用过才分开写「主对话 N 次 · 子代理 M 次」，没有时仍只写「调用 N 次」。
+                // 主对话与子代理分开记，显示只写合计「调用 N 次」。
                 val main = usage.mcpCalls?.let { it[name] ?: 0 }
                 val sub = usage.subagentMcpCalls[name] ?: 0
-                val calls = main?.let {
-                    if (sub > 0) ImuxBundle.message("session.info.mcpCallsSplit", it, sub)
-                    else ImuxBundle.message("session.info.mcpCalls", it)
-                }
+                val calls = main?.let { ImuxBundle.message("session.info.mcpCalls", it + sub) }
                 InfoRow(name, description, calls ?: msg("session.info.configured"), calls = main?.let { InfoCalls(it, sub) })
             } + host.unavailableTools(file.tabId).map {
                 InfoRow(msg(it), msg("terminal.tools.retry"), msg("terminal.tools.unavailable"), failed = true)

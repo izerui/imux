@@ -57,6 +57,15 @@ class SessionUsageTest {
             sessionUsage(AgentType.CODEX, sequenceOf(line, line, "{")))
     }
 
+    @Test fun `Claude 恢复会话补的占位回复不算最近一次请求也不改模型`() {
+        val real = """{"type":"assistant","message":{"role":"assistant","id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1200,"output_tokens":30,"cache_read_input_tokens":80000}}}"""
+        val synthetic = """{"type":"assistant","message":{"role":"assistant","id":"m2","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"""
+        val usage = sessionUsage(AgentType.CLAUDE, sequenceOf(real, synthetic))
+        assertEquals("模型仍是真实回复的", "claude-opus-5-5", usage.model)
+        assertEquals("最近一次请求仍是真实回复的用量", 81230L, usage.last)
+        assertEquals("占位回复不计入累计", 81230L, usage.total)
+    }
+
     @Test fun `Claude 同一回复的用量更新只算一次并包含缓存`() {
         val line = """{"message":{"role":"assistant","id":"x","usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}}"""
         assertEquals(10L, sessionUsage(AgentType.CLAUDE, sequenceOf(line, line)).total)
