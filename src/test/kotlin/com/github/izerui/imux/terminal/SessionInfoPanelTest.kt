@@ -72,6 +72,7 @@ class SessionInfoPanelTest {
             sections.display(listOf(mcp("idea" to listOf("read_file"))))
             assertFalse("默认收起", sections.shows("read_file"))
             val header = sections.serviceHeader("idea")
+            assertEquals("服务行悬停不变手型，与技能一致", java.awt.Cursor.DEFAULT_CURSOR, header.cursor.type)
             val parts = listOf(header) + header.all(javax.swing.JLabel::class.java)
             for (part in parts) {
                 val before = sections.shows("read_file")
@@ -431,7 +432,7 @@ class SessionInfoPanelTest {
             for (button in listOf(withLabel, withoutLabel)) {
                 assertNotNull("${button.text} 前面有箭头", button.icon)
                 assertEquals("${button.text} 的按钮在这一行最前面", 0, button.parent.components.indexOf(button))
-                assertEquals("${button.text} 悬停是手型，与 MCP 服务行一致", java.awt.Cursor.HAND_CURSOR, button.cursor.type)
+                assertEquals("${button.text} 悬停不变手型，与 MCP 服务行一致", java.awt.Cursor.DEFAULT_CURSOR, button.cursor.type)
             }
             assertEquals("两种能展开的项箭头在同一列", x(withLabel), x(withoutLabel))
             // 有中文名的，原名跟在名字后面、同一行。

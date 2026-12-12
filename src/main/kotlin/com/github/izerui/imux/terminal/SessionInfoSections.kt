@@ -13,7 +13,6 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
-import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.Graphics
@@ -154,7 +153,6 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                 isOpaque = false
                 isFocusable = service != null
                 border = JBUI.Borders.empty(12, 16, 12, 16)
-                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 getAccessibleContext().accessibleName = service?.title ?: page.name
                 add(JPanel(BorderLayout()).apply {
                     isOpaque = false
@@ -323,8 +321,6 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                     }.apply {
                         isContentAreaFilled = false
                         isBorderPainted = false
-                        // 与 MCP 服务行一样，能点开的地方鼠标变成手型。
-                        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                         border = JBUI.Borders.emptyRight(6)
                         iconTextGap = gap
                         horizontalAlignment = javax.swing.SwingConstants.LEFT
