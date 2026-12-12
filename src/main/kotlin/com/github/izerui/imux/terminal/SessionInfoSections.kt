@@ -15,7 +15,6 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
@@ -31,6 +30,9 @@ import javax.swing.KeyStroke
 import javax.swing.text.DefaultCaret
 
 private const val TOGGLE_ACTION = "imux.sessionInfo.toggleSection"
+
+/** 箭头与后面内容的间隔（未缩放）；服务行与技能、工具那一项共用，两处箭头和名字才能上下对齐。 */
+private const val SERVICE_ARROW_GAP = 4
 
 /**
  * 会话信息弹窗的列表：一次显示一个分段（MCP、技能或其他工具）的条目，被上方搜索框筛选。
@@ -113,10 +115,13 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         val header: JPanel
         private val count = secondary("").apply { font = JBUI.Fonts.smallFont() }
         private val numbers = JPanel(BorderLayout()).apply { isOpaque = false }
-        private val body = JPanel(VerticalLayout(0)).apply {
-            isOpaque = false
-            if (service != null) border = JBUI.Borders.emptyLeft(22)
-        }
+        private val body = JPanel(VerticalLayout(0)).apply { isOpaque = false }
+
+        /**
+         * 服务标题行里名字左边的宽度：箭头、箭头后的空隙、服务图标和图标后的空隙。
+         * 展开后的工具缩进这么多，工具名正好与服务名上下对齐（行自身的左内边距与标题行同为 16）。
+         */
+        private var nameOffset = 0
 
         // 整行任何一处都能点：标题行和它里面的每个子组件都挂同一个监听，不依赖事件能否冒泡到外层。
         // 次数是每次刷新重建的，重建后也要挂上（见 [rebuild]）。
@@ -144,15 +149,16 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                     else -> AllIcons.Toolwindows.ToolWindowStructure
                 }
             }
-            header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            // 版式与技能那一项一样：箭头贴左内边距 16，箭头后空 4 再接内容（服务图标 + 名字），见 [rowContent]。
+            header = JPanel(BorderLayout(JBUI.scale(SERVICE_ARROW_GAP), 0)).apply {
                 isOpaque = false
                 isFocusable = service != null
                 border = JBUI.Borders.empty(12, 16, 12, 16)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 getAccessibleContext().accessibleName = service?.title ?: page.name
-                add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                add(JPanel(BorderLayout()).apply {
                     isOpaque = false
-                    add(chevron)
+                    add(chevron, BorderLayout.NORTH)
                 }, BorderLayout.WEST)
                 add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
                     isOpaque = false
@@ -170,7 +176,7 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                     })
                     add(count, BorderLayout.EAST)
                 })
-                add(numbers, BorderLayout.EAST)
+                add(numbers.apply { border = JBUI.Borders.emptyLeft(4) }, BorderLayout.EAST)
                 // 服务行拿到焦点（Tab 过来）时，空格和回车都切换展开。
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), TOGGLE_ACTION)
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), TOGGLE_ACTION)
@@ -179,6 +185,8 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                 })
             }
             if (service != null) {
+                nameOffset = AllIcons.General.ChevronDown.iconWidth + JBUI.scale(SERVICE_ARROW_GAP) +
+                    (title.icon?.let { it.iconWidth + title.iconTextGap } ?: 0)
                 border = JBUI.Borders.customLineTop(JBColor.border())
                 listen(header)
                 add(header, BorderLayout.NORTH)
@@ -210,7 +218,11 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
             val rows = visible()
             if (service != null) {
                 chevron.icon = if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight
-                count.text = if (!page.reported) msg(page.emptyKey) else ImuxBundle.message("session.info.items", rows.size)
+                count.text = when {
+                    !page.reported -> msg(page.emptyKey)
+                    page.historyOnly -> "${msg("session.info.used")} · ${rows.size}"
+                    else -> ImuxBundle.message("session.info.items", rows.size)
+                }
                 count.toolTipText = count.text
                 numbers.removeAll()
                 if (service.calls == null && service.status.isNotEmpty()) numbers.add(secondary(service.status))
@@ -219,7 +231,15 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
             }
             body.removeAll()
             body.isVisible = expanded
+            if (service != null) {
+                // 有能展开的工具时，工具名前面先让出展开箭头的位置；箭头往左挂出去，名字仍和服务名对齐。
+                val arrow = if (rows.any { expandable(it, page) }) AllIcons.General.ChevronRight.iconWidth + JBUI.scale(4) else 0
+                body.border = leftPad(nameOffset - arrow)
+            }
             if (expanded) {
+                if (service == null && page.historyOnly) {
+                    body.add(secondary(msg("session.info.used")).apply { border = JBUI.Borders.empty(6, 16) })
+                }
                 when {
                     rows.isEmpty() -> body.add(secondary(msg(
                         if (query.isNotEmpty() && page.reported && page.rows.isNotEmpty()) "session.info.noMatches" else page.emptyKey
@@ -284,7 +304,7 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         val expanded = if (query.isEmpty()) key in openDetails else searchDetails[key] ?: true
         val mcpTool = row.title.startsWith("mcp__")
         val chevron = AllIcons.General.ChevronRight
-        val gap = JBUI.scale(4)
+        val gap = JBUI.scale(SERVICE_ARROW_GAP)
         // 第一行：［箭头］名字＋原名，右边是状态。
         add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
@@ -328,7 +348,7 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                 }
                 // 有中文名时后面跟原名（MCP 工具去掉「mcp__服务__」前缀）。
                 if (row.label != null) add(idLabel(row.title, row.title.substringAfterLast("__")))
-            }.apply { if (indent) border = JBUI.Borders.emptyLeft(chevron.iconWidth + gap) })
+            }.apply { if (indent) border = leftPad(chevron.iconWidth + gap) })
             if (row.status.isNotEmpty()) add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
                 isOpaque = false
                 if (row.failed) add(JBLabel(AllIcons.General.Warning), BorderLayout.WEST)
@@ -339,13 +359,13 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         val textIndent = if (expandable || indent) chevron.iconWidth + gap else 0
         // 第二行：说明。
         val description = if (expandable && !expanded && row.detail.length > 100) row.detail.take(98) + "…" else row.detail
-        if (description.isNotEmpty()) add(wrapped(description, wordWrap = true).apply { border = JBUI.Borders.emptyLeft(textIndent) })
+        if (description.isNotEmpty()) add(wrapped(description, wordWrap = true).apply { border = leftPad(textIndent) })
         // 第三行：文件路径（可展开的项展开后才显示）。
         row.location?.takeIf { it.isNotBlank() && (!expandable || expanded) }?.let { path ->
             add(wrapped(path, wordWrap = false).apply {
                 font = UIUtil.getLabelFont().deriveFont(UIUtil.getLabelFont().size2D * 0.9f)
                 toolTipText = path
-                border = JBUI.Borders.emptyLeft(textIndent)
+                border = leftPad(textIndent)
             })
         }
         if (!page.showCalls) row.calls?.let { add(CallsBar(it, maxCalls, accent)) }
@@ -372,6 +392,12 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         foreground = UIUtil.getContextHelpForeground()
         font = JBUI.Fonts.create(Font.MONOSPACED, UIUtil.getLabelFont().size - 1)
     }
+
+    /**
+     * 左边空出 [px] 个已缩放的像素。图标宽度和 JBUI.scale 的结果已经按缩放算过，交给 JBUI.Borders.emptyLeft 会再放大一次，
+     * 缩放 150%、200% 时缩进就对不齐了。
+     */
+    private fun leftPad(px: Int) = javax.swing.BorderFactory.createEmptyBorder(0, px.coerceAtLeast(0), 0, 0)
 
     private fun secondary(value: String) = JBLabel(value).apply { foreground = UIUtil.getContextHelpForeground() }
     private fun msg(key: String) = ImuxBundle.message(key)

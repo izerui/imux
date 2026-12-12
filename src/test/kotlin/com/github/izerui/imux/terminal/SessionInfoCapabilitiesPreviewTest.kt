@@ -22,12 +22,12 @@ import javax.swing.SwingUtilities
 
 class SessionInfoCapabilitiesPreviewTest {
     @Test
-    fun `分组总览首屏同时看得到四个服务的调用条和第一项技能`() {
+    fun `首屏显示四个服务的调用条，切到技能页后显示浏览器技能`() {
         overview(false)
     }
 
     @Test
-    fun `暗色总览展示技能用途且技能标识只出现一次`() {
+    fun `暗色技能页展示用途且浏览器技能原名只出现一次`() {
         overview(true)
     }
 
@@ -73,14 +73,21 @@ class SessionInfoCapabilitiesPreviewTest {
             output.parentFile.mkdirs()
             ImageIO.write(image, "png", output)
             assertEquals(4, panel.all().filterIsInstance<CallsBar>().count { it.visibleRect.height > 0 })
+            assertTrue(panel.sections.sectionComponent(ImuxBundle.message("session.info.skills")) == null)
             // 每个服务只写合计次数（主对话＋子代理）。
             val labels = panel.all().filterIsInstance<JLabel>().filter { it.isShowingInTree() }.map { it.text }
             assertTrue("代码导航 26＋8", ImuxBundle.message("session.info.times", 34) in labels)
             assertTrue("IDE 工具 15＋3", ImuxBundle.message("session.info.times", 18) in labels)
+            assertTrue("手机工具", ImuxBundle.message("session.info.times", 1) in labels)
+            assertTrue("会话工具", ImuxBundle.message("session.info.times", 8) in labels)
             assertTrue(ImuxBundle.message("session.info.times", 26) !in labels)
             // 技能在自己的分段里。
             panel.tabs.select(1)
             repeat(6) { layoutTree(panel) }
+            assertTrue(panel.sections.sectionComponent("MCP") == null)
+            assertTrue(panel.all().filterIsInstance<javax.swing.JTextArea>().any {
+                it.text == "操作网页、填写表单、截图并验证交互。" && it.visibleRect.height > 0
+            })
             // agent-browser 有路径，可以展开：名字是带箭头的按钮；原名只在名字后面出现一次。
             assertEquals(1, panel.all().filterIsInstance<javax.swing.JButton>().count { it.text == "Browser automation" && it.isShowingInTree() })
             assertEquals(1, panel.all().filterIsInstance<JLabel>().count { it.text == "agent-browser" && it.isShowingInTree() })

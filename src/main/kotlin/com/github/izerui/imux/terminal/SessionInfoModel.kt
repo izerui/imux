@@ -30,6 +30,8 @@ internal data class InfoPage(
     val reported: Boolean = true,
     val emptyKey: String = "session.info.noData",
     val showCalls: Boolean = false,
+    /** 仅从调用记录补出的条目，不代表服务目录或 CLI 上报的清单。 */
+    val historyOnly: Boolean = false,
 )
 
 /** 头部的一个协作状态图标：结对编程、审查一次、手机。 */

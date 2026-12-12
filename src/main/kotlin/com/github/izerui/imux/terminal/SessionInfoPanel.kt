@@ -105,8 +105,13 @@ internal class SessionInfoPanel(
     internal val modelItem = metaItem(AllIcons.Nodes.Plugin, modelValue, "session.info.model")
     private val statusRow = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0)).apply { isOpaque = false }
     internal val readStatus = secondary("")
+    internal val compactStatus = secondary(msg("session.info.compact.failed")).apply {
+        foreground = warningColor()
+        toolTipText = text
+        isVisible = false
+    }
     internal val gauge = ContextGauge(agentType) {
-        if (!compact()) warn(msg("session.info.compact.failed"))
+        compactStatus.isVisible = !compact()
     }
     internal val sections = SessionInfoSections(accent)
     internal val tabs = InfoTabSegment(accent, msg("session.info.title")) { showSelected(resetScroll = true) }
@@ -137,6 +142,7 @@ internal class SessionInfoPanel(
     internal val search: SearchTextField
     private val time = secondary("")
     private var displayed: Pair<InfoHeader, List<InfoPage>>? = null
+    private var scrollRevision = 0
 
     fun updateTitle(value: String) {
         titleValue.text = value
@@ -163,12 +169,12 @@ internal class SessionInfoPanel(
         readStatus.text = msg("session.info.reading")
     }
 
-    fun readFailed() = warn(msg("session.info.readFailed"))
-
-    private fun warn(text: String) {
-        readStatus.foreground = JBColor.namedColor("Label.warningForeground", JBColor(0x9E6A00, 0xD9A343))
-        readStatus.text = text
+    fun readFailed() {
+        readStatus.foreground = warningColor()
+        readStatus.text = msg("session.info.readFailed")
     }
+
+    private fun warningColor() = JBColor.namedColor("Label.warningForeground", JBColor(0x9E6A00, 0xD9A343))
 
     init {
         preferredSize = JBUI.size(500, 736)
@@ -208,6 +214,7 @@ internal class SessionInfoPanel(
             textEditor.emptyText.text = msg("session.info.search")
             addDocumentListener(object : DocumentAdapter() {
                 override fun textChanged(e: DocumentEvent) {
+                    scrollRevision++
                     sections.filter(text)
                     scroll.verticalScrollBar.value = 0
                     updateCounts()
@@ -239,7 +246,11 @@ internal class SessionInfoPanel(
                 JBUI.Borders.empty(5, CONTENT_INSET, 5, 10),
             )
             readStatus.addPropertyChangeListener("text") { readStatus.toolTipText = readStatus.text }
-            add(readStatus, BorderLayout.CENTER)
+            add(JPanel(VerticalLayout(0)).apply {
+                isOpaque = false
+                add(compactStatus)
+                add(readStatus)
+            }, BorderLayout.CENTER)
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 isOpaque = false
                 add(time)
@@ -273,11 +284,14 @@ internal class SessionInfoPanel(
 
     /** 列表只放当前分段那一组。 */
     private fun showSelected(resetScroll: Boolean) {
-        // 刷新可能重建了某个服务，滚动条被重排回顶部；在下一次布局之后把它放回原处。
+        // 延迟恢复只属于这次刷新；切页、搜索或再次刷新后，旧位置就作废。
+        val revision = ++scrollRevision
         val offset = scroll.verticalScrollBar.value
         sections.display(listOfNotNull(pages.getOrNull(tabs.selectedIndex)))
         if (resetScroll) scroll.verticalScrollBar.value = 0
-        else SwingUtilities.invokeLater { if (scroll.verticalScrollBar.value == 0) scroll.verticalScrollBar.value = offset }
+        else if (offset > 0) SwingUtilities.invokeLater {
+            if (revision == scrollRevision && scroll.verticalScrollBar.value == 0) scroll.verticalScrollBar.value = offset
+        }
         updateCounts()
     }
 

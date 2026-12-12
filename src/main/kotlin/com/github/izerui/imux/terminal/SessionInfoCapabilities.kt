@@ -24,15 +24,19 @@ internal fun sessionInfoPages(
     val byServer = tools.orEmpty().groupBy { mcpServerOf(it) }
     val history = (usage.toolCalls.orEmpty().keys + usage.subagentToolCalls.keys)
         .filterNot { agent == AgentType.CLAUDE && it == "Skill" }.sorted().groupBy { mcpServerOf(it) }
-    fun toolPage(name: String, names: List<String>?) = InfoPage(
-        name, names.orEmpty().map { id ->
+    fun toolPage(name: String, listed: List<String>?, server: String? = null): InfoPage {
+        val names = listed ?: history[server]
+        val rows = names.orEmpty().map { id ->
             val label = labels.tool(id)
             InfoRow(id, detail = label?.second ?: descriptions[id] ?: pi?.toolDescriptions?.get(id).orEmpty(), label = label?.first,
                 calls = usage.toolCalls?.let { InfoCalls(it[id] ?: 0, usage.subagentToolCalls[id] ?: 0) })
-        }, reported = names != null,
-        emptyKey = if (names == null) "session.info.toolsUnknown" else "session.info.toolsEmpty",
-        showCalls = true,
-    )
+        }
+        return InfoPage(
+            name, rows, reported = names != null,
+            emptyKey = if (names == null) "session.info.toolsUnknown" else "session.info.toolsEmpty",
+            showCalls = true, historyOnly = listed == null && names != null,
+        )
+    }
     val knownServers = services.filterNot { it.failed }.map { it.title }.toSet()
     // 用户自己配置的 MCP 也会出现在 Pi 清单中，不能把它们误归为内置工具或丢掉。
     val discovered = (byServer.keys + history.keys).filterNotNull().filter { it !in knownServers }.map { name ->
@@ -46,7 +50,7 @@ internal fun sessionInfoPages(
         val catalog = catalogs[row.title]
         val names = if (catalog == null && tools == null) null else
             (catalog.orEmpty().map { "mcp__${row.title}__$it" } + byServer[row.title].orEmpty()).distinct().sorted()
-        val child = toolPage(ImuxBundle.message("session.info.tools"), names ?: history[row.title])
+        val child = toolPage(ImuxBundle.message("session.info.tools"), names, row.title)
         row.copy(label = labels.server(row.title), children = if (catalog == null) child else child.copy(emptyKey = "session.info.catalogEmpty"))
     }
     val skills = (pi?.skillNames ?: usage.skills.takeIf { usage.skillsReported })?.distinct()?.sorted()
@@ -64,6 +68,6 @@ internal fun sessionInfoPages(
             emptyKey = if (skills == null) "session.info.skillsUnknown" else "session.info.skillsEmpty",
             showCalls = true,
         ),
-        toolPage(ImuxBundle.message("session.info.otherTools"), tools?.let { byServer[null].orEmpty() } ?: history[null]),
+        toolPage(ImuxBundle.message("session.info.otherTools"), tools?.let { byServer[null].orEmpty() }),
     )
 }

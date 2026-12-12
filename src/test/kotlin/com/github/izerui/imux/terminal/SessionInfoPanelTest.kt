@@ -3,7 +3,14 @@ package com.github.izerui.imux.terminal
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.PiReportType
+import com.github.izerui.imux.session.PiSessionReport
+import com.github.izerui.imux.session.SessionUsage
+import com.intellij.icons.AllIcons
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.IconUtil
+import com.intellij.util.ui.NamedColorUtil
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,6 +22,8 @@ import org.junit.Test
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
+import java.awt.image.BufferedImage
+import javax.swing.Icon
 import javax.swing.SwingUtilities
 
 class SessionInfoPanelTest {
@@ -218,12 +227,18 @@ class SessionInfoPanelTest {
             val close = buttons.single { it.presentation.text == ImuxBundle.message("action.peer.close") }
             assertTrue(SwingUtilities.isDescendingFrom(refresh, layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)))
             assertTrue(SwingUtilities.isDescendingFrom(close, layout.getLayoutComponent(java.awt.BorderLayout.NORTH)))
-            buttons.forEach { button ->
+            fun pixels(icon: Icon): IntArray {
+                val image = BufferedImage(icon.iconWidth, icon.iconHeight, BufferedImage.TYPE_INT_ARGB)
+                val g = image.createGraphics()
+                try { icon.paintIcon(panel, g, 0, 0) } finally { g.dispose() }
+                return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            }
+            for ((button, original) in listOf(refresh to AllIcons.Actions.Refresh, close to AllIcons.Actions.Close)) {
                 assertEquals("和状态图标一样大", status.preferredSize, button.preferredSize)
-                assertTrue(
-                    "图标着过色，不用平台原色：${button.presentation.icon}",
-                    button.presentation.icon.toString().startsWith("FilteredIcon"),
-                )
+                val actual = requireNotNull(button.presentation.icon)
+                assertNotSame("不用平台原色图标", original, actual)
+                val gray = IconUtil.colorize(original, NamedColorUtil.getInactiveTextColor())
+                assertArrayEquals("实际绘制的图标应为灰色", pixels(gray), pixels(actual))
             }
         }
     }
@@ -352,11 +367,12 @@ class SessionInfoPanelTest {
             panel.display(header(compactable = true), emptyList())
             panel.gauge.requestCompact()
             assertEquals(1, calls)
-            assertEquals("发出去了就不提示", "", panel.readStatus.text)
+            assertFalse("发出去了就不提示", panel.compactStatus.isVisible)
             sent = false
             panel.gauge.compactButton.doClick()
             assertEquals("点普通按钮同样会发送", 2, calls)
-            assertEquals(ImuxBundle.message("session.info.compact.failed"), panel.readStatus.text)
+            assertTrue(panel.compactStatus.isVisible)
+            assertEquals(ImuxBundle.message("session.info.compact.failed"), panel.compactStatus.text)
             panel.display(header(compactable = false), emptyList())
             panel.gauge.requestCompact()
             assertEquals("置灰时不应发送", 2, calls)
@@ -434,6 +450,94 @@ class SessionInfoPanelTest {
                 val description = rowPanel.all(JBTextArea::class.java).first { it.text == text }
                 assertTrue("$text 在第一行下面", rowPanel.components.indexOf(line) < rowPanel.components.indexOf(description))
             }
+        }
+    }
+
+    @Test
+    fun `只有调用历史时标明来源，取得目录后去掉标记`() {
+        SwingUtilities.invokeAndWait {
+            val used = ImuxBundle.message("session.info.used")
+            val usage = SessionUsage(toolCalls = mapOf("mcp__idea__read_file" to 2, "bash" to 1))
+            val services = listOf(InfoRow("idea"))
+            for (agent in AgentType.entries) {
+                val panel = SessionInfoPanel("标题", agent.displayName, agent, {}, {})
+                fun marked() = panel.sections.all(javax.swing.JLabel::class.java)
+                    .any { it.visibleInTree() && it.text.orEmpty().contains(used) }
+                panel.display(header(), sessionInfoPages(agent, usage, null, services))
+                assertTrue("$agent 服务行标明仅已调用", marked())
+                panel.tabs.select(2)
+                assertTrue("$agent 其他工具标明仅已调用", marked())
+                assertEquals(1, panel.tabs.countOf(2))
+                panel.search.text = "bash"
+                assertTrue("$agent 筛选后仍有标记", marked())
+                panel.search.text = ""
+                val report = PiSessionReport(PiReportType.SESSION_START, "tab", "session", "/project",
+                    activeTools = listOf("bash", "mcp__idea__read_file"))
+                panel.display(header(), sessionInfoPages(agent, usage, report, services, mapOf("idea" to listOf("read_file"))))
+                assertEquals("$agent 只有 Pi 能用上报的其他工具清单", agent != AgentType.PI, marked())
+                panel.tabs.select(0)
+                assertFalse("$agent 服务目录与历史内容相同也要去掉标记", marked())
+            }
+        }
+    }
+
+    @Test
+    fun `刷新后立即切页或搜索不恢复旧列表的位置，同页刷新仍恢复`() {
+        lateinit var panel: SessionInfoPanel
+        lateinit var bar: javax.swing.JScrollBar
+        val pages = listOf(InfoPage("MCP", rows("service", 30)), InfoPage("技能", rows("skill", 30)))
+        fun refresh(branch: String) {
+            bar.value = 360
+            assertEquals(360, bar.value)
+            panel.display(header(branch = branch), pages)
+        }
+        SwingUtilities.invokeAndWait {
+            panel = SessionInfoPanel("标题", "Codex", AgentType.CODEX, {}, {})
+            val scroll = panel.preferredFocus as SessionInfoScrollPane
+            bar = scroll.verticalScrollBar
+            panel.display(header(), pages)
+            scroll.setSize(450, 300)
+            scroll.layOutOnce()
+            refresh("dev")
+            panel.tabs.select(1)
+            scroll.layOutOnce()
+        }
+        SwingUtilities.invokeAndWait {
+            assertEquals("切页后停在新页顶部", 0, bar.value)
+            refresh("test")
+            panel.search.text = "skill"
+        }
+        SwingUtilities.invokeAndWait {
+            assertEquals("搜索后停在结果顶部", 0, bar.value)
+            refresh("release")
+            bar.value = 0 // 模拟重排把同一列表推回顶部。
+        }
+        SwingUtilities.invokeAndWait { assertEquals("同页刷新恢复原位", 360, bar.value) }
+    }
+
+    @Test
+    fun `读取结束不覆盖压缩失败，重试成功清除压缩提示`() {
+        SwingUtilities.invokeAndWait {
+            var sent = false
+            val panel = SessionInfoPanel("标题", "Claude Code", AgentType.CLAUDE, {}, {}, { sent })
+            fun visible(key: String) = panel.all(javax.swing.JLabel::class.java)
+                .any { it.visibleInTree() && it.text == ImuxBundle.message(key) }
+            val header = header(compactable = true)
+            panel.display(header, emptyList())
+            panel.reading()
+            panel.gauge.compactButton.doClick()
+            assertTrue(visible("session.info.compact.failed"))
+            panel.display(header, emptyList())
+            assertTrue("快照没变也要保留失败提示", visible("session.info.compact.failed"))
+            panel.reading()
+            panel.display(header.copy(branch = "dev"), emptyList())
+            panel.readFailed()
+            assertTrue(visible("session.info.compact.failed"))
+            assertTrue(visible("session.info.readFailed"))
+            sent = true
+            panel.gauge.compactButton.doClick()
+            assertFalse(visible("session.info.compact.failed"))
+            assertTrue(visible("session.info.readFailed"))
         }
     }
 
