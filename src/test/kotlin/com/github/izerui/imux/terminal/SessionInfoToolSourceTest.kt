@@ -11,6 +11,14 @@ class SessionInfoToolSourceTest {
     private val code = source.normalized
 
     @Test
+    fun `弹窗实际入口将当前智能体和会话快照交给统一分类`() {
+        assertTrue(code.contains("val catalogs = host.toolCatalogs(file.tabId)"))
+        assertTrue(code.contains("val sections = sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)"))
+        assertTrue(code.contains("panel.display(header, sections)"))
+        assertFalse(code.contains("if (file.agentType == AgentType.PI)"))
+    }
+
+    @Test
     fun `更新标题之前关闭已换会话的弹窗`() {
         val refresh = source.bodyAfter("fun refreshView()", '{')
         source.assertSameCode(

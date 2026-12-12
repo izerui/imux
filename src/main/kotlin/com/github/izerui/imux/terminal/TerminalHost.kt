@@ -118,8 +118,11 @@ class TerminalHost(
     internal fun serverLabelKey(tabId: String, name: String): String? = launchContributions[tabId]?.serverLabels?.get(name)
     internal fun configuredServerNames(tabId: String): List<String> = launchContributions[tabId]?.let { part ->
         part.servers.filterNot { part.serverLabels[it.name] in part.piRegistrationFailures }.map { it.name } +
-            listOfNotNull("idea".takeIf { part.ideaConfigured })
+            listOfNotNull("idea".takeIf { part.ideaEndpoint != null })
     }.orEmpty()
+    internal fun toolCatalogs(tabId: String) = launchContributions[tabId]?.toolCatalogs.orEmpty()
+    internal fun toolDescriptions(tabId: String) = launchContributions[tabId]?.toolDescriptions.orEmpty()
+    internal fun sessionIdeaEndpoint(tabId: String) = launchContributions[tabId]?.ideaEndpoint
     internal fun unavailableTools(tabId: String): Set<String> = launchContributions[tabId]?.let {
         it.unavailableTools + it.piRegistrationFailures
     }.orEmpty()
@@ -928,7 +931,7 @@ class TerminalHost(
         tabId: String,
     ): List<java.nio.file.Path> {
         val ideaScript = if (agentType == AgentType.PI && ideaMcp != null) piIdeaMcpScript() else null
-        launchContributions[tabId]?.ideaConfigured = ideaMcp != null && (agentType != AgentType.PI || ideaScript != null)
+        launchContributions[tabId]?.ideaEndpoint = ideaMcp?.takeIf { agentType != AgentType.PI || ideaScript != null }
         if (agentType != AgentType.PI) return emptyList()
         return buildList {
             piReporterScript()?.let(::add)

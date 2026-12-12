@@ -5,14 +5,15 @@ import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.claudeHookSettings
 import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.NamedLaunchContributor
+import com.github.izerui.imux.terminal.CatalogLaunchContributor
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.ide.BuiltInServerManager
 
-class MobileLaunchContributor : NamedLaunchContributor {
+class MobileLaunchContributor : CatalogLaunchContributor {
+    override fun catalog() = MobileMcpProtocol.tools()
     override val toolLabelKey = "terminal.tools.mobile"
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }

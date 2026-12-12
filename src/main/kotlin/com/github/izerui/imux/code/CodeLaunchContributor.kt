@@ -3,7 +3,7 @@ package com.github.izerui.imux.code
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.github.izerui.imux.settings.ImuxSettings
-import com.github.izerui.imux.terminal.NamedLaunchContributor
+import com.github.izerui.imux.terminal.CatalogLaunchContributor
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -16,7 +16,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * 有自己的开关（「查用法、查调用链工具」），不跟「注入 IDEA MCP」走：它由 imux 自己直接调
  * IDE 引擎，不经过 IDEA MCP。挂上后，使用引导随之自动注入，没有单独开关。
  */
-class CodeLaunchContributor : NamedLaunchContributor {
+class CodeLaunchContributor : CatalogLaunchContributor {
+    override fun catalog() = CodeMcpProtocol.tools()
     override val toolLabelKey = "settings.code.tools.group"
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         if (!ImuxSettings.getInstance().state.injectCodeTools) return TerminalLaunchContribution()

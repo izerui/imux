@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话信息 · 整体设计对比</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151618;color:#e7e8eb;font:14px/1.5 system-ui,sans-serif}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-width:1630px;margin:auto;gap:18px;padding:18px}
+iframe{width:100%;height:736px;border:1px solid #48494e;border-radius:7px;display:block}
+a{font-size:17px;color:inherit;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+section{min-width:0}p{color:#b9bac1;margin:4px 0 12px}b{color:#e79b7d;margin-right:10px}
+@media(max-width:1160px){main{grid-template-columns:minmax(0,540px);justify-content:center;padding:12px;gap:24px}}
+</style>
+<main>
+<section><a href="panel.html?a"><b>A</b>分组总览</a><p>服务调用和技能使用同屏，展开查看单项。</p><iframe title="分组总览" src="panel.html?a"></iframe></section>
+<section><a href="panel.html?b"><b>B</b>分类标签</a><p>固定会话概况，给技能说明和路径留足空间。</p><iframe title="分类标签" src="panel.html?b"></iframe></section>
+<section><a href="panel.html?c"><b>C</b>使用排行</a><p>按使用次数找工具和技能，选中查看详情。</p><iframe title="使用排行" src="panel.html?c"></iframe></section>
+</main></html>

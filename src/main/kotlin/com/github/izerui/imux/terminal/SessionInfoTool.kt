@@ -3,7 +3,6 @@ package com.github.izerui.imux.terminal
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.monitor.SessionMonitor
-import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionUsage
 import com.github.izerui.imux.session.readSessionUsage
 import com.github.izerui.imux.session.projectGitBranch
@@ -42,6 +41,7 @@ internal class SessionInfoTool(
         lateinit var popup: JBPopup
         var job: Job? = null
         val snapshot = SessionInfoSnapshot()
+        var ideaTools: Map<String, String>? = null
         val coordinator = monitor.peerCoordinator
         val projectPath = project.basePath?.let { runCatching { Path.of(it) }.getOrNull() }
         // 终端还活着才能往里发命令：未启动、已退出都按不可用处理，按钮置灰。
@@ -75,31 +75,10 @@ internal class SessionInfoTool(
             } + host.unavailableTools(file.tabId).map {
                 InfoRow(msg(it), msg("terminal.tools.retry"), msg("terminal.tools.unavailable"), failed = true)
             }
-            val sections = buildList {
-                add(InfoPage("MCP", services))
-                val skillNames = pi?.skillNames ?: usage.skills.takeIf { usage.skillsReported }
-                add(
-                    InfoPage(
-                        msg("session.info.skills"), skillNames.orEmpty().map {
-                            InfoRow(
-                                it, detail = pi?.skillDescriptions?.get(it) ?: usage.skillDescriptions[it].orEmpty(),
-                                location = pi?.skillLocations?.get(it) ?: usage.skillLocations[it]
-                            )
-                        }, reported = skillNames != null,
-                        emptyKey = if (skillNames == null) "session.info.skillsUnknown" else "session.info.skillsEmpty"
-                    )
-                )
-                if (file.agentType == AgentType.PI) {
-                    val tools = pi?.activeTools
-                    add(
-                        InfoPage(
-                            msg("session.info.tools"), tools.orEmpty().map(::InfoRow), reported = tools != null,
-                            emptyKey = if (tools == null) "session.info.toolsUnknown" else "session.info.toolsEmpty",
-                            chips = true,
-                        )
-                    )
-                }
-            }
+            val catalogs = host.toolCatalogs(file.tabId) + (ideaTools?.let { mapOf("idea" to it.keys.toList()) } ?: emptyMap())
+            val descriptions = host.toolDescriptions(file.tabId) + ideaTools.orEmpty().filterValues { it.isNotBlank() }
+                .mapKeys { "mcp__idea__${it.key}" }
+            val sections = sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)
             // 占比优先用 CLI 自己报的；没报时拿「最近一次请求 ÷ 上下文窗口」估一个，前面加「≈」。
             val reported = pi?.contextPercent ?: usage.reportedContextPercent
             val estimated = usage.window?.takeIf { it > 0 }?.let { window -> usage.last?.let { it.toDouble() / window } }
@@ -150,8 +129,10 @@ internal class SessionInfoTool(
                 popup.cancel(); return
             }
             val transcript = transcript()
+            val endpoint = host.sessionIdeaEndpoint(file.tabId)
             panel.reading()
             job = file.terminalView.coroutineScope.launch(Dispatchers.IO) {
+                val catalog = endpoint?.let { kotlinx.coroutines.runInterruptible { readIdeaToolCatalog(it) } }
                 val branch = projectPath?.let(::projectGitBranch)
                 val usage = try {
                     if (transcript == null) SessionUsage()
@@ -164,6 +145,7 @@ internal class SessionInfoTool(
                         when {
                             file.sessionKey != key -> popup.cancel()
                             else -> {
+                                ideaTools = catalog.takeIf { host.sessionIdeaEndpoint(file.tabId) == endpoint }
                                 snapshot.update(usage, branch)
                                 refreshView()
                             }

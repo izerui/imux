@@ -38,7 +38,9 @@ class TerminalLaunchContribution(
     internal var piRegistrationFailures: Set<String> = emptySet()
         private set
     internal var serverLabels: Map<String, String> = emptyMap()
-    internal var ideaConfigured = false
+    internal var ideaEndpoint: com.github.izerui.imux.launch.IdeaMcpEndpoint? = null
+    internal var toolCatalogs: Map<String, List<String>> = emptyMap()
+    internal var toolDescriptions: Map<String, String> = emptyMap()
 
     internal fun updatePiRegistrationFailures(failed: Set<String>): Boolean {
         val labels = failed.mapNotNullTo(linkedSetOf(), serverLabels::get)
@@ -56,6 +58,11 @@ interface TerminalLaunchContributor {
 
 interface NamedLaunchContributor : TerminalLaunchContributor {
     val toolLabelKey: String
+}
+
+/** 单服务扩展复用自己响应 tools/list 的目录，不让终端依赖具体功能包。 */
+internal interface CatalogLaunchContributor : NamedLaunchContributor {
+    fun catalog(): com.google.gson.JsonArray
 }
 
 object TerminalLaunchContributions {
@@ -124,6 +131,8 @@ object TerminalLaunchContributions {
         val parts = mutableListOf<TerminalLaunchContribution>()
         val unavailable = linkedSetOf<String>()
         val labels = mutableMapOf<String, String>()
+        val catalogs = mutableMapOf<String, List<String>>()
+        val descriptions = mutableMapOf<String, String>()
         try {
             providers.forEach { provider ->
                 val label = (provider as? NamedLaunchContributor)?.toolLabelKey ?: "terminal.tools.other"
@@ -139,6 +148,19 @@ object TerminalLaunchContributions {
                         parts += part
                         part.servers.forEach { labels[it.name] = label }
                         prepared = null
+                        if (provider is CatalogLaunchContributor) {
+                            part.servers.singleOrNull()?.let { server ->
+                                catalogs[server.name] = provider.catalog().map {
+                                    val tool = it.asJsonObject
+                                    val name = tool["name"].asString
+                                    tool["description"]?.takeIf { value -> value.isJsonPrimitive && value.asJsonPrimitive.isString }
+                                        ?.asString?.takeIf(String::isNotBlank)?.let { text ->
+                                            descriptions["mcp__${server.name}__$name"] = text
+                                        }
+                                    name
+                                }
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException || e is com.intellij.openapi.progress.ProcessCanceledException) throw e
@@ -151,6 +173,8 @@ object TerminalLaunchContributions {
             return merge(parts).also {
                 it.unavailableTools = unavailable.toSet()
                 it.serverLabels = labels
+                it.toolCatalogs = catalogs
+                it.toolDescriptions = descriptions
             }
         } catch (e: Exception) {
             closeAll(parts)

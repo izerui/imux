@@ -188,7 +188,25 @@ export default function (pi) {
         if (messageId) body.messageId = messageId;
         try {
           const tools = pi.getActiveTools?.();
-          if (Array.isArray(tools)) body.activeTools = tools.filter(t => typeof t === "string" && /^[\w.-]+$/.test(t)).slice(0, 256).join(",");
+          // 不截断或丢弃未知名字：否则面板会把残缺清单当作完整清单，误报数量甚至显示「无」。
+          if (Array.isArray(tools) && tools.every(t => typeof t === "string" && /^[\w.-]+$/.test(t))) {
+            body.activeTools = [...new Set(tools)].join(",");
+            try {
+              const active = new Set(tools);
+              const descriptions = Object.create(null);
+              let remaining = 32768;
+              for (const tool of pi.getAllTools?.() ?? []) {
+                if (!active.has(tool.name) || typeof tool.description !== "string") continue;
+                const text = tool.description.trim();
+                if (!text) continue;
+                const cost = Buffer.byteLength(JSON.stringify([tool.name, text]));
+                if (cost > remaining) continue;
+                remaining -= cost;
+                descriptions[tool.name] = text;
+              }
+              if (Object.keys(descriptions).length) body.toolDescriptions = descriptions;
+            } catch { /* An older Pi may only report names. */ }
+          }
           const percent = ctx.getContextUsage?.()?.percent;
           if (Number.isFinite(percent)) body.contextPercent = String(Math.round(percent));
         } catch { /* Older extensions may supply neither field. */ }

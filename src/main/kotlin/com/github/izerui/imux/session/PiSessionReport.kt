@@ -16,6 +16,7 @@ data class PiSessionReport(
     val skillDescriptions: Map<String, String> = emptyMap(),
     val sequence: Long? = null,
     val timestampMillis: Long? = null,
+    val toolDescriptions: Map<String, String> = emptyMap(),
 )
 
 enum class PiReportType(
@@ -99,12 +100,13 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         ?.filter { it.isNotBlank() }?.distinct()?.sorted()
     val percent = JsonLineScanner.topLevelStringValue(body, "contextPercent")?.toIntOrNull()?.takeIf { it in 0..100 }
     val skills = JsonLineScanner.topLevelStringValue(body, "skillNames")?.lines()?.filter(String::isNotBlank)?.distinct()?.sorted()
-    val metadata = if (skills.isNullOrEmpty()) null else runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject }.getOrNull()
-    fun skillStrings(key: String) = metadata?.get(key)?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet().orEmpty()
-        .filter { it.key in skills.orEmpty() && it.value.isJsonPrimitive && it.value.asJsonPrimitive.isString }
+    val metadata = if (skills.isNullOrEmpty() && tools.isNullOrEmpty()) null else runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject }.getOrNull()
+    fun strings(key: String, names: List<String>?) = metadata?.get(key)?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet().orEmpty()
+        .filter { it.key in names.orEmpty() && it.value.isJsonPrimitive && it.value.asJsonPrimitive.isString }
         .associate { it.key to it.value.asString }
     return PiSessionReport(type, tabId, sessionId, cwd, stopReason, messageId, failures, tools, percent, skills,
-        skillStrings("skillLocations"), skillStrings("skillDescriptions"), sequence, timestamp)
+        strings("skillLocations", skills), strings("skillDescriptions", skills), sequence, timestamp,
+        strings("toolDescriptions", tools))
 }
 
 private fun looksLikePiSessionId(value: String): Boolean = PI_SESSION_ID.matches(value)

@@ -3,14 +3,15 @@ package com.github.izerui.imux.sessiontools
 import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.terminal.NamedLaunchContributor
+import com.github.izerui.imux.terminal.CatalogLaunchContributor
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.ide.BuiltInServerManager
 
-class SessionLaunchContributor : NamedLaunchContributor {
+class SessionLaunchContributor : CatalogLaunchContributor {
+    override fun catalog() = SessionMcpProtocol.tools()
     override val toolLabelKey = "terminal.tools.session"
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }

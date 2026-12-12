@@ -34,14 +34,18 @@ class TerminalDecouplingSourceTest {
     }
 
     @Test
-    fun `会话信息的 MCP 页只显示服务状态不展开方法目录`() {
+    fun 会话信息按上报工具归类且不依赖功能包的方法目录() {
         val tool = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionInfoTool.kt").normalized
         val panel = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionInfoPanel.kt").normalized
         val launch =
             SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalLaunchContributions.kt").normalized
+        val capabilities = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionInfoCapabilities.kt").normalized
 
-        assertTrue(tool.contains("add(InfoPage(\"MCP\", services))"))
+        assertTrue(tool.contains("sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)"))
+        assertTrue(capabilities.contains("pi?.activeTools"))
+        assertTrue(capabilities.contains("mcpServerOf(it)"))
         assertFalse(tool.contains("McpServiceInfo"))
+        assertFalse(capabilities.contains("com.github.izerui.imux.code."))
         assertFalse(panel.contains("mcpPageComponent"))
         assertFalse(panel.contains("mcpServices"))
         assertFalse(launch.contains("TerminalMcpTool"))

@@ -12,20 +12,27 @@ internal data class InfoRow(
     val failed: Boolean = false,
     val location: String? = null,
     val calls: InfoCalls? = null,
+    /** 服务下的工具清单；null 表示普通行，清单未知用 children.reported = false。 */
+    val children: InfoPage? = null,
+    val label: String? = null,
 )
 
 /**
  * 会话信息里的一个可折叠分组（MCP、技能、工具）。
  *
  * [reported] 为 false 表示 CLI 还没报上来这类清单，此时显示 [emptyKey] 对应的「尚未取得」，标题旁不写数量；
- * [chips] 为 true 的分组（Pi 的工具）只有名字，排成一行行小标签而不是逐条列表。
+ * [initiallyOpen] 设置产品中的默认展开状态，用户的选择优先。
  */
 internal data class InfoPage(
     val name: String,
     val rows: List<InfoRow>,
     val reported: Boolean = true,
     val emptyKey: String = "session.info.noData",
-    val chips: Boolean = false,
+    val description: String? = null,
+    val initiallyOpen: Boolean? = null,
+    val showCalls: Boolean = false,
+    val historyOnly: Boolean = false,
+    val hasSubagents: Boolean = true,
 )
 
 /** 头部的一个协作状态图标：结对编程、审查一次、手机。 */

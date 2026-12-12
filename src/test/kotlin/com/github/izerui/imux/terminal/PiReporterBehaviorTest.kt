@@ -1,6 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -567,6 +568,57 @@ class PiReporterBehaviorTest {
                 report = "JSON.stringify(globalThis.__body)",
             ),
         )
+    }
+
+    @Test
+    fun `未加载技能时仍显示第三方活动工具说明并忽略未启用工具`() {
+        val body = runReporter(
+            piExpression = """({
+                on(name, handler) { (globalThis.__handlers ??= {})[name] = handler; },
+                getActiveTools() { return ["mcp__external__lookup"]; },
+                getAllTools() { return [{name:"mcp__external__lookup", description:"Look up a record"},
+                    {name:"hidden",description:"Hidden tool"}]; }
+            })""",
+            beforeReport = """
+                globalThis.fetch = (_, options) => { globalThis.__body = options.body; return Promise.resolve({ok:true}); };
+                await globalThis.__handlers.session_start({}, {
+                    sessionManager: {getSessionId: () => "session", getCwd: () => "/project"}
+                });
+            """.trimIndent(),
+            report = "globalThis.__body",
+        )
+        val parsed = com.github.izerui.imux.session.parsePiReport(body)!!
+        assertEquals(mapOf("mcp__external__lookup" to "Look up a record"), parsed.toolDescriptions)
+        val pages = sessionInfoPages(com.github.izerui.imux.model.AgentType.PI,
+            com.github.izerui.imux.session.SessionUsage(), parsed, emptyList())
+        assertEquals("Look up a record", pages.first().rows.single().children!!.rows.single().detail)
+    }
+
+    @Test
+    fun `超过二百五十六个工具仍将末尾工具上报到会话清单`() {
+        val body = runReporter(
+            piExpression = """({
+                on(name, handler) { (globalThis.__handlers ??= {})[name] = handler; },
+                getActiveTools() { return Array.from({length: 300}, (_, i) => "mcp__idea__tool_" + i); }
+            })""",
+            beforeReport = """
+                globalThis.fetch = (_, options) => {
+                    globalThis.__body = options.body;
+                    return Promise.resolve({ok: true});
+                };
+                await globalThis.__handlers.session_start({}, {
+                    sessionManager: {getSessionId: () => "session", getCwd: () => "/project"}
+                });
+            """.trimIndent(),
+            report = "globalThis.__body",
+        )
+        val parsed = com.github.izerui.imux.session.parsePiReport(body)!!
+        assertEquals(300, parsed.activeTools!!.size)
+        assertTrue("末尾工具不能因为上报截断而从面板消失", "mcp__idea__tool_299" in parsed.activeTools)
+        val pages = sessionInfoPages(com.github.izerui.imux.model.AgentType.PI,
+            com.github.izerui.imux.session.SessionUsage(), parsed, listOf(InfoRow("idea")))
+        assertEquals(300, pages[0].rows.single().children!!.rows.size)
+        assertTrue(pages[0].rows.single().children!!.rows.any { it.title == "mcp__idea__tool_299" })
     }
 
     /**

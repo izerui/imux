@@ -26,6 +26,12 @@ internal data class SessionUsage(
     val subagentMcpCalls: Map<String, Int> = emptyMap(),
     /** Codex 本会话派生出的子线程 id，用来找它们的会话文件；不显示。 */
     val subagentThreadIds: Set<String> = emptySet(),
+    /** 未读到记录时为 null；MCP 工具统一记为 mcp__服务__工具。 */
+    val toolCalls: Map<String, Int>? = null,
+    val subagentToolCalls: Map<String, Int> = emptyMap(),
+    /** 只认 Claude 的显式 Skill 调用；Pi、Codex 的技能清单和文件读取不能证明调用，返回 null。 */
+    val skillCalls: Map<String, Int>? = null,
+    val subagentSkillCalls: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -51,8 +57,12 @@ internal fun claudeContextCachePath(transcript: Path): Path? {
 }
 
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
-    val main = Files.newBufferedReader(transcript).useLines { sessionUsage(agent, it.onEach { onLine() }) }
-    val usage = main.copy(subagentMcpCalls = subagentMcpCalls(agent, transcript, main, onLine))
+    val seen = mutableSetOf<String>()
+    fun read(file: Path) = Files.newBufferedReader(file).useLines {
+        parseUsage(agent, it.onEach { onLine() }, seen, file != transcript)
+    }
+    val main = read(transcript)
+    val usage = withSubagentCalls(agent, transcript, main, ::read)
     if (agent != AgentType.CLAUDE) return usage
     // Claude HUD keys its last status-line snapshot by the normalized absolute transcript path.
     val cache = claudeContextCachePath(transcript) ?: return usage
@@ -63,22 +73,27 @@ internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> 
     return usage.copy(reportedContextPercent = percent, window = snapshot.number("context_window_size")?.takeIf { it > 0 })
 }
 
-/** 子代理记录里的 MCP 调用，加上主记录里标成子代理的旧式行。读不到的子代理记录跳过，不影响主线统计。 */
-internal fun subagentMcpCalls(agent: AgentType, transcript: Path, main: SessionUsage, onLine: () -> Unit): Map<String, Int> {
-    val total = main.subagentMcpCalls.toMutableMap()
+/** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
+private fun withSubagentCalls(
+    agent: AgentType, transcript: Path, main: SessionUsage, read: (Path) -> SessionUsage,
+): SessionUsage {
+    val servers = main.subagentMcpCalls.toMutableMap()
+    val tools = main.subagentToolCalls.toMutableMap()
+    val skills = main.subagentSkillCalls.toMutableMap()
     fun add(file: Path): SessionUsage? {
+        if (file == transcript) return null
         val usage = try {
-            Files.newBufferedReader(file).useLines { sessionUsage(agent, it.onEach { onLine() }) }
+            read(file)
         } catch (_: java.io.IOException) { return null } catch (_: java.io.UncheckedIOException) { return null }
-        // 子代理文件里的行，Claude 标成子代理，Codex 不标：两边都算进子代理。
-        (usage.mcpCalls.orEmpty().entries + usage.subagentMcpCalls.entries).forEach { (server, count) ->
-            total.merge(server, count, Int::plus)
-        }
+        usage.subagentMcpCalls.forEach { (key, count) -> servers.merge(key, count, Int::plus) }
+        usage.subagentToolCalls.forEach { (key, count) -> tools.merge(key, count, Int::plus) }
+        usage.subagentSkillCalls.forEach { (key, count) -> skills.merge(key, count, Int::plus) }
         return usage
     }
     when (agent) {
         AgentType.CLAUDE -> claudeSubagentTranscripts(transcript).forEach(::add)
         AgentType.CODEX -> {
+            if (main.subagentThreadIds.isEmpty()) return main
             val files = codexSessionFilesFrom(transcript)
             val visited = mutableSetOf<String>()
             var pending = main.subagentThreadIds
@@ -91,7 +106,7 @@ internal fun subagentMcpCalls(agent: AgentType, transcript: Path, main: SessionU
         }
         else -> Unit
     }
-    return total
+    return main.copy(subagentMcpCalls = servers, subagentToolCalls = tools, subagentSkillCalls = skills)
 }
 
 /** Claude 把子代理记录放在 `<会话 id>/subagents/agent-*.jsonl`，与主记录 `<会话 id>.jsonl` 同级。 */
@@ -125,7 +140,12 @@ internal fun codexSessionFilesFrom(transcript: Path): Map<String, Path> {
     } catch (_: java.io.IOException) { emptyMap() } catch (_: java.io.UncheckedIOException) { emptyMap() }
 }
 
-internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsage {
+internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsage =
+    parseUsage(agent, lines, mutableSetOf(), false)
+
+private fun parseUsage(
+    agent: AgentType, lines: Sequence<String>, previousIds: MutableSet<String>, childFile: Boolean,
+): SessionUsage {
     var total: Long? = null
     var last: Long? = null
     var window: Long? = null
@@ -137,12 +157,28 @@ internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsa
     val messages = mutableMapOf<String, Long>()
     val mcpCalls = mutableMapOf<String, Int>()
     val subagentCalls = mutableMapOf<String, Int>()
+    val tools = mutableMapOf<String, Int>()
+    val childTools = mutableMapOf<String, Int>()
+    val skillCalls = mutableMapOf<String, Int>()
+    val childSkills = mutableMapOf<String, Int>()
     val childThreads = mutableSetOf<String>()
-    // Claude 会把同一次调用写进不止一行（同一条回复拆成多行），按调用 id 去重。
+    // 文件读完才登记 id，避免半途读失败时把后续文件里的有效副本也排除。
     val seenCalls = mutableSetOf<String>()
-    fun countCall(server: String?, id: String?, subagent: Boolean = false) {
-        if (server == null || (id != null && !seenCalls.add(id))) return
-        (if (subagent) subagentCalls else mcpCalls).merge(server, 1, Int::plus)
+    fun countCall(call: JsonObject, sidechain: Boolean = false) {
+        val name = call.text("name")?.takeIf(String::isNotBlank) ?: return
+        val id = call.text(if (agent == AgentType.CODEX) "call_id" else "id")
+        if (!id.isNullOrBlank() && (id in previousIds || !seenCalls.add(id))) return
+        val child = childFile || sidechain
+        val namespace = call.text("namespace")?.takeIf { agent == AgentType.CODEX && it.startsWith(MCP_PREFIX) }
+        val fullName = if (namespace != null && !name.startsWith(MCP_PREFIX)) "${namespace}__$name" else name
+        (if (child) childTools else tools).merge(fullName, 1, Int::plus)
+        mcpServerOf(name, namespace)?.let { server ->
+            (if (child) subagentCalls else mcpCalls).merge(server, 1, Int::plus)
+        }
+        if (agent == AgentType.CLAUDE && name == "Skill") {
+            val skill = call.obj("input")?.text("skill")?.trim()?.takeIf(String::isNotEmpty) ?: return
+            (if (child) childSkills else skillCalls).merge(skill, 1, Int::plus)
+        }
     }
     for (line in lines) {
         if (line.none { it == '{' }) continue
@@ -150,8 +186,8 @@ internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsa
         val payload = row.obj("payload")
         if (agent == AgentType.CODEX) {
             when (row.text("type")) {
-                "response_item" -> if (payload?.text("type") == "function_call") {
-                    countCall(mcpServerOf(payload.text("name"), payload.text("namespace")), payload.text("call_id"))
+                "response_item" -> when (payload?.text("type")) {
+                    "function_call", "custom_tool_call" -> countCall(payload)
                 }
                 "turn_context" -> model = payload?.text("model") ?: model
                 "world_state" -> payload?.obj("state")?.obj("host_skills")?.text("body")?.let { body ->
@@ -213,7 +249,7 @@ internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsa
             message.get("content")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { block ->
                 val call = block.takeIf { it.isJsonObject }?.asJsonObject?.takeIf { it.text("type") == callType }
                     ?: return@forEach
-                countCall(mcpServerOf(call.text("name")), call.text("id"), sidechain)
+                countCall(call, sidechain)
             }
         }
         // 子代理的 Token 不占主线上下文，不计入。
@@ -228,9 +264,12 @@ internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsa
         last = count
         model = message.text("model") ?: model
     }
+    previousIds.addAll(seenCalls)
     return SessionUsage(total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(), last, window, model,
         skills, locations, skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
-        subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads)
+        subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
+        toolCalls = tools, subagentToolCalls = childTools,
+        skillCalls = skillCalls.takeIf { agent == AgentType.CLAUDE }, subagentSkillCalls = childSkills)
 }
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject

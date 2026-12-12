@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话信息 · 示例</title>
+<link rel="stylesheet" href="panel.css">
+<body>
+<header>
+ <div class="line"><img width="34" height="34" src="../../../../src/main/resources/icons/claude@2x.png" alt="Claude Code">
+ <div class="grow"><strong>会话信息面板优化</strong><small>Claude Code · imux</small></div>
+ <div id="status"></div><button id="close" title="关闭" aria-label="关闭"></button></div>
+ <div class="meta line"><span>~/github/imux</span><span id="branch"></span><span>Opus 5.5</span></div>
+</header>
+<section class="usage">
+ <div class="line"><strong>43%</strong><span>上下文</span><small>86,412 / 200,000</small><button id="compact" title="压缩上下文（仅示意）" aria-label="压缩上下文" disabled></button><small class="end">累计 312,408 Tokens</small></div>
+ <div class="meter"><i></i></div>
+</section>
+<label id="lookup"><input type="search" aria-label="搜索" placeholder="搜索服务、工具、技能或用途"></label>
+<nav></nav><div id="legend"></div><main></main><article id="detail" hidden></article>
+<footer><small>示例数据</small><button id="stats" title="切换统计可用状态">完整统计</button><small id="time" class="end"></small><button id="refresh" title="刷新示例" aria-label="刷新示例"></button></footer>
+<script src="icons.js"></script><script src="session-icons.js"></script><script src="catalog.js"></script><script src="panel.js"></script>
+</body></html>

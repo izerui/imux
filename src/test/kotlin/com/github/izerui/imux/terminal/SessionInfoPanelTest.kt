@@ -223,7 +223,7 @@ class SessionInfoPanelTest {
     }
 
     @Test
-    fun `头部的刷新和关闭与状态图标同样大小，图标统一着灰`() {
+    fun `底栏刷新和头部关闭与状态图标同样大小，图标统一着灰`() {
         SwingUtilities.invokeAndWait {
             val panel = SessionInfoPanel("标题", "Claude Code · imux", AgentType.CLAUDE, {}, {})
             panel.display(header(), emptyList())
@@ -232,6 +232,11 @@ class SessionInfoPanelTest {
             val buttons = panel.all(com.intellij.openapi.actionSystem.impl.ActionButton::class.java)
                 .filter { it !== panel.gauge.compactButton }
             assertEquals(listOf("刷新", "关闭").size, buttons.size)
+            val layout = panel.layout as java.awt.BorderLayout
+            val refresh = buttons.single { it.presentation.text == ImuxBundle.message("action.refresh.text") }
+            val close = buttons.single { it.presentation.text == ImuxBundle.message("action.peer.close") }
+            assertTrue(SwingUtilities.isDescendingFrom(refresh, layout.getLayoutComponent(java.awt.BorderLayout.SOUTH)))
+            assertTrue(SwingUtilities.isDescendingFrom(close, layout.getLayoutComponent(java.awt.BorderLayout.NORTH)))
             buttons.forEach { button ->
                 assertEquals("和状态图标一样大", status.preferredSize, button.preferredSize)
                 assertTrue(

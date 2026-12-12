@@ -12,6 +12,10 @@
 | `06-pair-programming.png` | 结对编程：审查进度、审查意见自动发回 |
 | `07-session-handoff.png` | 会话转移：右键交给 Codex 或 Pi |
 
+## 会话信息改动核对（2026-12-12）
+
+本次统一 Claude Code、Codex、Pi 会话信息中的「MCP」「技能」「其他工具」，不涉及现有截图说明和配图更新。已核对七张图的说明及 `slides.html` 的画面定义：第 1 张展示会话列表，第 4 张展示 MCP 工具调用示例，均未展示会话信息弹窗或宣称展示完整工具清单。第 7 张的「复制会话信息」是复制会话标识的菜单项，与本次弹窗无关。本次未重新渲染或逐张复核已有 PNG。
+
 ## 重新生成
 
 图由 `slides.html?s=1…7` 渲染。第 3 张直接使用 `docs/images/clarify.png`：运行 `./gradlew test --tests '*ClarificationViewPreviewTest'` 后，从 `build/ui-preview/default-asking-batch-830x520.png` 更新该图，它由真实 Swing 组件渲染。其余界面复用 `docs/promo-video/assets/ui/` 的重建组件；界面或文案变了，先改对应来源，再重新导出。按 1.6 倍渲染 2560×1600 的原图（上传 Marketplace 用），再缩到 1520×950 并压缩成 `readme/` 下的 README 版：

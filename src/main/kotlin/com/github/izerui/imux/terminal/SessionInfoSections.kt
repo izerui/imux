@@ -2,14 +2,13 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
 import com.intellij.icons.AllIcons
-import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import com.intellij.util.ui.WrapLayout
+import com.github.izerui.imux.icons.AgentIcons
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -40,7 +39,7 @@ private const val TOGGLE_ACTION = "imux.sessionInfo.toggleSection"
  * 会话信息下半部分：一列可折叠分组，被顶上的一个搜索框同时筛选。
  *
  * 平台没有「可折叠分组 + 跨组筛选」的现成组件（`CollapsiblePanel` 只在 UI DSL 表单里），所以分组标题行自己拼，
- * 但只用 JBLabel、官方 Chevron 图标与主题色；数量徽章和调用条用 [accent] 品牌色自绘。
+ * 使用 JBLabel、官方 Chevron 图标与主题色，调用条按图例分成主对话与子代理两段。
  *
  * 刷新时只重建内容变了的分组，没变的分组原样保留，里面选中的文字不会丢。
  */
@@ -51,6 +50,8 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
     private val userExpanded = mutableMapOf<String, Boolean>()
     // 搜索中的折叠只影响当前搜索词；清空后仍恢复搜索前的状态。
     private val searchExpanded = mutableMapOf<String, Boolean>()
+    private val openDetails = mutableSetOf<Pair<String, String>>()
+    private val searchDetails = mutableMapOf<Pair<String, String>, Boolean>()
     var query: String = ""
         private set
 
@@ -74,17 +75,18 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         if (query == value.trim()) return
         query = value.trim()
         searchExpanded.clear()
+        searchDetails.clear()
         sections.values.forEach { it.rebuild() }
         revalidate()
         repaint()
     }
 
-    fun isExpanded(name: String): Boolean = sections[name]?.page?.let(::isExpanded) ?: false
+    fun isExpanded(name: String): Boolean = sections[name]?.expanded() ?: false
 
     /** 按分组本身判断，不经 [sections] 查表：分组构造时自己还没登记进去。 */
-    private fun isExpanded(page: InfoPage): Boolean =
-        if (query.isNotEmpty()) searchExpanded[page.name] ?: true
-        else userExpanded[page.name] ?: (page.rows.size <= SECTION_COLLAPSE_THRESHOLD)
+    private fun isExpanded(page: InfoPage, key: String, nested: Boolean): Boolean =
+        if (query.isNotEmpty()) searchExpanded[key] ?: true
+        else userExpanded[key] ?: (!nested && (page.initiallyOpen ?: (page.rows.size <= SECTION_COLLAPSE_THRESHOLD)))
 
     fun toggle(name: String) {
         val expanded = if (query.isNotEmpty()) searchExpanded else userExpanded
@@ -103,55 +105,96 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
     internal fun headerOf(name: String): JPanel? = sections[name]?.header
 
     private fun matches(row: InfoRow): Boolean =
-        query.isEmpty() || listOf(row.title, row.detail, row.status, row.location.orEmpty())
+        matchesOwn(row) || row.children?.rows.orEmpty().any(::matches)
+
+    private fun matchesOwn(row: InfoRow): Boolean =
+        query.isEmpty() || listOf(row.title, row.label.orEmpty(), row.detail, row.status, row.location.orEmpty())
             .any { it.contains(query, ignoreCase = true) }
 
-    private inner class Section(page: InfoPage) : JPanel(BorderLayout()) {
+    private inner class Section(
+        page: InfoPage,
+        private val key: String = page.name,
+        private val service: InfoRow? = null,
+        private val maxCalls: Int = 1,
+        private val parentMatches: Boolean = false,
+    ) : JPanel(BorderLayout()) {
         var page: InfoPage = page
             private set
         private val chevron = JBLabel()
         val header: JPanel
-        private val count = CountBadge(accent)
+        private val count = secondary("").apply { font = JBUI.Fonts.smallFont() }
         private val summary = secondary("")
+        private val numbers = JPanel(BorderLayout()).apply { isOpaque = false }
         private val body = JPanel(VerticalLayout(0)).apply {
             isOpaque = false
-            border = JBUI.Borders.emptyLeft(18)
+            if (service != null) border = JBUI.Borders.emptyLeft(22)
         }
 
         init {
             isOpaque = false
             border = JBUI.Borders.customLineTop(JBColor.border())
             // 标题用普通 JBLabel：可选中的文字框会把鼠标点击吃掉，点名字就展不开了。
-            val title = JBLabel(page.name).apply { font = font.deriveFont(Font.BOLD) }
+            val title = JBLabel(service?.label ?: service?.title ?: page.name).apply {
+                font = font.deriveFont(Font.BOLD)
+                if (service != null) icon = when (service.title) {
+                    "imux_mobile" -> AgentIcons.phone
+                    "imux_session" -> AgentIcons.talk
+                    "idea" -> AllIcons.Toolwindows.ToolWindowProject
+                    else -> AllIcons.Toolwindows.ToolWindowStructure
+                }
+            }
             header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = false
+                isOpaque = service == null
+                background = JBColor(0xE8EAED, 0x2E3034)
                 isFocusable = true
-                border = JBUI.Borders.empty(8, 0)
+                border = JBUI.Borders.empty(12, if (service == null) 10 else 16, 12, 16)
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                getAccessibleContext().accessibleName = page.name
+                getAccessibleContext().accessibleName = service?.title ?: page.name
+                toolTipText = page.description
                 add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                     isOpaque = false
                     add(chevron)
-                    add(title)
-                    add(count)
                 }, BorderLayout.WEST)
-                add(summary, BorderLayout.CENTER)
+                add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
+                    isOpaque = false
+                    if (service == null) {
+                        add(title, BorderLayout.WEST)
+                        add(count)
+                        add(summary, BorderLayout.EAST)
+                    } else {
+                        add(JPanel(VerticalLayout(JBUI.scale(5))).apply {
+                            isOpaque = false
+                            add(JPanel(BorderLayout(JBUI.scale(7), 0)).apply {
+                                isOpaque = false
+                                if (service.label == null) add(title)
+                                else {
+                                    add(title, BorderLayout.WEST)
+                                    add(secondary(service.title).apply { font = JBUI.Fonts.smallFont() })
+                                }
+                            })
+                            service.calls?.let { add(CallsBar(it, maxCalls, mainCallsColor)) }
+                        })
+                        add(count, BorderLayout.EAST)
+                    }
+                })
+                add(numbers, BorderLayout.EAST)
                 // 标题行拿到焦点（Tab 过来）时，空格和回车都切换展开。
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), TOGGLE_ACTION)
                 inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), TOGGLE_ACTION)
                 actionMap.put(TOGGLE_ACTION, object : AbstractAction() {
-                    override fun actionPerformed(e: ActionEvent) = toggle(this@Section.page.name)
+                    override fun actionPerformed(e: ActionEvent) = toggleSection()
                 })
             }
             // 整行任何一处都能点：标题行和它里面的每个子组件都挂同一个监听，不依赖事件能否冒泡到外层。
             val click = object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {
                     header.requestFocusInWindow()
-                    toggle(this@Section.page.name)
+                    toggleSection()
                 }
             }
             fun listen(c: Component) {
                 c.addMouseListener(click)
+                (c as? JComponent)?.toolTipText = page.description
                 (c as? Container)?.components?.forEach(::listen)
             }
             listen(header)
@@ -162,34 +205,70 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
 
         fun update(next: InfoPage) {
             page = next
+            header.toolTipText = next.description
             rebuild()
         }
 
-        fun visible(): List<InfoRow> = page.rows.filter(::matches)
+        fun expanded(): Boolean = isExpanded(page, key, service != null)
+
+        private fun toggleSection() {
+            val states = if (query.isNotEmpty()) searchExpanded else userExpanded
+            states[key] = !expanded()
+            rebuild()
+            this@SessionInfoSections.revalidate()
+            this@SessionInfoSections.repaint()
+        }
+
+        fun visible(): List<InfoRow> = if (parentMatches) page.rows else page.rows.filter(::matches)
 
         fun rebuild() {
-            val expanded = isExpanded(page)
+            val expanded = expanded()
             val rows = visible()
             chevron.icon = if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight
-            count.text = if (page.reported) rows.size.toString() else ""
-            count.isVisible = page.reported
-            summary.text = if (expanded) "" else page.rows.joinToString(" · ") { it.title }
+            val catalogs = rows.mapNotNull { it.children }
+            count.text = when {
+                !page.reported -> if (service != null) msg(page.emptyKey) else ""
+                !page.showCalls -> rows.size.toString()
+                catalogs.isNotEmpty() && catalogs.all { it.reported && !it.historyOnly } ->
+                    ImuxBundle.message("session.info.catalog", catalogs.size, rows.sumOf { row ->
+                        row.children?.rows.orEmpty().count { matchesOwn(row) || matchesOwn(it) }
+                    })
+                catalogs.isNotEmpty() -> ImuxBundle.message("session.info.servers", catalogs.size)
+                page.historyOnly -> "${msg("session.info.used")} · ${rows.size}"
+                else -> ImuxBundle.message("session.info.items", rows.size)
+            }
+            count.toolTipText = count.text
+            numbers.removeAll()
+            if (page.showCalls && (service != null || rows.isNotEmpty())) {
+                val calls = if (service != null) service.calls
+                    else sumCalls(rows.filterNot { it.failed }.map(::visibleCalls))
+                if (service != null && service.calls == null && service.status.isNotEmpty())
+                    numbers.add(secondary(service.status))
+                else numbers.add(callNumbers(calls, page.hasSubagents))
+            }
+            summary.text = when {
+                expanded || service != null -> ""
+                page.showCalls && page.reported -> ""
+                !page.reported || page.rows.isEmpty() -> msg(page.emptyKey)
+                else -> rows.joinToString(" · ") { it.title }
+            }
             summary.horizontalAlignment = JBLabel.RIGHT
             body.removeAll()
             body.isVisible = expanded
             if (expanded) {
                 when {
-                    rows.isEmpty() -> body.add(secondary(msg(if (query.isNotEmpty()) "session.info.noMatches" else page.emptyKey)).apply {
-                        border = JBUI.Borders.empty(2, 0, 10, 0)
-                    })
-                    page.chips -> body.add(JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(6))).apply {
-                        isOpaque = false
-                        border = JBUI.Borders.emptyBottom(6)
-                        rows.forEach { add(chip(it.title)) }
+                    rows.isEmpty() -> body.add(secondary(msg(
+                        if (query.isNotEmpty() && page.reported && page.rows.isNotEmpty()) "session.info.noMatches" else page.emptyKey
+                    )).apply {
+                        border = JBUI.Borders.empty(6, 16, 10, 16)
                     })
                     else -> {
-                        val max = page.rows.mapNotNull { it.calls }.maxOfOrNull { it.main + it.sub }?.coerceAtLeast(1) ?: 1
-                        rows.forEach { body.add(rowComponent(it, max)) }
+                        val max = rows.mapNotNull(::visibleCalls).maxOfOrNull { it.main + it.sub }?.coerceAtLeast(1) ?: 1
+                        rows.forEach { row ->
+                            if (row.children != null) body.add(Section(row.children, "$key/${row.title}",
+                                row.copy(calls = visibleCalls(row), status = if (matchesOwn(row)) row.status else ""), max, matchesOwn(row)))
+                            else body.add(rowComponent(row, max, page, ::rebuild))
+                        }
                     }
                 }
             }
@@ -198,26 +277,69 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         }
     }
 
-    private fun rowComponent(row: InfoRow, maxCalls: Int): JComponent = JPanel(VerticalLayout(JBUI.scale(3))).apply {
+    private fun visibleCalls(row: InfoRow): InfoCalls? =
+        if (row.children == null || matchesOwn(row)) row.calls
+        else sumCalls(row.children.rows.filter(::matchesOwn).map { it.calls })
+
+    private fun sumCalls(values: List<InfoCalls?>): InfoCalls? {
+        if (values.isEmpty() || values.any { it == null }) return null
+        return InfoCalls(values.sumOf { it!!.main }, values.sumOf { it!!.sub })
+    }
+
+    private fun rowComponent(row: InfoRow, maxCalls: Int, page: InfoPage, refresh: () -> Unit): JComponent = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
-        border = JBUI.Borders.emptyBottom(10)
-        add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        border = JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.empty(10, 16))
+        if (page.showCalls && !row.failed) add(callNumbers(row.calls, page.hasSubagents), BorderLayout.EAST)
+        add(rowContent(row, maxCalls, page, refresh))
+    }
+
+    private fun rowContent(row: InfoRow, maxCalls: Int, page: InfoPage, refresh: () -> Unit) = JPanel(VerticalLayout(JBUI.scale(3))).apply {
+        isOpaque = false
+        val expandable = page.showCalls && (row.location != null || row.detail.length > 100)
+        val headerToggle = expandable && row.label == null && !row.title.startsWith("mcp__")
+        if (!headerToggle) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(bold(row.title))
+            add(bold(row.label ?: if (row.title.startsWith("mcp__")) row.title.substringAfterLast("__") else row.title))
             if (row.status.isNotEmpty()) add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
                 isOpaque = false
                 if (row.failed) add(JBLabel(AllIcons.General.Warning), BorderLayout.WEST)
                 add(secondary(row.status))
             }, BorderLayout.EAST)
         })
-        row.location?.takeIf { it.isNotBlank() }?.let { path ->
+        val key = page.name to row.title
+        val expanded = if (query.isEmpty()) key in openDetails else searchDetails[key] ?: true
+        val description = if (expandable && !expanded && row.detail.length > 100) row.detail.take(98) + "…" else row.detail
+        if (description.isNotEmpty()) add(wrapped(description, wordWrap = true))
+        if (expandable) {
+            val toggle = javax.swing.JButton(row.title, if (expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight).apply {
+                isContentAreaFilled = false
+                isBorderPainted = false
+                border = JBUI.Borders.empty()
+                horizontalAlignment = javax.swing.SwingConstants.LEFT
+                foreground = if (headerToggle) UIUtil.getLabelForeground() else subCallsColor
+                font = if (headerToggle) UIUtil.getLabelFont().deriveFont(Font.BOLD) else JBUI.Fonts.smallFont()
+                toolTipText = row.location ?: row.title
+                addActionListener {
+                    if (query.isNotEmpty()) searchDetails[key] = !expanded
+                    else if (!openDetails.add(key)) openDetails.remove(key)
+                    refresh()
+                    this@SessionInfoSections.revalidate()
+                    this@SessionInfoSections.repaint()
+                }
+            }
+            if (headerToggle) add(toggle, 0) else add(toggle)
+        } else if (row.label != null || row.title.startsWith("mcp__")) add(JBLabel(row.title).apply {
+            toolTipText = row.title
+            foreground = subCallsColor
+            font = JBUI.Fonts.create(Font.MONOSPACED, UIUtil.getLabelFont().size - 1)
+        })
+        row.location?.takeIf { it.isNotBlank() && (!expandable || expanded) }?.let { path ->
             add(wrapped(path, wordWrap = false).apply {
                 font = UIUtil.getLabelFont().deriveFont(UIUtil.getLabelFont().size2D * 0.9f)
                 toolTipText = path
             })
         }
-        if (row.detail.isNotEmpty()) add(wrapped(row.detail, wordWrap = true))
-        row.calls?.let { add(CallsBar(it, maxCalls, accent)) }
+        if (!page.showCalls) row.calls?.let { add(CallsBar(it, maxCalls, accent)) }
     }
 
     private fun wrapped(text: String, wordWrap: Boolean) = JBTextArea().apply {
@@ -234,35 +356,9 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         foreground = UIUtil.getContextHelpForeground()
     }
 
-    private fun chip(text: String) = JBLabel(text).apply {
-        font = JBUI.Fonts.create(Font.MONOSPACED, UIUtil.getLabelFont().size - 1)
-        border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(1, 7))
-    }
-
     private fun bold(value: String) = SelectableInfoText(value).apply { font = font.deriveFont(Font.BOLD) }
     private fun secondary(value: String) = JBLabel(value).apply { foreground = UIUtil.getContextHelpForeground() }
     private fun msg(key: String) = ImuxBundle.message(key)
-}
-
-/** 分组标题旁的数量：品牌色淡底的小圆角徽章。 */
-private class CountBadge(private val accent: Color) : JBLabel() {
-    init {
-        border = JBUI.Borders.empty(0, 6)
-        font = JBUI.Fonts.smallFont()
-        foreground = ColorUtil.mix(accent, UIUtil.getLabelForeground(), 0.35)
-    }
-
-    override fun paintComponent(g: Graphics) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.color = ColorUtil.withAlpha(accent, 0.22)
-            g2.fillRoundRect(0, 0, width, height, height, height)
-        } finally {
-            g2.dispose()
-        }
-        super.paintComponent(g)
-    }
 }
 
 /** MCP 调用次数横条：主对话实色、子代理淡色，长度按本组最多的那个服务归一。 */
@@ -281,7 +377,7 @@ internal class CallsBar(val calls: InfoCalls, private val max: Int, private val 
             g2.fillRoundRect(0, 0, width, height, arc, arc)
             val main = (width * calls.main.toDouble() / max).toInt()
             val sub = (width * calls.sub.toDouble() / max).toInt()
-            g2.color = ColorUtil.withAlpha(accent, 0.45)
+            g2.color = subCallsColor
             if (sub > 0) g2.fillRoundRect(0, 0, main + sub, height, arc, arc)
             g2.color = accent
             if (main > 0) g2.fillRoundRect(0, 0, main, height, arc, arc)

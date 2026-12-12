@@ -10,11 +10,15 @@ class SessionUsageTest {
         val usage = sessionUsage(AgentType.CODEX, sequenceOf(row))
         assertEquals("Find documentation", usage.skillDescriptions["docs"])
         assertEquals("/skills/docs/SKILL.md", usage.skillLocations["docs"])
+        assertEquals(null, usage.skillCalls)
+        assertEquals(emptyMap<String, Int>(), usage.toolCalls)
     }
 
     @Test fun `Claude 技能说明按清单名称对应`() {
         val row = """{"type":"attachment","attachment":{"type":"skill_listing","names":["review"],"content":"- review: Check code changes"}}"""
-        assertEquals("Check code changes", sessionUsage(AgentType.CLAUDE, sequenceOf(row)).skillDescriptions["review"])
+        val usage = sessionUsage(AgentType.CLAUDE, sequenceOf(row))
+        assertEquals("Check code changes", usage.skillDescriptions["review"])
+        assertEquals(emptyMap<String, Int>(), usage.skillCalls)
     }
 
     @Test fun `Pi 从上报读取技能用途`() {
@@ -49,7 +53,8 @@ class SessionUsageTest {
     }
     @Test fun `Codex 累计值取最近快照且不重复计算`() {
         val line = """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":120},"last_token_usage":{"total_tokens":35},"model_context_window":200}}}"""
-        assertEquals(SessionUsage(120, 35, 200, mcpCalls = emptyMap()), sessionUsage(AgentType.CODEX, sequenceOf(line, line, "{")))
+        assertEquals(SessionUsage(120, 35, 200, mcpCalls = emptyMap(), toolCalls = emptyMap()),
+            sessionUsage(AgentType.CODEX, sequenceOf(line, line, "{")))
     }
 
     @Test fun `Claude 同一回复的用量更新只算一次并包含缓存`() {
@@ -60,7 +65,8 @@ class SessionUsageTest {
     @Test fun `Pi 累加记录中的助手回复并忽略用户正文`() {
         val line = """{"id":"1","message":{"role":"assistant","model":"m","usage":{"totalTokens":33}}}"""
         val next = line.replace("\"1\"", "\"2\"")
-        assertEquals(SessionUsage(66, 33, model = "m", mcpCalls = emptyMap()), sessionUsage(AgentType.PI, sequenceOf(line, next, next.replace("assistant", "user"))))
+        assertEquals(SessionUsage(66, 33, model = "m", mcpCalls = emptyMap(), toolCalls = emptyMap()),
+            sessionUsage(AgentType.PI, sequenceOf(line, next, next.replace("assistant", "user"))))
     }
 
     @Test fun `MCP 调用次数在三个 CLI 的记录里都按服务名累计`() {
@@ -77,18 +83,49 @@ class SessionUsageTest {
         val claudeUsage = sessionUsage(AgentType.CLAUDE, claude.asSequence())
         assertEquals(mapOf("imux_code" to 1, "idea" to 1), claudeUsage.mcpCalls)
         assertEquals(mapOf("idea" to 1), claudeUsage.subagentMcpCalls)
+        assertEquals(mapOf("mcp__imux_code__file_outline" to 1, "mcp__idea__read_file" to 1, "Bash" to 1), claudeUsage.toolCalls)
+        assertEquals(mapOf("mcp__idea__read_file" to 1), claudeUsage.subagentToolCalls)
 
         val codex = listOf(
             """{"type":"response_item","payload":{"type":"function_call","name":"report_progress","namespace":"mcp__imux_session","call_id":"c1"}}""",
             """{"type":"response_item","payload":{"type":"function_call","name":"report_progress","namespace":"mcp__imux_session","call_id":"c2"}}""",
             """{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c3"}}""",
+            """{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"c4"}}""",
+            """{"type":"response_item","payload":{"type":"custom_tool_call_output","name":"apply_patch"}}""",
         )
-        assertEquals(mapOf("imux_session" to 2), sessionUsage(AgentType.CODEX, codex.asSequence()).mcpCalls)
+        val codexUsage = sessionUsage(AgentType.CODEX, (codex + codex).asSequence())
+        assertEquals(mapOf("imux_session" to 2), codexUsage.mcpCalls)
+        assertEquals(mapOf("mcp__imux_session__report_progress" to 2, "exec_command" to 1, "apply_patch" to 1),
+            codexUsage.toolCalls)
 
         val pi = listOf(
             """{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"p1","name":"mcp__imux_mobile__send_file"},{"type":"toolCall","id":"p2","name":"bash"}]}}""",
         )
-        assertEquals(mapOf("imux_mobile" to 1), sessionUsage(AgentType.PI, pi.asSequence()).mcpCalls)
+        val piUsage = sessionUsage(AgentType.PI, (pi + pi).asSequence())
+        assertEquals(mapOf("imux_mobile" to 1), piUsage.mcpCalls)
+        assertEquals(mapOf("mcp__imux_mobile__send_file" to 1, "bash" to 1), piUsage.toolCalls)
+        assertEquals(null, piUsage.skillCalls)
+    }
+
+    @Test fun `Claude 按技能名区分主线与子代理并去掉跨文件副本`() {
+        val root = java.nio.file.Files.createTempDirectory("imux-skills")
+        try {
+            val main = root.resolve("s.jsonl")
+            fun skill(id: String, name: String, side: Boolean = false) =
+                """{"type":"assistant","isSidechain":$side,"message":{"role":"assistant","content":[{"type":"tool_use","id":"$id","name":"Skill","input":{"skill":"$name"}}]}}"""
+            val read = claudeCall("r", "mcp__idea__read_file")
+            java.nio.file.Files.write(main, listOf(skill("a", "build"), skill("a", "build"),
+                skill("b", "plugin:review", true), read))
+            val dir = java.nio.file.Files.createDirectories(root.resolve("s/subagents"))
+            java.nio.file.Files.write(dir.resolve("agent-a.jsonl"),
+                listOf(skill("b", "plugin:review"), read, skill("c", "plugin:review")))
+            val usage = readSessionUsage(AgentType.CLAUDE, main) {}
+            assertEquals(mapOf("Skill" to 1), usage.toolCalls)
+            assertEquals(mapOf("build" to 1), usage.skillCalls)
+            assertEquals(mapOf("Skill" to 2, "mcp__idea__read_file" to 1), usage.subagentToolCalls)
+            assertEquals(mapOf("plugin:review" to 2), usage.subagentSkillCalls)
+            assertEquals(mapOf("idea" to 1), usage.subagentMcpCalls)
+        } finally { root.toFile().deleteRecursively() }
     }
 
     private fun claudeCall(id: String, tool: String) =
@@ -131,7 +168,7 @@ class SessionUsageTest {
             val main = day("06").resolve("rollout-2026-12-06T09-00-00-$parentId.jsonl")
             java.nio.file.Files.writeString(main, codexCall("c0", "imux_session") + "\n" + codexSpawn(childId, strayId))
             java.nio.file.Files.writeString(day("06").resolve("rollout-2026-12-06T09-10-00-$childId.jsonl"),
-                codexCall("c1", "imux_code") + "\n" + codexSpawn(grandId))
+                codexCall("c0", "imux_session") + "\n" + codexCall("c1", "imux_code") + "\n" + codexSpawn(grandId))
             // 孙线程跨天创建，也要找到
             java.nio.file.Files.writeString(day("07").resolve("rollout-2026-12-07T00-10-00-$grandId.jsonl"), codexCall("c2", "idea"))
             // 早于主会话的日期目录不看：即使 id 对得上也不算
@@ -139,6 +176,8 @@ class SessionUsageTest {
             val usage = readSessionUsage(AgentType.CODEX, main) {}
             assertEquals(mapOf("imux_session" to 1), usage.mcpCalls)
             assertEquals(mapOf("imux_code" to 1, "idea" to 1), usage.subagentMcpCalls)
+            assertEquals(mapOf("mcp__imux_session__x" to 1), usage.toolCalls)
+            assertEquals(mapOf("mcp__imux_code__x" to 1, "mcp__idea__x" to 1), usage.subagentToolCalls)
         } finally { root.toFile().deleteRecursively() }
     }
 
@@ -154,6 +193,7 @@ class SessionUsageTest {
             val usage = readSessionUsage(AgentType.PI, main) {}
             assertEquals(mapOf("imux_mobile" to 1), usage.mcpCalls)
             assertEquals(emptyMap<String, Int>(), usage.subagentMcpCalls)
+            assertEquals(emptyMap<String, Int>(), usage.subagentToolCalls)
         } finally { root.toFile().deleteRecursively() }
     }
 
