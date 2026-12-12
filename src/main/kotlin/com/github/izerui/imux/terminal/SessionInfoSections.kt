@@ -323,6 +323,8 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                     }.apply {
                         isContentAreaFilled = false
                         isBorderPainted = false
+                        // 与 MCP 服务行一样，能点开的地方鼠标变成手型。
+                        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                         border = JBUI.Borders.emptyRight(6)
                         iconTextGap = gap
                         horizontalAlignment = javax.swing.SwingConstants.LEFT
