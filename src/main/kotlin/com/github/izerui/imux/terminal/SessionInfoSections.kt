@@ -8,7 +8,6 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import com.github.izerui.imux.icons.AgentIcons
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -116,12 +115,6 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
         private val numbers = JPanel(BorderLayout()).apply { isOpaque = false }
         private val body = JPanel(VerticalLayout(0)).apply { isOpaque = false }
 
-        /**
-         * 服务标题行里名字左边的宽度：箭头、箭头后的空隙、服务图标和图标后的空隙。
-         * 展开后的工具缩进这么多，工具名正好与服务名上下对齐（行自身的左内边距与标题行同为 16）。
-         */
-        private var nameOffset = 0
-
         // 整行任何一处都能点：标题行和它里面的每个子组件都挂同一个监听，不依赖事件能否冒泡到外层。
         // 次数是每次刷新重建的，重建后也要挂上（见 [rebuild]）。
         private val click = object : MouseAdapter() {
@@ -141,14 +134,8 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
             // 标题用普通 JBLabel：可选中的文字框会把鼠标点击吃掉，点名字就展不开了。
             val title = JBLabel(service?.label ?: service?.title ?: page.name).apply {
                 font = font.deriveFont(Font.BOLD)
-                if (service != null) icon = when (service.title) {
-                    "imux_mobile" -> AgentIcons.phone
-                    "imux_session" -> AgentIcons.talk
-                    "idea" -> AllIcons.Toolwindows.ToolWindowProject
-                    else -> AllIcons.Toolwindows.ToolWindowStructure
-                }
             }
-            // 版式与技能那一项一样：箭头贴左内边距 16，箭头后空 4 再接内容（服务图标 + 名字），见 [rowContent]。
+            // 版式与技能那一项一样：箭头贴左内边距 16，箭头后空 4 再接名字，见 [rowContent]。
             header = JPanel(BorderLayout(JBUI.scale(SERVICE_ARROW_GAP), 0)).apply {
                 isOpaque = false
                 isFocusable = service != null
@@ -183,8 +170,6 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
                 })
             }
             if (service != null) {
-                nameOffset = AllIcons.General.ChevronDown.iconWidth + JBUI.scale(SERVICE_ARROW_GAP) +
-                    (title.icon?.let { it.iconWidth + title.iconTextGap } ?: 0)
                 border = JBUI.Borders.customLineTop(JBColor.border())
                 listen(header)
                 add(header, BorderLayout.NORTH)
@@ -230,9 +215,9 @@ internal class SessionInfoSections(private val accent: Color) : SessionInfoRows(
             body.removeAll()
             body.isVisible = expanded
             if (service != null) {
-                // 有能展开的工具时，工具名前面先让出展开箭头的位置；箭头往左挂出去，名字仍和服务名对齐。
-                val arrow = if (rows.any { expandable(it, page) }) AllIcons.General.ChevronRight.iconWidth + JBUI.scale(4) else 0
-                body.border = leftPad(nameOffset - arrow)
+                // 工具行自带展开箭头时无需额外缩进，否则补齐服务名左侧的箭头和间距。
+                body.border = if (rows.any { expandable(it, page) }) null
+                    else leftPad(chevron.icon.iconWidth + JBUI.scale(SERVICE_ARROW_GAP))
             }
             if (expanded) {
                 if (service == null && page.historyOnly) {

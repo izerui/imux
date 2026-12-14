@@ -74,6 +74,8 @@ class SessionInfoPanelTest {
             val header = sections.serviceHeader("idea")
             assertEquals("服务行悬停不变手型，与技能一致", java.awt.Cursor.DEFAULT_CURSOR, header.cursor.type)
             val parts = listOf(header) + header.all(javax.swing.JLabel::class.java)
+            assertEquals("服务标题只保留折叠箭头", listOf(AllIcons.General.ChevronRight),
+                parts.filterIsInstance<javax.swing.JLabel>().mapNotNull { it.icon })
             for (part in parts) {
                 val before = sections.shows("read_file")
                 part.mouseListeners.forEach { it.mouseClicked(java.awt.event.MouseEvent(part, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false)) }
