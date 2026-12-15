@@ -53,12 +53,19 @@ private const val MCP_PREFIX = "mcp__"
  */
 internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = when (agent) {
     AgentType.CLAUDE -> scanTail(transcript) { lines ->
+        // 从后往前找主对话最后一次请求；它之后若做过压缩（/compact），上下文已经变小，用压缩记录里写的压缩后大小。
+        var compacted: Long? = null
         lines.asReversed().firstNotNullOfOrNull { line ->
+            if ("\"compact_boundary\"" in line && compacted == null) {
+                compacted = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull()
+                    ?.takeIf { it.text("subtype") == "compact_boundary" }?.obj("compactMetadata")?.number("postTokens")
+                return@firstNotNullOfOrNull null
+            }
             if ("\"usage\"" !in line) return@firstNotNullOfOrNull null
             val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return@firstNotNullOfOrNull null
             if (row.text("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return@firstNotNullOfOrNull null
             val message = row.obj("message")?.takeIf { it.text("model") != SYNTHETIC_MODEL } ?: return@firstNotNullOfOrNull null
-            val tokens = claudeRequestTokens(message.obj("usage") ?: return@firstNotNullOfOrNull null)?.takeIf { it > 0 }
+            val tokens = compacted ?: claudeContextTokens(message.obj("usage") ?: return@firstNotNullOfOrNull null)?.takeIf { it > 0 }
                 ?: return@firstNotNullOfOrNull null
             // 认不出模型（经中转接了别家）就给不出窗口：返回 -1 让扫描停在这一条，最后折成 null。
             val window = claudeSessionWindow(transcript, message.text("model"), row.text("cwd")) ?: return@firstNotNullOfOrNull -1.0
@@ -78,9 +85,17 @@ internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = 
     AgentType.PI -> null
 }
 
-/** Claude 一次请求占用的上下文：输入、读缓存、写缓存加输出（输出下一次也在上下文里）。四项都没有时返回 null。 */
+/** Claude 一次请求消耗的 Token：输入、读缓存、写缓存加输出，用来累计总用量。四项都没有时返回 null。 */
 private fun claudeRequestTokens(usage: JsonObject): Long? =
     listOf("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        .mapNotNull(usage::number).takeIf { it.isNotEmpty() }?.sum()
+
+/**
+ * Claude 一次请求占用的上下文：输入、读缓存、写缓存，不含这次的输出。与 Claude Code 自己算上下文占比的口径一致
+ * （本机 41 个会话与它交给状态栏的数字核对过）。三项都没有时返回 null。
+ */
+private fun claudeContextTokens(usage: JsonObject): Long? =
+    listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         .mapNotNull(usage::number).takeIf { it.isNotEmpty() }?.sum()
 
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
@@ -264,6 +279,11 @@ private fun parseUsage(
                 skillsReported = true
             }
         }
+        // 压缩上下文（/compact）后、下一次请求前，上下文就是压缩后的大小（压缩记录里写着）。
+        if (agent == AgentType.CLAUDE && row.text("type") == "system" && row.text("subtype") == "compact_boundary") {
+            row.obj("compactMetadata")?.number("postTokens")?.let { last = it }
+            continue
+        }
         val message = row.obj("message") ?: continue
         if (message.text("role") != "assistant") continue
         // Claude Code 恢复会话、出错时补的占位回复：model 写 <synthetic>、用量全 0，不是真的请求。
@@ -283,9 +303,11 @@ private fun parseUsage(
         if (sidechain) continue
         val usage = message.obj("usage") ?: continue
         val count = (if (agent == AgentType.PI) usage.number("totalTokens") else claudeRequestTokens(usage)) ?: continue
+        // 「最近一次请求」占的上下文：Claude 不含输出（与 Claude Code 的占比同一口径）；Pi 用它报的总数。
+        val context = if (agent == AgentType.PI) count else claudeContextTokens(usage) ?: count
         val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: continue
         messages[id] = count
-        last = count
+        last = context
         model = message.text("model") ?: model
     }
     previousIds.addAll(seenCalls)

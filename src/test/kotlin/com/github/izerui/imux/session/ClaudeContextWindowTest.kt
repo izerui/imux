@@ -92,4 +92,18 @@ class ClaudeContextWindowTest {
     @Test fun `配置文件坏了或不存在时照模型表`() {
         withHome("not json") { t -> assertEquals(1_000_000L, claudeSessionWindow(t, "claude-opus-5-5", null)) }
     }
+
+    @Test fun `图标组的 Claude 占比在压缩后按压缩后的大小，且不含输出`() {
+        val file = Files.createTempFile("imux-context", ".jsonl")
+        try {
+            val request = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":50000,"cache_read_input_tokens":500000,"cache_creation_input_tokens":0}}}"""
+            Files.writeString(file, request + "\n")
+            assertEquals("不含 5 万输出", 0.5, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
+            val compact = """{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-15T10:05:00Z","compactMetadata":{"preTokens":550000,"postTokens":20000}}"""
+            Files.writeString(file, request + "\n" + compact + "\n")
+            assertEquals("压缩后", 0.02, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
 }

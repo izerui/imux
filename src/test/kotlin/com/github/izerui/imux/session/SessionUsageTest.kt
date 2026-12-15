@@ -25,14 +25,14 @@ class SessionUsageTest {
         val row = """{"type":"session_start","tabId":"tab","sessionId":"s","cwd":"/project","skillNames":"review","skillDescriptions":{"review":"Check changes"}}"""
         assertEquals("Check changes", parsePiReport(row)?.skillDescriptions?.get("review"))
     }
-    @Test fun `Claude 弹窗按模型名推算上下文窗口，不读任何插件的快照`() {
+    @Test fun `Claude 弹窗按模型名推算上下文窗口、上下文不含输出，不读任何插件的快照`() {
         val row = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":8,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}"""
         val file = java.nio.file.Files.createTempFile("imux-usage", ".jsonl")
         try {
             java.nio.file.Files.writeString(file, row + "\n")
             val usage = readSessionUsage(AgentType.CLAUDE, file) {}
             assertEquals(1_000_000L, usage.window)
-            assertEquals(90_010L, usage.last)
+            assertEquals("上下文只算输入和缓存，不含这次输出（与 Claude Code 同一口径）", 90_002L, usage.last)
         } finally { java.nio.file.Files.deleteIfExists(file) }
     }
     @Test fun `Claude 技能初始清单合并后续发现的技能`() {
@@ -58,7 +58,7 @@ class SessionUsageTest {
         val synthetic = """{"type":"assistant","message":{"role":"assistant","id":"m2","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"""
         val usage = sessionUsage(AgentType.CLAUDE, sequenceOf(real, synthetic))
         assertEquals("模型仍是真实回复的", "claude-opus-5-5", usage.model)
-        assertEquals("最近一次请求仍是真实回复的用量", 81230L, usage.last)
+        assertEquals("最近一次请求仍是真实回复占的上下文（输入加缓存，不含输出）", 81200L, usage.last)
         assertEquals("占位回复不计入累计", 81230L, usage.total)
     }
 
@@ -207,5 +207,13 @@ class SessionUsageTest {
         assertEquals(null, mcpServerOf("Bash"))
         assertEquals("idea", mcpServerOf("read_file", "mcp__idea"))
         assertEquals("plugin_context7_context7", mcpServerOf("mcp__plugin_context7_context7__query-docs"))
+    }
+
+    @Test fun `Claude 压缩上下文后、下一次请求前，弹窗按压缩后的大小算`() {
+        val request = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":8,"cache_read_input_tokens":500000,"cache_creation_input_tokens":0}}}"""
+        val compact = """{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-15T10:05:00Z","compactMetadata":{"preTokens":500010,"postTokens":21824}}"""
+        assertEquals(21_824L, sessionUsage(AgentType.CLAUDE, sequenceOf(request, compact)).last)
+        val after = request.replace("m1", "m2").replace("500000", "30000")
+        assertEquals("压缩后又发了请求，就按那次请求", 30_002L, sessionUsage(AgentType.CLAUDE, sequenceOf(request, compact, after)).last)
     }
 }
