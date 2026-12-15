@@ -23,7 +23,8 @@ import java.time.Instant
 internal data class PromptCacheEstimate(val lastRequest: Instant, val ttl: Duration) {
     val expiresAt: Instant get() = lastRequest + ttl
 
-    fun remaining(now: Instant): Duration = Duration.between(now, expiresAt)
+    /** 剩余时间最多按保留时长算：系统时钟被往回调、记录时间在未来时，读数不会超出这一档（也不会把提醒推迟）。 */
+    fun remaining(now: Instant): Duration = minOf(Duration.between(now, expiresAt), ttl)
 
     /** 失效前多久开始提醒：保留时长的五分之一，最多 2 分钟（5 分钟档提前 1 分钟，30 分钟和 1 小时档提前 2 分钟）。 */
     val reminderLead: Duration get() = minOf(ttl.dividedBy(5), MAX_REMINDER_LEAD)
@@ -88,11 +89,11 @@ private enum class CacheVendor { ANTHROPIC, OPENAI, OTHER }
 
 /**
  * 一次请求：[ttl] 是这次写入明确对应的档位（没写入、记录不写档位时为 null），[fallback] 是这家的默认估值，
- * [total] 是 Codex 上报的累计用量、[id] 是 Claude 的消息 id，用来认出同一次请求的多行记录。
+ * [total] 是 Codex 上报的累计用量（没有时用这次用量的完整内容）、[id] 是 Claude 的消息 id，用来认出同一次请求的多行记录。
  */
 private class CacheRequest(
     val time: Instant, val vendor: CacheVendor, val ttl: Duration?, val fallback: Duration,
-    val total: Long? = null, val id: String? = null,
+    val total: String? = null, val id: String? = null,
 ) {
     /** 同一次请求的另一行：Claude 同一消息 id 分几行写，Codex 重复上报同一份累计用量。 */
     fun sameRequestAs(other: CacheRequest) =
@@ -111,7 +112,9 @@ private fun requestOf(agent: AgentType, line: String): CacheRequest? {
             if (row.str("type") != "event_msg" || payload.str("type") != "token_count") return null
             val info = payload.obj("info") ?: return null
             if ((info.obj("last_token_usage")?.long("total_tokens") ?: 0) <= 0) return null
-            CacheRequest(time, CacheVendor.OPENAI, null, PromptCacheEstimate.OPENAI, info.obj("total_token_usage")?.long("total_tokens"))
+            // 认重复上报靠累计用量；有的记录没有累计用量，退一步用这次用量的完整内容（重复上报时一字不差）。
+            val identity = info.obj("total_token_usage")?.long("total_tokens")?.toString() ?: info.obj("last_token_usage")?.toString()
+            CacheRequest(time, CacheVendor.OPENAI, null, PromptCacheEstimate.OPENAI, identity)
         }
         AgentType.CLAUDE -> {
             if (row.str("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return null
@@ -135,8 +138,10 @@ private fun requestOf(agent: AgentType, line: String): CacheRequest? {
             if (usage.sum("input", "output", "cacheRead", "cacheWrite") <= 0) return null
             val provider = message.str("provider").orEmpty()
             val api = message.str("api").orEmpty()
-            // 消息自带的 timestamp 是请求开始时记下的毫秒数；外层的写入时间要等回复写完。
-            val started = message.long("timestamp")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli) ?: time
+            // 消息自带的 timestamp 是请求开始时记下的（毫秒数，个别版本是 ISO 时间）；外层的写入时间要等回复写完。
+            val started = message.long("timestamp")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+                ?: message.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                ?: time
             when {
                 // 走 Claude 格式的接口时档位写在记录里，没写就按 5 分钟，偏保守，所以按接口格式认。
                 provider == "anthropic" || api == "anthropic-messages" -> {

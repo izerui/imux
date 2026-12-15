@@ -645,6 +645,16 @@ internal class ContextGauge(
             return accessibleContext
         }
 
+        /** 往上找第一个不透明的容器取底色（弹窗底色），找不到用面板底色。 */
+        private fun background(): java.awt.Color {
+            var c: java.awt.Container? = parent
+            while (c != null) {
+                if (c.isOpaque && c.background != null) return c.background
+                c = c.parent
+            }
+            return UIUtil.getPanelBackground()
+        }
+
         fun summary(): String = listOfNotNull(
             ImuxBundle.message("session.info.meter.context") + " " + contextValue,
             cacheBar?.let { ImuxBundle.message("session.info.cache") + " " + it.text },
@@ -727,14 +737,21 @@ internal class ContextGauge(
                 paintSharedGrid(g2, railX, railW, frameTop + JBUI.scale(2), frameTop + frameH - JBUI.scale(3))
                 g2.font = JBUI.Fonts.miniFont()
                 val mini = g2.fontMetrics
-                SHARED_GRID.forEach { at ->
-                    val x = railX + (railW * at).toInt()
-                    val flag = "${Math.round(at * 100)}%"
-                    val flagW = mini.stringWidth(flag) + JBUI.scale(6)
-                    g2.color = METER_FILL
-                    g2.fillRect(x - flagW / 2, 0, flagW, mini.height)
-                    g2.color = sharedGridColor(at)
-                    g2.drawString(flag, x - mini.stringWidth(flag) / 2, mini.ascent)
+                val flags = SHARED_GRID.map { at -> at to "${Math.round(at * 100)}%" }
+                val flagW = flags.maxOf { mini.stringWidth(it.second) } + JBUI.scale(6)
+                // 两面小旗间隔 0.3 个轨道宽；轨道太窄（弹窗缩窄、长翻译）放不下时不写字，只留虚线。
+                if (railW * (SHARED_GRID.last() - SHARED_GRID.first()) >= flagW + JBUI.scale(4)) {
+                    // 小旗压在框线上：框内一半用框底色、框外一半用弹窗底色，断开框线又不在框外露出一块深色。
+                    val outside = background()
+                    flags.forEach { (at, flag) ->
+                        val x = railX + (railW * at).toInt()
+                        g2.color = outside
+                        g2.fillRect(x - flagW / 2, 0, flagW, frameTop)
+                        g2.color = METER_FILL
+                        g2.fillRect(x - flagW / 2, frameTop, flagW, mini.height - frameTop)
+                        g2.color = sharedGridColor(at)
+                        g2.drawString(flag, x - mini.stringWidth(flag) / 2, mini.ascent)
+                    }
                 }
             } finally {
                 g2.dispose()

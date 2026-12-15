@@ -515,7 +515,7 @@ class AgentTerminalFileEditor(
         }
         // 图标组双轨小表里的上下文占比与缓存倒计时、缓存快到期的顶部倒数；与进度条共用会话 key 的变化，编辑器关闭时一起取消。
         cacheJob = virtualFile.terminalView.coroutineScope.watchPromptCache(
-            project, virtualFile, progressKey, noticeOverlay.sink(NoticeSource.CACHE), toolStrip::showMeter,
+            project, virtualFile, progressKey, noticeOverlay.sink(NoticeSource.CACHE), { terminalLayer?.isShowing == true }, toolStrip::showMeter,
         )
         if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)
         terminalLayer.addHierarchyListener { event ->

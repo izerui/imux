@@ -166,4 +166,16 @@ class PromptCacheEstimateTest {
         assertEquals(Duration.ofMinutes(5), promptCacheEstimate(AgentType.PI, listOf(pi("2026-12-15T10:00:00Z", "anthropic", "anthropic-messages", cacheWrite = 80, cacheWrite1h = 50)))!!.ttl)
         assertEquals(Duration.ofHours(1), promptCacheEstimate(AgentType.PI, listOf(pi("2026-12-15T10:00:00Z", "anthropic", "anthropic-messages", cacheWrite = 50, cacheWrite1h = 50)))!!.ttl)
     }
+
+    @Test fun `Codex 记录没有累计用量时，按这次用量内容认出重复上报`() {
+        fun count(time: String, last: Int) =
+            """{"timestamp":"$time","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":$last}}}}"""
+        val lines = listOf(count("2026-12-15T10:00:00Z", 100), count("2026-12-15T10:06:00Z", 100))
+        assertEquals(Instant.parse("2026-12-15T10:00:00Z"), promptCacheEstimate(AgentType.CODEX, lines)!!.lastRequest)
+    }
+
+    @Test fun `Pi 消息时间是 ISO 写法时也按请求开始计时`() {
+        val row = """{"type":"message","timestamp":"2026-12-15T10:03:28Z","message":{"role":"assistant","provider":"openai","api":"openai-responses","timestamp":"2026-12-15T10:00:00Z","usage":{"input":1,"cacheRead":10}}}"""
+        assertEquals(Instant.parse("2026-12-15T10:00:00Z"), promptCacheEstimate(AgentType.PI, listOf(row))!!.lastRequest)
+    }
 }

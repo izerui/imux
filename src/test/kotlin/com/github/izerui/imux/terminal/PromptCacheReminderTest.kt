@@ -2,6 +2,7 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.session.PromptCacheEstimate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -58,7 +59,7 @@ class PromptCacheReminderTest {
         assertNull(promptCacheNotice("k", fiveMin, start.plusSeconds(300)))
     }
 
-    @Test fun `收起的倒数只管这一次，下一轮的提醒 key 不同`() {
+    @Test fun `不同请求的倒数提示 key 不同`() {
         val next = PromptCacheEstimate(start.plusSeconds(600), Duration.ofMinutes(5))
         val first = promptCacheNotice("k", fiveMin, start.plusSeconds(250))!!
         val second = promptCacheNotice("k", next, start.plusSeconds(850))!!
@@ -88,5 +89,73 @@ class PromptCacheReminderTest {
         assertEquals(0.8, COMPACT_NEAR_LIMIT, 0.0)
         assertEquals(cacheLevelColor(CacheLevel.SOON), sharedGridColor(0.8))
         assertNotEquals(cacheLevelColor(CacheLevel.SOON), sharedGridColor(0.5))
+    }
+
+    // ---- 每秒一帧的决定（PromptCacheWatchState）----
+    private val key = "s1"
+    private fun expiredAt(estimate: PromptCacheEstimate) = estimate.expiresAt.plusSeconds(1)
+
+    @Test fun `顶部倒数从无到无不提交，出现、变化、撤掉才提交`() {
+        val state = PromptCacheWatchState()
+        assertEquals("刚开始没有倒数，不提交 null（否则会清掉收起记录）", NoticeUpdate.Keep, state.frame(key, fiveMin, 0.1, start.plusSeconds(10), enabled = true, running = false).notice)
+        val shown = state.frame(key, fiveMin, 0.1, start.plusSeconds(250), enabled = true, running = false).notice
+        assertTrue("进入提醒时段要提交", shown is NoticeUpdate.Change && shown.notice != null)
+        val gone = state.frame(key, fiveMin, 0.1, start.plusSeconds(250), enabled = true, running = true).notice
+        assertEquals("会话又开始执行，撤掉倒数", NoticeUpdate.Change(null), gone)
+        assertEquals("撤掉之后再是「无」，不重复提交", NoticeUpdate.Keep, state.frame(key, fiveMin, 0.1, start.plusSeconds(251), enabled = true, running = true).notice)
+    }
+
+    @Test fun `到期提示只闪一次`() {
+        val state = PromptCacheWatchState()
+        state.onEstimate(null, fiveMin, start)
+        assertNotNull(state.frame(key, fiveMin, null, expiredAt(fiveMin), enabled = true, running = false).flash)
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin).plusSeconds(1), enabled = true, running = false).flash)
+    }
+
+    @Test fun `读到时已经到期的不补闪`() {
+        val state = PromptCacheWatchState()
+        state.onEstimate(null, fiveMin, start.plusSeconds(400))
+        assertNull(state.frame(key, fiveMin, null, start.plusSeconds(401), enabled = true, running = false).flash)
+    }
+
+    @Test fun `到期那一刻标签不在屏幕上，之后切回来也不补闪`() {
+        val state = PromptCacheWatchState()
+        state.onEstimate(null, fiveMin, start)
+        state.offscreen(fiveMin, expiredAt(fiveMin))
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin).plusSeconds(60), enabled = true, running = false).flash)
+    }
+
+    @Test fun `到期那一刻开关关着，之后打开也不补闪`() {
+        val state = PromptCacheWatchState()
+        state.onEstimate(null, fiveMin, start)
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin), enabled = false, running = false).flash)
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin).plusSeconds(5), enabled = true, running = false).flash)
+    }
+
+    @Test fun `到期那一刻会话在执行，停下后也不补闪`() {
+        val state = PromptCacheWatchState()
+        state.onEstimate(null, fiveMin, start)
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin), enabled = true, running = true).flash)
+        assertNull(state.frame(key, fiveMin, null, expiredAt(fiveMin).plusSeconds(5), enabled = true, running = false).flash)
+    }
+
+    @Test fun `执行中小表照常显示，开关关着时不显示`() {
+        val state = PromptCacheWatchState()
+        assertNotNull(state.frame(key, fiveMin, 0.3, start.plusSeconds(10), enabled = true, running = true).meter)
+        assertNull(state.frame(key, fiveMin, 0.3, start.plusSeconds(10), enabled = false, running = false).meter)
+    }
+
+    @Test fun `换会话时撤掉挂着的倒数，下一个请求还能再闪`() {
+        val state = PromptCacheWatchState()
+        state.frame(key, fiveMin, null, start.plusSeconds(250), enabled = true, running = false)
+        assertEquals(NoticeUpdate.Change(null), state.reset())
+        val next = PromptCacheEstimate(start.plusSeconds(600), Duration.ofMinutes(5))
+        state.onEstimate(null, next, start.plusSeconds(600))
+        assertNotNull(state.frame("s2", next, null, expiredAt(next), enabled = true, running = false).flash)
+    }
+
+    @Test fun `时钟往回调时剩余时间不超过保留时长`() {
+        assertEquals(Duration.ofMinutes(5), fiveMin.remaining(start.minusSeconds(3600)))
+        assertEquals("读数也不会变成一小时以上", "5:00", promptCacheBar(fiveMin, start.minusSeconds(3600)).text)
     }
 }

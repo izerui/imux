@@ -27,6 +27,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private val DIGIT = Regex("\\d")
+private val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
 /** 剩余时长写成 `m:ss`，满一小时写成 `h:mm:ss`；已过期按 0 算。 */
 internal fun formatCacheRemaining(left: Duration): String {
     val seconds = left.seconds.coerceAtLeast(0)
@@ -38,7 +41,7 @@ internal fun formatCacheRemaining(left: Duration): String {
 
 /** 会话信息弹窗双轨表下面的灰字：未到期写「缓存估计 17:18 左右到期 · 最后一次请求 + 5 分钟」，到期后写「按估算 17:18 左右到期，缓存可能已失效」。 */
 internal fun promptCacheStatus(estimate: PromptCacheEstimate, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-    val clock = estimate.expiresAt.atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+    val clock = estimate.expiresAt.atZone(zone).format(CLOCK_FORMAT)
     return if (estimate.remaining(now).isPositive) ImuxBundle.message("session.info.cache.until", clock, estimate.ttl.toMinutes())
     else ImuxBundle.message("session.info.cache.expired", clock)
 }
@@ -96,10 +99,10 @@ internal fun contextReadout(fraction: Double): Pair<String, String> {
  */
 internal fun promptCacheBar(estimate: PromptCacheEstimate, now: Instant, zone: ZoneId = ZoneId.systemDefault()): CacheBar {
     val left = estimate.remaining(now)
-    val clock = estimate.expiresAt.atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+    val clock = estimate.expiresAt.atZone(zone).format(CLOCK_FORMAT)
     val expiredText = ImuxBundle.message("cache.timer.expired")
     // 只按数字留宽：倒数期间读数宽度不变；到期换成「已到期」时宽度可能变一次，再重新排一次即可。
-    val widest = formatCacheRemaining(estimate.ttl).replace(Regex("\\d"), "0")
+    val widest = formatCacheRemaining(estimate.ttl).replace(DIGIT, "0")
     if (!left.isPositive) {
         return CacheBar(0.0, CacheLevel.EXPIRED, expiredText, ImuxBundle.message("cache.timer.expired.tip", clock), widest)
     }
@@ -150,12 +153,10 @@ internal fun paintSharedGrid(g: java.awt.Graphics2D, railX: Int, railW: Int, top
     g.stroke = old
 }
 
-/** 画一条往左缩短的倒计时线：底色是整条轨道，彩色部分是剩余比例；到期只剩轨道。 */
+/** 画倒计时线的彩色部分（剩余比例，往左缩）；底轨由调用方先画好，这里不再重画，免得到期前后底轨换色。 */
 internal fun paintCacheCountdown(g: java.awt.Graphics2D, bar: CacheBar, x: Int, y: Int, width: Int, height: Int) {
     if (width <= 0) return
     g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
-    g.color = com.intellij.util.ui.JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground()
-    g.fillRoundRect(x, y, width, height, height, height)
     val filled = (width * bar.remaining).toInt()
     if (filled <= 0) return
     g.color = cacheLevelColor(bar.level)
@@ -311,90 +312,155 @@ internal fun promptCacheExpiredNotice(sessionKey: String, estimate: PromptCacheE
 )
 
 /**
+ * 每秒一帧的决定：小表显示什么、顶部倒数提交什么、要不要闪「已到期」。不读文件、不碰界面，便于逐支测试。
+ *
+ * - 小表：开关开着且终端在运行时显示；执行中也显示。
+ * - 顶部倒数：只在一轮停下后、提醒时段内出现；只在内容变化时提交（[NoticeUpdate.Change]），从「无」到「无」不提交，
+ *   因为提交 null 会清掉用户按 × 收起的记录（编辑器重建时就会被冲掉）。
+ * - 到期提示：同一次请求只处理一次。读到时就已到期的（打开早就过期的会话）、到期那一刻看不见标签的、
+ *   开关关着或终端没在运行的、会话还在执行的，都只记为处理过、不闪——否则会在之后某个时刻补出一条过时的提示。
+ */
+internal class PromptCacheWatchState {
+    private var posted: Notice? = null
+    private var expiredWhenRead = true
+    private var expiryHandled: Instant? = null
+
+    /** 读到新估算：换了一次请求时，记下它读到时是否已经到期。 */
+    fun onEstimate(previous: PromptCacheEstimate?, next: PromptCacheEstimate?, now: Instant) {
+        if (next?.lastRequest != previous?.lastRequest) expiredWhenRead = next?.remaining(now)?.isPositive != true
+    }
+
+    /** 换会话：上一个会话的倒数要撤掉（如果挂着）。 */
+    fun reset(): NoticeUpdate {
+        expiredWhenRead = true
+        expiryHandled = null
+        return update(null)
+    }
+
+    /** 标签不在屏幕上：不刷新显示，只把到期记为处理过（不排队闪现）。 */
+    fun offscreen(estimate: PromptCacheEstimate?, now: Instant) {
+        if (estimate != null && !estimate.remaining(now).isPositive) expiryHandled = estimate.lastRequest
+    }
+
+    fun frame(
+        key: String,
+        estimate: PromptCacheEstimate?,
+        context: Double?,
+        now: Instant,
+        enabled: Boolean,
+        running: Boolean,
+    ): Frame {
+        val meter = if (enabled && (estimate != null || context != null)) SessionMeter(context, estimate?.let { promptCacheBar(it, now) }) else null
+        val notice = update(if (enabled && !running && estimate != null) promptCacheNotice(key, estimate, now) else null)
+        var flash: Notice? = null
+        if (estimate != null && !estimate.remaining(now).isPositive && expiryHandled != estimate.lastRequest) {
+            if (enabled && !running && !expiredWhenRead) flash = promptCacheExpiredNotice(key, estimate)
+            expiryHandled = estimate.lastRequest
+        }
+        return Frame(meter, notice, flash)
+    }
+
+    private fun update(notice: Notice?): NoticeUpdate {
+        if (notice == null && posted == null) return NoticeUpdate.Keep
+        posted = notice
+        return NoticeUpdate.Change(notice)
+    }
+
+    data class Frame(val meter: SessionMeter?, val notice: NoticeUpdate, val flash: Notice?)
+}
+
+/** 顶部倒数这一帧要不要提交：[Keep] 不动，[Change] 提交（null 表示撤掉）。 */
+internal sealed interface NoticeUpdate {
+    data object Keep : NoticeUpdate
+    data class Change(val notice: Notice?) : NoticeUpdate
+}
+
+/**
  * 在图标组的双轨小表里显示上下文占比和缓存剩余时间：会话执行中也一直显示、跟着每次请求更新
  * （执行中缓存不断被刷新，倒计时会一直接近满格，这正是真实情况）；停下后倒数，缓存快到期时在终端顶部倒数，
- * 到点闪一条「按估算已到期，可能已失效」。顶部倒数和到期提示只在停下后出现，执行中不打扰。
+ * 到点闪一条「按估算已到期，可能已失效」。顶部倒数和到期提示只在停下后出现，执行中不打扰。显示的决定见 [PromptCacheWatchState]。
  *
  * 会话记录有新内容时插件收不到通知（判断轮次开始、结束的 TurnWatcher 也是按秒查文件大小），这里同样每秒看一眼
  * 文件大小，变了才重新读文件尾部；读不到请求记录时 5 秒后再试（防止一次读失败就一直空着）。Claude 的上下文占比
- * 来自 claude-hud 另写的小快照，每秒重读。小表看不见时（设置关掉、终端已退出）不读任何文件。
- * 会话换 key（/clear、/new）时改看新会话。打开标签时缓存早已到期的，直接显示「已到期」，但不补到期提示；
- * 到期那一刻提示不该出现（设置关着、终端没在运行、会话在执行）的，之后也不补。
- * 顶部倒数只在内容变化时提交：编辑器重建（拖动、移动标签）时不先清空，用户按 × 收起的记录就不会被冲掉。
+ * 来自 claude-hud 另写的小快照，每秒重读。标签不在屏幕上、开关关着、终端已退出时都不读文件，切回来一秒内补上。
+ * 会话换 key（/clear、/new）时改看新会话，小表直接换成新读数，不先清空（免得闪一下）。
+ * 某一帧出错只记日志、下一秒照常继续，不让这个标签的小表永久消失。
  */
 internal fun CoroutineScope.watchPromptCache(
     project: Project,
     file: AgentTerminalVirtualFile,
     keys: StateFlow<String>,
     sink: NoticeSink,
+    onScreen: () -> Boolean,
     meter: (SessionMeter?) -> Unit,
 ): Job = launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
     val monitor = SessionMonitor.getInstance(project)
-    fun visible() = !project.isDisposed && ImuxSettings.getInstance().state.promptCacheReminderEnabled &&
+    val claude = file.agentType == com.github.izerui.imux.model.AgentType.CLAUDE
+    fun enabled() = !project.isDisposed && ImuxSettings.getInstance().state.promptCacheReminderEnabled &&
         file.terminalView.sessionState.value is TerminalViewSessionState.Running
-    // 上一次提交的顶部倒数；只有从「有」变「无」时才提交 null（提交 null 会清掉收起记录）。
-    var posted: Notice? = null
-    fun post(notice: Notice?) {
-        if (notice == null && posted == null) return
-        posted = notice
-        sink.persistent(notice)
+    val state = PromptCacheWatchState()
+    fun apply(update: NoticeUpdate) {
+        if (update is NoticeUpdate.Change) sink.persistent(update.notice)
     }
     keys.collectLatest { key ->
-        post(null)
-        meter(null)
+        apply(state.reset())
         var readSize = -1L
         var readPath: java.nio.file.Path? = null
         var retryAt = Instant.MIN
         var estimate: PromptCacheEstimate? = null
         var context: Double? = null
-        // 读到时就已经到期的估算不补到期提示；同一次请求只处理一次到期（提示过或不该提示都算）。
-        var expiredWhenRead = true
-        var expiryHandled: Instant? = null
         while (true) {
-            val shown = visible()
-            val transcript = monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
-            if (shown && transcript != null) {
-                val size = withContext(Dispatchers.IO) { runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) }
-                if ((size != readSize || transcript != readPath) && !Instant.now().isBefore(retryAt)) {
-                    readSize = size
-                    readPath = transcript
-                    val (nextEstimate, nextContext) = withContext(Dispatchers.IO) {
-                        readPromptCacheEstimate(file.agentType, transcript) to
-                            readContextFraction(file.agentType, transcript).takeIf { file.agentType != com.github.izerui.imux.model.AgentType.CLAUDE }
+            var wait = 1000L
+            try {
+                val now = Instant.now()
+                if (!onScreen()) {
+                    state.offscreen(estimate, now)
+                } else {
+                    val enabled = enabled()
+                    val transcript = monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
+                    if (enabled && transcript != null) {
+                        val size = withContext(Dispatchers.IO) { runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) }
+                        if ((size != readSize || transcript != readPath) && !Instant.now().isBefore(retryAt)) {
+                            readSize = size
+                            readPath = transcript
+                            val (next, nextContext) = withContext(Dispatchers.IO) {
+                                readPromptCacheEstimate(file.agentType, transcript) to
+                                    (if (claude) null else readContextFraction(file.agentType, transcript))
+                            }
+                            if (next == null) {
+                                // 读失败和「确实还没有请求」分不清：隔 5 秒再读一次，既不一直空着，也不每秒重读大文件。
+                                readSize = -1L
+                                retryAt = Instant.now().plusSeconds(RETRY_SECONDS)
+                            }
+                            state.onEstimate(estimate, next, Instant.now())
+                            estimate = next
+                            if (!claude) context = nextContext
+                        }
+                        // Claude 的占比来自 claude-hud 状态栏另写的快照，可能比会话记录晚一步写入：每秒重读这个小文件。
+                        if (claude) context = withContext(Dispatchers.IO) { readContextFraction(file.agentType, transcript) }
                     }
-                    if (nextEstimate == null) {
-                        // 读失败和「确实还没有请求」分不清：隔 5 秒再读一次，既不一直空着，也不每秒重读大文件。
-                        readSize = -1L
-                        retryAt = Instant.now().plusSeconds(RETRY_SECONDS)
+                    // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。
+                    val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
+                    val frameAt = Instant.now()
+                    val frame = state.frame(key, estimate, fraction, frameAt, enabled, running = key in monitor.runningFlow.value)
+                    meter(frame.meter)
+                    apply(frame.notice)
+                    frame.flash?.let(sink::flash)
+                    // 倒数中对齐到整秒跳动，读数不会忽快忽慢。
+                    estimate?.remaining(frameAt)?.takeIf { it.isPositive }?.let { left ->
+                        wait = (left.toMillis() % 1000).takeIf { it > 0 } ?: 1000
                     }
-                    if (nextEstimate?.lastRequest != estimate?.lastRequest) {
-                        expiredWhenRead = nextEstimate?.remaining(Instant.now())?.isPositive != true
-                    }
-                    estimate = nextEstimate
-                    if (file.agentType != com.github.izerui.imux.model.AgentType.CLAUDE) context = nextContext
                 }
-                // Claude 的占比来自 claude-hud 状态栏另写的快照，可能比会话记录晚一步写入：每秒重读这个小文件。
-                if (file.agentType == com.github.izerui.imux.model.AgentType.CLAUDE) {
-                    context = withContext(Dispatchers.IO) { readContextFraction(file.agentType, transcript) }
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                WATCH_LOG.warn("缓存倒计时这一帧出错，已忽略", e)
             }
-            // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。
-            val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
-            val now = Instant.now()
-            val running = key in monitor.runningFlow.value
-            val current = estimate
-            meter(if (shown && (current != null || fraction != null)) SessionMeter(fraction, current?.let { promptCacheBar(it, now) }) else null)
-            val left = current?.remaining(now)
-            post(if (shown && !running && current != null) promptCacheNotice(key, current, now) else null)
-            if (current != null && left != null && !left.isPositive && expiryHandled != current.lastRequest) {
-                if (shown && !running && !expiredWhenRead) sink.flash(promptCacheExpiredNotice(key, current))
-                expiryHandled = current.lastRequest
-            }
-            // 对齐到整秒跳动，倒数读数不会忽快忽慢。
-            delay(left?.takeIf { it.isPositive }?.let { (it.toMillis() % 1000).takeIf { ms -> ms > 0 } } ?: 1000)
+            delay(wait)
         }
     }
 }
 
 private const val RETRY_SECONDS = 5L
+private val WATCH_LOG = com.intellij.openapi.diagnostic.logger<PromptCacheWatchState>()
 
