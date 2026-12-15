@@ -5,7 +5,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 
 internal data class SessionUsage(
     val total: Long? = null,
@@ -15,7 +14,6 @@ internal data class SessionUsage(
     val skills: List<String> = emptyList(),
     val skillLocations: Map<String, String> = emptyMap(),
     val skillsReported: Boolean = false,
-    val reportedContextPercent: Int? = null,
     val skillDescriptions: Map<String, String> = emptyMap(),
     /** 本会话主线里每个 MCP 服务被调用的次数；null 表示还没读到会话记录。 */
     val mcpCalls: Map<String, Int>? = null,
@@ -48,29 +46,25 @@ internal fun mcpServerOf(name: String?, namespace: String? = null): String? {
 
 private const val MCP_PREFIX = "mcp__"
 
-internal fun claudeContextCachePath(transcript: Path): Path? {
-    val path = transcript.toAbsolutePath().normalize()
-    val projects = path.parent?.parent?.takeIf { it.fileName?.toString() == "projects" } ?: return null
-    val hash =
-        java.util.HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(path.toString().toByteArray(Charsets.UTF_8))
-        )
-    return projects.resolveSibling("plugins").resolve("claude-hud/context-cache").resolve("$hash.json")
-}
-
 /**
- * 只读一点点文件就能得到的上下文占比（0～1），给终端右上角图标组用；拿不到返回 null。
- * 口径与会话信息弹窗一致：Claude 读 claude-hud 状态栏留下的快照（没装 claude-hud 就没有）；
- * Codex 取会话文件尾部最后一次用量 ÷ 上下文窗口（弹窗里同样按这个估算，加「≈」）。
- * Pi 的占比由扩展上报，不在会话文件里，由调用方从上报里取。
+ * 只读一点点文件就能得到的上下文占比（0～1），给终端右上角图标组用；拿不到返回 null。不依赖任何插件，口径与会话信息弹窗一致：
+ * Claude 取会话文件尾部主对话最后一次请求用掉的 Token ÷ 上下文窗口（[claudeSessionWindow]：先看 Claude Code 配置里的 `[1m]`，再按模型名推算，认不出的模型不给）；
+ * Codex 取最后一次用量 ÷ 记录里写明的上下文窗口。Pi 的占比由扩展上报，不在会话文件里，由调用方从上报里取。
  */
 internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = when (agent) {
-    AgentType.CLAUDE -> claudeContextCachePath(transcript)?.let { cache ->
-        try {
-            Files.newBufferedReader(cache).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject
-                ?.number("used_percentage")?.takeIf { it in 0..100 }?.let { it / 100.0 }
-        } catch (_: java.io.IOException) { null } catch (_: com.google.gson.JsonParseException) { null }
-    }
+    AgentType.CLAUDE -> scanTail(transcript) { lines ->
+        lines.asReversed().firstNotNullOfOrNull { line ->
+            if ("\"usage\"" !in line) return@firstNotNullOfOrNull null
+            val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return@firstNotNullOfOrNull null
+            if (row.text("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return@firstNotNullOfOrNull null
+            val message = row.obj("message")?.takeIf { it.text("model") != SYNTHETIC_MODEL } ?: return@firstNotNullOfOrNull null
+            val tokens = claudeRequestTokens(message.obj("usage") ?: return@firstNotNullOfOrNull null)?.takeIf { it > 0 }
+                ?: return@firstNotNullOfOrNull null
+            // 认不出模型（经中转接了别家）就给不出窗口：返回 -1 让扫描停在这一条，最后折成 null。
+            val window = claudeSessionWindow(transcript, message.text("model"), row.text("cwd")) ?: return@firstNotNullOfOrNull -1.0
+            (tokens.toDouble() / window).coerceIn(0.0, 1.0)
+        }
+    }?.takeIf { it >= 0 }
     AgentType.CODEX -> scanTail(transcript) { lines ->
         lines.asReversed().firstNotNullOfOrNull { line ->
             if ("\"token_count\"" !in line) return@firstNotNullOfOrNull null
@@ -84,6 +78,11 @@ internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = 
     AgentType.PI -> null
 }
 
+/** Claude 一次请求占用的上下文：输入、读缓存、写缓存加输出（输出下一次也在上下文里）。四项都没有时返回 null。 */
+private fun claudeRequestTokens(usage: JsonObject): Long? =
+    listOf("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        .mapNotNull(usage::number).takeIf { it.isNotEmpty() }?.sum()
+
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
     val seen = mutableSetOf<String>()
     fun read(file: Path) = Files.newBufferedReader(file).useLines {
@@ -91,14 +90,11 @@ internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> 
     }
     val main = read(transcript)
     val usage = withSubagentCalls(agent, transcript, main, ::read)
+    // Claude 的记录里不写上下文窗口：先看 Claude Code 配置里的 `[1m]`，再按模型名推算（不依赖状态栏插件）；
+    // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取记录尾部最近一行写的 cwd（项目自己的 .claude 配置在那里）。
     if (agent != AgentType.CLAUDE) return usage
-    // Claude HUD keys its last status-line snapshot by the normalized absolute transcript path.
-    val cache = claudeContextCachePath(transcript) ?: return usage
-    val snapshot = try {
-        Files.newBufferedReader(cache).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject
-    } catch (_: java.io.IOException) { null } catch (_: com.google.gson.JsonParseException) { null }
-    val percent = snapshot?.number("used_percentage")?.takeIf { it in 0..100 }?.toInt() ?: return usage
-    return usage.copy(reportedContextPercent = percent, window = snapshot.number("context_window_size")?.takeIf { it > 0 })
+    val cwd = scanTail(transcript) { lines -> lines.asReversed().firstNotNullOfOrNull { JsonLineScanner.topLevelStringValue(it, "cwd") } }
+    return usage.copy(window = claudeSessionWindow(transcript, usage.model, cwd))
 }
 
 /** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
@@ -286,10 +282,7 @@ private fun parseUsage(
         // 子代理的 Token 不占主线上下文，不计入。
         if (sidechain) continue
         val usage = message.obj("usage") ?: continue
-        val count = if (agent == AgentType.PI) usage.number("totalTokens") else {
-            listOf("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-                .mapNotNull(usage::number).takeIf { it.isNotEmpty() }?.sum()
-        } ?: continue
+        val count = (if (agent == AgentType.PI) usage.number("totalTokens") else claudeRequestTokens(usage)) ?: continue
         val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: continue
         messages[id] = count
         last = count

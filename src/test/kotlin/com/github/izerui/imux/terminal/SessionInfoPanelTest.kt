@@ -34,7 +34,7 @@ class SessionInfoPanelTest {
     private fun header(
         branch: String? = "main", model: String? = "claude-opus-5-5", fraction: Double? = 0.43, compactable: Boolean = false,
     ) = InfoHeader(
-        cwd = "/project/imux", branch = branch, model = model, tokens = "1,284", context = "≈ 43%",
+        cwd = "/project/imux", branch = branch, model = model, tokens = "1,284", context = "43%",
         contextFraction = fraction, lastRequest = "86,412", window = "200,000", compactable = compactable,
         statuses = listOf(
             InfoStatus(AgentIcons.pair, "结对编程", "未开启", false),

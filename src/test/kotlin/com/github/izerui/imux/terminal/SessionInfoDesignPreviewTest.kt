@@ -117,7 +117,7 @@ class SessionInfoDesignPreviewTest {
             "idea" to List(58) { "tool_$it" }, "imux_session" to List(9) { "tool_$it" }, "imux_mobile" to List(4) { "tool_$it" },
         ))
         panel.display(
-            InfoHeader("~/github/deepseek-harness", "feat/clock-tool-plugin", "claude-opus-5-5", "1,284,530", "≈ $percent%", percent / 100.0,
+            InfoHeader("~/github/deepseek-harness", "feat/clock-tool-plugin", "claude-opus-5-5", "1,284,530", "$percent%", percent / 100.0,
                 "%,d".format(window * percent / 100), "%,d".format(window),
                 listOf(InfoStatus(AgentIcons.pair, "结对编程", "未开启", false), InfoStatus(AgentIcons.review, "审查一次", "Codex", true),
                     InfoStatus(AgentIcons.phone, "手机", "已绑定", true)),

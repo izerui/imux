@@ -1,0 +1,95 @@
+package com.github.izerui.imux.session
+
+import com.github.izerui.imux.model.AgentType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.nio.file.Files
+
+class ClaudeContextWindowTest {
+    @Test fun `当前各型号是 100 万窗口`() {
+        listOf("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-6", "claude-sonnet-5-5", "claude-sonnet-4-6",
+            "claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-1").forEach {
+            assertEquals(it, 1_000_000L, claudeContextWindow(it))
+        }
+    }
+
+    @Test fun `Haiku 4_5 和更早的型号是 20 万窗口，带日期的名字也认得`() {
+        listOf("claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-opus-4-5", "claude-sonnet-4-5-20250929",
+            "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-5-sonnet-20241022", "claude-3-opus-20240229").forEach {
+            assertEquals(it, 200_000L, claudeContextWindow(it))
+        }
+    }
+
+    @Test fun `带 1m 后缀的按 100 万`() {
+        assertEquals(1_000_000L, claudeContextWindow("claude-sonnet-4-5[1m]"))
+    }
+
+    @Test fun `认不出的模型不给窗口`() {
+        assertNull(claudeContextWindow("glm-4.6"))
+        assertNull(claudeContextWindow(null))
+        assertNull(claudeContextWindow("<synthetic>"))
+    }
+
+    private fun claudeRow(model: String, tokens: Int, sidechain: Boolean = false) =
+        """{"type":"assistant","isSidechain":$sidechain,"timestamp":"2026-12-15T10:00:00Z","message":{"role":"assistant","model":"$model","usage":{"input_tokens":$tokens,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"""
+
+    @Test fun `图标组的 Claude 上下文占比取主对话最后一次请求，子代理不算，认不出模型就不给`() {
+        val file = Files.createTempFile("imux-context", ".jsonl")
+        try {
+            Files.writeString(file, claudeRow("claude-opus-5-5", 90_000) + "\n" + claudeRow("claude-opus-5-5", 500_000, sidechain = true) + "\n")
+            assertEquals(0.09, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
+            Files.writeString(file, claudeRow("claude-haiku-4-5", 100_000) + "\n")
+            assertEquals(0.5, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
+            Files.writeString(file, claudeRow("glm-4.6", 100_000) + "\n")
+            assertNull(readContextFraction(AgentType.CLAUDE, file))
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    /** 搭一个 Claude Code 配置目录：<home>/projects/p/t.jsonl，配置写在 <home>/settings.json。 */
+    private fun withHome(settings: String, body: (java.nio.file.Path) -> Unit) {
+        val home = Files.createTempDirectory("imux-claude-home")
+        try {
+            Files.writeString(home.resolve("settings.json"), settings)
+            val transcript = Files.createDirectories(home.resolve("projects/p")).resolve("t.jsonl")
+            Files.writeString(transcript, "")
+            body(transcript)
+        } finally {
+            home.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun `CLI 配置里把模型映射成带 1M 的名字时按 100 万，没写的照模型表`() {
+        withHome("""{"env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"claude-sonnet-4-5[1M]"}}""") { t ->
+            assertEquals("配置写了 [1M]", 1_000_000L, claudeSessionWindow(t, "claude-sonnet-4-5", null))
+            assertEquals("配置没写的模型照模型表", 200_000L, claudeSessionWindow(t, "claude-opus-4-5", null))
+        }
+    }
+
+    @Test fun `CLI 配置里用家族别名写 1m 时，同家族的模型都按 100 万`() {
+        withHome("""{"model":"opus[1m]"}""") { t ->
+            assertEquals(1_000_000L, claudeSessionWindow(t, "claude-opus-4-5-20251101", null))
+            assertEquals(200_000L, claudeSessionWindow(t, "claude-sonnet-4-5", null))
+        }
+    }
+
+    @Test fun `项目自己的 claude 配置也算`() {
+        withHome("{}") { t ->
+            val project = Files.createTempDirectory("imux-project")
+            try {
+                Files.createDirectories(project.resolve(".claude"))
+                Files.writeString(project.resolve(".claude/settings.local.json"), """{"env":{"ANTHROPIC_MODEL":"claude-sonnet-4-5[1m]"}}""")
+                assertEquals(1_000_000L, claudeSessionWindow(t, "claude-sonnet-4-5", project.toString()))
+                assertEquals("不传工作目录就读不到项目配置", 200_000L, claudeSessionWindow(t, "claude-sonnet-4-5", null))
+            } finally {
+                project.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun `配置文件坏了或不存在时照模型表`() {
+        withHome("not json") { t -> assertEquals(1_000_000L, claudeSessionWindow(t, "claude-opus-5-5", null)) }
+    }
+}

@@ -25,19 +25,15 @@ class SessionUsageTest {
         val row = """{"type":"session_start","tabId":"tab","sessionId":"s","cwd":"/project","skillNames":"review","skillDescriptions":{"review":"Check changes"}}"""
         assertEquals("Check changes", parsePiReport(row)?.skillDescriptions?.get("review"))
     }
-    @Test fun `Claude 弹窗用本会话状态栏占比且不会借用相邻会话的快照`() {
-        val root = java.nio.file.Files.createTempDirectory("imux-context")
+    @Test fun `Claude 弹窗按模型名推算上下文窗口，不读任何插件的快照`() {
+        val row = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":8,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}"""
+        val file = java.nio.file.Files.createTempFile("imux-usage", ".jsonl")
         try {
-            val project = java.nio.file.Files.createDirectories(root.resolve("projects/sample"))
-            val first = java.nio.file.Files.createFile(project.resolve("first.jsonl"))
-            val other = java.nio.file.Files.createFile(project.resolve("other.jsonl"))
-            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(first.toString().toByteArray())
-            val cache = java.nio.file.Files.createDirectories(root.resolve("plugins/claude-hud/context-cache"))
-            java.nio.file.Files.writeString(cache.resolve("${java.util.HexFormat.of().formatHex(hash)}.json"),
-                """{"used_percentage":86,"context_window_size":1000000}""")
-            assertEquals(86, readSessionUsage(AgentType.CLAUDE, first) {}.reportedContextPercent)
-            assertEquals(null, readSessionUsage(AgentType.CLAUDE, other) {}.reportedContextPercent)
-        } finally { root.toFile().deleteRecursively() }
+            java.nio.file.Files.writeString(file, row + "\n")
+            val usage = readSessionUsage(AgentType.CLAUDE, file) {}
+            assertEquals(1_000_000L, usage.window)
+            assertEquals(90_010L, usage.last)
+        } finally { java.nio.file.Files.deleteIfExists(file) }
     }
     @Test fun `Claude 技能初始清单合并后续发现的技能`() {
         fun listing(initial: Boolean, name: String) =

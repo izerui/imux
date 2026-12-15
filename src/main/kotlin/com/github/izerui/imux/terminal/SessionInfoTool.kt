@@ -77,11 +77,11 @@ internal class SessionInfoTool(
             val descriptions = host.toolDescriptions(file.tabId) + ideaTools.orEmpty().filterValues { it.isNotBlank() }
                 .mapKeys { "mcp__idea__${it.key}" }
             val sections = sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)
-            // 占比优先用 CLI 自己报的；没报时拿「最近一次请求 ÷ 上下文窗口」估一个，前面加「≈」。
-            val reported = pi?.contextPercent ?: usage.reportedContextPercent
+            // 占比优先用 CLI 自己报的（Pi）；没报时拿「最近一次请求 ÷ 上下文窗口」算（Claude Code、Codex），直接显示数字。
+            val reported = pi?.contextPercent
             val estimated = usage.window?.takeIf { it > 0 }?.let { window -> usage.last?.let { it.toDouble() / window } }
             val context = reported?.let { "$it%" }
-                ?: estimated?.let { "≈ " + NumberFormat.getPercentInstance().format(it) }
+                ?: estimated?.let { NumberFormat.getPercentInstance().format(it) }
                 ?: msg("session.info.contextUnknown")
             val header = InfoHeader(
                 cwd = project.basePath ?: System.getProperty("user.home"),

@@ -381,8 +381,8 @@ internal sealed interface NoticeUpdate {
  * 到点闪一条「按估算已到期，可能已失效」。顶部倒数和到期提示只在停下后出现，执行中不打扰。显示的决定见 [PromptCacheWatchState]。
  *
  * 会话记录有新内容时插件收不到通知（判断轮次开始、结束的 TurnWatcher 也是按秒查文件大小），这里同样每秒看一眼
- * 文件大小，变了才重新读文件尾部；读不到请求记录时 5 秒后再试（防止一次读失败就一直空着）。Claude 的上下文占比
- * 来自 claude-hud 另写的小快照，每秒重读。标签不在屏幕上、开关关着、终端已退出时都不读文件，切回来一秒内补上。
+ * 文件大小，变了才重新读文件尾部（缓存估算和上下文占比都从这里来，不依赖任何插件）；读不到请求记录时 5 秒后再试
+ * （防止一次读失败就一直空着）。标签不在屏幕上、开关关着、终端已退出时都不读文件，切回来一秒内补上。
  * 会话换 key（/clear、/new）时改看新会话，小表直接换成新读数，不先清空（免得闪一下）。
  * 某一帧出错只记日志、下一秒照常继续，不让这个标签的小表永久消失。
  */
@@ -395,7 +395,6 @@ internal fun CoroutineScope.watchPromptCache(
     meter: (SessionMeter?) -> Unit,
 ): Job = launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
     val monitor = SessionMonitor.getInstance(project)
-    val claude = file.agentType == com.github.izerui.imux.model.AgentType.CLAUDE
     fun enabled() = !project.isDisposed && ImuxSettings.getInstance().state.promptCacheReminderEnabled &&
         file.terminalView.sessionState.value is TerminalViewSessionState.Running
     val state = PromptCacheWatchState()
@@ -424,8 +423,7 @@ internal fun CoroutineScope.watchPromptCache(
                             readSize = size
                             readPath = transcript
                             val (next, nextContext) = withContext(Dispatchers.IO) {
-                                readPromptCacheEstimate(file.agentType, transcript) to
-                                    (if (claude) null else readContextFraction(file.agentType, transcript))
+                                readPromptCacheEstimate(file.agentType, transcript) to readContextFraction(file.agentType, transcript)
                             }
                             if (next == null) {
                                 // 读失败和「确实还没有请求」分不清：隔 5 秒再读一次，既不一直空着，也不每秒重读大文件。
@@ -434,10 +432,8 @@ internal fun CoroutineScope.watchPromptCache(
                             }
                             state.onEstimate(estimate, next, Instant.now())
                             estimate = next
-                            if (!claude) context = nextContext
+                            context = nextContext
                         }
-                        // Claude 的占比来自 claude-hud 状态栏另写的快照，可能比会话记录晚一步写入：每秒重读这个小文件。
-                        if (claude) context = withContext(Dispatchers.IO) { readContextFraction(file.agentType, transcript) }
                     }
                     // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。
                     val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
