@@ -4,6 +4,7 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.SessionUsage
+import com.github.izerui.imux.session.readPromptCacheEstimate
 import com.github.izerui.imux.session.readSessionUsage
 import com.github.izerui.imux.session.projectGitBranch
 import com.intellij.icons.AllIcons
@@ -93,6 +94,7 @@ internal class SessionInfoTool(
                 window = usage.window?.let(number::format),
                 statuses = statuses,
                 compactable = terminalRunning(),
+                cache = usage.cache,
             )
             panel.display(header, sections)
         }
@@ -134,6 +136,7 @@ internal class SessionInfoTool(
                 val usage = try {
                     if (transcript == null) SessionUsage()
                     else readSessionUsage(file.agentType, transcript) { ensureActive() }
+                        .copy(cache = readPromptCacheEstimate(file.agentType, transcript))
                 } catch (_: java.io.IOException) {
                     null
                 }

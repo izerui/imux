@@ -5,7 +5,7 @@ import java.util.EnumMap
 import javax.swing.Icon
 
 /** 顶部提示条的来源。每个来源同一时刻最多一条，同等严重程度时按这里的顺序排。 */
-enum class NoticeSource { PHONE, PAIR, TRAIL, TALK, PROGRESS, VOICE, SPEECH }
+enum class NoticeSource { PHONE, PAIR, TRAIL, TALK, PROGRESS, CACHE, VOICE, SPEECH }
 
 
 /** 提示条上的链接；[run] 收到被点的链接，需要弹菜单时可以挂在它下面。 */

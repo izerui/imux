@@ -1,0 +1,136 @@
+<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;width:1140px;padding:28px;background:#141517;color:#DFE1E5}
+h1{font-size:18px;font-weight:600;margin-bottom:4px}
+.lead{color:#9DA0A8;margin-bottom:22px;max-width:900px;line-height:1.6}
+.cols{display:flex;gap:28px}.col{flex:1}
+.col>h2{font-size:12px;color:#868A91;font-weight:500;margin-bottom:10px}
+.card{border-radius:10px;padding:16px 18px 14px;margin-bottom:14px;border:1px solid}
+.st{font-size:12px;margin-bottom:10px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.sm{font-size:12px}
+.hd{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:12px}
+.big{font-size:24px;font-weight:700;margin-right:8px;letter-spacing:-.5px}
+.tot{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.tot b{font-size:14px}
+.ticks{position:relative;height:16px;font-size:11px;margin-top:5px}.ticks span{position:absolute;transform:translateX(-50%)}
+.ticks span:first-child{transform:none;left:0}.ticks .r{right:0;transform:none}
+.cap{display:flex;gap:10px;align-items:center;margin-top:8px;font-size:12px}
+.cl{display:inline-flex;gap:5px;align-items:center;font-size:12px}.cl b{font-weight:600}
+/* A */
+.a-cap{position:relative;height:14px;border-radius:7px;overflow:hidden}
+.a-fill{position:absolute;left:0;top:0;height:9px;border-radius:7px 7px 0 7px}
+.a-notch{position:absolute;top:0;width:2px;height:9px;transform:translateX(-1px)}
+.a-rail{position:absolute;left:0;right:0;bottom:0;height:4px}
+.fuse{position:absolute;left:0;top:1px;height:2px;border-radius:2px}
+.spark{position:absolute;top:0;width:4px;height:4px;border-radius:50%;filter:blur(.3px)}
+/* B */
+.b-frame{position:relative;border:1px solid;border-radius:8px;padding:9px 10px 8px}
+.b-row{display:flex;align-items:center;gap:10px;height:16px}.b-row+.b-row{margin-top:5px}
+.b-k{width:42px;font-size:11px}.b-v{width:64px;text-align:right;font-size:12px;display:flex;justify-content:flex-end}
+.b-rail{flex:1;border-radius:4px;overflow:hidden;position:relative}.b-rail.thick{height:8px}.b-rail.thin{height:3px}
+.b-rail i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+.b-gate{position:absolute;top:5px;bottom:5px;border-left:1px dashed;opacity:.85}
+.b-gate em{position:absolute;top:-11px;left:-12px;font-style:normal;font-size:10px;padding:0 3px;border-radius:3px}
+/* C */
+.c-wrap{position:relative}
+.c-cells{display:flex;gap:3px}
+.c-cell{flex:1;height:12px;border-radius:2px}
+.c-cell[data-gate]{margin-left:5px}
+.c-under{position:relative;height:3px;border-radius:2px;margin-top:4px;overflow:hidden}
+.c-glow{position:absolute;left:0;top:0;bottom:0;border-radius:2px}
+.mut{color:var(--mut)}</style></head><body><h1>方向 B · 双轨同框：一个框里两条轨，80% 门槛贯穿两条</h1><p class="lead">把两条线装进同一个浅底圆角框，左边写名字、右边写读数，上粗下细，像一块仪表的两行读数。80% 门槛是一条贯穿两条轨的虚线，顶上标「80%」。名字和读数都写明，不靠颜色猜。参照：GitHub / Vercel 账单页的用量条（名字＋条＋读数三栏），把它们压成一个组件。</p><div class="cols"><div class="col"><h2>深色主题（Darcula / New UI Dark）</h2><div class="card" style="--mut:#868A91;background:#2B2D30;border-color:#43454A;color:#DFE1E5"><div class="st" style="color:#6F737A">刚停下 · 充裕</div><div class="hd"><div><span class="big" style="color:#DFE1E5">9%</span>
+<span class="mut">上下文占用 · 90,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#43454A;background:#1E1F22">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#393B40"><i style="width:9.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#DFE1E5">9%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#393B40"><i style="width:95.0%;background:#5FB86B"></i></div>
+    <span class="b-v"><span class="cl" style="color:#5FB86B"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">4:45</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#D6AE58"><em style="background:#1E1F22;color:#D6AE58">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:32 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#868A91;background:#2B2D30;border-color:#43454A;color:#DFE1E5"><div class="st" style="color:#6F737A">过半 · 快到提醒</div><div class="hd"><div><span class="big" style="color:#DFE1E5">45%</span>
+<span class="mut">上下文占用 · 450,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#43454A;background:#1E1F22">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#393B40"><i style="width:45.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#DFE1E5">45%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#393B40"><i style="width:42.0%;background:#D6AE58"></i></div>
+    <span class="b-v"><span class="cl" style="color:#D6AE58"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">2:06</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#D6AE58"><em style="background:#1E1F22;color:#D6AE58">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:30 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#868A91;background:#2B2D30;border-color:#43454A;color:#DFE1E5"><div class="st" style="color:#6F737A">上下文过 80% · 即将到期</div><div class="hd"><div><span class="big" style="color:#D6AE58">86%</span>
+<span class="mut">上下文占用 · 860,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#43454A;background:#1E1F22">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#393B40"><i style="width:86.0%;background:#D6AE58"></i></div>
+    <span class="b-v mono" style="color:#D6AE58">86%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#393B40"><i style="width:14.000000000000002%;background:#E55765"></i></div>
+    <span class="b-v"><span class="cl" style="color:#E55765"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">0:42</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#D6AE58"><em style="background:#1E1F22;color:#D6AE58">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:28 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#868A91;background:#2B2D30;border-color:#43454A;color:#DFE1E5"><div class="st" style="color:#6F737A">估算已到期</div><div class="hd"><div><span class="big" style="color:#DFE1E5">9%</span>
+<span class="mut">上下文占用 · 90,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#43454A;background:#1E1F22">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#393B40"><i style="width:9.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#DFE1E5">9%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#393B40"></div>
+    <span class="b-v"><span class="cl" style="color:#6F737A"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b>已到期</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#D6AE58"><em style="background:#1E1F22;color:#D6AE58">80%</em></i>
+</div>
+<div class="cap mut">按估算 18:28 左右到期，缓存可能已失效</div></div></div><div class="col"><h2>浅色主题（New UI Light）</h2><div class="card" style="--mut:#6C707E;background:#FFFFFF;border-color:#D3D5DB;color:#1F2023"><div class="st" style="color:#8C909A">刚停下 · 充裕</div><div class="hd"><div><span class="big" style="color:#1F2023">9%</span>
+<span class="mut">上下文占用 · 90,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#D3D5DB;background:#F2F3F5">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#E4E6EB"><i style="width:9.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#1F2023">9%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#E4E6EB"><i style="width:95.0%;background:#208A3C"></i></div>
+    <span class="b-v"><span class="cl" style="color:#208A3C"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">4:45</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#C27D04"><em style="background:#F2F3F5;color:#C27D04">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:32 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#6C707E;background:#FFFFFF;border-color:#D3D5DB;color:#1F2023"><div class="st" style="color:#8C909A">过半 · 快到提醒</div><div class="hd"><div><span class="big" style="color:#1F2023">45%</span>
+<span class="mut">上下文占用 · 450,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#D3D5DB;background:#F2F3F5">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#E4E6EB"><i style="width:45.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#1F2023">45%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#E4E6EB"><i style="width:42.0%;background:#C27D04"></i></div>
+    <span class="b-v"><span class="cl" style="color:#C27D04"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">2:06</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#C27D04"><em style="background:#F2F3F5;color:#C27D04">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:30 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#6C707E;background:#FFFFFF;border-color:#D3D5DB;color:#1F2023"><div class="st" style="color:#8C909A">上下文过 80% · 即将到期</div><div class="hd"><div><span class="big" style="color:#C27D04">86%</span>
+<span class="mut">上下文占用 · 860,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#D3D5DB;background:#F2F3F5">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#E4E6EB"><i style="width:86.0%;background:#C27D04"></i></div>
+    <span class="b-v mono" style="color:#C27D04">86%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#E4E6EB"><i style="width:14.000000000000002%;background:#DB3B4B"></i></div>
+    <span class="b-v"><span class="cl" style="color:#DB3B4B"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b class="mono">0:42</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#C27D04"><em style="background:#F2F3F5;color:#C27D04">80%</em></i>
+</div>
+<div class="cap mut">缓存估计 18:28 左右到期 · 最后一次请求 + 5 分钟</div></div><div class="card" style="--mut:#6C707E;background:#FFFFFF;border-color:#D3D5DB;color:#1F2023"><div class="st" style="color:#8C909A">估算已到期</div><div class="hd"><div><span class="big" style="color:#1F2023">9%</span>
+<span class="mut">上下文占用 · 90,000 / 1,000,000</span></div>
+<div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+<div class="b-frame" style="border-color:#D3D5DB;background:#F2F3F5">
+  <div class="b-row"><span class="b-k mut">上下文</span>
+    <div class="b-rail thick" style="background:#E4E6EB"><i style="width:9.0%;background:linear-gradient(90deg,#C96442,#E8956B)"></i></div>
+    <span class="b-v mono" style="color:#1F2023">9%</span></div>
+  <div class="b-row"><span class="b-k mut">缓存</span>
+    <div class="b-rail thin" style="background:#E4E6EB"></div>
+    <span class="b-v"><span class="cl" style="color:#A8ABB2"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg><b>已到期</b></span></span></div>
+  <i class="b-gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:#C27D04"><em style="background:#F2F3F5;color:#C27D04">80%</em></i>
+</div>
+<div class="cap mut">按估算 18:28 左右到期，缓存可能已失效</div></div></div></div></body></html>

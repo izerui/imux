@@ -183,6 +183,7 @@ class AgentTerminalFileEditor(
     private var activeModelJob: Job? = null
     private var keyEventsJob: Job? = null
     private var progressJob: Job? = null
+    private var cacheJob: Job? = null
     private var followBottomOnActivation = false
     private var disposed = false
     // 审查中用结对图标自己的动画（伙伴终端一闪一现），不用通用转圈：几个功能同时在忙也认得出是谁
@@ -395,7 +396,7 @@ class AgentTerminalFileEditor(
                 listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
                 decorationButtons +
                 ToolPill(infoTool) + warning
-        val toolStrip = TerminalToolStrip(resultChip, toolButtons)
+        val toolStrip = TerminalToolStrip(resultChip, toolButtons, virtualFile.agentType)
         this.toolStrip = toolStrip
         toolStrip.refresh()
         val notices = noticeOverlay.component
@@ -512,6 +513,10 @@ class AgentTerminalFileEditor(
                     .collect { notice -> if (!disposed && !project.isDisposed) progressNotices.persistent(notice) }
             }
         }
+        // 图标组双轨小表里的上下文占比与缓存倒计时、缓存快到期的顶部倒数；与进度条共用会话 key 的变化，编辑器关闭时一起取消。
+        cacheJob = virtualFile.terminalView.coroutineScope.watchPromptCache(
+            project, virtualFile, progressKey, noticeOverlay.sink(NoticeSource.CACHE), toolStrip::showMeter,
+        )
         if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)
         terminalLayer.addHierarchyListener { event ->
             val showingChanged = event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L
@@ -922,6 +927,8 @@ class AgentTerminalFileEditor(
         keyEventsJob = null
         progressJob?.cancel()
         progressJob = null
+        cacheJob?.cancel()
+        cacheJob = null
         if (observedEditor?.isDisposed == false) {
             observedEditor?.scrollingModel?.removeVisibleAreaListener(visibleAreaListener)
             observedEditor?.removeEditorMouseListener(editorMouseListener)

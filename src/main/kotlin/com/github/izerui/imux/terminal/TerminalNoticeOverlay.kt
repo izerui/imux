@@ -545,8 +545,10 @@ internal class ToolPill(
 internal class TerminalToolStrip(
     val chip: ResultChip,
     private val pills: List<ToolPill>,
+    /** 双轨小表里上下文那条用这个智能体的品牌色；null 时用次要文字灰。 */
+    agentType: com.github.izerui.imux.model.AgentType? = null,
 ) {
-    private val separator =
+    private fun separatorLine() =
         JPanel().apply {
             isOpaque = true
             background = JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground()
@@ -555,18 +557,48 @@ internal class TerminalToolStrip(
             maximumSize = preferredSize
             alignmentY = JComponent.CENTER_ALIGNMENT
         }
+    private val separator = separatorLine()
     private val chipGap = javax.swing.Box.createRigidArea(JBUI.size(GAP, 0))
     private var separatorGap: java.awt.Component? = null
     private val gaps = mutableMapOf<ToolPill, java.awt.Component>()
+
+    /** 上下文占比和缓存倒计时；null 时整组不显示（终端没在运行、没读到记录、设置里关掉）。 */
+    private var meter: SessionMeter? = null
+
+    /** 审查结果之后、功能按钮之前的双轨小表（与会话信息弹窗同一设计「双轨同框」的紧凑版），两侧用竖线隔开。 */
+    private val stripMeter = StripMeter(agentType).apply {
+        alignmentY = JComponent.CENTER_ALIGNMENT
+        isVisible = false
+    }
+    private val meterSeparator = separatorLine()
+    private val meterGaps = listOf(
+        javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)),
+        javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)),
+    )
+
+    /** 由 [watchPromptCache] 每秒调用；值没变就不重画，行数或读数栏宽度变了才重新布局。显不显示由 [fit] 按宽度决定。 */
+    fun showMeter(next: SessionMeter?) {
+        if (next == meter) return
+        meter = next
+        if (stripMeter.show(next)) component.revalidate()
+        component.repaint()
+    }
 
     val component: JComponent =
         TrailSurface().apply {
             layout = BoxLayout(this, BoxLayout.X_AXIS)
             border = JBUI.Borders.empty(PADDING)
+            // 顺序：审查结果（临时弹出的，永远在最左）│ 双轨小表 │ 功能按钮
             add(chip)
             add(chipGap)
             add(separator)
             add(javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)).also { separatorGap = it })
+            add(stripMeter)
+            add(meterGaps[0])
+            add(meterSeparator)
+            add(meterGaps[1])
+            meterSeparator.isVisible = false
+            meterGaps.forEach { it.isVisible = false }
             pills.forEachIndexed { i, pill ->
                 if (i > 0) add(javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)).also { gaps[pill] = it })
                 pill.alignmentY = JComponent.CENTER_ALIGNMENT
@@ -587,14 +619,20 @@ internal class TerminalToolStrip(
             )
         val insets = component.insets
         val visible = pills.filter { it.isVisible }
-        val fit =
-            stripFit(
-                available,
-                insets.left + insets.right,
-                gap,
-                visible.map { PillWidth(it.iconWidth(), it.labelledWidth(), it.pinned) },
-                chipWidths,
-            )
+        // 双轨小表的宽度排在审查结果和按钮文字之后：最多让审查结果从完整缩成短文案，
+        // 再挤就会收掉按钮上的字（如结对伙伴名、手机连接）或让结果只剩图标，这时先藏起小表。
+        val current = meter
+        val readoutWidth = if (current == null) 0 else stripMeter.preferredSize.width + gap + separator.preferredSize.width + gap
+        val widths = visible.map { PillWidth(it.iconWidth(), it.labelledWidth(), it.pinned) }
+        fun fitFor(space: Int) = stripFit(space, insets.left + insets.right, gap, widths, chipWidths)
+        val roomy = fitFor(available)
+        val squeezed = if (readoutWidth > 0) fitFor(available - readoutWidth) else roomy
+        val showReadouts = readoutWidth > 0 && squeezed.labelled == roomy.labelled &&
+            (squeezed.chip == roomy.chip || squeezed.chip.ordinal <= ChipFit.SHORT.ordinal)
+        stripMeter.isVisible = showReadouts
+        meterSeparator.isVisible = showReadouts
+        meterGaps.forEach { it.isVisible = showReadouts }
+        val fit = if (showReadouts) squeezed else roomy
         visible.forEachIndexed { i, pill -> pill.showLabel(i in fit.labelled) }
         chip.show(fit.chip)
         chipGap.isVisible = chip.isVisible

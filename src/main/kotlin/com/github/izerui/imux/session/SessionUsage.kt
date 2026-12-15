@@ -32,6 +32,8 @@ internal data class SessionUsage(
     /** 只认 Claude 的显式 Skill 调用；Pi、Codex 的技能清单和文件读取不能证明调用，返回 null。 */
     val skillCalls: Map<String, Int>? = null,
     val subagentSkillCalls: Map<String, Int> = emptyMap(),
+    /** 估算的上下文缓存失效时刻；没读到请求记录时为 null。由 [readPromptCacheEstimate] 另读文件尾部填入。 */
+    val cache: PromptCacheEstimate? = null,
 )
 
 /**
@@ -54,6 +56,32 @@ internal fun claudeContextCachePath(transcript: Path): Path? {
             MessageDigest.getInstance("SHA-256").digest(path.toString().toByteArray(Charsets.UTF_8))
         )
     return projects.resolveSibling("plugins").resolve("claude-hud/context-cache").resolve("$hash.json")
+}
+
+/**
+ * 只读一点点文件就能得到的上下文占比（0～1），给终端右上角图标组用；拿不到返回 null。
+ * 口径与会话信息弹窗一致：Claude 读 claude-hud 状态栏留下的快照（没装 claude-hud 就没有）；
+ * Codex 取会话文件尾部最后一次用量 ÷ 上下文窗口（弹窗里同样按这个估算，加「≈」）。
+ * Pi 的占比由扩展上报，不在会话文件里，由调用方从上报里取。
+ */
+internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = when (agent) {
+    AgentType.CLAUDE -> claudeContextCachePath(transcript)?.let { cache ->
+        try {
+            Files.newBufferedReader(cache).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject
+                ?.number("used_percentage")?.takeIf { it in 0..100 }?.let { it / 100.0 }
+        } catch (_: java.io.IOException) { null } catch (_: com.google.gson.JsonParseException) { null }
+    }
+    AgentType.CODEX -> scanTail(transcript) { lines ->
+        lines.asReversed().firstNotNullOfOrNull { line ->
+            if ("\"token_count\"" !in line) return@firstNotNullOfOrNull null
+            val info = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull()
+                ?.obj("payload")?.takeIf { it.text("type") == "token_count" }?.obj("info") ?: return@firstNotNullOfOrNull null
+            val window = info.number("model_context_window")?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull null
+            val last = info.obj("last_token_usage")?.number("total_tokens") ?: return@firstNotNullOfOrNull null
+            (last.toDouble() / window).coerceIn(0.0, 1.0)
+        }
+    }
+    AgentType.PI -> null
 }
 
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {

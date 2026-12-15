@@ -58,4 +58,6 @@ internal data class InfoHeader(
     val statuses: List<InfoStatus>,
     /** 会话终端正在运行，可以往里发 `/compact`；否则「压缩上下文」置灰。 */
     val compactable: Boolean = false,
+    /** 估算的上下文缓存失效时刻；null 时不显示这一行。 */
+    val cache: com.github.izerui.imux.session.PromptCacheEstimate? = null,
 )

@@ -99,6 +99,9 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
          */
         var progressNudgeEnabled: Boolean by property(true)
 
+        /** 在浮动图标组一直显示上下文占比和缓存倒计时（执行中也随请求更新），停下后缓存快到期时在终端顶部倒数；关掉后一秒内收起。会话信息弹窗不受影响。 */
+        var promptCacheReminderEnabled: Boolean by property(true)
+
         /** Agent 开关使用显式字段持久化；枚举名不是配置文件契约。 */
         var claudeEnabled: Boolean by property(true)
         var codexEnabled: Boolean by property(true)

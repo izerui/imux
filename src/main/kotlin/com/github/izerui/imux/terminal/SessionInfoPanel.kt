@@ -37,8 +37,6 @@ import java.awt.Graphics2D
 import java.awt.Polygon
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
-import java.awt.event.FocusEvent
-import java.awt.event.FocusListener
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -503,6 +501,54 @@ internal class ContextGauge(
     internal var fraction: Double? = null
         private set
     private var compactable = false
+
+    /**
+     * 上下文与缓存的双轨表（设计稿 .design/context-cache-gauge 方向 B「双轨同框」）：一个浅底圆角框里两行，
+     * 每行「名字 + 轨道 + 读数」——上面「上下文」粗轨、读数是占比；下面「缓存」细轨、读数是彩色时钟「4:12」，
+     * 从满格往左缩，颜色绿→橙→红，估算到期后轨道清空、读数变灰「已到期」。
+     * 两行共用 50%（灰）和 80%（橙，建议压缩的门槛）两条分割虚线，框顶上各标百分比。
+     * 框下面一行灰字写缓存大约几点到期、按几分钟估的。没有缓存估算时框里只有上下文一行、灰字不显示。弹窗开着时每秒跟着走。
+     */
+    private var cacheBar: CacheBar? = null
+    private var cache: com.github.izerui.imux.session.PromptCacheEstimate? = null
+    private var contextValue = ""
+    private var contextTip: String? = null
+    private val meter = MeterBox()
+    internal val cacheLine = JBLabel().apply {
+        font = JBUI.Fonts.smallFont()
+        foreground = UIUtil.getContextHelpForeground()
+        isVisible = false
+    }
+
+    /** 只在弹窗显示期间跳秒：挂到界面上开始，移除时停下，不留后台计时。 */
+    private val cacheTicker = javax.swing.Timer(1000) { updateCacheLine() }
+
+    override fun addNotify() {
+        super.addNotify()
+        cacheTicker.start()
+    }
+
+    override fun removeNotify() {
+        cacheTicker.stop()
+        super.removeNotify()
+    }
+
+    internal fun updateCacheLine(now: java.time.Instant = java.time.Instant.now()) {
+        val estimate = cache
+        cacheLine.isVisible = estimate != null
+        val bar = estimate?.let { promptCacheBar(it, now) }
+        if (estimate != null) {
+            cacheLine.text = promptCacheStatus(estimate, now)
+            cacheLine.toolTipText = promptCacheTooltip(estimate)
+        }
+        if (bar != cacheBar) {
+            val rowsChanged = (cacheBar == null) != (bar == null)
+            cacheBar = bar
+            if (rowsChanged) meter.revalidate()
+            meter.repaint()
+        }
+    }
+
     private val tip = ImuxBundle.message("session.info.compact.tip", agentType.displayName)
     private val compactIcon = IconUtil.colorize(AllIcons.General.CollapseComponent, AgentBrand.accent(agentType))
 
@@ -517,15 +563,6 @@ internal class ContextGauge(
     /** 按钮点下去走这里；置灰时（终端没在运行）不发。 */
     internal fun requestCompact() {
         if (compactable) onCompact()
-    }
-
-    private val track = object : JComponent() {
-        override fun getPreferredSize(): Dimension {
-            val fm = getFontMetrics(JBUI.Fonts.miniFont())
-            return Dimension(JBUI.scale(100), TRACK_TOP + JBUI.scale(8) + JBUI.scale(4) + fm.height)
-        }
-
-        override fun paintComponent(g: Graphics) = paintTrack(g as Graphics2D, width)
     }
 
     init {
@@ -549,12 +586,19 @@ internal class ContextGauge(
                 add(tokens)
             }, BorderLayout.EAST)
         })
-        add(track)
+        add(meter)
+        add(cacheLine)
     }
 
     fun display(header: InfoHeader) {
+        cache = header.cache
+        updateCacheLine()
         fraction = header.contextFraction?.coerceIn(0.0, 1.0)
         percent.text = header.context
+        val near = (fraction ?: 0.0) >= COMPACT_NEAR_LIMIT
+        // 过了建议压缩的门槛，大字和轨道读数一起变橙。
+        percent.foreground = if (near) cacheLevelColor(CacheLevel.SOON) else UIUtil.getLabelForeground()
+        contextValue = if (fraction != null) header.context else "—"
         // 没有占比时是一句「未上报占比」，用正文字号，不放大成读数。
         percent.font = if (fraction != null) JBUI.Fonts.label(22f).asBold() else UIUtil.getLabelFont()
         val exact = listOfNotNull(header.lastRequest, header.window)
@@ -567,58 +611,142 @@ internal class ContextGauge(
         tokens.text = header.tokens
         tokens.toolTipText = header.tokens
         compactable = header.compactable
-        val near = (fraction ?: 0.0) >= COMPACT_NEAR_LIMIT
+        contextTip = usage.toolTipText ?: usage.text
         compactButton.emphasized = compactable && near
         compactButton.isEnabled = compactable
         revalidate()
         repaint()
     }
 
-    private fun paintTrack(g: Graphics2D, width: Int) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            UISettings.setupAntialiasing(g2)
-            val h = JBUI.scale(8)
-            g2.translate(0, TRACK_TOP)
-            g2.color = JBColor.namedColor("ProgressBar.trackColor", JBColor(0xDFE1E5, 0x555555))
-            g2.fillRoundRect(0, 0, width, h, h, h)
-            fraction?.let { f ->
-                val (from, to) = AgentBrand.gradient(agentType)
-                val w = (width * f).toInt().coerceAtLeast(if (f > 0) h else 0)
-                g2.paint = GradientPaint(0f, 0f, from, width.toFloat(), 0f, to)
-                g2.fillRoundRect(0, 0, w, h, h, h)
+    /** 双轨表本体：整块自己画，名字、轨道、读数、分割线按同一套坐标对齐。悬停哪一行就说明哪一行。 */
+    private inner class MeterBox : JComponent() {
+        init {
+            toolTipText = ""
+            isOpaque = false
+        }
+
+        private fun rows() = if (cacheBar == null) 1 else 2
+        private val pad get() = JBUI.scale(10)
+        private val rowHeight get() = JBUI.scale(16)
+        private val rowGap get() = JBUI.scale(5)
+        private fun flagReserve() = getFontMetrics(JBUI.Fonts.miniFont()).height / 2
+
+        override fun getPreferredSize(): Dimension {
+            val rows = rows()
+            return Dimension(JBUI.scale(200), flagReserve() + JBUI.scale(9) * 2 + rows * rowHeight + (rows - 1) * rowGap)
+        }
+
+        /** 读屏念整块的读数，例如「上下文 9%, 缓存 4:12」。 */
+        override fun getAccessibleContext(): javax.accessibility.AccessibleContext {
+            if (accessibleContext == null) accessibleContext = object : AccessibleJComponent() {
+                override fun getAccessibleName() = summary()
+                override fun getAccessibleRole() = javax.accessibility.AccessibleRole.LABEL
             }
-            g2.font = JBUI.Fonts.miniFont()
-            val fm = g2.fontMetrics
-            val baseline = h + JBUI.scale(4) + fm.ascent
-            // 两端的 0 和 100% 先占位；中间的刻度字放不下（会和别的字压在一起）就只画竖线不写字。
-            val drawn = mutableListOf<IntRange>()
-            listOf(0.0 to "0", 1.0 to "100%", 0.5 to "50%", COMPACT_NEAR_LIMIT to "80%").forEach { (at, label) ->
-                val x = (width * at).toInt()
-                if (at > 0.0 && at < 1.0) {
-                    g2.color = JBColor.border()
-                    g2.drawLine(x, -JBUI.scale(3), x, h + JBUI.scale(2))
+            return accessibleContext
+        }
+
+        fun summary(): String = listOfNotNull(
+            ImuxBundle.message("session.info.meter.context") + " " + contextValue,
+            cacheBar?.let { ImuxBundle.message("session.info.cache") + " " + it.text },
+        ).joinToString(", ")
+
+        override fun getToolTipText(event: java.awt.event.MouseEvent): String? {
+            val bar = cacheBar
+            val frameTop = flagReserve()
+            val secondRow = frameTop + JBUI.scale(9) + rowHeight + rowGap / 2
+            return if (bar != null && event.y >= secondRow) bar.tooltip else contextTip
+        }
+
+        override fun paintComponent(g: Graphics) {
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                UISettings.setupAntialiasing(g2)
+                val frameTop = flagReserve()
+                val frameH = height - frameTop - 1
+                val arc = JBUI.scale(8)
+                g2.color = METER_FILL
+                g2.fillRoundRect(0, frameTop, width - 1, frameH, arc, arc)
+                g2.color = METER_BORDER
+                g2.drawRoundRect(0, frameTop, width - 1, frameH, arc, arc)
+
+                val small = JBUI.Fonts.smallFont()
+                g2.font = small
+                val fm = g2.fontMetrics
+                val names = listOf(ImuxBundle.message("session.info.meter.context"), ImuxBundle.message("session.info.cache"))
+                val nameW = names.maxOf(fm::stringWidth) + JBUI.scale(10)
+                val bar = cacheBar
+                val clock = AllIcons.Vcs.History
+                // 读数栏按最宽的可能读数（倒数数字或「已到期」）留宽，到期前后轨道长度和 80% 门槛线都不挪动。
+                val cacheValueW = bar?.let {
+                    clock.iconWidth + JBUI.scale(4) + maxOf(fm.stringWidth(it.widest), fm.stringWidth(ImuxBundle.message("cache.timer.expired")))
+                } ?: 0
+                val valueW = maxOf(fm.stringWidth(contextValue), cacheValueW, JBUI.scale(36))
+                val railX = pad + nameW
+                val railW = (width - railX - pad - valueW - JBUI.scale(10)).coerceAtLeast(0)
+                val valueRight = width - pad
+
+                fun rowCenter(i: Int) = frameTop + JBUI.scale(9) + i * (rowHeight + rowGap) + rowHeight / 2
+                fun text(value: String, x: Int, center: Int, color: java.awt.Color) {
+                    g2.color = color
+                    g2.drawString(value, x, center - fm.height / 2 + fm.ascent)
                 }
-                val textX = when (at) {
-                    0.0 -> 0
-                    1.0 -> width - fm.stringWidth(label)
-                    else -> x - fm.stringWidth(label) / 2
+
+                // 上下文：粗轨，品牌色渐变；过 80% 换橙色
+                val c0 = rowCenter(0)
+                text(names[0], pad, c0, UIUtil.getContextHelpForeground())
+                val thick = JBUI.scale(8)
+                g2.color = METER_TRACK
+                g2.fillRoundRect(railX, c0 - thick / 2, railW, thick, thick, thick)
+                val f = fraction
+                val near = (f ?: 0.0) >= COMPACT_NEAR_LIMIT
+                if (f != null && f > 0) {
+                    val w = (railW * f).toInt().coerceAtLeast(thick)
+                    g2.paint = if (near) cacheLevelColor(CacheLevel.SOON)
+                    else AgentBrand.gradient(agentType).let { (from, to) -> GradientPaint(railX.toFloat(), 0f, from, (railX + railW).toFloat(), 0f, to) }
+                    g2.fillRoundRect(railX, c0 - thick / 2, w, thick, thick, thick)
                 }
-                val span = (textX - JBUI.scale(4))..(textX + fm.stringWidth(label) + JBUI.scale(4))
-                if (drawn.any { it.first <= span.last && span.first <= it.last }) return@forEach
-                drawn += span
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(label, textX, baseline)
+                text(contextValue, valueRight - fm.stringWidth(contextValue), c0, if (near) cacheLevelColor(CacheLevel.SOON) else UIUtil.getLabelForeground())
+
+                // 缓存：细轨，从满格往左缩；到期后只剩轨道，读数变灰「已到期」
+                if (bar != null) {
+                    val c1 = rowCenter(1)
+                    text(names[1], pad, c1, UIUtil.getContextHelpForeground())
+                    val thin = JBUI.scale(3)
+                    g2.color = METER_TRACK
+                    g2.fillRoundRect(railX, c1 - thin / 2, railW, thin, thin, thin)
+                    if (bar.level != CacheLevel.EXPIRED) paintCacheCountdown(g2, bar, railX, c1 - thin / 2, railW, thin)
+                    val color = cacheLevelColor(bar.level)
+                    val textX = valueRight - fm.stringWidth(bar.text)
+                    val icon = IconUtil.colorize(clock, color)
+                    icon.paintIcon(this, g2, textX - JBUI.scale(4) - icon.iconWidth, c1 - icon.iconHeight / 2)
+                    text(bar.text, textX, c1, color)
+                }
+
+                // 两行共用的分割线：50%（灰）和 80%（橙，建议压缩的门槛），从框顶画到框底，顶上压着框线写百分比。
+                paintSharedGrid(g2, railX, railW, frameTop + JBUI.scale(2), frameTop + frameH - JBUI.scale(3))
+                g2.font = JBUI.Fonts.miniFont()
+                val mini = g2.fontMetrics
+                SHARED_GRID.forEach { at ->
+                    val x = railX + (railW * at).toInt()
+                    val flag = "${Math.round(at * 100)}%"
+                    val flagW = mini.stringWidth(flag) + JBUI.scale(6)
+                    g2.color = METER_FILL
+                    g2.fillRect(x - flagW / 2, 0, flagW, mini.height)
+                    g2.color = sharedGridColor(at)
+                    g2.drawString(flag, x - mini.stringWidth(flag) / 2, mini.ascent)
+                }
+            } finally {
+                g2.dispose()
             }
-        } finally {
-            g2.dispose()
         }
     }
 
     private companion object {
-        /** 刻度竖线比条子高出的那一截。 */
-        val TRACK_TOP get() = JBUI.scale(3)
+        /** 双轨表的框底、框线、空轨道：比弹窗底色深一档（浅色主题浅一档），框线与 IDE 组件边框同色。 */
+        val METER_FILL = JBColor(0xF5F6F8, 0x1E1F22)
+        val METER_BORDER = JBColor.namedColor("Component.borderColor", JBColor(0xD3D5DB, 0x43454A))
+        val METER_TRACK = JBColor.namedColor("ProgressBar.trackColor", JBColor(0xE4E6EB, 0x393B40))
     }
 }
 
@@ -704,6 +832,9 @@ internal class InfoTabSegment(
     var selectedIndex: Int = 0
         private set
 
+    /** 焦点框只在用键盘时画，鼠标点选不画。 */
+    private val focusRing = com.github.izerui.imux.icons.KeyboardFocusRing(this)
+
     init {
         isFocusable = true
         preferredSize = Dimension(JBUI.scale(300), JBUI.scale(32))
@@ -711,19 +842,19 @@ internal class InfoTabSegment(
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1 || e.isPopupTrigger) return
+                focusRing.pointerPressed()
                 indexAt(e.x)?.let(::select)
                 requestFocusInWindow()
             }
-        })
-        addFocusListener(object : FocusListener {
-            override fun focusGained(e: FocusEvent) = repaint()
-            override fun focusLost(e: FocusEvent) = repaint()
         })
         listOf(KeyEvent.VK_LEFT to -1, KeyEvent.VK_RIGHT to 1).forEach { (key, step) ->
             val id = "imux.infoSegment.move$step"
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
             actionMap.put(id, object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent) = select((selectedIndex + step).coerceIn(0, (items.size - 1).coerceAtLeast(0)))
+                override fun actionPerformed(e: ActionEvent) {
+                    focusRing.keyboardUsed()
+                    select((selectedIndex + step).coerceIn(0, (items.size - 1).coerceAtLeast(0)))
+                }
             })
         }
     }
@@ -779,7 +910,7 @@ internal class InfoTabSegment(
             val outer = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
             g2.color = UIUtil.getTextFieldBackground()
             g2.fill(outer)
-            g2.color = if (isFocusOwner) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+            g2.color = if (focusRing.shown) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
             g2.draw(outer)
             val pad = JBUI.scale(3)
             val w = cellWidth()

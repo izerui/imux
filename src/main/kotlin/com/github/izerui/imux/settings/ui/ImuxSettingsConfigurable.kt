@@ -146,6 +146,11 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .bindSelected(settings.state::progressNudgeEnabled)
                         .comment(ImuxBundle.message("settings.progress.nudge.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
+                row {
+                    checkBox(ImuxBundle.message("settings.cache.reminder.enable"))
+                        .bindSelected(settings.state::promptCacheReminderEnabled)
+                        .comment(ImuxBundle.message("settings.cache.reminder.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
             }
             group(ImuxBundle.message("settings.group.peer.programming")) {
                 row(ImuxBundle.message("settings.peer.max.rounds")) {

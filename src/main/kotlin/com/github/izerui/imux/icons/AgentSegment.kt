@@ -11,8 +11,6 @@ import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
-import java.awt.event.FocusEvent
-import java.awt.event.FocusListener
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -39,6 +37,9 @@ class AgentSegment(
     var selected: AgentType = initial.takeIf { it in targets } ?: targets.first()
         private set
 
+    /** 焦点框只在用键盘时画，鼠标点选不画。 */
+    private val focusRing = KeyboardFocusRing(this)
+
     init {
         isFocusable = true
         preferredSize = Dimension(JBUI.scale(300), JBUI.scale(34))
@@ -46,19 +47,19 @@ class AgentSegment(
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1 || e.isPopupTrigger) return
+                focusRing.pointerPressed()
                 indexAt(e.x)?.let { select(targets[it]) }
                 requestFocusInWindow()
             }
-        })
-        addFocusListener(object : FocusListener {
-            override fun focusGained(e: FocusEvent) = repaint()
-            override fun focusLost(e: FocusEvent) = repaint()
         })
         listOf(KeyEvent.VK_LEFT to -1, KeyEvent.VK_RIGHT to 1).forEach { (key, step) ->
             val id = "imux.agentSegment.move$step"
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
             actionMap.put(id, object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent) = move(step)
+                override fun actionPerformed(e: ActionEvent) {
+                    focusRing.keyboardUsed()
+                    move(step)
+                }
             })
         }
         refreshAccessibleName()
@@ -103,7 +104,7 @@ class AgentSegment(
             val outer = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
             g2.color = UIUtil.getTextFieldBackground()
             g2.fill(outer)
-            g2.color = if (isFocusOwner) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
+            g2.color = if (focusRing.shown) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
             g2.draw(outer)
             val pad = JBUI.scale(3)
             val w = cellWidth()
