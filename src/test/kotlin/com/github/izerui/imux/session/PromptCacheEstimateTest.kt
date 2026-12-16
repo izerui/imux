@@ -375,6 +375,37 @@ class PromptCacheEstimateTest {
         assertTrue("一次读完要有估算，否则比较没有意义", whole.estimate() != null)
         assertEquals(whole.estimate(), resumed.estimate())
         assertEquals(whole.context(transcript), resumed.context(transcript))
+        Files.deleteIfExists(transcript)
+    }
+
+    /** 和上面一样，但还要求一次读完的上下文占比不为空：占比也由前半段的状态决定时才比得出漏复制。 */
+    private fun assertCopyMidwayKeepsContext(agent: AgentType, first: List<String>, rest: List<String>) {
+        val transcript = Files.createTempFile("ledger", ".jsonl")
+        val whole = CacheLedger(agent).apply { (first + rest).forEach(::accept) }
+        val resumed = CacheLedger(agent).apply { first.forEach(::accept) }.copy().apply { rest.forEach(::accept) }
+        assertTrue("一次读完要有上下文占比，否则比较没有意义", whole.context(transcript) != null)
+        assertEquals(whole.estimate(), resumed.estimate())
+        assertEquals(whole.context(transcript), resumed.context(transcript))
+        Files.deleteIfExists(transcript)
+    }
+
+    /**
+     * 后半段只放不会改写本家状态的行（Claude 的子代理请求、Codex 换模型但还没请求），
+     * 最终的估算与占比全由前半段的状态决定：本家状态漏复制任何一个字段都会对不上。
+     */
+    @Test fun `Claude 与 Codex 的账本状态在复制后保留到续读结束`() {
+        assertCopyMidwayKeepsContext(
+            AgentType.CLAUDE,
+            listOf(claude("2026-12-15T10:00:00Z", oneHour = 300),
+                """{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-15T10:00:30Z","compactMetadata":{"postTokens":50}}"""),
+            listOf(claude("2026-12-15T10:01:00Z", sidechain = true)),
+        )
+        assertCopyMidwayKeepsContext(
+            AgentType.CODEX,
+            listOf(codexTurn("2026-12-15T09:59:00Z", "gpt-5.6"),
+                """{"timestamp":"2026-12-15T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100},"last_token_usage":{"total_tokens":100},"model_context_window":200000}}}"""),
+            listOf(codexTurn("2026-12-15T10:02:00Z", "gpt-4o")),
+        )
     }
 
     @Test fun `每家的账本读到一半复制后接着读，与一次读完结果相同`() {

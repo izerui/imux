@@ -63,7 +63,7 @@ internal object ClaudeReportFactsFormat : ReportFactsFormat {
     override fun failures(root: JsonObject): Collection<String> = claudeFailures(root)
 }
 
-/** Codex 的 apply_patch 记录里拿不到能和失败结果对上的调用 id，编辑一律按成功算。 */
+/** Codex 目前没把编辑与 `*_call_output` 的结果按 `call_id` 配对，编辑一律按成功算（与拆分前相同）。 */
 internal object CodexReportFactsFormat : ReportFactsFormat {
     override fun edits(root: JsonObject): List<Pair<String?, String>> = codexEdits(root).map { null to it }
 
