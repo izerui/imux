@@ -1,0 +1,59 @@
+package com.github.izerui.imux.model
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 能力开关对三家的取值必须与替换前的点名判断逐一相同：写错一家，那一家的界面或注入就会变样。
+ */
+class AgentCapabilitiesTest {
+    @Test
+    fun `三家的缓存保温开关只对 Claude 打开`() {
+        assertTrue(AgentType.CLAUDE.supportsCacheKeepalive)
+        assertFalse(AgentType.CODEX.supportsCacheKeepalive)
+        assertFalse(AgentType.PI.supportsCacheKeepalive)
+    }
+
+    @Test
+    fun `三家的审查菜单开关只对 Codex 打开`() {
+        assertFalse(AgentType.CLAUDE.hasReviewMenu)
+        assertTrue(AgentType.CODEX.hasReviewMenu)
+        assertFalse(AgentType.PI.hasReviewMenu)
+    }
+
+    @Test
+    fun `三家的手机答复权限开关只对 Claude 打开`() {
+        assertTrue(AgentType.CLAUDE.answersPermissionsFromPhone)
+        assertFalse(AgentType.CODEX.answersPermissionsFromPhone)
+        assertFalse(AgentType.PI.answersPermissionsFromPhone)
+    }
+
+    @Test
+    fun `三家的设置文件钩子开关只对 Claude 打开`() {
+        assertTrue(AgentType.CLAUDE.hooksViaSettings)
+        assertFalse(AgentType.CODEX.hooksViaSettings)
+        assertFalse(AgentType.PI.hooksViaSettings)
+    }
+
+    @Test
+    fun `三家的扩展脚本登记服务开关只对 Pi 打开`() {
+        assertFalse(AgentType.CLAUDE.mcpViaExtension)
+        assertFalse(AgentType.CODEX.mcpViaExtension)
+        assertTrue(AgentType.PI.mcpViaExtension)
+    }
+
+    @Test
+    fun `三家的状态上报通道开关只对 Pi 打开`() {
+        assertFalse(AgentType.CLAUDE.hasSessionReportChannel)
+        assertFalse(AgentType.CODEX.hasSessionReportChannel)
+        assertTrue(AgentType.PI.hasSessionReportChannel)
+    }
+
+    @Test
+    fun `三家的等待输入检测开关只对 Codex 打开`() {
+        assertFalse(AgentType.CLAUDE.detectsInputWaiting)
+        assertTrue(AgentType.CODEX.detectsInputWaiting)
+        assertFalse(AgentType.PI.detectsInputWaiting)
+    }
+}

@@ -36,9 +36,51 @@ enum class AgentType(
      * 平台原生路径就能正确定位，见 [com.github.izerui.imux.launch.launchEnvironment]。
      */
     val needsImeCompositionOverlay: Boolean = false,
+    // 以下能力开关故意不给默认值：新增智能体时编译器逼着它对每一项表态，
+    // 不会悄悄落进某一家的分支。上层代码看开关，不写「是不是某一家」。
+    /** imux 的会话保温（按钮、mod、倒计时续期）。现在只有 Claude。 */
+    val supportsCacheKeepalive: Boolean,
+    /** 有能从手机作答的审查菜单（Codex 的 `/review`）。现在只有 Codex。 */
+    val hasReviewMenu: Boolean,
+    /** 手机能答复权限确认。现在只有 Claude。 */
+    val answersPermissionsFromPhone: Boolean,
+    /** 经 `--settings` 注入 http 钩子（生命周期、权限请求）。现在只有 Claude。 */
+    val hooksViaSettings: Boolean,
+    /** imux 的 MCP 服务要靠扩展脚本登记，不能用启动参数直接带。现在只有 Pi。 */
+    val mcpViaExtension: Boolean,
+    /** 有扩展主动上报会话状态（能力清单、轮次收口）。现在只有 Pi。 */
+    val hasSessionReportChannel: Boolean,
+    /** 需要从屏幕检测「等待用户输入」。现在只有 Codex。 */
+    val detectsInputWaiting: Boolean,
 ) {
-    CLAUDE("Claude Code", "Claude", "claude", "Anthropic", hasRuntimeStatusFile = true),
-    CODEX("Codex", "Codex", "codex", "OpenAI", needsImeCompositionOverlay = true),
+    CLAUDE(
+        "Claude Code",
+        "Claude",
+        "claude",
+        "Anthropic",
+        hasRuntimeStatusFile = true,
+        supportsCacheKeepalive = true,
+        hasReviewMenu = false,
+        answersPermissionsFromPhone = true,
+        hooksViaSettings = true,
+        mcpViaExtension = false,
+        hasSessionReportChannel = false,
+        detectsInputWaiting = false,
+    ),
+    CODEX(
+        "Codex",
+        "Codex",
+        "codex",
+        "OpenAI",
+        needsImeCompositionOverlay = true,
+        supportsCacheKeepalive = false,
+        hasReviewMenu = true,
+        answersPermissionsFromPhone = false,
+        hooksViaSettings = false,
+        mcpViaExtension = false,
+        hasSessionReportChannel = false,
+        detectsInputWaiting = true,
+    ),
     PI(
         "Pi",
         "Pi",
@@ -46,6 +88,13 @@ enum class AgentType(
         "Earendil Works",
         preassignsSessionId = true,
         needsImeCompositionOverlay = true,
+        supportsCacheKeepalive = false,
+        hasReviewMenu = false,
+        answersPermissionsFromPhone = false,
+        hooksViaSettings = false,
+        mcpViaExtension = true,
+        hasSessionReportChannel = true,
+        detectsInputWaiting = false,
     ),
 }
 
