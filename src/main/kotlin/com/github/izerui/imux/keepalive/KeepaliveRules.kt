@@ -168,13 +168,16 @@ internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now:
         }
         is KeepaliveEvent.Ask -> forSession(event.sessionId).copy(modLoaded = true)
             .let { if (event.tier != null) it.copy(tier = event.tier) else it }.touched(event.at)
-        // 续的结果只认当前会话、当前前缀的：续的过程中清空、切换了会话，或压缩、换了模型（last 已清掉），那次续的是旧前缀。
-        is KeepaliveEvent.Result -> if (sessionId == null || event.sessionId != sessionId || last == null) this else {
+        // 续的结果只认当前会话、当前前缀的：续的过程中清空、切换了会话，或压缩、换了模型（last 已清掉），那次续的是旧前缀；
+        // 续的请求早于缓存最后被用到的时刻（之后又有请求，例如压缩后又过了一轮），它的结果也不再说明什么。
+        is KeepaliveEvent.Result -> if (sessionId == null || event.sessionId != sessionId || last == null || event.at.isBefore(last)) this else {
             val t = this
+            // 已经关着（例如续的过程中用户点了关）：不再写停止原因，悬停仍按关着前的样子说。
+            fun KeepaliveTab.stop(reason: String) = if (until != null) off(reason) else this
             when (event.outcome) {
                 "warmed" -> t.touched(event.at).copy(lostStreak = 0)
-                "lost" -> t.touched(event.at).copy(lostStreak = t.lostStreak + 1).let { if (it.lostStreak >= 2) it.off("relay").copy(lostStreak = 0) else it }
-                else -> t.off("failed")
+                "lost" -> t.touched(event.at).copy(lostStreak = t.lostStreak + 1).let { if (it.lostStreak >= 2) it.stop("relay").copy(lostStreak = 0) else it }
+                else -> t.stop("failed")
             }
         }
         is KeepaliveEvent.Ended -> when (event.reason) {

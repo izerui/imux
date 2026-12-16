@@ -250,6 +250,23 @@ class KeepaliveRulesTest {
     }
 
     @Test
+    fun `续的结果早于缓存最后被用到的时刻（之后有更新的请求，如压缩后又过了一轮）：不算`() {
+        val compacted = ready.enabled(Duration.ofMinutes(30), env, at(10)).onEvent(KeepaliveEvent.Ended("s", "compact"), env, at(20))
+        val next = compacted.onEvent(KeepaliveEvent.Turn("s", at(30), five), autoEnv, at(31))
+        assertEquals("压缩后这一轮照常自动开", next, next.onEvent(KeepaliveEvent.Result("s", "failed", at(15)), autoEnv, at(32)))
+        assertEquals(next, next.onEvent(KeepaliveEvent.Result("s", "lost", at(15)), autoEnv, at(32)))
+    }
+
+    @Test
+    fun `续的过程中用户点关：迟到的失败结果不改成停止原因，仍显示手动关过`() {
+        val closed = ready.enabled(Duration.ofMinutes(30), env, at(10)).disabled()
+        val tab = closed.onEvent(KeepaliveEvent.Result("s", "failed", at(270)), env, at(271))
+        assertEquals(KeepaliveView.Off(stopReason = null, closedByUser = true), keepaliveView(tab, env, at(272)))
+        val twice = closed.copy(lostStreak = 1).onEvent(KeepaliveEvent.Result("s", "lost", at(270)), env, at(271))
+        assertEquals("第二次缓存已丢失也一样", KeepaliveView.Off(stopReason = null, closedByUser = true), keepaliveView(twice, env, at(272)))
+    }
+
+    @Test
     fun `续失败：关着，写保温请求失败`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
         val tab = on.onEvent(KeepaliveEvent.Result("s", "failed", at(270)), env, at(271))
@@ -324,9 +341,13 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `回复里截止已过或已关时不会让 mod 续`() {
+    fun `回复里截止已过、已关或缓存已过期时不会让 mod 续`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
-        assertFalse(keepaliveReply(keepaliveSettle(on, env, at(295)), env, at(295), asking = true).warm)
+        val shortOn = on.copy(until = at(280))
+        assertFalse("截止已过", keepaliveReply(keepaliveSettle(shortOn, env, at(280)), env, at(280), asking = true).warm)
+        assertFalse("已关", keepaliveReply(on.disabled(), env, at(280), asking = true).warm)
+        assertFalse("缓存已过期", keepaliveReply(keepaliveSettle(on, env, at(295)), env, at(295), asking = true).warm)
+        assertTrue("对照：都没有时到点会续", keepaliveReply(on, env, at(280), asking = true).warm)
     }
 
     // ---- 4.1 按钮看到的状态

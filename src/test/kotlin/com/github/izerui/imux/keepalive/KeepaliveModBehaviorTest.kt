@@ -137,6 +137,45 @@ class KeepaliveModBehaviorTest {
     }
 
     @Test
+    fun `生成超过该续的时刻：回的时刻已过时不空转，等这次请求结束再问`() {
+        assertEquals(
+            """2
+[[2000,true],[2000,true],[2000,false]]""",
+            run(
+                """
+                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
+                  : ev.event === "ask" && ev.busy ? { wakeAt: ev.at + 270000, warm: false }
+                  : { wakeAt: null, warm: false };
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
+                now = 2000; s = await step();
+                await advanceTo(290000);
+                report(posts.filter(p => p.event === "ask").length);
+                now = 291000; await s.finish(usage(300));
+                report(posts.filter(p => p.event === "ask").map(p => [p.at, p.busy === true]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `一轮结束时没有请求在进行：被打断的请求即使没收尾，之后到点也照常续`() {
+        assertEquals(
+            """[271000]""",
+            run(
+                """
+                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                now = 100000; const dropped = await step();
+                await complete();
+                await advanceTo(271000);
+                report(forks);
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `续的回复回来时又开始生成了：这次不续，等这次请求结束再问`() {
         assertEquals(
             """[]
@@ -211,15 +250,63 @@ class KeepaliveModBehaviorTest {
     }
 
     @Test
-    fun `回复坏掉或请求失败时不排定时`() {
+    fun `联系不上 imux（回复坏掉、请求出错、非 2xx）时每 30 秒重发，最长到最后一次请求后 1 小时`() {
         assertEquals(
-            """[]""",
+            """[[120,1000,3571000],[120,1000,3571000],[120,1000,3571000]]""",
             run(
                 """
-                reply = () => "not json";
+                const seen = [];
+                for (const bad of ["not json", new Error("connection refused"), { status: 500 }]) {
+                  const times = [];
+                  reply = (ev) => { if (ev.event === "turn") { times.push(now); return bad; } return { wakeAt: null, warm: false }; };
+                  now = 0;
+                  await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                  await advance(2 * 3600000);
+                  seen.push([times.length, times[0], times[times.length - 1]]);
+                  await end("prompt_input_exit", "s1");
+                }
+                report(seen);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `问的时候联系不上：30 秒后再问，联系上了照常续`() {
+        assertEquals(
+            """[271000,301000]
+[301000]""",
+            run(
+                """
+                let fail = true;
+                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
+                  : ev.event === "ask" ? (fail ? (fail = false, new Error("busy ide")) : { wakeAt: null, warm: true })
+                  : { wakeAt: null, warm: false };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
                 await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                await advance(600000);
-                report(posts.filter(p => p.event === "ask"));
+                await advanceTo(400000);
+                report(asks); report(forks);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `报结果时联系不上：30 秒后重报这次结果，不再多续一次`() {
+        assertEquals(
+            """[271000]
+[[271000,"warmed"],[271000,"warmed"]]""",
+            run(
+                """
+                let fail = true;
+                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
+                  : ev.event === "ask" ? { wakeAt: null, warm: true }
+                  : ev.event === "result" ? (fail ? (fail = false, { status: 503 }) : { wakeAt: null, warm: false })
+                  : { wakeAt: null, warm: false };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                await advanceTo(400000);
+                report(forks); report(posts.filter(p => p.event === "result").map(p => [p.at, p.outcome]));
                 """,
             ),
         )
@@ -372,6 +459,8 @@ class KeepaliveModBehaviorTest {
                   posts.push(ev);
                   if (ev.event === "ask") asks.push(now);
                   const r = reply(ev);
+                  if (r instanceof Error) throw r;
+                  if (r && typeof r.status === "number") return { ok: r.status >= 200 && r.status < 300, status: r.status, text: "" };
                   return { ok: true, status: 200, text: typeof r === "string" ? r : JSON.stringify(r) };
                 },
               },

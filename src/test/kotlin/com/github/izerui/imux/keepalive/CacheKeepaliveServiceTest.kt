@@ -42,14 +42,17 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `空闲压缩按工程记：一个标签报到时读到的，其他标签同样适用`() {
+    fun `空闲压缩按工程记：读到一次，每个标签都按它判断`() {
         val service = CacheKeepaliveService { null }
-        service.launched("b", null, t0)
-        service.onMod("b", event("""{"event":"hello","sessionId":"x"}"""), at(1))
-        service.onMod("b", parseKeepaliveEvent(json("""{"event":"turn","sessionId":"x","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view("b", running = true, now = at(3)))
+        for (tab in listOf("b", "c")) {
+            service.launched(tab, null, t0)
+            service.onMod(tab, event("""{"event":"hello","sessionId":"$tab"}"""), at(1))
+            service.onMod(tab, parseKeepaliveEvent(json("""{"event":"turn","sessionId":"$tab","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
+            assertEquals(tab, KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view(tab, running = true, now = at(3)))
+        }
         service.setIdleCompaction(false)
-        assertEquals(KeepaliveView.Off(null, false), service.view("b", running = true, now = at(3)))
+        assertEquals("b", KeepaliveView.Off(null, false), service.view("b", running = true, now = at(3)))
+        assertEquals("c", KeepaliveView.Off(null, false), service.view("c", running = true, now = at(3)))
     }
 
     @Test
@@ -70,6 +73,8 @@ class CacheKeepaliveServiceTest {
         service.launched("a", null, t0)
         service.closed("a")
         service.view("a", running = true, now = at(1))
+        service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(1), at(1))
+        assertNull("每秒刷新读到档位也不记", service.tier("a"))
         assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", turn(atSeconds = 1), at(2)))
         assertTrue("没有重建", service.needsTier("a", "s"))
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), service.view("a", running = true, now = at(3)))

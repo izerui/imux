@@ -16,7 +16,7 @@ export function outcomeOf({ cacheRead, promptTokens, answered }) {
 }
 
 /**
- * imux 的回复：`{"wakeAt": 毫秒数或 null, "warm": true/false}`。读不到、不是 JSON、字段不对，一律返回 null（不再问，等下一轮结束）。
+ * imux 的回复：`{"wakeAt": 毫秒数或 null, "warm": true/false}`。读不到、不是 JSON、字段不对，一律返回 null（算联系不上，30 秒后重发）。
  */
 export function parseReply(text) {
   if (typeof text !== "string") return null;

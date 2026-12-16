@@ -16,17 +16,19 @@ const PROMPT =
 
 /** 主对话最后一次请求：发出时刻、前缀 Token。 */
 let anchor = null;
-/** 正在进行的主对话请求数（模型在生成）。 */
-let generating = 0;
-/** 正在进行的主对话请求的发出时刻。 */
-let inflightAt = 0;
+/** 正在进行的主对话请求（模型在生成），值是发出时刻。一轮结束时清空：被打断的请求即使没收尾也不会一直算「在生成」。 */
+const inflight = new Map();
 /** imux 说续时模型又在生成了：这次请求结束马上再问。 */
 let pendingAsk = false;
 let timer = undefined;
 /** 定时编号：每次重排或取消都换新的，过期的回调和过期的问询核对不上就作废。 */
 let generation = 0;
 
-/** 向 imux 报一件事，返回它的回复；没有地址、请求失败、非 2xx、回复坏掉一律返回 null（不再问）。 */
+/** 联系不上 imux 时隔多久重发、最长重发到最后一次请求后多久（缓存最长活 1 小时）。 */
+const RETRY_MS = 30000;
+const RETRY_LIMIT_MS = 3600000;
+
+/** 向 imux 报一件事，返回它的回复；没有地址、请求失败、非 2xx、回复坏掉一律返回 null（联系不上，见 [armRetry]）。 */
 async function post($, event) {
   const url = await $.env.get("IMUX_SESSION_URL");
   const token = await $.env.get("IMUX_SESSION_TOKEN");
@@ -52,20 +54,50 @@ function cancel() {
   timer = undefined;
 }
 
-/** 按回复排下一次来问；回复没有时刻就不排。 */
-async function arm($, reply) {
+/** 按回复排下一次来问；回复没有时刻就不排。联系不上（reply 为 null）时 30 秒后重发 [retry] 这份报告，没给就重新来问。 */
+async function arm($, reply, retry) {
   cancel();
-  if (!reply || reply.wakeAt === null) return;
+  if (reply === null) return armRetry($, retry);
+  if (reply.wakeAt === null) return;
   const mine = generation;
   const now = await $.clock.now();
   if (mine !== generation) return;
   timer = $.clock.after(Math.max(0, reply.wakeAt - now), () => void wake($, mine));
 }
 
+/**
+ * 联系不上 imux（IDE 卡住、请求出错）：30 秒后重发，免得 imux 那边还显示保温中、实际已没人来问。
+ * 最长重发到最后一次请求后 1 小时：那之后缓存不可能还活着。还没有请求过（没有可续的）就不重发。
+ */
+async function armRetry($, retry) {
+  const current = anchor;
+  if (!current) return;
+  const mine = generation;
+  const now = await $.clock.now();
+  if (mine !== generation) return;
+  if (now + RETRY_MS >= current.at + RETRY_LIMIT_MS) return;
+  timer = $.clock.after(RETRY_MS, () => void (retry ? resend($, retry, mine) : wake($, mine)));
+}
+
+async function resend($, event, mine) {
+  if (mine !== generation) return;
+  timer = undefined;
+  const reply = await post($, event);
+  if (mine !== generation) return;
+  return arm($, reply, event);
+}
+
+/** 进行中最晚发出的那次主对话请求的时刻。 */
+function inflightAt() {
+  let at = 0;
+  for (const sentAt of inflight.values()) at = Math.max(at, sentAt);
+  return at;
+}
+
 async function wake($, mine) {
   if (mine !== generation) return;
   timer = undefined;
-  if (generating > 0) return busy($);
+  if (inflight.size > 0) return busy($);
   await ask($);
 }
 
@@ -74,8 +106,17 @@ async function busy($) {
   const current = anchor;
   if (!current) return;
   const mine = generation;
-  const reply = await post($, { event: "ask", at: inflightAt, promptTokens: current.promptTokens, busy: true });
+  const reply = await post($, { event: "ask", at: inflightAt(), promptTokens: current.promptTokens, busy: true });
   if (mine !== generation) return;
+  // 回的时刻已经过了（这次生成比该续的时刻还长）：不空转，等这次请求结束马上再问。
+  if (reply && reply.wakeAt !== null && reply.wakeAt <= (await $.clock.now())) {
+    if (mine !== generation) return;
+    if (inflight.size > 0) {
+      pendingAsk = true;
+      return;
+    }
+    return ask($);
+  }
   return arm($, reply);
 }
 
@@ -91,12 +132,13 @@ async function ask($) {
   const reply = await post($, { event: "ask", at: current.at, promptTokens: current.promptTokens, sessionId });
   if (mine !== generation) return;
   if (!reply || !reply.warm) return arm($, reply);
+  // 先取时刻再看在不在生成，两者之间不再有等待：判断完马上发 fork。
+  const sentAt = await $.clock.now();
   // 回复回来时模型又在生成了：这次不续，等这次请求结束再问。
-  if (generating > 0) {
+  if (inflight.size > 0) {
     pendingAsk = true;
     return;
   }
-  const sentAt = await $.clock.now();
   let result;
   try {
     result = await $.model.fork({ prompt: PROMPT });
@@ -109,9 +151,11 @@ async function ask($) {
     promptTokens: current.promptTokens,
     answered: result?.isAnswered === true,
   });
-  const after = await post($, { event: "result", outcome, at: sentAt, sessionId });
+  const report = { event: "result", outcome, at: sentAt, sessionId };
+  const after = await post($, report);
   if (mine !== generation) return;
-  return arm($, after);
+  // 联系不上就重报这次结果（不重新来问，免得多续一次）。
+  return arm($, after, report);
 }
 
 /** 会话结束、压缩、换模型：报给 imux，停止来问。 */
@@ -124,20 +168,21 @@ async function ended($, reason, sessionId) {
 
 async function* onStep($, e, next) {
   if (e.agentId !== undefined) return yield* next(e);
-  // 先记下「在生成」再做别的：这之后到点的定时一律等这次请求结束。
-  generating += 1;
+  // 先记下「在生成」再做别的：这之后到点的定时一律等这次请求结束。发出时刻取到之前先按最后一次请求算。
+  const token = {};
+  inflight.set(token, anchor?.at ?? 0);
   let result;
   try {
     // 缓存从请求发出时开始计时：在请求前取时刻。
     const sentAt = await $.clock.now();
-    inflightAt = sentAt;
+    if (inflight.has(token)) inflight.set(token, sentAt);
     result = yield* next(e);
     const promptTokens = promptTokensOf(result?.usage);
     if (promptTokens > 0) anchor = { at: sentAt, promptTokens };
   } finally {
-    generating -= 1;
+    inflight.delete(token);
     // imux 说续时正在生成：请求一结束马上再问（不等它，免得耽误下一步）。
-    if (generating === 0 && pendingAsk) {
+    if (inflight.size === 0 && pendingAsk) {
       pendingAsk = false;
       void ask($);
     }
@@ -156,8 +201,13 @@ export const register = (on) => {
   on("turn.step", onStep);
   on("turn.complete", async ($, e, next) => {
     const answer = await next(e);
-    if (e.agentId === undefined && anchor) {
-      await arm($, await post($, { event: "turn", at: anchor.at, promptTokens: anchor.promptTokens }));
+    if (e.agentId !== undefined) return answer;
+    // 一轮结束时主对话没有请求在进行；等着再问的交给下面这一轮的报告（imux 回的时刻已到就马上来问）。
+    inflight.clear();
+    pendingAsk = false;
+    if (anchor) {
+      const report = { event: "turn", at: anchor.at, promptTokens: anchor.promptTokens };
+      await arm($, await post($, report), report);
     }
     return answer;
   });
