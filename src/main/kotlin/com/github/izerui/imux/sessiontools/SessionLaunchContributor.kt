@@ -24,7 +24,7 @@ class SessionLaunchContributor : CatalogLaunchContributor {
             listOf(TerminalMcpServer("imux_session", url, "IMUX_SESSION_TOKEN")),
             mapOf("IMUX_SESSION_URL" to url, "IMUX_SESSION_TOKEN" to token),
             listOfNotNull(script),
-            claudeSettings = if (agentType == AgentType.CLAUDE) progressHookSettings(url) else null,
+            claudeSettings = if (agentType.hooksViaSettings) progressHookSettings(url) else null,
             guidance = setOf(com.github.izerui.imux.settings.GuidanceCapability.TURN_PROGRESS),
         ) { service.revoke(token) }
     }

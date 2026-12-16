@@ -23,7 +23,7 @@ class MobileLaunchContributor : CatalogLaunchContributor {
         val token = service.register(project.basePath ?: System.getProperty("user.home"), tabId)
         val url = "http://127.0.0.1:$port$MOBILE_MCP_PATH"
         // Claude 经 --settings 注入 PermissionRequest 等 hook，令牌同样从环境变量带进请求头
-        val hooked = agentType == AgentType.CLAUDE
+        val hooked = agentType.hooksViaSettings
         val router = BridgeHub.getInstance().router
         return TerminalLaunchContribution(
             listOf(TerminalMcpServer("imux_mobile", url, "IMUX_MOBILE_TOKEN")),
