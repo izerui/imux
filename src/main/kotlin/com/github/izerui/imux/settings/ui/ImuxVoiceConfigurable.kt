@@ -125,6 +125,10 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                             ImuxBundle.message("voice.settings.hover.button.comment"),
                             maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                         )
+                    // 拖到哪里是在终端里直接拖的，立即生效、不经「应用」；放回原处也一样立即生效（按钮右键菜单里也有）
+                    link(ImuxBundle.message("voice.settings.hover.button.reset")) {
+                        settings.update { it.withHoverButtonPosition(null) }
+                    }
                 }
                 row(ImuxBundle.message("voice.settings.shortcut.label")) {
                     link(ImuxBundle.message("voice.settings.shortcut.configure")) {

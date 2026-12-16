@@ -5,6 +5,7 @@ import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.terminal.HoverShortcut
 import com.github.izerui.imux.terminal.SessionTool
+import com.github.izerui.imux.terminal.ShortcutPosition
 import com.github.izerui.imux.terminal.ToolState
 import com.github.izerui.imux.terminal.ToolVisibility
 import com.github.izerui.imux.voice.VoiceState
@@ -19,6 +20,9 @@ internal class VoiceSessionTool(
     private val text: (String) -> String = { ImuxBundle.message(it) },
     /** 设置里「在终端里显示大麦克风按钮」（已含「这个系统支不支持听写」）。 */
     private val hoverButton: () -> Boolean = { true },
+    /** 大麦克风按钮的位置（设置里存的，所有终端共用）与保存它的地方。 */
+    private val hoverPosition: () -> ShortcutPosition? = { null },
+    private val moveHoverButton: (ShortcutPosition?) -> Unit = {},
 ) : SessionTool, ToolVisibility, HoverShortcut {
     /** 功能关闭时不占位；录音相关状态下始终显示，保证用户能停止。 */
     override fun visible(): Boolean = currentState().inSession || enabled()
@@ -48,6 +52,10 @@ internal class VoiceSessionTool(
 
     /** 这个会话正在录音（含启动中、收尾中）时大按钮一直显示，随时点得到「停止」。 */
     override fun shortcutPinned(): Boolean = currentState().inSession
+
+    override fun shortcutPosition(): ShortcutPosition? = hoverPosition()
+
+    override fun moveShortcut(position: ShortcutPosition?) = moveHoverButton(position)
 
     override fun perform(anchor: JComponent) {
         if (state().enabled) toggle()

@@ -3,6 +3,7 @@ package com.github.izerui.imux.terminal
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.ui.ScreenUtil
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -25,14 +26,37 @@ internal interface TipWindow {
     fun close()
 }
 
-/** [above] 为 true 时说明出现在按钮上方（终端底部的大按钮：下方空间少，被屏幕边缘挤回来会盖住鼠标，鼠标一被盖就算离开终端）。 */
-internal fun platformTipWindow(above: Boolean = false): TipWindow =
+/**
+ * 说明放在按钮上方还是下方（返回相对按钮左上角的纵向位置）：先看偏好的一边放不放得下，放不下换另一边，两边都放不下按偏好。
+ * 说明绝不能被屏幕边缘挤回来盖住按钮：盖住鼠标时平台会当作鼠标离开了终端，终端里的大按钮随之藏起、说明关掉、按钮又出来，来回闪。
+ * 大按钮能拖到终端任何地方，哪一边有空间只能显示时按屏幕算。
+ */
+internal fun tipOffsetY(ownerTopOnScreen: Int, ownerHeight: Int, tipHeight: Int, screen: java.awt.Rectangle, preferAbove: Boolean): Int {
+    val gap = JBUI.scale(4)
+    val above = -(tipHeight + gap)
+    val below = ownerHeight + gap
+    val fitsAbove = ownerTopOnScreen + above >= screen.y
+    val fitsBelow = ownerTopOnScreen + below + tipHeight <= screen.y + screen.height
+    return when {
+        preferAbove && fitsAbove -> above
+        !preferAbove && fitsBelow -> below
+        fitsAbove -> above
+        fitsBelow -> below
+        preferAbove -> above
+        else -> below
+    }
+}
+
+/** [preferAbove] 为 true 时说明优先放在按钮上方（终端里的大按钮默认在底部，下方空间少），放不下再放下方，见 [tipOffsetY]。 */
+internal fun platformTipWindow(preferAbove: Boolean = false): TipWindow =
     object : TipWindow {
         private var popup: JBPopup? = null
 
         override val isVisible get() = popup?.isVisible == true
 
         override fun show(content: JComponent, owner: JComponent) {
+            // 等弹出的这段时间里按钮可能已不在屏幕上（切走了标签）：不在屏幕上就不弹，也取不到它在屏幕上的位置（取了会抛异常）
+            if (!owner.isShowing) return
             val created =
                 JBPopupFactory.getInstance()
                     .createComponentPopupBuilder(content, null)
@@ -44,7 +68,8 @@ internal fun platformTipWindow(above: Boolean = false): TipWindow =
                     .setCancelKeyEnabled(true)
                     .createPopup()
             popup = created
-            val y = if (above) -(content.preferredSize.height + JBUI.scale(4)) else owner.height + JBUI.scale(4)
+            val top = owner.locationOnScreen
+            val y = tipOffsetY(top.y, owner.height, content.preferredSize.height, ScreenUtil.getScreenRectangle(top), preferAbove)
             created.show(RelativePoint(owner, Point(0, y)))
         }
 

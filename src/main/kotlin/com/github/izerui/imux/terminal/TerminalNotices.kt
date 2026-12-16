@@ -196,7 +196,8 @@ interface SessionTool {
 }
 
 /**
- * 常用的按钮在终端正文底部正中另放一个大号副本（[HoverShortcutButton]），鼠标在终端里时显示，点它与点图标组里的按钮相同。
+ * 常用的按钮在终端正文里另放一个大号副本（[HoverShortcutButton]），鼠标在终端里时显示，点它与点图标组里的按钮相同。
+ * 默认在底部正中，用户可以拖到别处；位置由功能自己保存（所有终端共用一份）。
  * 一个标签只放一个，取图标组里最前面声明了它的那个。
  */
 interface HoverShortcut {
@@ -205,7 +206,19 @@ interface HoverShortcut {
 
     /** 鼠标不在终端里也一直显示（例如正在录音，要让人随时点得到「停止」）。 */
     fun shortcutPinned(): Boolean
+
+    /** 用户拖到的位置；null 是默认位置。 */
+    fun shortcutPosition(): ShortcutPosition?
+
+    /** 用户拖完松手（[position]）或选了恢复默认位置（null）。 */
+    fun moveShortcut(position: ShortcutPosition?)
 }
+
+/**
+ * 大按钮的位置：按钮中心在可放区域里的横、纵比例（0～1）。存比例不存像素：终端变大变小、分屏、换显示器后仍在大致同一处，
+ * 不会跑到看不见的地方。
+ */
+data class ShortcutPosition(val x: Double, val y: Double)
 
 /** 功能可以让自己在图标组里完全不占位（例如总开关关闭），而不是只显示一个禁用图标。 */
 interface ToolVisibility {

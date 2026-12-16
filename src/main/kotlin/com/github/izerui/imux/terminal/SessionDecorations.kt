@@ -118,6 +118,12 @@ internal class GuardedSessionTool(
             override fun shortcutEnabled() = guard("shortcutEnabled") { shortcut.shortcutEnabled() } ?: false
 
             override fun shortcutPinned() = guard("shortcutPinned") { shortcut.shortcutPinned() } ?: false
+
+            override fun shortcutPosition() = guard("shortcutPosition") { shortcut.shortcutPosition() }
+
+            override fun moveShortcut(position: ShortcutPosition?) {
+                guard("moveShortcut") { shortcut.moveShortcut(position) }
+            }
         }
     }
 

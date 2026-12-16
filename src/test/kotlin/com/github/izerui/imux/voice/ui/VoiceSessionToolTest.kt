@@ -107,4 +107,13 @@ class VoiceSessionToolTest {
         on = false
         assertFalse(tool.shortcutEnabled())
     }
+
+    @Test
+    fun `大麦克风按钮的位置读写都交给设置`() {
+        var saved: com.github.izerui.imux.terminal.ShortcutPosition? = com.github.izerui.imux.terminal.ShortcutPosition(0.2, 0.3)
+        val tool = VoiceSessionTool({ VoiceState.IDLE }, { true }, {}, { it }, hoverPosition = { saved }, moveHoverButton = { saved = it })
+        assertEquals(com.github.izerui.imux.terminal.ShortcutPosition(0.2, 0.3), tool.shortcutPosition())
+        tool.moveShortcut(null)
+        org.junit.Assert.assertNull("恢复默认位置", saved)
+    }
 }

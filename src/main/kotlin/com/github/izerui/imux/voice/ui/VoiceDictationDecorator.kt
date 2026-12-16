@@ -45,6 +45,8 @@ class VoiceDictationDecorator : SessionDecorator {
             toggle = { controller.toggle(VoiceTarget(project, file)) },
             // 这个系统不支持听写（Linux）时不放一个点了也用不了的大按钮；右上角的小麦克风照旧，点了会说明原因
             hoverButton = { dictationSupportedOnThisPlatform && VoiceSettings.getInstance().state.hoverButton },
+            hoverPosition = { VoiceSettings.getInstance().state.hoverButtonPosition() },
+            moveHoverButton = { position -> VoiceSettings.getInstance().update { it.withHoverButtonPosition(position) } },
         )
     }
 }

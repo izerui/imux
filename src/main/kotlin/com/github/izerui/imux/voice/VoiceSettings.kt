@@ -50,7 +50,9 @@ class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(V
  * @param autoSubmitDelaySeconds 自动发送前等待多久没有新句子，留出补充、改口的时间；0 表示不等待，识别出一句就放进并回车。
  * @param stopAfterSend 保留旧配置键；界面上的「持续听写」取反绑定。默认发送后停止，自动发送与手动回车都适用。
  * @param lastWorkingVersion 上次成功识别所用的搜狗版本，用于检测其升级后提示。
- * @param hoverButton 鼠标进终端时在底部正中显示大麦克风按钮；默认开启。
+ * @param hoverButton 鼠标进终端时显示大麦克风按钮；默认开启。
+ * @param hoverButtonX 大麦克风按钮被拖到的位置（中心在终端可放区域里的横向比例 0～1）；负数是没拖过、用默认位置（底部正中）。
+ * @param hoverButtonY 同上，纵向比例。两个都在 0～1 才算拖过。
  */
 data class VoiceSettingsState(
     // XML 持久化会跳过未标注的 final 字段；保留不可变状态，并显式声明原有配置键。
@@ -63,4 +65,14 @@ data class VoiceSettingsState(
     @field:OptionTag @JvmField val language: String = "zh-cmn-Hans-CN",
     @field:OptionTag @JvmField val lastWorkingVersion: String = "",
     @field:OptionTag @JvmField val hoverButton: Boolean = true,
-)
+    @field:OptionTag @JvmField val hoverButtonX: Double = -1.0,
+    @field:OptionTag @JvmField val hoverButtonY: Double = -1.0,
+) {
+    /** 大麦克风按钮被拖到的位置；没拖过（或存的值不像样）时为 null，用默认位置。 */
+    fun hoverButtonPosition(): com.github.izerui.imux.terminal.ShortcutPosition? =
+        if (hoverButtonX in 0.0..1.0 && hoverButtonY in 0.0..1.0) com.github.izerui.imux.terminal.ShortcutPosition(hoverButtonX, hoverButtonY) else null
+
+    /** 记下拖到的位置；null 是恢复默认位置。 */
+    fun withHoverButtonPosition(position: com.github.izerui.imux.terminal.ShortcutPosition?): VoiceSettingsState =
+        copy(hoverButtonX = position?.x ?: -1.0, hoverButtonY = position?.y ?: -1.0)
+}

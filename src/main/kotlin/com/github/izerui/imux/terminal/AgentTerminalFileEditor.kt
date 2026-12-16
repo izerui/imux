@@ -172,7 +172,7 @@ class AgentTerminalFileEditor(
 
             override fun mouseReleased(event: EditorMouseEvent) {
                 toolStrip?.component?.isVisible = true
-                hoverShortcut?.dragging(false)
+                hoverShortcut?.selectingText(false)
             }
         }
 
@@ -181,12 +181,12 @@ class AgentTerminalFileEditor(
         object : EditorMouseMotionListener {
             override fun mouseDragged(event: EditorMouseEvent) {
                 toolStrip?.component?.isVisible = false
-                hoverShortcut?.dragging(true)
+                hoverShortcut?.selectingText(true)
             }
 
             // 不按键地移动：不在拖选（大按钮的拖选状态只看最近一次鼠标事件）
             override fun mouseMoved(event: EditorMouseEvent) {
-                hoverShortcut?.dragging(false)
+                hoverShortcut?.selectingText(false)
             }
         }
     private var activeModelJob: Job? = null
@@ -457,14 +457,16 @@ class AgentTerminalFileEditor(
             // 悬停卡片压在图标组与轨迹面板之上，位置由导航器自己摆
             add(navigatorPreview)
             setLayer(navigatorPreview, JLayeredPane.POPUP_LAYER)
+            // 展开的轨迹卡片是用户主动打开来看的，压在大按钮之上（大按钮又在听写条之上，所以卡片也盖住听写条重叠的那一角）
             add(trailOverlay.card)
-            setLayer(trailOverlay.card, JLayeredPane.PALETTE_LAYER)
+            setLayer(trailOverlay.card, JLayeredPane.PALETTE_LAYER + 3)
             add(toolStrip.component)
             setLayer(toolStrip.component, JLayeredPane.PALETTE_LAYER)
-            // 同层里排在最后，压在图标组、轨迹卡片之下：展开的卡片盖住它，不会被它挡住
+            // 大按钮在提示条、听写条、「回到底部」箭头之上：用户把它拖到和它们重叠的地方时照样点得到；
+            // 展开的轨迹卡片（PALETTE_LAYER + 3）和提问导航的悬停卡片（POPUP_LAYER）在它上面
             if (hoverShortcut != null) {
                 add(hoverShortcut)
-                setLayer(hoverShortcut, JLayeredPane.PALETTE_LAYER)
+                setLayer(hoverShortcut, JLayeredPane.PALETTE_LAYER + 2)
             }
             // 提示条压在提问导航横线之上
             add(notices)
@@ -532,13 +534,13 @@ class AgentTerminalFileEditor(
                     )
                     trailOverlay.layout(width, height, rightReserve, stripY + strip.height)
 
-                    // 大按钮在底部正中，压在「回到底部」那一行之上（那一行整行都算按钮，放进去会被它挡住点不到）；
-                    // 听写条出来时跟着上移（y 已扣掉它的高度）。终端很矮时不压到图标组上。
+                    // 大按钮可放在终端里除右侧提问导航横线以外的任何地方。默认位置让出的底部高度按「听写条出现时」算
+                    // （一行听写条＋「回到底部」那一行和它下面的间距），而不是按听写条此刻在不在算：录音开始、结束都不挪动它。
                     if (hoverShortcut != null) {
-                        val size = hoverShortcut.preferredSize
-                        val top = stripY + strip.height + margin
-                        val shortcutY = (y - margin - size.height).coerceAtLeast(top).coerceAtMost((height - size.height).coerceAtLeast(0))
-                        hoverShortcut.setBounds(((width - size.width) / 2).coerceAtLeast(0), shortcutY, size.width, size.height)
+                        val shortcutArea = java.awt.Rectangle(margin, margin, (width - rightReserve - margin * 2).coerceAtLeast(0), (height - margin * 2).coerceAtLeast(0))
+                        // 右上角图标组（连同一圈间距）不让放：大按钮压上去会挡住那排小按钮
+                        val toolStripKeepOut = java.awt.Rectangle(toolStrip.component.bounds).apply { grow(margin, margin) }
+                        hoverShortcut.place(shortcutArea, JBUI.scale(NOTICE_HEIGHT) + toolbarHeight + JBUI.scale(12), toolStripKeepOut)
                     }
                 }
             }

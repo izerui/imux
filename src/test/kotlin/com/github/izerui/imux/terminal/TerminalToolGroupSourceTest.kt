@@ -148,10 +148,24 @@ class TerminalToolGroupSourceTest {
         assertTrue("离开时藏起", create.contains("override fun mouseExited(component: java.awt.Component) = hoverShortcut.terminalExited()"))
         assertFalse("不能再靠终端文字区的进出判断", editor.normalized.contains("override fun mouseExited(event: EditorMouseEvent)"))
         val n = editor.normalized
-        assertTrue("拖着移动算拖选", n.contains("override fun mouseDragged(event: EditorMouseEvent) { toolStrip?.component?.isVisible = false hoverShortcut?.dragging(true) }"))
-        assertTrue("不按键地移动就不算（拖选中途切走窗口收不到松开时靠它恢复）", n.contains("override fun mouseMoved(event: EditorMouseEvent) { hoverShortcut?.dragging(false) }"))
-        assertTrue("松开不算", n.contains("toolStrip?.component?.isVisible = true hoverShortcut?.dragging(false)"))
-        assertTrue("大按钮在「回到底部」那一行之上", create.contains("(y - margin - size.height)"))
-        assertTrue("大按钮左右居中", create.contains("((width - size.width) / 2)"))
+        assertTrue("拖着移动算拖选", n.contains("override fun mouseDragged(event: EditorMouseEvent) { toolStrip?.component?.isVisible = false hoverShortcut?.selectingText(true) }"))
+        assertTrue("不按键地移动就不算（拖选中途切走窗口收不到松开时靠它恢复）", n.contains("override fun mouseMoved(event: EditorMouseEvent) { hoverShortcut?.selectingText(false) }"))
+        assertTrue("松开不算", n.contains("toolStrip?.component?.isVisible = true hoverShortcut?.selectingText(false)"))
+    }
+
+    /**
+     * 录音一开始底部冒出听写条，曾经把大按钮往上挤，正要点停止时点了个空。摆放必须只看终端大小和用户拖到的位置：
+     * 默认位置按「听写条出现时」让出底部高度，而不是按听写条此刻的高度；大按钮在听写条、提示条之上，拖到和它们重叠处也点得到。
+     */
+    @Test
+    fun `大麦克风按钮的位置不随听写条挪动，默认位置按听写条出现时让出底部，压在听写条和提示条之上、在轨迹卡片之下，并让开右上角图标组`() {
+        val create = editor.bodyAfter("private fun createEditorComponent()", '{')
+        // 整句比对：让出的高度只由这三项组成，没有听写条此刻的高度
+        assertTrue("按一行听写条＋「回到底部」那一行和间距让出底部", create.contains("hoverShortcut.place(shortcutArea, JBUI.scale(NOTICE_HEIGHT) + toolbarHeight + JBUI.scale(12), toolStripKeepOut)"))
+        assertTrue("右上角图标组连同一圈间距不让放", create.contains("val toolStripKeepOut = java.awt.Rectangle(toolStrip.component.bounds).apply { grow(margin, margin) }"))
+        val area = create.substring(create.indexOf("val shortcutArea"), create.indexOf("hoverShortcut.place("))
+        assertFalse("可放区域不能用听写条此刻的高度", area.contains("voiceHeight"))
+        assertTrue("在听写条、提示条（PALETTE_LAYER + 1）之上", create.contains("setLayer(hoverShortcut, JLayeredPane.PALETTE_LAYER + 2)"))
+        assertTrue("展开的轨迹卡片在大按钮之上", create.contains("setLayer(trailOverlay.card, JLayeredPane.PALETTE_LAYER + 3)"))
     }
 }
