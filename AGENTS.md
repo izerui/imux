@@ -16,7 +16,7 @@
 
 - **入口**：会话面板（双击、右键）、标签右上角图标组、终端右键菜单、消息导航横线、设置页（Settings → Tools → Imux）。一个功能有几个入口，就要改几个；只修好其中一个，不算修好这个功能。
 - **说话就能触发**：用户能在对话里、手机上直接说出来的能力（结对开关、审查一次、发文件到手机……），要通过 `imux_session` / `imux_mobile` 的 MCP 工具提供，不能只挂在菜单上。
-- **三个 CLI**：Claude Code、Codex、Pi，每个都要有明确结论，哪怕结论是「不支持」，也要在代码或文档里写清楚。三者的能力差别（hook、`--settings`、扩展、会话文件格式）见 `AgentCommand.kt`、`TurnSignalParser.kt`。各家能力的有无优先看 `AgentType` 上的能力开关（`supportsCacheKeepalive`、`mcpViaExtension` 等）；新增按智能体区分的逻辑时加开关，不要写 `== AgentType.X`（已替换过的文件由 `CapabilityCallSitesSourceTest` 钉住剩余数量；它只扫这些文件、只认 `== / != AgentType.X` 写法，别处新写的点名判断它拦不住，靠审查把关）。
+- **三个 CLI**：Claude Code、Codex、Pi，每个都要有明确结论，哪怕结论是「不支持」，也要在代码或文档里写清楚。三者的能力差别（hook、`--settings`、扩展、会话文件格式）见 `AgentCommand.kt`、`TurnSignalParser.kt`。各家能力的有无优先看 `AgentType` 上的能力开关（`supportsCacheKeepalive`、`mcpViaExtension` 等）；新增按智能体区分的逻辑时加开关，不要写 `== AgentType.X`（已替换过的文件由 `CapabilityCallSitesSourceTest` 钉住剩余数量；它只扫这些文件、只认 `== / != AgentType.X` 写法，别处新写的点名判断它拦不住，靠审查把关）。各家会话记录格式的差异在各用途的 `XxxFormat.forAgent` 里（`UsageFormat`、`CacheRecordFormat`、`TokenUsageFormat`、`ConversationRecordFormat`、`ReportFactsFormat`、`TranscriptDecoders`），新增读记录的逻辑加到对应 Format，不在上层按家分支（`TranscriptFormatSourceTest` 钉住这些文件里点名的次数）。
 - **手机桥接**：这个改动手机上能不能看到、能不能操作，手机上要不要收到消息，都按上面的「手机桥接约定」逐条核对。
 - **三个平台**：macOS、Linux、Windows 的进程探测和命令行方言不一样（`ProcessProbes`、`ProcLinuxProbe`、`WindowsTabPidFile`、PowerShell 引号），涉及进程、路径和命令拼接时，三个平台都要过一遍。
 - **多语言**：用户能看到的文案，`src/main/resources/messages/` 下全部语言文件都要同步；提示词类资源（如 `clarification/*.en.md` 与 `*.zh.md`）也要成对修改。

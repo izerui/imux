@@ -118,17 +118,19 @@
 
 做法：每个用途定义"要得到什么结果"，每家一个实现，把现有函数里属于这一家的那段**原样挪过去**，规则一条不改。
 
-| 用途 | 现在的代码 | 现有测试 |
-|---|---|---|
-| 用量与工具调用统计 | `SessionUsage.parseUsage` | 19 |
-| 缓存估算 | `PromptCacheEstimate` | 35 |
-| Token 账本 | `TokenUsageLedger` | 16 |
-| 会话正文（标题、汇总等用） | `SessionTranscript` | **0，迁移前先补** |
-| 消息导航 | `NavigationTranscriptIndex` | 13 |
-| 手机转发 | `TranscriptDecoders`（已是每家一个实现） | 22 |
-| 标题生成 | `SessionTitleRegenerator` | 29 |
-| 汇总报告 | `TranscriptFacts` | 12 |
-| 结对进度（工具调用识别） | `PeerCoordinator`、`PeerProgress` | 16 + |
+| 用途 | 阶段二后的接口（每家一个 object） | 原来的代码 | 现有测试 |
+|---|---|---|---|
+| 用量与工具调用统计 | `UsageFormat`（`SessionUsage.kt`） | `SessionUsage.parseUsage` 等 | 19 |
+| 缓存估算 | `CacheRecordFormat` + 每家账本状态（`PromptCacheEstimate.kt`） | `CacheLedger` / `requestOf` | 35 |
+| Token 账本 | `TokenUsageFormat`（`TokenUsageLedger.kt`） | `TokenUsageLedger.refresh` | 16 |
+| 会话正文、消息导航的树结构、结对的工具调用识别 | `ConversationRecordFormat`（`ConversationRecordFormat.kt`） | `SessionTranscript`、`NavigationTranscriptIndex`、`PeerCoordinator.isToolCallRecord` | 间接覆盖较多；阶段二补了三家特例的直接测试 |
+| 手机转发 | `TranscriptDecoders`（阶段二之前已是每家一个实现） | — | 22 |
+| 汇总报告 | `ReportFactsFormat`（`TranscriptFacts.kt`） | `transcriptFacts` | 12 |
+
+阶段二探查后移出的三项（不是读会话记录）：
+- 标题生成 `SessionTitleRegenerator`：拼命令、读写标题存储——归阶段三（后台调用）/阶段四（会话库）；它读记录只经 `SessionTranscript`。
+- 结对进度 `PeerProgress`、一次性任务事件 `OneShotAgentEvents`：解析 CLI 标准输出事件流——归阶段三。
+- `TokenUsageLedger.tokenUsageRoots`（各家会话目录在哪）：目录布局——归阶段四。
 
 适配器对外暴露"这一家的各用途读取器"。新智能体逐个实现；某用途它给不出（例如没有缓存信息），就返回"不支持"。
 
