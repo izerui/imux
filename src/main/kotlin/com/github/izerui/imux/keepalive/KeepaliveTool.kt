@@ -14,6 +14,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.ide.DataManager
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import java.time.Duration
 import java.time.Instant
@@ -24,22 +25,24 @@ import javax.swing.JComponent
 
 /** 保温按钮下拉里的一项。 */
 internal sealed interface KeepaliveMenuItem {
-    data class Start(val duration: Duration) : KeepaliveMenuItem
-    data class Extend(val duration: Duration) : KeepaliveMenuItem
+    /** 选这个保温时长；[checked] 是这个会话当前的时长（保温中的，或暂停后会恢复的）。 */
+    data class Choose(val span: Duration, val checked: Boolean) : KeepaliveMenuItem
     data object Off : KeepaliveMenuItem
 }
 
-/** 下拉的内容：关着时列当前档位的时长；保温中只列比剩余更长的「延长到 …」，再加「关闭保温」；不能开时没有选项。 */
-internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?, now: Instant): List<KeepaliveMenuItem> {
-    val options = tier?.let(::keepaliveOptions).orEmpty()
-    return when (view) {
-        is KeepaliveView.Blocked -> emptyList()
-        is KeepaliveView.Off -> options.map { KeepaliveMenuItem.Start(it) }
-        is KeepaliveView.On -> {
-            val left = Duration.between(now, view.until)
-            options.filter { it > left }.map { KeepaliveMenuItem.Extend(it) } + KeepaliveMenuItem.Off
-        }
+/**
+ * 下拉的内容：列比当前缓存档位更长的时长（[keepaliveOptions]；第一轮还没读到档位时按 5 分钟档列），当前时长打勾；
+ * 保温中末尾加「关闭保温」；不能选时没有选项。选任何一项都是「从现在起保温这么久，之后每轮顺延」，没有单独的「延长」。
+ */
+internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List<KeepaliveMenuItem> {
+    val options = keepaliveOptions(tier ?: KeepaliveTier.FIVE_MINUTES)
+    val current = when (view) {
+        is KeepaliveView.Blocked -> return emptyList()
+        is KeepaliveView.On -> view.span
+        is KeepaliveView.Off -> view.resumeSpan
     }
+    val choices = options.map { KeepaliveMenuItem.Choose(it, checked = it == current) }
+    return if (view is KeepaliveView.On) choices + KeepaliveMenuItem.Off else choices
 }
 
 /** 按钮此刻的样子（方案第 4.1 节）：保温中绿色写剩余时间；关着只有图标；不能开置灰写原因。 */
@@ -81,12 +84,16 @@ private fun stoppedLine(reason: String, message: PairMessages): String =
     message("keepalive.status.stopped", listOf(message("keepalive.reason.$reason", emptyList())))
 
 /**
- * 一句状态：保温中「保温中，至 18:30」（自动开的写「自动保温中，至 18:30」）；停止过「保温已停止：原因」；
- * 手动关过「这个会话已手动关闭，不再自动保温」；别的情况 null。小表悬停说明也用它。
+ * 状态说明：保温中「每轮结束后保温 30 分钟，至 18:30」；关着时依次写停止原因「保温已停止：原因」、手动关过「这个会话已手动关闭，
+ * 不再自动保温」、有保温时长时「每轮结束后保温 30 分钟，下一轮结束后开始」（各占一行）；都没有时 null。小表悬停说明也用它。
  */
 internal fun keepaliveStatusLine(view: KeepaliveView, zone: ZoneId, message: PairMessages = pluginMessages): String? = when (view) {
-    is KeepaliveView.On -> message(if (view.auto) "keepalive.status.auto" else "keepalive.status.on", listOf(LocalTime.ofInstant(view.until, zone).format(CLOCK)))
-    is KeepaliveView.Off -> view.stopReason?.let { stoppedLine(it, message) } ?: message("keepalive.status.closedByUser", emptyList()).takeIf { view.closedByUser }
+    is KeepaliveView.On -> message("keepalive.status.on", listOf(spanText(view.span, message), LocalTime.ofInstant(view.until, zone).format(CLOCK)))
+    is KeepaliveView.Off -> listOfNotNull(
+        view.stopReason?.let { stoppedLine(it, message) },
+        message("keepalive.status.closedByUser", emptyList()).takeIf { view.closedByUser },
+        view.resumeSpan?.let { message("keepalive.status.waiting", listOf(spanText(it, message))) },
+    ).joinToString("\n").ifEmpty { null }
     is KeepaliveView.Blocked -> view.stopReason?.let { stoppedLine(it, message) }
 }
 
@@ -100,9 +107,11 @@ private fun remainingText(left: Duration): String {
 }
 
 /** 下拉里时长的写法：15 分钟、1 小时。 */
-internal fun durationText(duration: Duration): String =
-    if (duration.toMinutes() < 60) ImuxBundle.message("keepalive.duration.minutes", duration.toMinutes())
-    else ImuxBundle.message("keepalive.duration.hours", duration.toHours())
+internal fun durationText(duration: Duration): String = spanText(duration, pluginMessages)
+
+private fun spanText(duration: Duration, message: PairMessages): String =
+    if (duration.toMinutes() < 60) message("keepalive.duration.minutes", listOf(duration.toMinutes()))
+    else message("keepalive.duration.hours", listOf(duration.toHours()))
 
 /**
  * 图标组里的保温按钮（只有 Claude 标签有）。[view]、[tier] 由编辑器每次刷新时现取（按标签 id）；选了时长调 [enable]，关闭调 [disable]。
@@ -116,26 +125,29 @@ internal class KeepaliveTool(
     override fun state(): ToolState = keepaliveToolState(view(), Instant.now())
 
     override fun perform(anchor: JComponent) {
-        val items = keepaliveMenuItems(view(), tier(), Instant.now())
+        val items = keepaliveMenuItems(view(), tier())
         if (items.isEmpty()) return
         val group = DefaultActionGroup()
         group.add(Separator.create(ImuxBundle.message("keepalive.description")))
         for (item in items) {
-            val text = when (item) {
-                is KeepaliveMenuItem.Start -> ImuxBundle.message("keepalive.menu.start", durationText(item.duration))
-                is KeepaliveMenuItem.Extend -> ImuxBundle.message("keepalive.menu.extend", durationText(item.duration))
-                KeepaliveMenuItem.Off -> ImuxBundle.message("keepalive.menu.off")
-            }
-            if (item == KeepaliveMenuItem.Off) group.addSeparator()
-            group.add(object : DumbAwareAction(text) {
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            when (item) {
+                // 打勾的是这个会话当前的保温时长；选任何一项都从现在起按它保温，之后每轮顺延。
+                is KeepaliveMenuItem.Choose -> group.add(object : DumbAwareToggleAction(ImuxBundle.message("keepalive.menu.start", durationText(item.span))) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
-                override fun actionPerformed(e: AnActionEvent) = when (item) {
-                    is KeepaliveMenuItem.Start -> enable(item.duration)
-                    is KeepaliveMenuItem.Extend -> enable(item.duration)
-                    KeepaliveMenuItem.Off -> disable()
+                    override fun isSelected(e: AnActionEvent) = item.checked
+
+                    override fun setSelected(e: AnActionEvent, state: Boolean) = enable(item.span)
+                })
+                KeepaliveMenuItem.Off -> {
+                    group.addSeparator()
+                    group.add(object : DumbAwareAction(ImuxBundle.message("keepalive.menu.off")) {
+                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                        override fun actionPerformed(e: AnActionEvent) = disable()
+                    })
                 }
-            })
+            }
         }
         JBPopupFactory.getInstance()
             .createActionGroupPopup(null, group, DataManager.getInstance().getDataContext(anchor), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, false)

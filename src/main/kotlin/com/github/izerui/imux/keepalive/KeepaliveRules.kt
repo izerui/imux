@@ -23,9 +23,9 @@ internal data class KeepaliveTab(
     val last: Instant? = null,
     /** 保温到几点；null 是关着。 */
     val until: Instant? = null,
-    /** 这次保温是每轮结束自动开的。 */
-    val auto: Boolean = false,
-    /** 这个会话里用户手动关过：不再自动开，直到手动再开。 */
+    /** 这个会话里选的保温时长；没选过为 null，用设置里的默认值（见 [keepaliveSpan]）。 */
+    val chosen: Duration? = null,
+    /** 这个会话里用户点了关：没有保温时长，直到再选一个。 */
     val closedByUser: Boolean = false,
     /** 上次停止的原因（expired、failed、relay、compact、model）；下一轮结束或再次打开时清掉。 */
     val stopReason: String? = null,
@@ -43,7 +43,7 @@ internal data class KeepaliveEnv(
     val running: Boolean,
     /** Claude Code 的空闲自动压缩开着（按工程）。 */
     val idleCompaction: Boolean,
-    /** 设置里自动保温的时长；关着为 null。 */
+    /** 设置里的默认保温时长（会话里没选过时用它）；设置里关着为 null。 */
     val auto: Duration?,
 )
 
@@ -77,8 +77,13 @@ internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean)
 
 /** 按钮看到的状态。 */
 internal sealed interface KeepaliveView {
-    data class On(val until: Instant, val auto: Boolean) : KeepaliveView
-    data class Off(val stopReason: String?, val closedByUser: Boolean) : KeepaliveView
+    /** 保温中：到 [until]，每轮结束后保温 [span]。 */
+    data class On(val until: Instant, val span: Duration) : KeepaliveView
+    /**
+     * 关着（含暂时没有可续的缓存）。[resumeSpan]：这个会话的保温时长，下一轮结束后按它开始或恢复（还没开始过、闲置到点暂停、
+     * 因故停止的都一样）；没有时长时为 null。
+     */
+    data class Off(val stopReason: String?, val closedByUser: Boolean, val resumeSpan: Duration? = null) : KeepaliveView
     data class Blocked(val block: KeepaliveBlock, val stopReason: String?) : KeepaliveView
 }
 
@@ -93,7 +98,15 @@ private fun KeepaliveTab.expiresAt(): Instant? = last?.plus((tier ?: KeepaliveTi
 
 private fun KeepaliveTab.touched(at: Instant?): KeepaliveTab = if (at == null || last?.isAfter(at) == true) this else copy(last = at)
 
-private fun KeepaliveTab.off(reason: String?): KeepaliveTab = copy(until = null, auto = false, stopReason = reason ?: stopReason)
+/** 关掉这次保温；会话的保温时长保留，下一轮结束时照常顺延。 */
+private fun KeepaliveTab.off(reason: String?): KeepaliveTab = copy(until = null, stopReason = reason ?: stopReason)
+
+/**
+ * 这个会话的保温时长：会话里选过的，没选过用设置里的默认值；点了关、或时长不比缓存档位更长（例如默认 30 分钟遇上 1 小时档）时为 null。
+ * 每轮结束、到点暂停后的恢复都只看它。
+ */
+internal fun keepaliveSpan(tab: KeepaliveTab, env: KeepaliveEnv): Duration? =
+    if (tab.closedByUser) null else (tab.chosen ?: env.auto)?.takeIf { keepaliveSpanUseful(it, tab.tier) }
 
 /** 换会话（`/clear`、`/resume`、退出）：只留这次启动的信息。 */
 private fun KeepaliveTab.sessionReset(): KeepaliveTab = KeepaliveTab(warmer = warmer, modLoaded = modLoaded, launchedAt = launchedAt, sawRequest = sawRequest)
@@ -120,13 +133,16 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
 private fun KeepaliveBlock.persistent(): Boolean =
     this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.IdleCompaction
 
-/** 按时间和条件收尾：到截止、缓存过期、自动保温被设置关掉、变得不能开，都关掉。每次读写状态前先调用。 */
+/**
+ * 按时间和条件收尾：到截止（闲置太久，暂停到下一轮）、没有保温时长了（设置里关掉了默认值而会话没选过，或档位变得比时长还长）、
+ * 缓存过期、变得不能开，都关掉。每次读写状态前先调用。
+ */
 internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val until = tab.until ?: return tab
     val block = keepaliveBlock(tab, env, now)
     return when {
         !now.isBefore(until) -> tab.off(null)
-        tab.auto && env.auto == null -> tab.off(null)
+        keepaliveSpan(tab, env) == null -> tab.off(null)
         block == KeepaliveBlock.NoCache && tab.last != null -> tab.off("expired")
         block != null -> tab.off(null)
         else -> tab
@@ -140,15 +156,21 @@ internal fun keepaliveLaunched(warmer: String?, now: Instant): KeepaliveTab = Ke
 internal fun KeepaliveTab.withTier(tier: KeepaliveTier, lastRequest: Instant?): KeepaliveTab =
     copy(tier = tier, sawRequest = sawRequest || (lastRequest != null && launchedAt != null && lastRequest.isAfter(launchedAt)))
 
-/** 用户点开，选了 [duration]。不能开时不变。 */
+/**
+ * 用户选了保温时长 [duration]：成为这个会话的时长（可长可短，选哪个就是哪个）。随时能选，一轮还没结束也行：
+ * 现在就能续时从现在起保温这么久；暂时没有可续的缓存（例如第一轮还没结束）时只记下时长，这一轮结束后按它开始。
+ * 持久不能开（终端没运行、别的保温插件、插件没加载、空闲压缩）时不变。
+ */
 internal fun KeepaliveTab.enabled(duration: Duration, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val tab = keepaliveSettle(this, env, now)
-    if (keepaliveBlock(tab, env, now) != null) return tab
-    return tab.copy(until = now.plus(duration), auto = false, closedByUser = false, stopReason = null)
+    val block = keepaliveBlock(tab, env, now)
+    if (block != null && block != KeepaliveBlock.NoCache) return tab
+    val chosen = tab.copy(chosen = duration, closedByUser = false, stopReason = null)
+    return if (block == null) chosen.copy(until = now.plus(duration)) else chosen
 }
 
-/** 用户点关：这个会话里不再自动开。 */
-internal fun KeepaliveTab.disabled(): KeepaliveTab = copy(until = null, auto = false, closedByUser = true, stopReason = null)
+/** 用户点关：这个会话没有保温时长了，下一轮也不再开，直到再选一个。 */
+internal fun KeepaliveTab.disabled(): KeepaliveTab = copy(until = null, chosen = null, closedByUser = true, stopReason = null)
 
 /** mod 报来的事。 */
 internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now: Instant): KeepaliveTab {
@@ -158,12 +180,9 @@ internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now:
             var t = forSession(event.sessionId).copy(modLoaded = true).let { if (event.tier != null) it.copy(tier = event.tier) else it }
                 .touched(event.at).copy(stopReason = null)
             t = keepaliveSettle(t, env, now)
-            val auto = env.auto
-            // 自动保温只对 5 分钟档；只顺延、不缩短手动选的更长时长。手动开的被顺延后仍算手动（设置里关掉自动保温时不受影响）。
-            if (auto != null && t.tier == KeepaliveTier.FIVE_MINUTES && !t.closedByUser && keepaliveBlock(t, env, now) == null) {
-                val next = now.plus(auto)
-                if (t.until?.isBefore(next) != false) t = t.copy(until = next, auto = t.until == null || t.auto)
-            }
+            // 保温时长只有一条规则：每轮结束都从这一刻顺延（原本关着、到点暂停了的也就此恢复）。
+            val span = keepaliveSpan(t, env)
+            if (span != null && keepaliveBlock(t, env, now) == null) t = t.copy(until = now.plus(span))
             t
         }
         is KeepaliveEvent.Ask -> forSession(event.sessionId).copy(modLoaded = true)
@@ -206,7 +225,9 @@ internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, 
 
 /** 按钮看到的状态（[tab] 已收尾）。 */
 internal fun keepaliveView(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveView {
-    tab.until?.let { return KeepaliveView.On(it, tab.auto) }
-    keepaliveBlock(tab, env, now)?.let { return KeepaliveView.Blocked(it, tab.stopReason) }
-    return KeepaliveView.Off(tab.stopReason, tab.closedByUser)
+    val span = keepaliveSpan(tab, env)
+    tab.until?.let { until -> if (span != null) return KeepaliveView.On(until, span) }
+    // 暂时没有可续的缓存不妨碍选时长，按关着显示；只有持久的原因和终端没运行才不能选。
+    keepaliveBlock(tab, env, now)?.takeIf { it != KeepaliveBlock.NoCache }?.let { return KeepaliveView.Blocked(it, tab.stopReason) }
+    return KeepaliveView.Off(tab.stopReason, tab.closedByUser, resumeSpan = span)
 }

@@ -26,11 +26,16 @@ internal fun keepaliveTierOf(estimate: PromptCacheEstimate?): KeepaliveTier? = w
     else -> KeepaliveTier.FIVE_MINUTES
 }
 
-/** 下拉里的时长：1 小时档本来就能撑一小时，不给几分钟的选项。 */
-internal fun keepaliveOptions(tier: KeepaliveTier): List<Duration> = when (tier) {
-    KeepaliveTier.FIVE_MINUTES -> listOf(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2))
-    KeepaliveTier.ONE_HOUR -> listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5))
-}
+/** 保温时长的候选（最后一轮结束后再保温多久）。 */
+internal val KEEPALIVE_SPANS: List<Duration> = listOf(
+    Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5),
+)
+
+/** 保温时长比缓存本身的保留时间（档位）更长才有用；档位不知道时按 5 分钟算。 */
+internal fun keepaliveSpanUseful(span: Duration, tier: KeepaliveTier?): Boolean = span > (tier ?: KeepaliveTier.FIVE_MINUTES).ttl
+
+/** 下拉里的时长：只列比缓存档位更长的（5 分钟档六项全列，1 小时档只有 2、3、5 小时）。 */
+internal fun keepaliveOptions(tier: KeepaliveTier): List<Duration> = KEEPALIVE_SPANS.filter { keepaliveSpanUseful(it, tier) }
 
 /**
  * Claude Code 的空闲自动压缩开没开：配置目录 [home] 与项目 [cwd] 的 settings 里 `idleCompaction`，后读的覆盖先读的；都没写就是开着

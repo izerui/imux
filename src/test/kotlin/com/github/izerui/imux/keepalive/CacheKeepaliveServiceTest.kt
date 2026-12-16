@@ -29,7 +29,7 @@ class CacheKeepaliveServiceTest {
         service.onMod("a", turn(), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
         assertTrue(service.view("a", running = true, now = at(4)) is KeepaliveView.On)
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), service.view("b", running = true, now = at(4)))
+        assertEquals(KeepaliveView.Off(null, false), service.view("b", running = true, now = at(4)))
     }
 
     @Test
@@ -38,7 +38,7 @@ class CacheKeepaliveServiceTest {
         service.launched("a", "cache-warmer", t0)
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.OtherWarmer("cache-warmer"), null), service.view("a", running = true, now = t0))
         service.closed("a")
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), service.view("a", running = true, now = t0))
+        assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = t0))
     }
 
     @Test
@@ -56,13 +56,13 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `自动保温时长取自设置，设置关掉后正在自动保温的立即关掉`() {
+    fun `默认保温时长取自设置，设置关掉后按默认值保温的立即关掉`() {
         var auto: Duration? = Duration.ofMinutes(30)
         val service = CacheKeepaliveService { auto }
         service.launched("a", null, t0)
         service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
         service.onMod("a", turn(atSeconds = 1), at(2))
-        assertEquals(KeepaliveView.On(at(2).plus(Duration.ofMinutes(30)), auto = true), service.view("a", running = true, now = at(3)))
+        assertEquals(KeepaliveView.On(at(2).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), service.view("a", running = true, now = at(3)))
         auto = null
         assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = at(4)))
     }
@@ -77,7 +77,7 @@ class CacheKeepaliveServiceTest {
         assertNull("每秒刷新读到档位也不记", service.tier("a"))
         assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", turn(atSeconds = 1), at(2)))
         assertTrue("没有重建", service.needsTier("a", "s"))
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), service.view("a", running = true, now = at(3)))
+        assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = at(3)))
     }
 
     @Test
@@ -85,7 +85,7 @@ class CacheKeepaliveServiceTest {
         val service = CacheKeepaliveService { null }
         service.launched("a", null, t0)
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, t0.minusSeconds(60), at(1))
-        assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), service.view("a", running = true, now = at(2)))
+        assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Off(null, false), service.view("a", running = true, now = at(2)))
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(3), at(4))
         assertEquals("发过消息、插件却没报到", KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null), service.view("a", running = true, now = at(5)))
     }

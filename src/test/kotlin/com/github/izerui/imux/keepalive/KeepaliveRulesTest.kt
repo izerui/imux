@@ -84,26 +84,41 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `用户点开：保温中，截止为现在加时长，清掉停止原因和手动关过`() {
+    fun `用户选时长：保温中，截止为现在加时长，成为这个会话的时长，清掉停止原因和手动关过`() {
         val tab = ready.copy(stopReason = "failed", closedByUser = true).enabled(Duration.ofMinutes(30), env, at(10))
         assertEquals(at(10).plus(Duration.ofMinutes(30)), tab.until)
-        assertFalse(tab.auto)
+        assertEquals(Duration.ofMinutes(30), tab.chosen)
         assertNull(tab.stopReason)
         assertFalse(tab.closedByUser)
     }
 
     @Test
-    fun `不能开时点开不生效`() {
-        assertNull(ready.copy(last = null).enabled(Duration.ofMinutes(30), env, at(10)).until)
+    fun `一轮还没结束、暂时没有可续的缓存时也能选：只记下时长，这一轮结束后按它开始`() {
+        val firstTurn = ready.copy(last = null, tier = null)
+        val chosen = firstTurn.enabled(Duration.ofHours(1), env, at(10))
+        assertNull("现在还不能续，先不开", chosen.until)
+        assertEquals(Duration.ofHours(1), chosen.chosen)
+        assertEquals("悬停可知下一轮结束后开始", KeepaliveView.Off(null, false, resumeSpan = Duration.ofHours(1)), keepaliveView(chosen, env, at(11)))
+        val ended = chosen.onEvent(KeepaliveEvent.Turn("s", at(600), five), env, at(601))
+        assertEquals(at(601).plus(Duration.ofHours(1)), ended.until)
     }
 
     @Test
-    fun `用户点关：关着，这个会话里不再自动开`() {
+    fun `持久不能开时选时长不生效`() {
+        val tab = ready.copy(modLoaded = false, sawRequest = true).enabled(Duration.ofMinutes(30), env, at(10))
+        assertNull(tab.until)
+        assertNull(tab.chosen)
+    }
+
+    @Test
+    fun `用户点关：关着，没有保温时长，下一轮也不打开，也不显示会恢复`() {
         val tab = ready.enabled(Duration.ofMinutes(30), env, at(10)).disabled()
         assertNull(tab.until)
+        assertNull(tab.chosen)
         assertTrue(tab.closedByUser)
+        assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), keepaliveView(tab, autoEnv, at(11)))
         val next = tab.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
-        assertNull("下一轮结束也不自动开", next.until)
+        assertNull("设置里的默认值也不让它打开", next.until)
     }
 
     @Test
@@ -114,37 +129,64 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `一轮结束且设置开着、5 分钟档、没手动关过、能开：自动保温到现在加自动时长`() {
+    fun `没选过时按设置里的默认时长，从一轮结束时起保温`() {
         val tab = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
         assertEquals(at(61).plus(Duration.ofMinutes(30)), tab.until)
-        assertTrue(tab.auto)
+        assertEquals(KeepaliveView.On(at(61).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(tab, autoEnv, at(62)))
     }
 
     @Test
-    fun `一轮结束：设置关着时不自动开`() {
+    fun `一轮结束：设置里没有默认值、会话也没选过时不开`() {
         assertNull(ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), env, at(61)).until)
     }
 
     @Test
-    fun `一轮结束：1 小时档不自动开，关了空闲压缩也一样`() {
-        val tab = ready.copy(tier = hour).onEvent(KeepaliveEvent.Turn("s", at(60), hour), autoEnv.copy(idleCompaction = false), at(61))
+    fun `会话里选的时长每轮结束都从这一刻顺延`() {
+        val chosen = ready.enabled(Duration.ofHours(1), env, at(10))
+        val turn1 = chosen.onEvent(KeepaliveEvent.Turn("s", at(3000), five), env, at(3000))
+        assertEquals("设置里没有默认值也照样顺延", at(3000).plus(Duration.ofHours(1)), turn1.until)
+        val turn2 = turn1.onEvent(KeepaliveEvent.Turn("s", at(3200), five), autoEnv, at(3200))
+        assertEquals("设置里有默认值时仍按选的", at(3200).plus(Duration.ofHours(1)), turn2.until)
+    }
+
+    @Test
+    fun `会话里选的比默认值短时以选的为准`() {
+        val chosen = ready.enabled(Duration.ofMinutes(15), autoEnv, at(10))
+        val tab = chosen.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
+        assertEquals(at(61).plus(Duration.ofMinutes(15)), tab.until)
+    }
+
+    @Test
+    fun `保温中改选更短的时长：截止按现在加新时长`() {
+        val long = ready.enabled(Duration.ofHours(5), env, at(10))
+        val short = long.enabled(Duration.ofMinutes(15), env, at(20))
+        assertEquals(at(20).plus(Duration.ofMinutes(15)), short.until)
+    }
+
+    @Test
+    fun `保温时长不比档位长时不保温：1 小时档上默认 30 分钟不开，选 2 小时照常`() {
+        val hourReady = ready.copy(tier = hour)
+        val hourEnv = autoEnv.copy(idleCompaction = false)
+        assertNull("默认 30 分钟", hourReady.onEvent(KeepaliveEvent.Turn("s", at(60), hour), hourEnv, at(61)).until)
+        val chosen = hourReady.enabled(Duration.ofHours(2), hourEnv, at(10))
+        assertEquals("选 2 小时", at(61).plus(Duration.ofHours(2)), chosen.onEvent(KeepaliveEvent.Turn("s", at(60), hour), hourEnv, at(61)).until)
+    }
+
+    @Test
+    fun `选了 15 分钟后档位变成 1 小时：不保温`() {
+        val chosen = ready.enabled(Duration.ofMinutes(15), env, at(10))
+        val tab = chosen.onEvent(KeepaliveEvent.Turn("s", at(60), hour), env.copy(idleCompaction = false), at(61))
         assertNull(tab.until)
     }
 
     @Test
-    fun `一轮结束：手动开的较短保温被延长时仍算手动`() {
-        val manual = ready.enabled(Duration.ofMinutes(15), env, at(10))
-        val tab = manual.onEvent(KeepaliveEvent.Turn("s", at(600), five), autoEnv, at(601))
-        assertEquals(at(601).plus(Duration.ofMinutes(30)), tab.until)
-        assertFalse("仍算手动：设置里关掉自动保温时不受影响", tab.auto)
-    }
-
-    @Test
-    fun `一轮结束：不缩短手动选的更长时长`() {
-        val manual = ready.enabled(Duration.ofHours(2), env, at(10))
-        val tab = manual.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
-        assertEquals(manual.until, tab.until)
-        assertFalse(tab.auto)
+    fun `闲置到点暂停后下一轮结束按原时长恢复，悬停可知会恢复`() {
+        val chosen = ready.enabled(Duration.ofMinutes(15), env, at(10))
+        val paused = keepaliveSettle(chosen.copy(last = at(890)), env, at(910))
+        assertNull(paused.until)
+        assertEquals(KeepaliveView.Off(null, false, resumeSpan = Duration.ofMinutes(15)), keepaliveView(paused, env, at(911)))
+        val back = paused.onEvent(KeepaliveEvent.Turn("s", at(2000), five), env, at(2001))
+        assertEquals(at(2001).plus(Duration.ofMinutes(15)), back.until)
     }
 
     @Test
@@ -333,11 +375,19 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `设置里关掉自动保温：正在自动保温的立即关掉，手动开的不受影响`() {
-        val auto = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
-        assertNull(keepaliveSettle(auto, env, at(62)).until)
-        val manual = ready.enabled(Duration.ofMinutes(30), env, at(10))
-        assertEquals(manual.until, keepaliveSettle(manual, env, at(62)).until)
+    fun `设置里关掉默认保温：没选过的立即关掉，选过的不受影响`() {
+        val byDefault = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
+        assertNull(keepaliveSettle(byDefault, env, at(62)).until)
+        val chosen = ready.enabled(Duration.ofMinutes(30), env, at(10))
+        assertEquals(chosen.until, keepaliveSettle(chosen, env, at(62)).until)
+    }
+
+    @Test
+    fun `清空或切换会话后选过的时长不带过去`() {
+        val chosen = ready.enabled(Duration.ofHours(2), env, at(10))
+        assertNull("清空", chosen.onEvent(KeepaliveEvent.Ended("s", "clear"), env, at(20)).chosen)
+        assertNull("切换到别的会话", chosen.onEvent(KeepaliveEvent.Ended("s", "resume"), env, at(20)).chosen)
+        assertNull("一轮结束报来新会话", chosen.onEvent(KeepaliveEvent.Turn("new", at(60), five), env, at(61)).chosen)
     }
 
     @Test
@@ -353,15 +403,21 @@ class KeepaliveRulesTest {
     // ---- 4.1 按钮看到的状态
 
     @Test
-    fun `按钮状态：保温中写截止和是不是自动开的`() {
+    fun `按钮状态：保温中写截止和保温时长`() {
         val auto = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoEnv, at(61))
-        assertEquals(KeepaliveView.On(at(61).plus(Duration.ofMinutes(30)), auto = true), keepaliveView(auto, autoEnv, at(62)))
+        assertEquals(KeepaliveView.On(at(61).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(auto, autoEnv, at(62)))
     }
 
     @Test
-    fun `按钮状态：不能开写原因，刚停止的带上停止原因`() {
+    fun `按钮状态：持久不能开写原因，刚停止的带上停止原因`() {
+        val stopped = ready.copy(modLoaded = false, sawRequest = true, stopReason = "failed")
+        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, "failed"), keepaliveView(stopped, env, at(10)))
+    }
+
+    @Test
+    fun `按钮状态：缓存过期停止后按关着显示，写停止原因，仍带着会话的保温时长`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.NoCache, "expired"), keepaliveView(keepaliveSettle(on, env, at(300)), env, at(300)))
+        assertEquals(KeepaliveView.Off("expired", false, resumeSpan = Duration.ofMinutes(30)), keepaliveView(keepaliveSettle(on, env, at(300)), env, at(300)))
     }
 
     @Test

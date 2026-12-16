@@ -18,19 +18,19 @@ class KeepaliveToolTest {
     private val messages: PairMessages = { key, args -> if (args.isEmpty()) key else "$key(${args.joinToString(",")})" }
 
     @Test
-    fun `保温中：绿色，写剩余时间，悬停写截止`() {
-        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(28).plusSeconds(10)), auto = false), now, ZoneOffset.UTC, messages)
+    fun `保温中：绿色，写剩余时间，悬停写每轮结束后保温多久和截止`() {
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(28).plusSeconds(10)), Duration.ofMinutes(30)), now, ZoneOffset.UTC, messages)
         assertEquals("keepalive.tool.remaining(28:10)", state.label)
         assertTrue(state.selected)
         assertEquals(NoticeTone.SUCCESS, state.tone)
-        assertEquals("keepalive.status.on(10:28)", state.description)
+        assertEquals("keepalive.status.on(keepalive.duration.minutes(30),10:28)", state.description)
     }
 
     @Test
-    fun `保温中：自动开的悬停写自动保温，一小时以上写时分秒`() {
-        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), auto = true), now, ZoneOffset.UTC, messages)
+    fun `保温中：一小时以上写时分秒，时长按小时写`() {
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), Duration.ofHours(3)), now, ZoneOffset.UTC, messages)
         assertEquals("keepalive.tool.remaining(2:03:04)", state.label)
-        assertEquals("keepalive.status.auto(12:03)", state.description)
+        assertEquals("keepalive.status.on(keepalive.duration.hours(3),12:03)", state.description)
     }
 
     @Test
@@ -55,13 +55,24 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `关着但有保温时长：悬停写下一轮结束后开始，有停止原因时另起一行`() {
+        assertEquals(
+            "keepalive.status.waiting(keepalive.duration.minutes(30))",
+            keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), now, ZoneOffset.UTC, messages).description,
+        )
+        assertEquals(
+            "keepalive.status.stopped(keepalive.reason.expired)\nkeepalive.status.waiting(keepalive.duration.hours(2))",
+            keepaliveToolState(KeepaliveView.Off("expired", false, Duration.ofHours(2)), now, ZoneOffset.UTC, messages).description,
+        )
+    }
+
+    @Test
     fun `不能开：灰色，悬停写各自的原因`() {
         for ((block, text) in listOf(
             KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
             KeepaliveBlock.OtherWarmer("cache-warmer") to "keepalive.hint.otherWarmer(cache-warmer)",
             KeepaliveBlock.NotLoaded to "keepalive.hint.notLoaded",
             KeepaliveBlock.IdleCompaction to "keepalive.hint.idleCompaction",
-            KeepaliveBlock.NoCache to "keepalive.hint.noCache",
         )) {
             val state = keepaliveToolState(KeepaliveView.Blocked(block, null), now, ZoneOffset.UTC, messages)
             assertFalse("$block 置灰", state.enabled)
@@ -72,44 +83,54 @@ class KeepaliveToolTest {
     @Test
     fun `不能开：刚停止的另起一行写停止原因`() {
         assertEquals(
-            "keepalive.hint.noCache\nkeepalive.status.stopped(keepalive.reason.expired)",
-            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.NoCache, "expired"), now, ZoneOffset.UTC, messages).description,
+            "keepalive.hint.notLoaded\nkeepalive.status.stopped(keepalive.reason.failed)",
+            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, "failed"), now, ZoneOffset.UTC, messages).description,
         )
     }
 
     @Test
-    fun `下拉：关着时列当前档位的时长`() {
+    fun `下拉：5 分钟档列六项，当前时长打勾，保温中末尾有关闭`() {
+        val on = KeepaliveView.On(now.plus(Duration.ofMinutes(40)), Duration.ofHours(1))
         assertEquals(
-            keepaliveOptions(KeepaliveTier.FIVE_MINUTES).map { KeepaliveMenuItem.Start(it) },
-            keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.FIVE_MINUTES, now),
+            listOf(
+                KeepaliveMenuItem.Choose(Duration.ofMinutes(15), false), KeepaliveMenuItem.Choose(Duration.ofMinutes(30), false),
+                KeepaliveMenuItem.Choose(Duration.ofHours(1), true), KeepaliveMenuItem.Choose(Duration.ofHours(2), false),
+                KeepaliveMenuItem.Choose(Duration.ofHours(3), false), KeepaliveMenuItem.Choose(Duration.ofHours(5), false),
+                KeepaliveMenuItem.Off,
+            ),
+            keepaliveMenuItems(on, KeepaliveTier.FIVE_MINUTES),
         )
+    }
+
+    @Test
+    fun `下拉：1 小时档只列 2、3、5 小时`() {
         assertEquals(
-            keepaliveOptions(KeepaliveTier.ONE_HOUR).map { KeepaliveMenuItem.Start(it) },
-            keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.ONE_HOUR, now),
+            listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)).map { KeepaliveMenuItem.Choose(it, false) },
+            keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.ONE_HOUR),
         )
     }
 
     @Test
-    fun `下拉：保温中只列比剩余更长的，再加关闭`() {
-        val on = KeepaliveView.On(now.plus(Duration.ofMinutes(40)), auto = true)
-        assertEquals(
-            listOf(KeepaliveMenuItem.Extend(Duration.ofHours(1)), KeepaliveMenuItem.Extend(Duration.ofHours(2)), KeepaliveMenuItem.Off),
-            keepaliveMenuItems(on, KeepaliveTier.FIVE_MINUTES, now),
-        )
+    fun `下拉：关着时勾着会话的保温时长，没有关闭；还没读到档位时按 5 分钟档列`() {
+        val items = keepaliveMenuItems(KeepaliveView.Off(null, false, Duration.ofMinutes(15)), null)
+        assertEquals(6, items.size)
+        assertEquals(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), true), items.first())
+        assertFalse(KeepaliveMenuItem.Off in items)
     }
 
     @Test
-    fun `下拉：不能开时没有选项`() {
-        assertEquals(emptyList<KeepaliveMenuItem>(), keepaliveMenuItems(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), KeepaliveTier.FIVE_MINUTES, now))
+    fun `下拉：持久不能开时没有选项`() {
+        assertEquals(emptyList<KeepaliveMenuItem>(), keepaliveMenuItems(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null), KeepaliveTier.FIVE_MINUTES))
     }
 
     @Test
-    fun `小表悬停的状态句：保温中、停止原因、手动关过，别的情况没有`() {
-        assertEquals("keepalive.status.on(10:30)", keepaliveStatusLine(KeepaliveView.On(now.plusSeconds(1800), false), ZoneOffset.UTC, messages))
+    fun `小表悬停的状态句：保温中、停止原因、手动关过、等下一轮开始，别的情况没有`() {
+        assertEquals("keepalive.status.on(keepalive.duration.minutes(30),10:30)", keepaliveStatusLine(KeepaliveView.On(now.plusSeconds(1800), Duration.ofMinutes(30)), ZoneOffset.UTC, messages))
+        assertEquals("keepalive.status.waiting(keepalive.duration.minutes(15))", keepaliveStatusLine(KeepaliveView.Off(null, false, Duration.ofMinutes(15)), ZoneOffset.UTC, messages))
         assertEquals("keepalive.status.stopped(keepalive.reason.relay)", keepaliveStatusLine(KeepaliveView.Off("relay", false), ZoneOffset.UTC, messages))
         assertEquals("keepalive.status.closedByUser", keepaliveStatusLine(KeepaliveView.Off(null, true), ZoneOffset.UTC, messages))
         assertNull(keepaliveStatusLine(KeepaliveView.Off(null, false), ZoneOffset.UTC, messages))
-        assertNull(keepaliveStatusLine(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), ZoneOffset.UTC, messages))
+        assertNull(keepaliveStatusLine(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null), ZoneOffset.UTC, messages))
     }
 
     @Test
