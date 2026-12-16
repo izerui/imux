@@ -13,6 +13,9 @@ import org.junit.Test
  * - `SessionInfoCapabilities.kt` 1 处：认 Claude 的 `Skill` 工具名，属记录格式，阶段二；
  * - `SessionMonitor.kt` 2 处：Pi 恢复判断与 Codex 会话文件，阶段四。
  * 后续阶段处理掉一处，就把这里的数字减一。
+ *
+ * 守不住的：只扫下面列出的文件；只认 `== / != AgentType.X`，认不出 `AgentType.X == agentType`、
+ * `when (agentType) { AgentType.X -> }` 这类写法；只比数量，同一文件里删一处又加一处数量不变也测不出。
  */
 class CapabilityCallSitesSourceTest {
     private val namedComparison =
@@ -35,6 +38,8 @@ class CapabilityCallSitesSourceTest {
         assertEquals(0, remaining("terminal/TerminalHost.kt"))
         assertEquals(0, remaining("peer/PeerCoordinator.kt"))
         assertEquals(0, remaining("turn/TurnWatcher.kt"))
+        assertEquals(0, remaining("launch/IdeaMcpSupport.kt"))
+        assertEquals(0, remaining("agent/OneShotAgentCommand.kt"))
         assertEquals(7, remaining("launch/AgentCommand.kt"))
         assertEquals(1, remaining("terminal/SessionInfoCapabilities.kt"))
         assertEquals(2, remaining("monitor/SessionMonitor.kt"))

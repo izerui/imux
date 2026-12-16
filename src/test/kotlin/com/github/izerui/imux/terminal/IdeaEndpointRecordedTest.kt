@@ -11,9 +11,11 @@ import org.junit.Test
  */
 class IdeaEndpointRecordedTest {
     @Test
-    fun `三家里 Claude 与 Codex 不看扩展脚本，有端点就记`() {
+    fun `Claude 与 Codex 不看扩展脚本，有端点就记`() {
         assertTrue(ideaEndpointRecorded(AgentType.CLAUDE, ideaScriptPresent = false))
+        assertTrue(ideaEndpointRecorded(AgentType.CLAUDE, ideaScriptPresent = true))
         assertTrue(ideaEndpointRecorded(AgentType.CODEX, ideaScriptPresent = false))
+        assertTrue(ideaEndpointRecorded(AgentType.CODEX, ideaScriptPresent = true))
     }
 
     @Test

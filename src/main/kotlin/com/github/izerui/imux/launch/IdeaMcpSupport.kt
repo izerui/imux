@@ -74,7 +74,7 @@ internal fun ideaMcpAttached(
     agentType: com.github.izerui.imux.model.AgentType,
     endpoint: IdeaMcpEndpoint?,
     piScript: () -> java.nio.file.Path? = ::piIdeaMcpScript,
-): Boolean = endpoint != null && (agentType != com.github.izerui.imux.model.AgentType.PI || piScript() != null)
+): Boolean = endpoint != null && (!agentType.mcpViaExtension || piScript() != null)
 
 /**
  * 「最终回复说人话」引导词；关闭或内容为空时返回 null。

@@ -45,7 +45,7 @@ internal data class AgentMcpConfig(
                 AgentMcpConfig(
                     endpoint = endpoint,
                     guidance = configuredAgentGuidance(ideaMcpAttached(agentType, endpoint), codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR),
-                    piExtensionScript = if (agentType == AgentType.PI && endpoint != null) piIdeaMcpScript() else null,
+                    piExtensionScript = if (agentType.mcpViaExtension && endpoint != null) piIdeaMcpScript() else null,
                     codeTools = codeTools,
                 )
             } catch (e: Throwable) {
