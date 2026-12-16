@@ -143,8 +143,8 @@
 1. **阶段一：能力开关。** 只做 5.3 的替换。改动记录里除了判断条件，其他代码不变。
 2. **阶段二：记录读取按用途拆。** 先给 `SessionTranscript` 补测试钉住现状；然后按 5.4 一个用途一个用途地搬，从测试多、范围小的开始（手机转发已是现成样子，可作模板），每搬一个跑全量测试。
 3. **阶段三：启动（含工具服务与提示语）与后台调用。（已完成）** 交互启动的命令、参数、环境变量收进 `launch/AgentLaunchFormat`；一次性任务、需求澄清、结对审查的命令收进 `agent/BackgroundCommandFormat`（结对与一次性任务共用一份命令）；起标题命令收进 `session/SessionTitleFormat`（`session` 层不能引用 `agent` 层）；三处"跑完清理 Claude 临时目录"改看 `leavesScratchDirs`。入口函数签名与 `TerminalHost` 都没动。未动：contributor 的 Pi 脚本（见 5.2 阶段三结论）、两份 CLI 输出事件解析器（`AgentJsonEventParser`、`PeerJsonEventParser`，失败判定与截断规则不同，合并会改行为）、需求澄清的长连接收发协议。
-4. **阶段四：认领、轮次事件、终端操作、会话库、体检。** 先给 `ImuxTerminalSessionPort` 补测试；理清两个"会话编号预分配"概念；把剩余分支搬完，上层不再出现 `AgentType.CLAUDE/CODEX/PI` 的判断（身份外观的并列 `when` 除外）。 阶段三留下的也归这里：`preassignedSessionId`（与 `AgentType.preassignsSessionId` 含义不同）、`storedTitle` / `writeSessionTitle`（可并入 `SessionTitleFormat`）；两份事件解析器与长连接协议是否拆成每家一个实现，届时再定。
-5. **阶段五：接入 freehand。** 只写 freehand 适配器、能力开关取值、图标文案和第七节的 freehand 专属部分（注入脚本、记录格式、认领），上层不再需要改。这也是对适配层好不好用的验收：如果接 freehand 还得改上层，说明适配层漏了东西，回头补。
+4. **阶段四：认领、轮次事件、终端操作、会话库、体检。（已完成，2026-12-17）** 盘点剩余 77 处点名后按三类处理：①本来就该点名的（每家自己的会话读取器、LSP 检查器、Codex 专用的停止序列与对话类）不动；②三家列全的 `when`（停止键、轮次解析、记录格式说明、手机帮助文案、活会话探测）不动——加智能体时编译器会逼着补；③`== / != AgentType.X` 比较与「其余一律按某家」的 `else` 兜底全部消灭：新增开关 `acceptsSessionIdAtLaunch`（与 `preassignsSessionId` 分清）、`watchesSessionFileDirectly`；标题读写并入 `SessionTitleFormat`、各家会话目录并入 `TokenUsageFormat`；需求澄清长连接按 `LiveProtocol` 分派；漂移检测、LSP 状态与文案、设置页校验、保温服务改为开关或三家列全。`AgentTypeComparisonSourceTest` 全项目拦截新写的相等比较。两份 CLI 输出事件解析器仍各自维护（规则不同，合并会改行为）。
+5. **阶段五：接入 freehand。** 只写 freehand 适配器、能力开关取值、图标文案和第七节的 freehand 专属部分（注入脚本、记录格式、认领），上层不再需要改。这也是对适配层好不好用的验收：如果接 freehand 还得改上层，说明适配层漏了东西，回头补。 新增 `AgentType.FREEHAND` 后，编译器会列出所有需要表态的地方：无默认值的能力开关、各 `XxxFormat.forAgent` 工厂、三家列全的 `when`；逐一补上即可，上层不应再需要改。
 
 阶段一到四可以各自单独合入；任何一个阶段搬不动，停在上一阶段，三家始终可用。
 
