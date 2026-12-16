@@ -102,7 +102,7 @@ internal fun runOneShotAgent(
         }
         return fallbackOutput.toString().trim().ifEmpty { throw OneShotAgentException("No answer from the CLI") }
     } finally {
-        if (agentType == AgentType.CLAUDE) {
+        if (BackgroundCommandFormat.forAgent(agentType).leavesScratchDirs) {
             parser.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
     }

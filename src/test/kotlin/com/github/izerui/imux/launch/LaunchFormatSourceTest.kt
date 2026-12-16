@@ -21,5 +21,14 @@ class LaunchFormatSourceTest {
         assertEquals(3, named("launch/AgentLaunchFormat.kt"))
         // 只剩 preassignedSessionId 的两处（会话编号预分配，归阶段四）
         assertEquals(2, named("launch/AgentCommand.kt"))
+        assertEquals(3, named("agent/BackgroundCommandFormat.kt"))
+        assertEquals(0, named("agent/OneShotAgentCommand.kt"))
+        assertEquals(0, named("peer/PeerCli.kt"))
+        assertEquals(0, named("agent/OneShotAgentRunner.kt"))
+        assertEquals(3, named("session/SessionTitleFormat.kt"))
+        // storedTitle / writeSessionTitle 归阶段四（会话库）
+        assertEquals(6, named("session/SessionTitleRegenerator.kt"))
+        // 需求澄清的长连接协议（Claude stream-json、Pi RPC）不动，见计划「范围」
+        assertEquals(7, named("agent/AgentConversation.kt"))
     }
 }

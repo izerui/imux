@@ -130,7 +130,7 @@ internal class LiveAgentConversation(
         lines.offer(EndOfOutput)
         writes.shutdownNow()
         val survivors = process?.let { if (destroyAndAwait(it, exitTimeoutNanos)) emptyList() else listOf(it) }.orEmpty()
-        if (agentType == AgentType.CLAUDE) {
+        if (BackgroundCommandFormat.forAgent(agentType).leavesScratchDirs) {
             claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
         return survivors

@@ -1,5 +1,6 @@
 package com.github.izerui.imux.peer
 
+import com.github.izerui.imux.agent.BackgroundCommandFormat
 import com.github.izerui.imux.agent.removeClaudeScratchDirs
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.TerminalMcpServer
@@ -26,30 +27,9 @@ internal fun peerCliCommand(
 ): List<String> {
     val dialect = dialectOf(shell)
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, ideaMcp, ideaMcpGuidance, additionalMcpServers)
-    val cli =
-        when (agentType) {
-            AgentType.CLAUDE ->
-                listOfNotNull(
-                    "claude -p --permission-mode bypassPermissions --tools default --no-session-persistence",
-                    ideaMcpArgument,
-                    "--output-format stream-json --verbose",
-                ).joinToString(" ")
-
-            AgentType.CODEX ->
-                listOfNotNull(
-                    "codex exec --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --color never",
-                    ideaMcpArgument,
-                    "--json -C ${quote(dialect, projectPath)}",
-                ).joinToString(" ")
-
-            AgentType.PI ->
-                buildString {
-                    append("pi -p --no-session")
-                    piIdeaMcpExtension?.let { append(" -e ${quote(dialect, it.toString())}") }
-                    piPluginMcpExtension?.let { append(" -e ${quote(dialect, it.toString())}") }
-                    append(" --mode json")
-                }
-        }
+    // 与一次性任务（oneShotAgentInvocation）同一条命令，见 BackgroundCommandFormat.oneShot
+    val cli = BackgroundCommandFormat.forAgent(agentType)
+        .oneShot(dialect, projectPath, ideaMcpArgument, listOfNotNull(piIdeaMcpExtension, piPluginMcpExtension))
     val marker =
         when (dialect) {
             com.github.izerui.imux.shell.ShellDialect.POSIX ->
@@ -137,7 +117,7 @@ internal fun runPeerCli(
             }
     } finally {
         onProcess(null)
-        if (agentType == AgentType.CLAUDE) {
+        if (BackgroundCommandFormat.forAgent(agentType).leavesScratchDirs) {
             parser?.claudeSessionId?.let { id -> claudeHome()?.let { removeClaudeScratchDirs(it, id) } }
         }
     }

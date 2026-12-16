@@ -76,30 +76,8 @@ internal fun oneShotAgentInvocation(
 ): OneShotAgentInvocation {
     val dialect = dialectOf(shell)
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server))
-    val cli =
-        when (agentType) {
-            AgentType.CLAUDE ->
-                listOfNotNull(
-                    "claude -p --permission-mode bypassPermissions --tools default --no-session-persistence",
-                    ideaMcpArgument,
-                    "--output-format stream-json --verbose",
-                ).joinToString(" ")
-
-            AgentType.CODEX ->
-                listOfNotNull(
-                    "codex exec --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --color never",
-                    ideaMcpArgument,
-                    "--json -C ${quote(dialect, projectPath)}",
-                ).joinToString(" ")
-
-            AgentType.PI ->
-                buildString {
-                    append("pi -p --no-session")
-                    mcp.piExtensionScript?.let { append(" -e ${quote(dialect, it.toString())}") }
-                    mcp.codeTools?.piExtension?.let { append(" -e ${quote(dialect, it.toString())}") }
-                    append(" --mode json")
-                }
-        }
+    val cli = BackgroundCommandFormat.forAgent(agentType)
+        .oneShot(dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension))
     return shellInvocation(shell, cli, ideaMcpEnvironment(agentType, mcp.endpoint, mcp.guidance) + mcp.codeTools?.environment.orEmpty())
 }
 
@@ -119,30 +97,9 @@ internal fun conversationInvocation(
 ): OneShotAgentInvocation {
     val dialect = dialectOf(shell)
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server))
-    val cli =
-        when (agentType) {
-            AgentType.CLAUDE ->
-                listOfNotNull(
-                    "claude -p --permission-mode bypassPermissions --tools default --no-session-persistence",
-                    ideaMcpArgument,
-                    "--input-format stream-json --output-format stream-json --verbose",
-                ).joinToString(" ")
-
-            AgentType.CODEX ->
-                listOfNotNull(
-                    "codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --color never",
-                    ideaMcpArgument,
-                    "--json -C ${quote(dialect, projectPath)}",
-                    codexResumeId?.let { "resume ${quote(dialect, it)} -" },
-                ).joinToString(" ")
-
-            AgentType.PI ->
-                buildString {
-                    append("pi --mode rpc --no-session")
-                    mcp.piExtensionScript?.let { append(" -e ${quote(dialect, it.toString())}") }
-                    mcp.codeTools?.piExtension?.let { append(" -e ${quote(dialect, it.toString())}") }
-                }
-        }
+    val cli = BackgroundCommandFormat.forAgent(agentType).conversation(
+        dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension), codexResumeId,
+    )
     return shellInvocation(shell, cli, ideaMcpEnvironment(agentType, mcp.endpoint, mcp.guidance) + mcp.codeTools?.environment.orEmpty())
 }
 

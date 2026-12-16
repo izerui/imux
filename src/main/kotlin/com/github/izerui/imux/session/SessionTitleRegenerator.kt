@@ -42,22 +42,7 @@ internal fun titleGenerationCommand(
     prompt: String,
 ): List<String> {
     val dialect = dialectOf(shell)
-    val script =
-        when (agentType) {
-            AgentType.CLAUDE -> {
-                "claude -p --safe-mode --tools ${quoteNativeArgument(dialect, "", "claude")} --no-session-persistence " +
-                    quoteNativeArgument(dialect, prompt, "claude")
-            }
-
-            AgentType.CODEX -> {
-                "codex exec --ephemeral --skip-git-repo-check --sandbox read-only --color never " +
-                    "-C ${quoteNativeArgument(dialect, projectPath, "codex")} ${quoteNativeArgument(dialect, prompt, "codex")}"
-            }
-
-            AgentType.PI -> {
-                "pi -p --no-session --no-tools ${quoteNativeArgument(dialect, prompt, "pi")}"
-            }
-        }
+    val script = SessionTitleFormat.forAgent(agentType).titleGeneration(dialect, projectPath, prompt)
     return listOf(shell) + shellArgs(dialect) + script
 }
 
