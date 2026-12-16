@@ -58,6 +58,11 @@ enum class AgentType(
      * Claude 虽能指定编号，绑定仍靠它的运行态文件，所以那个只对 Pi 为真。现在 Claude、Pi 为真。
      */
     val acceptsSessionIdAtLaunch: Boolean,
+    /**
+     * 开着标签时要单独盯会话文件：续聊几天前的会话时，文件留在旧日期目录里，按目录监听看不到它的新内容。
+     * 现在只有 Codex。
+     */
+    val watchesSessionFileDirectly: Boolean,
 ) {
     CLAUDE(
         "Claude Code",
@@ -73,6 +78,7 @@ enum class AgentType(
         hasSessionReportChannel = false,
         detectsInputWaiting = false,
         acceptsSessionIdAtLaunch = true,
+        watchesSessionFileDirectly = false,
     ),
     CODEX(
         "Codex",
@@ -88,6 +94,7 @@ enum class AgentType(
         hasSessionReportChannel = false,
         detectsInputWaiting = true,
         acceptsSessionIdAtLaunch = false,
+        watchesSessionFileDirectly = true,
     ),
     PI(
         "Pi",
@@ -104,6 +111,7 @@ enum class AgentType(
         hasSessionReportChannel = true,
         detectsInputWaiting = false,
         acceptsSessionIdAtLaunch = true,
+        watchesSessionFileDirectly = false,
     ),
 }
 

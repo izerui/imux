@@ -63,4 +63,11 @@ class AgentCapabilitiesTest {
         assertFalse(AgentType.CODEX.acceptsSessionIdAtLaunch)
         assertTrue(AgentType.PI.acceptsSessionIdAtLaunch)
     }
+
+    @Test
+    fun `三家的单独盯会话文件开关只对 Codex 打开`() {
+        assertFalse(AgentType.CLAUDE.watchesSessionFileDirectly)
+        assertTrue(AgentType.CODEX.watchesSessionFileDirectly)
+        assertFalse(AgentType.PI.watchesSessionFileDirectly)
+    }
 }

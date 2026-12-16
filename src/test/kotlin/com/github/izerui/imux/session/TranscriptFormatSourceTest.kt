@@ -26,8 +26,7 @@ class TranscriptFormatSourceTest {
         assertEquals(0, named("session/NavigationTranscriptIndex.kt"))
         assertEquals(0, named("peer/PeerCoordinator.kt"))
         assertEquals(3, named("overview/report/TranscriptFacts.kt"))
-        // 工厂 3 + tokenUsageRoots 3（各家会话目录在哪，归阶段四「会话库」）
-        assertEquals(6, named("session/TokenUsageLedger.kt"))
+        assertEquals(3, named("session/TokenUsageLedger.kt"))
         assertEquals(3, named("session/PromptCacheEstimate.kt"))
         assertEquals(3, named("session/SessionUsage.kt"))
         assertEquals(0, named("terminal/SessionInfoCapabilities.kt"))

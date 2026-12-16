@@ -116,99 +116,104 @@ internal fun normalizeManualTitle(input: String): String? =
 internal fun storedTitle(
     session: AgentSession,
     homes: AgentHomes,
-): String? =
-    when (session.agentType) {
-        AgentType.CLAUDE -> {
-            null
-        }
-
-        AgentType.CODEX -> {
-            CodexThreadIndex(homes.codex, homes.codexSqlite)
-                .currentCatalog()
-                ?.titles
-                ?.get(session.id)
-                ?.takeIf(String::isNotEmpty)
-        }
-
-        AgentType.PI -> {
-            piSessionName(session.filePath)
-        }
-    }
+): String? = SessionTitleFormat.forAgent(session.agentType).storedTitle(session, homes)
 
 internal fun writeSessionTitle(
     session: AgentSession,
     title: String,
     homes: AgentHomes,
+) = SessionTitleFormat.forAgent(session.agentType).writeTitle(session, title, homes)
+
+/** Codex 存着的完整标题（会话数据库里），没有时返回 null。 */
+internal fun codexStoredTitle(
+    session: AgentSession,
+    homes: AgentHomes,
+): String? =
+    CodexThreadIndex(homes.codex, homes.codexSqlite)
+        .currentCatalog()
+        ?.titles
+        ?.get(session.id)
+        ?.takeIf(String::isNotEmpty)
+
+/** Claude：往会话记录末尾追加一行 `custom-title`。 */
+internal fun appendClaudeCustomTitle(
+    session: AgentSession,
+    title: String,
 ) {
-    when (session.agentType) {
-        AgentType.CLAUDE -> {
-            appendJsonLine(
-                session.filePath,
-                JsonObject().apply {
-                    addProperty("type", "custom-title")
-                    addProperty("customTitle", title)
-                    addProperty("sessionId", session.id)
-                },
-            )
-        }
+    appendJsonLine(
+        session.filePath,
+        JsonObject().apply {
+            addProperty("type", "custom-title")
+            addProperty("customTitle", title)
+            addProperty("sessionId", session.id)
+        },
+    )
+}
 
-        AgentType.CODEX -> {
-            val catalog = CodexThreadIndex(homes.codex, homes.codexSqlite).currentCatalog()
-                ?: error("Codex 会话数据库不存在")
-            check(session.id in catalog.titles) { "Codex 会话不存在" }
-            val config = SQLiteConfig().apply { setBusyTimeout(SQLITE_BUSY_TIMEOUT_MS) }
-            if (catalog.source == CodexThreadIndex.Source.DEV) {
-                SQLiteDataSource(config)
-                    .apply { url = "jdbc:sqlite:${catalog.file.toAbsolutePath()}" }
-                    .connection
-                    .use { connection ->
-                        connection.prepareStatement(
-                            "UPDATE local_thread_catalog SET display_title = ? WHERE thread_id = ?",
-                        ).use { statement ->
-                            statement.setString(1, title)
-                            statement.setString(2, session.id)
-                            // 同一 thread_id 可属于多个 host；标题应同步写入这些记录。
-                            check(statement.executeUpdate() > 0) { "Codex 会话不存在" }
-                        }
-                    }
-            } else {
-                SQLiteDataSource(config)
-                    .apply { url = "jdbc:sqlite:${catalog.file.toAbsolutePath()}" }
-                    .connection
-                    .use { connection ->
-                        connection.prepareStatement("UPDATE threads SET name = ? WHERE id = ?").use { statement ->
-                            statement.setString(1, title)
-                            statement.setString(2, session.id)
-                            check(statement.executeUpdate() == 1) { "Codex 会话不存在" }
-                        }
-                    }
+/** Codex：改会话数据库里的标题（开发版库与正式库是两张表）。 */
+internal fun writeCodexTitle(
+    session: AgentSession,
+    title: String,
+    homes: AgentHomes,
+) {
+    val catalog = CodexThreadIndex(homes.codex, homes.codexSqlite).currentCatalog()
+        ?: error("Codex 会话数据库不存在")
+    check(session.id in catalog.titles) { "Codex 会话不存在" }
+    val config = SQLiteConfig().apply { setBusyTimeout(SQLITE_BUSY_TIMEOUT_MS) }
+    if (catalog.source == CodexThreadIndex.Source.DEV) {
+        SQLiteDataSource(config)
+            .apply { url = "jdbc:sqlite:${catalog.file.toAbsolutePath()}" }
+            .connection
+            .use { connection ->
+                connection.prepareStatement(
+                    "UPDATE local_thread_catalog SET display_title = ? WHERE thread_id = ?",
+                ).use { statement ->
+                    statement.setString(1, title)
+                    statement.setString(2, session.id)
+                    // 同一 thread_id 可属于多个 host；标题应同步写入这些记录。
+                    check(statement.executeUpdate() > 0) { "Codex 会话不存在" }
+                }
             }
-        }
-
-        AgentType.PI -> {
-            val parentId =
-                scanTail(session.filePath) { lines ->
-                    lines.asReversed().firstNotNullOfOrNull { JsonLineScanner.topLevelStringValue(it, "id") }
-                } ?: error("Pi 会话缺少可挂接的末条记录")
-            appendJsonLine(
-                session.filePath,
-                JsonObject().apply {
-                    addProperty("type", "session_info")
-                    addProperty(
-                        "id",
-                        UUID
-                            .randomUUID()
-                            .toString()
-                            .replace("-", "")
-                            .take(8),
-                    )
-                    addProperty("parentId", parentId)
-                    addProperty("timestamp", Instant.now().toString())
-                    addProperty("name", title)
-                },
-            )
-        }
+    } else {
+        SQLiteDataSource(config)
+            .apply { url = "jdbc:sqlite:${catalog.file.toAbsolutePath()}" }
+            .connection
+            .use { connection ->
+                connection.prepareStatement("UPDATE threads SET name = ? WHERE id = ?").use { statement ->
+                    statement.setString(1, title)
+                    statement.setString(2, session.id)
+                    check(statement.executeUpdate() == 1) { "Codex 会话不存在" }
+                }
+            }
     }
+}
+
+/** Pi：往会话记录末尾追加一行挂在末条记录下的 `session_info`。 */
+internal fun appendPiSessionName(
+    session: AgentSession,
+    title: String,
+) {
+    val parentId =
+        scanTail(session.filePath) { lines ->
+            lines.asReversed().firstNotNullOfOrNull { JsonLineScanner.topLevelStringValue(it, "id") }
+        } ?: error("Pi 会话缺少可挂接的末条记录")
+    appendJsonLine(
+        session.filePath,
+        JsonObject().apply {
+            addProperty("type", "session_info")
+            addProperty(
+                "id",
+                UUID
+                    .randomUUID()
+                    .toString()
+                    .replace("-", "")
+                    .take(8),
+            )
+            addProperty("parentId", parentId)
+            addProperty("timestamp", Instant.now().toString())
+            addProperty("name", title)
+        },
+    )
 }
 
 private data class TitleExcerpt(

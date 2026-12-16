@@ -122,6 +122,9 @@ internal interface TokenUsageFormat {
     /** 每个文件一个解析器；[previousTotal] 是上次增量读留下的累计值（只有 Codex 用）。 */
     fun parser(previousTotal: Long?): TokenUsageLineParser
 
+    /** 这一家的会话记录放在哪些目录下（跟随环境变量，见 [AgentHomes]）。 */
+    fun sessionRoots(homes: AgentHomes): List<Path>
+
     companion object {
         fun forAgent(agent: AgentType): TokenUsageFormat =
             when (agent) {
@@ -153,18 +156,26 @@ internal object ClaudeTokenUsageFormat : TokenUsageFormat {
     override val lineMarker: ByteArray get() = USAGE_MARKER
 
     override fun parser(previousTotal: Long?): TokenUsageLineParser = StatelessTokenParser(TokenLineParsers::claude)
+
+    override fun sessionRoots(homes: AgentHomes): List<Path> = listOf(homes.claude.resolve("projects"))
 }
 
 internal object CodexTokenUsageFormat : TokenUsageFormat {
     override val lineMarker: ByteArray get() = TOKEN_COUNT_MARKER
 
     override fun parser(previousTotal: Long?): TokenUsageLineParser = CodexTokenParser(previousTotal)
+
+    override fun sessionRoots(homes: AgentHomes): List<Path> =
+        listOf(homes.codex.resolve("sessions"), homes.codex.resolve("archived_sessions"))
 }
 
 internal object PiTokenUsageFormat : TokenUsageFormat {
     override val lineMarker: ByteArray get() = USAGE_MARKER
 
     override fun parser(previousTotal: Long?): TokenUsageLineParser = StatelessTokenParser(TokenLineParsers::pi)
+
+    override fun sessionRoots(homes: AgentHomes): List<Path> =
+        listOfNotNull(homes.piAgent.resolve("sessions"), homes.piSessions).distinct()
 }
 
 /** Codex 要记住上一条事件的累计值才能认出重复事件，所以按文件各用一个实例，增量读时接着用。 */
@@ -424,9 +435,4 @@ internal class TokenUsageLedger(
 internal fun tokenUsageRoots(
     homes: AgentHomes,
     agent: AgentType,
-): List<Path> =
-    when (agent) {
-        AgentType.CLAUDE -> listOf(homes.claude.resolve("projects"))
-        AgentType.CODEX -> listOf(homes.codex.resolve("sessions"), homes.codex.resolve("archived_sessions"))
-        AgentType.PI -> listOfNotNull(homes.piAgent.resolve("sessions"), homes.piSessions).distinct()
-    }
+): List<Path> = TokenUsageFormat.forAgent(agent).sessionRoots(homes)

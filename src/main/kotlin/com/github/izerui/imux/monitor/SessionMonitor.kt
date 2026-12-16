@@ -102,7 +102,7 @@ internal fun piReportBelongsToProject(
 internal fun restoreNeedsReportEndpoint(
     savedAgentIds: List<String>,
     isWindows: Boolean,
-): Boolean = savedAgentIds.any { it == AgentType.PI.cli }
+): Boolean = savedAgentIds.any { id -> AgentType.entries.any { it.hasSessionReportChannel && it.cli == id } }
 
 /**
  * 从完成提醒打开会话。
@@ -892,7 +892,7 @@ class SessionMonitor(
                 // 续聊几天前的 codex 会话时文件在旧日期目录里，开着标签的单独盯上
                 watchedFiles = {
                     TerminalHost.getInstance(project).openTabKeys().mapNotNull { key ->
-                        model.sessionOf(key)?.takeIf { it.agentType == AgentType.CODEX }?.filePath
+                        model.sessionOf(key)?.takeIf { it.agentType.watchesSessionFileDirectly }?.filePath
                     }
                 },
             )
