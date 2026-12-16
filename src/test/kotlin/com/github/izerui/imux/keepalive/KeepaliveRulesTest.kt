@@ -157,6 +157,17 @@ class KeepaliveRulesTest {
     }
 
     @Test
+    fun `点了正是默认值的时长：从现在起重新计时，但仍跟着设置里的默认值走`() {
+        val restarted = ready.enabled(Duration.ofMinutes(30), autoEnv, at(10))
+        assertEquals("从现在起按它保温", at(10).plus(Duration.ofMinutes(30)), restarted.until)
+        assertNull("不记为会话自己选的", restarted.chosen)
+        val changed = autoEnv.copy(auto = Duration.ofMinutes(15))
+        assertEquals("之后改了默认值，下一轮结束按新默认值", at(61).plus(Duration.ofMinutes(15)), restarted.onEvent(KeepaliveEvent.Turn("s", at(60), five), changed, at(61)).until)
+        val custom = ready.enabled(Duration.ofHours(1), autoEnv, at(10)).enabled(Duration.ofMinutes(30), autoEnv, at(20))
+        assertEquals("另选过的再改回默认值那个时长，仍记为自己选的", Duration.ofMinutes(30), custom.chosen)
+    }
+
+    @Test
     fun `保温中改选更短的时长：截止按现在加新时长`() {
         val long = ready.enabled(Duration.ofHours(5), env, at(10))
         val short = long.enabled(Duration.ofMinutes(15), env, at(20))
