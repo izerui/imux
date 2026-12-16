@@ -917,7 +917,7 @@ internal class ImuxLspConfigurable(
     private fun groupMessage(cliReport: CliReport): String =
         when (cliReport.agentType) {
             AgentType.CODEX -> ImuxBundle.message("settings.lsp.codex.mount")
-            else -> ImuxBundle.message("settings.lsp.pi.missing")
+            AgentType.CLAUDE, AgentType.PI -> ImuxBundle.message("settings.lsp.pi.missing")
         }
 
     /**

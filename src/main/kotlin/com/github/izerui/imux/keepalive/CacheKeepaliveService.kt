@@ -157,7 +157,7 @@ internal suspend fun keepaliveModReply(project: Project, tabId: String, json: Js
         withContext(Dispatchers.IO) {
             val transcript = claudeTranscriptOf(com.github.izerui.imux.session.AgentHomes.current().claude, project.basePath, sessionId)
                 ?: com.github.izerui.imux.monitor.SessionMonitor.getInstance(project).model.sessionOf(sessionId)
-                    ?.takeIf { it.agentType == AgentType.CLAUDE }?.filePath
+                    ?.takeIf { it.agentType.supportsCacheKeepalive }?.filePath
             transcript?.let { keepaliveTierOf(com.github.izerui.imux.session.readPromptCacheEstimate(AgentType.CLAUDE, it)) }
         }
     } else null

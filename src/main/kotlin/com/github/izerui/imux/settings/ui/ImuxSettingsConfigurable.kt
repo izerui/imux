@@ -122,7 +122,8 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                     row {
                         val cell = checkBox(agentType.displayName)
                         agentCheckBoxes[agentType] = cell.component
-                        if (agentType == AgentType.CLAUDE) {
+                        // 「至少启用一个」的校验挂在第一个复选框上即可，不是 Claude 专属
+                        if (agentType == AgentType.entries.first()) {
                             cell.validationOnApply {
                                 if (agentCheckBoxes.values.none(JBCheckBox::isSelected)) {
                                     error(ImuxBundle.message("settings.agents.validation"))

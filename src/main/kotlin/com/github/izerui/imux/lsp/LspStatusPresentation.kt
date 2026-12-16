@@ -85,7 +85,7 @@ internal fun statusIconKind(status: LspStatus): StatusIconKind = when (status) {
  */
 internal fun serverBinaryFor(language: LspLanguage, agentType: AgentType): String? = when (agentType) {
     AgentType.PI, AgentType.CODEX -> language.piLensBinary
-    else -> language.claudeBinary
+    AgentType.CLAUDE -> language.claudeBinary
 }
 
 /**

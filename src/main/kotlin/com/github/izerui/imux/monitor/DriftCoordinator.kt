@@ -145,10 +145,14 @@ internal class DriftCoordinator(
                 val live =
                     LiveSessionProbe(
                         pidsOf = { type ->
-                            when {
-                                type !in openTypes -> emptyList()
-                                type == AgentType.CLAUDE -> claudePids
-                                else -> codexPids()
+                            if (type !in openTypes) {
+                                emptyList()
+                            } else {
+                                when (type) {
+                                    AgentType.CLAUDE -> claudePids
+                                    // Pi 在 LiveSessionProbe 里按 preassignsSessionId 先被滤掉；这里照原样与 Codex 同取
+                                    AgentType.CODEX, AgentType.PI -> codexPids()
+                                }
                             }
                         },
                         tabIdOf = ::readTabId,
