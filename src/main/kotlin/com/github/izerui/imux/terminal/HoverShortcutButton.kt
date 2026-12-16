@@ -1,12 +1,12 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
-import com.intellij.ide.DataManager
-import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DefaultActionGroup
-import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.JBPopupListener
+import com.intellij.openapi.ui.popup.LightweightWindowEvent
+import com.intellij.openapi.ui.popup.PopupStep
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.ColorUtil
@@ -126,6 +126,9 @@ internal class HoverShortcutButton(
     /** 正在拖的位置：松手前只在这个标签里生效，松手才保存（拖动中每一步都保存会让所有终端跟着重排）。 */
     private var dragPosition: ShortcutPosition? = null
 
+    /** 开着的右键菜单；开着时按钮不藏。 */
+    private var menu: JBPopup? = null
+
     init {
         isOpaque = false
         tip.setContent(state.title, state.description)
@@ -208,24 +211,40 @@ internal class HoverShortcutButton(
         area?.let { place(it, bottomReserve, keepOut) }
     }
 
+    /**
+     * 右键菜单。菜单弹在鼠标处、盖住鼠标，平台会当作鼠标离开了终端；菜单开着时按钮按钉住处理（见 [applyVisibility]），
+     * 否则按钮一藏，菜单里的「恢复默认位置」就挂在一个已不在屏幕上的按钮上。选中后直接执行，不经平台动作系统
+     * （那要从按钮取上下文，按钮不在屏幕上时会被跳过）。
+     */
     private fun showMenu(event: MouseEvent) {
         pressed = false
         pressAt = null
-        val reset = object : DumbAwareAction(ImuxBundle.message("terminal.shortcut.reset.position")) {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        tip.hide()
+        val reset = ImuxBundle.message("terminal.shortcut.reset.position")
+        val popup = JBPopupFactory.getInstance().createListPopup(
+            object : BaseListPopupStep<String>(null, listOf(reset)) {
+                // 没拖过时恢复无事可做：灰着
+                override fun isSelectable(value: String?) = shortcut.shortcutPosition() != null
 
-            override fun update(e: AnActionEvent) {
-                e.presentation.isEnabled = shortcut.shortcutPosition() != null
-            }
+                override fun onChosen(selectedValue: String?, finalChoice: Boolean): PopupStep<*>? = doFinalStep { resetPosition() }
+            },
+        )
+        menu = popup
+        popup.addListener(
+            object : JBPopupListener {
+                override fun onClosed(event: LightweightWindowEvent) {
+                    if (menu === popup) menu = null
+                    applyVisibility()
+                }
+            },
+        )
+        popup.show(RelativePoint(event))
+    }
 
-            override fun actionPerformed(e: AnActionEvent) {
-                shortcut.moveShortcut(null)
-                relayout()
-            }
-        }
-        JBPopupFactory.getInstance()
-            .createActionGroupPopup(null, DefaultActionGroup(reset), DataManager.getInstance().getDataContext(this), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true)
-            .show(RelativePoint(event))
+    /** 恢复默认位置：清掉保存的位置并立即按默认位置摆（其它终端由保存触发的刷新各自重摆）。 */
+    internal fun resetPosition() {
+        shortcut.moveShortcut(null)
+        relayout()
     }
 
     fun terminalEntered() {
@@ -266,8 +285,8 @@ internal class HoverShortcutButton(
         val shown = visibility.shown(
             enabled = shortcut.shortcutEnabled(),
             toolVisible = (tool as? ToolVisibility)?.visible() ?: true,
-            // 正拖着它换位置时也不藏：鼠标拖出终端时平台会报「离开」，不能拖到一半按钮没了
-            pinned = shortcut.shortcutPinned() || dragPosition != null,
+            // 正拖着它换位置、开着它的右键菜单时也不藏：鼠标拖出终端、被菜单盖住时平台都会报「离开」
+            pinned = shortcut.shortcutPinned() || dragPosition != null || menu != null,
         )
         if (isVisible != shown) {
             isVisible = shown

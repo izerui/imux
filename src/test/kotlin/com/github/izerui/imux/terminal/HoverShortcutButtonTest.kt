@@ -325,4 +325,22 @@ class HoverShortcutButtonTest {
             assertEquals("存的就是按钮现在所在的位置", shortcutPositionOf(button.bounds, area), saved)
         }
     }
+
+    @Test
+    fun `恢复默认位置：清掉保存的位置并立即回到默认位置`() {
+        val tool = FakeTool()
+        onEdt {
+            val button = HoverShortcutButton(tool, tool)
+            button.place(area, 72)
+            val home = button.bounds
+            button.terminalEntered()
+            press(button, MouseEvent.MOUSE_PRESSED, 22, 22)
+            press(button, MouseEvent.MOUSE_DRAGGED, 22 - 300, 22 - 300, which = MouseEvent.NOBUTTON)
+            press(button, MouseEvent.MOUSE_RELEASED, 22, 22)
+            assertFalse("先拖走", button.bounds == home)
+            button.resetPosition()
+            assertNull("保存的位置清掉", tool.moves.last())
+            assertEquals("立即回到默认位置", home, button.bounds)
+        }
+    }
 }
