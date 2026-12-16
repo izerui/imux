@@ -24,27 +24,56 @@ internal fun transcriptFacts(agentType: AgentType, file: Path, limitBytes: Long,
     // 按出现顺序记下每次编辑（调用 id 与路径）；失败的调用 id 另记，最后剔除
     val edits = ArrayList<Pair<String?, String>>()
     val failed = HashSet<String>()
+    val format = ReportFactsFormat.forAgent(agentType)
     forEachCompleteLine(file, limitBytes) { line ->
         val root = runCatching { JsonParser.parseString(line) }.getOrNull() as? JsonObject ?: return@forEachCompleteLine
         root.string("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { time ->
             if (first == null) first = time
             last = time
         }
-        when (agentType) {
-            AgentType.CLAUDE -> {
-                edits += claudeEdits(root)
-                failed += claudeFailures(root)
-            }
-            AgentType.CODEX -> codexEdits(root).forEach { edits += null to it }
-            AgentType.PI -> {
-                edits += piEdits(root)
-                piFailure(root)?.let { failed += it }
-            }
-        }
+        edits += format.edits(root)
+        failed += format.failures(root)
     }
     val duration = first?.let { start -> last?.let { end -> Duration.between(start, end).toMinutes() } }
     val files = edits.filter { (id, _) -> id == null || id !in failed }.map { (_, path) -> display(path, projectRoot) }.distinct()
     return ReportFacts(duration, files)
+}
+
+/** 一家会话记录里「改了哪些文件、哪些调用失败」怎么认。新增智能体时在 [forAgent] 的穷举 `when` 里补一家。 */
+internal interface ReportFactsFormat {
+    /** 这一行里的编辑：(调用 id，路径)；拿不到调用 id 的为 null。 */
+    fun edits(root: JsonObject): List<Pair<String?, String>>
+
+    /** 这一行里失败了的调用 id。 */
+    fun failures(root: JsonObject): Collection<String>
+
+    companion object {
+        fun forAgent(agent: AgentType): ReportFactsFormat =
+            when (agent) {
+                AgentType.CLAUDE -> ClaudeReportFactsFormat
+                AgentType.CODEX -> CodexReportFactsFormat
+                AgentType.PI -> PiReportFactsFormat
+            }
+    }
+}
+
+internal object ClaudeReportFactsFormat : ReportFactsFormat {
+    override fun edits(root: JsonObject) = claudeEdits(root)
+
+    override fun failures(root: JsonObject): Collection<String> = claudeFailures(root)
+}
+
+/** Codex 的 apply_patch 记录里拿不到能和失败结果对上的调用 id，编辑一律按成功算。 */
+internal object CodexReportFactsFormat : ReportFactsFormat {
+    override fun edits(root: JsonObject): List<Pair<String?, String>> = codexEdits(root).map { null to it }
+
+    override fun failures(root: JsonObject): Collection<String> = emptyList()
+}
+
+internal object PiReportFactsFormat : ReportFactsFormat {
+    override fun edits(root: JsonObject) = piEdits(root)
+
+    override fun failures(root: JsonObject): Collection<String> = listOfNotNull(piFailure(root))
 }
 
 private val CLAUDE_EDIT_TOOLS = setOf("Edit", "MultiEdit", "Write")

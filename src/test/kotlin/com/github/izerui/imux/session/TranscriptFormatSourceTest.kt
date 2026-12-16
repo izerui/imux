@@ -24,5 +24,13 @@ class TranscriptFormatSourceTest {
         assertEquals(0, named("session/SessionTranscript.kt"))
         assertEquals(0, named("session/NavigationTranscriptIndex.kt"))
         assertEquals(0, named("peer/PeerCoordinator.kt"))
+        assertEquals(3, named("overview/report/TranscriptFacts.kt"))
+    }
+
+    @Test
+    fun `汇总报告的提取函数本身不点名智能体`() {
+        val body = SourceCode("src/main/kotlin/com/github/izerui/imux/overview/report/TranscriptFacts.kt")
+            .bodyAfter("internal fun transcriptFacts(", '{')
+        assertEquals(0, named.findAll(body).count())
     }
 }
