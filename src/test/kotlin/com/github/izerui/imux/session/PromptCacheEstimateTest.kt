@@ -343,51 +343,26 @@ class PromptCacheEstimateTest {
         assertEquals(Duration.ofMinutes(5), promptCacheEstimate(AgentType.PI, lines)!!.ttl)
     }
 
-    @Test fun `Codex 时间线读新增部分失败时返回不知道，不用旧时间线；估算退回在尾部找这一轮的模型`() {
-        val file = Files.createTempFile("imux-codex-timeline-fail", ".jsonl")
-        try {
-            Files.writeString(file, codexTurn("2026-12-15T09:59:00Z", "gpt-5.6") + "\n" + codexCount("2026-12-15T10:00:00Z", 100) + "\n")
-            assertEquals("gpt-5.6", CodexTurnModels.timeline(file)!!.modelAt(Instant.parse("2026-12-15T10:00:00Z")))
-            // 换成 GPT-5.5，新用量也写进来了
-            val newTurn = listOf(codexTurn("2026-12-15T10:10:00Z", "gpt-5.5"), codexCount("2026-12-15T10:11:00Z", 200))
-            Files.writeString(file, newTurn.joinToString("\n", postfix = "\n"), java.nio.file.StandardOpenOption.APPEND)
-            assertNull("读新增部分失败：不知道，而不是旧的 gpt-5.6",
-                CodexTurnModels.timeline(file) { _, _, _, _ -> throw java.io.IOException("busy") })
-            // 时间线不知道时，估算在尾部找到这一轮的模型
-            val lines = Files.readAllLines(file)
-            assertEquals(Duration.ofMinutes(5), scanEstimate(AgentType.CODEX, lines, codexModels = null)!!.estimate.ttl)
-            // 下次读成功就接上了
-            assertEquals("gpt-5.5", CodexTurnModels.timeline(file)!!.modelAt(Instant.parse("2026-12-15T10:11:00Z")))
-        } finally {
-            Files.deleteIfExists(file)
-        }
-    }
-
-    @Test fun `没有时间线时，新一轮只有上一轮的重复上报，仍按上一轮的模型和原来的时间算`() {
+    @Test fun `Codex 新一轮只有上一轮的重复上报时，仍按上一轮的模型和原来的时间算`() {
         // 上一轮 GPT-5.5 在 10:00 有用量；十分钟后换成 GPT-5.6，新一轮只重复上报了同一份累计用量
         val lines = listOf(codexTurn("2026-12-15T09:59:00Z", "gpt-5.5"), codexCount("2026-12-15T10:00:00Z", 100),
             codexTurn("2026-12-15T10:10:00Z", "gpt-5.6"), codexCount("2026-12-15T10:10:30Z", 100))
-        val scan = scanEstimate(AgentType.CODEX, lines, codexModels = null)!!
-        assertEquals("按原来那次的时间", Instant.parse("2026-12-15T10:00:00Z"), scan.estimate.lastRequest)
-        assertEquals("按上一轮的模型：5 分钟", Duration.ofMinutes(5), scan.estimate.ttl)
-        // 并到这段开头还在合并同一次请求，说不准更前面还有更早的原记录：标成没看全，交给从头查证（下面）
-        val file = Files.createTempFile("imux-codex-dup-turn", ".jsonl")
-        try {
-            Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
-            val since = readSince(AgentType.CODEX, file, 0L)!!.estimate!!
-            assertEquals(Instant.parse("2026-12-15T10:00:00Z"), since.lastRequest)
-            assertEquals(Duration.ofMinutes(5), since.ttl)
-        } finally {
-            Files.deleteIfExists(file)
-        }
+        val estimate = promptCacheEstimate(AgentType.CODEX, lines)!!
+        assertEquals("按原来那次的时间", Instant.parse("2026-12-15T10:00:00Z"), estimate.lastRequest)
+        assertEquals("按上一轮的模型：5 分钟", Duration.ofMinutes(5), estimate.ttl)
     }
 
-    @Test fun `没有时间线时，新一轮的真实请求按新一轮的模型算`() {
+    @Test fun `Codex 新一轮的真实请求按新一轮的模型算`() {
         val lines = listOf(codexTurn("2026-12-15T09:59:00Z", "gpt-5.5"), codexCount("2026-12-15T10:00:00Z", 100),
             codexTurn("2026-12-15T10:10:00Z", "gpt-5.6"), codexCount("2026-12-15T10:10:30Z", 200))
-        val scan = scanEstimate(AgentType.CODEX, lines, codexModels = null)!!
-        assertEquals(Instant.parse("2026-12-15T10:10:30Z"), scan.estimate.lastRequest)
-        assertEquals(Duration.ofMinutes(30), scan.estimate.ttl)
-        assertTrue(scan.complete)
+        val estimate = promptCacheEstimate(AgentType.CODEX, lines)!!
+        assertEquals(Instant.parse("2026-12-15T10:10:30Z"), estimate.lastRequest)
+        assertEquals(Duration.ofMinutes(30), estimate.ttl)
+    }
+
+    @Test fun `Codex 请求之前没有这一轮的模型记录时按认不出的型号算 5 分钟`() {
+        val estimate = promptCacheEstimate(AgentType.CODEX, listOf(codexCount("2026-12-15T10:00:00Z", 100)))!!
+        assertEquals(Duration.ofMinutes(5), estimate.ttl)
+        assertEquals("openai/", estimate.source)
     }
 }

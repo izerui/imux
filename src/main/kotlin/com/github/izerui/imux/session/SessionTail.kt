@@ -78,7 +78,8 @@ private fun timestampOf(line: String): Instant? =
     JsonLineScanner.stringValue(line, "timestamp")
         ?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
-private fun readFrom(file: Path, from: Long, size: Long): String {
+/** 读 [from] 到 [size] 之间的文字；坏字节按替换字符处理。 */
+internal fun readFrom(file: Path, from: Long, size: Long): String {
     val length = (size - from).toInt()
     if (length <= 0) return ""
 
@@ -98,8 +99,7 @@ private fun readFrom(file: Path, from: Long, size: Long): String {
 }
 
 /**
- * 从 [from] 读到 [size]，把其中每个完整的行交给 [action]，返回读完的最后一个完整行之后的位置（半行留到下次；
- * 末尾没有换行但已是完整 JSON 的那一行也算完整，见函数末尾）。
+ * 从 [from] 读到 [size]，把其中每个完整的行交给 [action]，返回读完的最后一个完整行之后的位置（半行留到下次）。
  * [from] 落在一行中间时（上次读时这一行还没写完），往回退到这一行的开头，免得把它切成半截读漏了。
  * 会话文件可能很大，按块读、不整个装进内存；用于只读「新写进来的那一段」。
  */
@@ -127,17 +127,6 @@ internal fun forEachCompleteLine(file: Path, from: Long, size: Long, action: (St
                 }
             }
             position += read
-        }
-    }
-    // 最后一行没有换行、但已经是一条完整的 JSON 记录（写的人还没补换行，或者就停在这里了）：照样交出去，
-    // 和读尾部时的认法一致，否则会话里唯一的那次请求恰好在这一行时，从头查也找不到。读到的位置推进到末尾；
-    // 之后补上换行时，下次会退回这一行开头再读一遍，同一条记录由调用方按同一次请求去重。
-    // 还没写完的半行解析不成完整的 JSON，照旧留到下次。
-    if (line.size() > 0) {
-        val text = line.toString(Charsets.UTF_8)
-        if (runCatching { com.google.gson.JsonParser.parseString(text).isJsonObject }.getOrDefault(false)) {
-            action(text)
-            return size
         }
     }
     return lineStart

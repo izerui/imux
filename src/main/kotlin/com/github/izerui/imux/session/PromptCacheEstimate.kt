@@ -3,6 +3,7 @@ package com.github.izerui.imux.session
 import com.github.izerui.imux.model.AgentType
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -12,8 +13,8 @@ import java.time.Instant
  *
  * 三个 CLI 的会话记录都没有「几点失效」，只能估：
  * - Claude（Claude Code，以及 Pi 走 Anthropic 时）：记录里写明新存的内容进了 5 分钟档还是 1 小时档，
- *   取最近一次有写入的那档；只读不写的请求沿用前一次的档位，找不到就按官方默认的 5 分钟。
- * - OpenAI（Codex，以及 Pi 走 OpenAI 时）：记录里只有复用、写入了多少，没有档位；按这一轮的模型估（[openAiCacheTtl]）：
+ *   取最近一次有写入的那档；只读不写的请求沿用之前同一家、同一个模型连续几次里最近写入的档位，没有就按官方默认的 5 分钟。
+ * - OpenAI（Codex，以及 Pi 走 OpenAI 时）：记录里只有复用、写入了多少，没有档位；按这次请求那一轮的模型估（[openAiCacheTtl]）：
  *   GPT-5.6 及以后走新接口，30 分钟是读价保障，按 30 分钟；更早的型号走旧机制、可能 5～10 分钟就清掉，按 5 分钟。
  * - Pi 接的其他厂商：默认保留多久没有核实，按偏保守的 5 分钟估。
  * - Pi 空闲时给 Claude 缓存发的保温请求（cache_warm）也算一次请求。
@@ -27,13 +28,8 @@ internal data class PromptCacheEstimate(
     val ttl: Duration,
     /** 这次请求的身份（Codex 的累计用量、Claude 的消息编号、Pi 的记录编号），用来认出同一次请求的重复记录。 */
     val requestKey: String? = null,
-    /** 这次请求是哪家、哪个模型的（见 [CacheRequest.source]）。档位只在同一家、同一个模型之间沿用。 */
+    /** 这次请求是哪家、哪个模型的（见 [CacheRequest.source]；Codex 是 `openai/模型`，认不出模型时为 `openai/`）。 */
     val source: String? = null,
-    /**
-     * 档位是不是已经确定：从写入记录里看到了，或往前找时碰到别家的请求（中间换过厂商，更早的写入接不上）。
-     * false 表示读到的范围里既没看到写入、也没碰到换厂商，用的是这家的默认值，有更早的同一家写入时应沿用它。
-     */
-    val tierKnown: Boolean = true,
 ) {
     val expiresAt: Instant get() = lastRequest + ttl
 
@@ -52,226 +48,225 @@ internal data class PromptCacheEstimate(
     }
 }
 
+/** 读一次账本的结果：缓存倒计时（没有请求时为 null）和上下文占比（0～1；拿不到时为 null）。 */
+internal class CacheSnapshot(val estimate: PromptCacheEstimate?, val context: Double?)
+
+/** 这个会话的缓存估算；读不了文件、没有请求时返回 null。终端图标组的小表和会话信息弹窗都从这里取，结果一致。 */
+internal fun readPromptCacheEstimate(agent: AgentType, transcript: Path): PromptCacheEstimate? = CacheLedgers.read(agent, transcript)?.estimate
+
 /**
- * 从会话文件尾部估算；读不到、没有请求记录时返回 null。只读尾部，不整文件扫描。
- * 末尾这一段若还不足以判断（同一次请求更早的几行、Codex 第一次上报、之前写入的档位可能在这段之外），
- * 就把读取范围往前加倍再看，直到看全或到上限；到上限仍看不全时，用读到的最大范围里的结果。
+ * 把几行记录按文件顺序喂给一本新账，得到最后一次请求的估算（没有请求时返回 null）。规则见 [CacheLedger]。
+ * 只看给的这些行：不读文件，也就不查 Claude Code 配置（上下文占比不在这里）。
  */
-internal fun readPromptCacheEstimate(agent: AgentType, transcript: Path): PromptCacheEstimate? = readPromptCacheScan(agent, transcript)?.estimate
-
-/** 同 [readPromptCacheEstimate]，另外报告看全了没有（[EstimateScan.complete]）：没看全时调用方应再用 [readSince] 查证。 */
-internal fun readPromptCacheScan(agent: AgentType, transcript: Path): EstimateScan? {
-    var partial: EstimateScan? = null
-    // Codex 每一轮的模型记在那一轮开头，长回合会离文件末尾很远（超过尾部读取的上限），单独记下换模型的时间线。
-    val codexModels = if (agent == AgentType.CODEX) CodexTurnModels.timeline(transcript) else null
-    return scanTail(transcript) { lines ->
-        val scan = scanEstimate(agent, lines, codexModels)
-        if (scan != null) partial = scan
-        scan?.takeIf { it.complete }
-    } ?: partial
-}
+internal fun promptCacheEstimate(agent: AgentType, lines: List<String>): PromptCacheEstimate? =
+    CacheLedger(agent).apply { lines.forEach(::accept) }.estimate()
 
 /**
- * 给只读一次的地方（会话信息弹窗）用：先读尾部，读不到或没看全（同一次请求最早的那行、档位、重复上报的原记录在尾部之外）
- * 就把整个文件从头查一遍，结果与终端图标组的小表一致；从头查失败时返回 null（不显示），不用没看全的尾部结果。
- */
-internal fun readPromptCacheEstimateThorough(
-    agent: AgentType,
-    transcript: Path,
-    /** 从头查的那一步；测试里换成会失败的，验证失败时不退回尾部结果。 */
-    fullScan: (AgentType, Path) -> SinceRead? = { a, t -> readSince(a, t, 0L) },
-): PromptCacheEstimate? {
-    val scan = readPromptCacheScan(agent, transcript)
-    if (scan != null && scan.complete) return scan.estimate
-    // 只用从头查的结果；查不成（读文件出错）就不显示，不退回没看全的尾部结果（末尾只有一次重复上报时会从它的时间重新倒数，
-    // 和终端图标组保持原样的做法对不上）。点刷新会再读。
-    return fullScan(agent, transcript)?.estimate
-}
-
-/**
- * [readSince] 的结果：新写进来的那一段里最后一次请求的估算和占比（没有新请求时都为空）、读到的位置，
- * 以及这一段里有没有压缩上下文的记录（[compacted]：有的话即使没有新请求，占比也已经变了）。
- */
-internal class SinceRead(
-    val estimate: PromptCacheEstimate?,
-    val context: Double?,
-    val scannedTo: Long,
-    val compacted: Boolean = false,
-    /** 结果靠得住：Codex 找到了这次请求那一轮的模型。false 时先按保守的值显示，调用方应稍后补读。 */
-    val certain: Boolean = true,
-    /** 这次是从文件开头查的：整份文件都看过了，不确定也不会因为再查一遍而变确定。 */
-    val fromStart: Boolean = false,
-)
-
-/**
- * 只读 [from] 之后新写进来的那一段，找有没有新请求（和上次 [previous] 是同一次请求的不算；看不出档位时沿用上次同一家的）。用在尾部读不到请求时（一大段工具输出把用量挤出了尾部的读取范围）：
- * 末尾读不到并不能证明期间没有新请求（标签在后台时没在读），要把这一段从头查一遍才知道。只留下可能是请求的行，内存有上限。
- */
-internal fun readSince(
-    agent: AgentType,
-    transcript: Path,
-    from: Long,
-    previous: PromptCacheEstimate? = null,
-    /** 整份文件的 Codex 模型时间线；测试里换成读不到的，验证这时靠这一段里记下的模型。 */
-    codexTimeline: (Path) -> CodexModelTimeline? = { CodexTurnModels.timeline(it) },
-): SinceRead? {
-    val size = runCatching { java.nio.file.Files.size(transcript) }.getOrNull() ?: return null
-    if (from >= size) return SinceRead(null, null, from)
-    var compacted = false
-    val kept = ArrayDeque<String>()
-    // 只留最后 [SINCE_LINES] 条候选记录（内存有上限），档位和换厂商却不能靠它们：一边扫一边记。
-    // runSource / runTier：最近一段连续同一家的请求，以及这一段里最近一次写入的档位（换了家就清空）；
-    // sources：这一段里出现过的厂商（看有没有换过）。
-    var runSource: String? = null
-    var runTier: Duration? = null
-    val sources = mutableSetOf<String>()
-    // Codex 每一轮开头的模型也一边扫一边记（只记换模型的时间点）：模型时间线读不到、这一轮的模型记录又在尾部之外时靠它。
-    val turnChanges = mutableListOf<Pair<Instant, String>>()
-    val end = runCatching {
-        forEachCompleteLine(transcript, from, size) { line ->
-            if ("\"compact_boundary\"" in line) compacted = true
-            if (agent == AgentType.CODEX && "\"turn_context\"" in line) codexTurn(line)?.let { turn ->
-                if (turnChanges.lastOrNull()?.second != turn.second) turnChanges += turn
-            }
-            if (REQUEST_MARKERS.any { it in line }) {
-                val request = requestOf(agent, line)
-                // 只留真正算请求的记录和压缩记录：没有用量的事件（Codex 的 `info: null`、全零的失败回复）再多，也挤不掉真正的请求。
-                if (request != null || "\"compact_boundary\"" in line) {
-                    kept.addLast(line)
-                    if (kept.size > SINCE_LINES) kept.removeFirst()
-                }
-                if (request != null) {
-                    sources += request.source
-                    if (request.source != runSource) {
-                        runSource = request.source
-                        runTier = null
-                    }
-                    if (request.ttl != null) runTier = request.ttl
-                }
-            }
-        }
-    }.getOrNull() ?: return null
-    val lines = kept.toList()
-    // Codex 的模型：先用整份文件的时间线；读不到就只用这一段里记下的。不拿上次请求的模型去补这一段之前的空白——
-    // 换模型的记录可能早在上次读时就读过了、只是新请求还没回来，补上就会沿用旧模型。找不到就标成不确定（见下）。
-    val timeline = if (agent != AgentType.CODEX) null else codexTimeline(transcript) ?: CodexModelTimeline(turnChanges)
-    // 和上次读到的是同一次请求（Codex 隔几分钟重复上报同一份用量、Claude 同一条回复的后几行）就不算新请求，
-    // 不管上次的结果确不确定：是不是同一次请求看身份，跟知不知道模型无关。重复上报可能落在已经换了模型的新一轮里，
-    // 当成新请求会按它的时间和新模型重新起算，已经到期的缓存又显示还剩半小时。
-    val scanned = scanEstimate(agent, lines, timeline)?.estimate
-    val sameRequest = scanned != null && previous?.requestKey != null && scanned.requestKey == previous.requestKey
-    // 同一次请求、上次没找到模型（Codex）：只补模型，按「那次请求原来的时间」查，不用重复上报的时间；还是找不到就原样交回，仍算不确定。
-    val resolved = previous?.takeIf { sameRequest && agent == AgentType.CODEX && codexModelOf(it) == null }?.let { old ->
-        timeline?.modelAt(old.lastRequest)?.let { model -> old.copy(ttl = openAiCacheTtl(model), source = CODEX_SOURCE_PREFIX + model) } ?: old
-    }
-    val found = scanned?.takeIf { !sameRequest }
-    // 新请求在留下的那些记录里看不出档位时：先用一边扫一边记下的——这一段里同一家最近一次写入的档位；
-    // 这一段里换过厂商而之后没再写入，就是这家的默认值；整段都是同一家、也没写入，才沿用上次同一家的档位。
-    val estimate = resolved ?: found?.let {
-        when {
-            it.tierKnown -> it
-            runSource == it.source && runTier != null -> it.copy(ttl = runTier!!, tierKnown = true)
-            sources.any { source -> source != it.source } -> it.copy(tierKnown = true)
-            previous != null && previous.tierKnown && previous.source == it.source -> it.copy(ttl = previous.ttl, tierKnown = true)
-            else -> it
-        }
-    }
-    val context = estimate?.let { contextFractionIn(agent, transcript, lines)?.takeIf { it >= 0 } }
-    val certain = agent != AgentType.CODEX || estimate == null || codexModelOf(estimate) != null
-    return SinceRead(estimate, context, end, compacted, certain, fromStart = from <= 0L)
-}
-
-private val REQUEST_MARKERS = listOf("\"usage\"", "\"token_count\"", "\"compact_boundary\"")
-private const val SINCE_LINES = 400
-
-/**
- * 从若干完整的记录行里找主对话最后一次请求。行按文件顺序给出。
- * 档位只沿用同一家厂商之前的写入：Pi 同一会话里可以从 Claude 换到 OpenAI，
- * 往前翻到别家的记录就停，不把 Claude 的 5 分钟或 1 小时档套到 OpenAI 的请求上。
- * 同一批行里找不到写入记录时用这家的默认估值。
+ * 每个会话文件一本账：第一次从头读一遍，之后只读新写进来的完整行，边读边更新下面这几样，不留原始记录（内存不随文件变大）。
+ * 读到一半出错时整次作废（在副本上读，读完才换上），不会记一半；文件变短，或读到的位置之前的内容变了（被改写，不只是追加），
+ * 就从头重记。
  *
- * 不算作请求的：用量全为零的回复（Pi 请求失败、中断时照样写一条带 usage 的消息，Claude 偶尔也有），
- * 没有证据说明缓存被刷新；Codex 有时隔几分钟重复上报同一份累计用量，连续相同的几条按最早那条的时间算。
+ * 最后一行还没换行、但已是完整的 JSON 时（写的人还没补换行，或者就停在那里了）：在副本上临时算进去、只用于这次显示，
+ * 不记进账里；补上换行后它作为完整的一行读一次，不会算两遍。
+ *
+ * 账本按「智能体 + 文件」缓存在内存里，最多留最近 [MAX_LEDGERS] 个；同一本账同一时刻只有一处在读（小表和弹窗不会重复读同一段）。
+ */
+internal object CacheLedgers {
+    private class Entry(agent: AgentType) {
+        var ledger = CacheLedger(agent)
+        var scannedTo = 0L
+        /** 读到的位置之前最后几个字节：下次读之前比一下，对不上说明文件被改写过（不只是追加），从头重记。 */
+        var mark = ByteArray(0)
+    }
+
+    private val entries = object : LinkedHashMap<Pair<AgentType, Path>, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<AgentType, Path>, Entry>?) = size > MAX_LEDGERS
+    }
+
+    /**
+     * 读到文件当前末尾，返回最新的结果；读不了（取不到大小、读的过程中出错）返回 null，账保持原样，下次接着从原来的位置读。
+     * [readLines] 只在测试里替换（模拟读到一半出错）：从 from 读到 size，把每个完整的行交出去，返回读完的最后一个完整行之后的位置。
+     */
+    fun read(
+        agent: AgentType,
+        transcript: Path,
+        readLines: (Path, Long, Long, (String) -> Unit) -> Long = ::forEachCompleteLine,
+    ): CacheSnapshot? {
+        val key = agent to transcript.toAbsolutePath().normalize()
+        val entry = synchronized(entries) { entries.getOrPut(key) { Entry(agent) } }
+        synchronized(entry) {
+            val size = runCatching { Files.size(transcript) }.getOrNull() ?: return null
+            if (size < entry.scannedTo || !markOf(transcript, entry.scannedTo).contentEquals(entry.mark)) {
+                entry.ledger = CacheLedger(agent)
+                entry.scannedTo = 0L
+                entry.mark = ByteArray(0)
+            }
+            if (size > entry.scannedTo) {
+                val work = entry.ledger.copy()
+                val end = runCatching { readLines(transcript, entry.scannedTo, size, work::accept) }.getOrNull() ?: return null
+                entry.ledger = work
+                entry.scannedTo = end
+                entry.mark = markOf(transcript, end)
+            }
+            val view = if (entry.scannedTo < size) trailingLine(transcript, entry.scannedTo, size)
+                ?.let { line -> entry.ledger.copy().apply { accept(line) } } ?: entry.ledger else entry.ledger
+            return CacheSnapshot(view.estimate(), view.context(transcript))
+        }
+    }
+
+    /** [position] 之前最后 [MARK_BYTES] 个字节；读不了时返回空（下次比对不上，从头重记）。 */
+    private fun markOf(file: Path, position: Long): ByteArray {
+        if (position <= 0) return ByteArray(0)
+        val from = maxOf(0L, position - MARK_BYTES)
+        return runCatching {
+            java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.READ).use { channel ->
+                val buffer = java.nio.ByteBuffer.allocate((position - from).toInt())
+                channel.position(from)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) Unit
+                buffer.array().copyOf(buffer.position())
+            }
+        }.getOrDefault(ByteArray(0))
+    }
+
+    /** 文件末尾还没换行的那一行，已是完整的 JSON 才返回；太长（不会是用量记录）、读不了、还没写完都返回 null。 */
+    private fun trailingLine(file: Path, from: Long, size: Long): String? {
+        if (size - from > MAX_TRAILING_BYTES) return null
+        val text = runCatching { readFrom(file, from, size) }.getOrNull() ?: return null
+        return text.takeIf { runCatching { JsonParser.parseString(it).isJsonObject }.getOrDefault(false) }
+    }
+
+    private const val MAX_LEDGERS = 64
+    private const val MARK_BYTES = 64L
+    private const val MAX_TRAILING_BYTES = 1L shl 20
+}
+
+/**
+ * 一本账：按文件顺序一行一行喂进来（[accept]），随时可以问最后一次请求的估算（[estimate]）和上下文占比（[context]）。
+ *
+ * 每读到一行：
+ * 1. 不算请求的不理：用量全为零的回复（请求失败、中断时也会写一条）、子代理、`<synthetic>`、Codex 的 `info: null`、
+ *    Pi 的压缩和分支摘要。
+ * 2. 和最后一次请求是同一次（Claude 同一条消息分几行写、Codex 隔几分钟重复上报同一份累计用量）：时间按最早那行，
+ *    Codex 的模型也不变——重复上报可能落在已经换了模型的新一轮里。
+ * 3. 新请求：记下它；Codex 记下这时这一轮的模型（读到这里为止最后一条 `turn_context`）。
+ * 4. 档位：Claude 写了就用写的；没写就沿用最近一段连续同一家、同一个模型的请求里最近写入的档位（换了家或模型就清空），
+ *    都没有就按这家的默认值。Codex 和 Pi 的 OpenAI 按模型定时长。
+ * 5. 上下文占比（Claude、Codex）：最后一次有效请求的用量与模型；Claude 之后做过压缩（/compact）就按压缩后的大小，下一次请求再覆盖。
  *
  * 计时起点尽量贴近请求发出的时刻，而不是回复写完的时刻（长回复能差好几分钟）：
- * Pi 用消息自带的 timestamp（请求开始时记下）；Claude Code 一条回复分几行写，取同一消息 id 最早那行；
+ * Pi 用消息自带的 timestamp（请求开始时记下）；Claude Code 取同一消息 id 最早那行；
  * Codex 只有回复结束后的用量记录，本机统计与发出请求的时刻差距几乎都在 1 分钟内，直接用它。
  */
-internal fun promptCacheEstimate(agent: AgentType, lines: List<String>): PromptCacheEstimate? = scanEstimate(agent, lines)?.estimate
+internal class CacheLedger(private val agent: AgentType) {
+    private var last: CacheRequest? = null
+    /** Codex：最后一次请求那一轮的模型；读到它之前没有 `turn_context` 时为 null（按认不出的型号估）。 */
+    private var lastModel: String? = null
+    /** Codex：读到这里为止这一轮的模型。 */
+    private var turnModel: String? = null
+    /** 最近一段连续同一家（[CacheRequest.source]）的请求，以及这段里最近一次写入的档位。 */
+    private var runSource: String? = null
+    private var runTier: Duration? = null
+    /** 上下文：最后一次有效请求占的 Token（Claude 不含输出）、模型、工作目录；Codex 的上下文窗口；压缩后大小。 */
+    private var contextTokens: Long? = null
+    private var contextModel: String? = null
+    private var contextCwd: String? = null
+    private var codexWindow: Long? = null
+    private var compactedTokens: Long? = null
 
-/** 一段行里的估算；[complete] 为 false 表示判断要用到这段之前的行（同一次请求的更早几行、之前写入的档位）。 */
-internal class EstimateScan(val estimate: PromptCacheEstimate, val complete: Boolean)
+    fun copy(): CacheLedger = CacheLedger(agent).also {
+        it.last = last
+        it.lastModel = lastModel
+        it.turnModel = turnModel
+        it.runSource = runSource
+        it.runTier = runTier
+        it.contextTokens = contextTokens
+        it.contextModel = contextModel
+        it.contextCwd = contextCwd
+        it.codexWindow = codexWindow
+        it.compactedTokens = compactedTokens
+    }
 
-internal fun scanEstimate(agent: AgentType, lines: List<String>, codexModels: CodexModelTimeline? = null): EstimateScan? {
-    var latest: CacheRequest? = null
-    var ttl: Duration? = null
-    // 先把属于最后一次请求的几行都并进来（取最早的时间），再往前找档位。
-    var grouping = true
-    var complete = false
-    var vendorSwitched = false
-    // Codex 的用量记录里没有模型名，模型写在每一轮开头的设置记录（turn_context）里。有时间线就按最后一次请求的时间查
-    // （新一轮刚开始、还没有用量时，最后一次请求属于上一轮，用上一轮的模型），否则在这段里从最后一次请求往前找。
-    // 没有时间线时在这段里找：碰到一轮开头的模型记录先记下、不立刻停——同一次请求的更早几行（例如重复上报的原记录）
-    // 可能还在更前面的一轮里；每并进一条更早的行，之前记下的就作废（那一轮开头在这行之后），最后取紧挨在最早那行之前的那一轮。
-    var codexModel: String? = null
-    for (line in lines.asReversed()) {
-        if (agent == AgentType.CODEX && latest != null && codexModels == null && "\"turn_context\"" in line) {
-            if (codexModel == null) codexModel = codexTurnModel(line)
-            if (!grouping && codexModel != null) {
-                complete = true
-                break
+    fun accept(line: String) {
+        // 先按字面筛掉大段工具输出，再解析 JSON。
+        if (LINE_MARKERS.none { it in line }) return
+        val row = runCatching { JsonParser.parseString(line) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return
+        if (agent == AgentType.CODEX && row.str("type") == "turn_context") {
+            row.obj("payload")?.str("model")?.let { turnModel = it }
+            return
+        }
+        if (agent == AgentType.CLAUDE && row.str("subtype") == "compact_boundary") {
+            row.obj("compactMetadata")?.long("postTokens")?.takeIf { it >= 0 }?.let { compactedTokens = it }
+            return
+        }
+        val request = requestOf(agent, row) ?: return
+        if (request.source != runSource) {
+            runSource = request.source
+            runTier = null
+        }
+        if (request.ttl != null) runTier = request.ttl
+        val previous = last
+        if (previous == null || !request.sameRequestAs(previous)) {
+            last = request
+            lastModel = turnModel
+        }
+        updateContext(row)
+    }
+
+    private fun updateContext(row: JsonObject) {
+        when (agent) {
+            AgentType.CLAUDE -> {
+                val message = row.obj("message") ?: return
+                val tokens = message.obj("usage")?.let(::claudeContextTokens)?.takeIf { it > 0 } ?: return
+                contextTokens = tokens
+                contextModel = message.str("model")
+                contextCwd = row.str("cwd")
+                compactedTokens = null
             }
-            continue
-        }
-        if (agent == AgentType.CODEX && !grouping) continue
-        val request = requestOf(agent, line) ?: continue
-        val first = latest
-        if (first == null) {
-            latest = request
-            ttl = request.ttl
-            continue
-        }
-        if (grouping && request.sameRequestAs(first)) {
-            latest = request
-            if (ttl == null) ttl = request.ttl
-            if (agent == AgentType.CODEX && codexModels == null) codexModel = null
-            continue
-        }
-        grouping = false
-        // Codex：最后一次请求的几行已看全。模型已知（有时间线，或在它和最早那行之间已找到这一轮的模型）就到此为止，
-        // 否则接着只往前找这一轮的模型名（上面）。
-        if (agent == AgentType.CODEX) {
-            if (codexModels != null || codexModel != null) {
-                complete = true
-                break
+            AgentType.CODEX -> {
+                val info = row.obj("payload")?.obj("info") ?: return
+                contextTokens = info.obj("last_token_usage")?.long("total_tokens")?.takeIf { it > 0 } ?: return
+                // 窗口取同一条记录里写的；没写就不显示占比，不拿上一条的窗口去除这次的用量。
+                codexWindow = info.long("model_context_window")?.takeIf { it > 0 }
             }
-            continue
-        }
-        // 走到了更早的另一次请求：最后一次请求的几行都已看全。档位已定、换了厂商、或这家记录里本来没有档位，就到此为止。
-        // 「同一家」按厂商名加模型名认（[CacheRequest.source]），不按接口格式：兼容 Claude 接口的第三方模型和 Claude 不是一家，
-        // 换了模型也算换了（缓存按模型分开存）。
-        if (ttl != null || request.source != first.source || first.vendor != CacheVendor.ANTHROPIC) {
-            // 往前找档位时碰到别家或别的模型的请求：这次请求之前换过，更早的写入接不上了，档位就是这家的默认值（已确定，不再沿用）。
-            if (ttl == null && request.source != first.source) vendorSwitched = true
-            complete = true
-            break
-        }
-        ttl = request.ttl
-        if (ttl != null) {
-            complete = true
-            break
+            AgentType.PI -> Unit
         }
     }
-    val request = latest ?: return null
-    if (codexModels != null) codexModel = codexModels.modelAt(request.time)
-    val fallback = if (agent == AgentType.CODEX) openAiCacheTtl(codexModel) else request.fallback
-    val tierKnown = ttl != null || vendorSwitched || agent == AgentType.CODEX || request.vendor != CacheVendor.ANTHROPIC
-    // Codex 的估算记下当时用的模型（找不到就空着），接着读时能用上，也能看出这次是不是按「认不出」估的。
-    val source = if (agent == AgentType.CODEX) CODEX_SOURCE_PREFIX + codexModel.orEmpty() else request.source
-    // Codex 找不到这次请求那一轮的模型：按认不出的 5 分钟估，标成没看全，交给查证。
-    if (agent == AgentType.CODEX && codexModel == null) complete = false
-    return EstimateScan(PromptCacheEstimate(request.time, ttl ?: fallback, request.id ?: request.total, source, tierKnown), complete)
+
+    fun estimate(): PromptCacheEstimate? {
+        val request = last ?: return null
+        val ttl = when {
+            agent == AgentType.CODEX -> openAiCacheTtl(lastModel)
+            runSource == request.source && runTier != null -> runTier!!
+            else -> request.fallback
+        }
+        val source = if (agent == AgentType.CODEX) CODEX_SOURCE_PREFIX + lastModel.orEmpty() else request.source
+        return PromptCacheEstimate(request.time, ttl, request.id ?: request.total, source)
+    }
+
+    /**
+     * 上下文占比（0～1），按各 CLI 自己界面上的算法（[contextFraction]）；拿不到返回 null。
+     * Claude 的窗口先看 Claude Code 配置里的 `[1m]`，再按模型名推算（[claudeSessionWindow]），认不出的模型不显示；
+     * Codex 用记录里写明的窗口；Pi 的占比由扩展上报，不在会话文件里，由调用方另取。
+     */
+    fun context(transcript: Path): Double? = when (agent) {
+        AgentType.CLAUDE -> {
+            val tokens = compactedTokens ?: contextTokens
+            val window = contextModel?.let { claudeSessionWindow(transcript, it, contextCwd) }
+            if (tokens == null || window == null) null else contextFraction(AgentType.CLAUDE, tokens, window)
+        }
+        AgentType.CODEX -> {
+            val tokens = contextTokens
+            val window = codexWindow
+            if (tokens == null || window == null) null else contextFraction(AgentType.CODEX, tokens, window)
+        }
+        AgentType.PI -> null
+    }
 }
+
+/** 可能有用的行（请求、Codex 每轮开头的模型、Claude 的压缩记录）的字面特征，先按它筛掉其余的行再解析。 */
+private val LINE_MARKERS = listOf("\"usage\"", "\"token_count\"", "\"turn_context\"", "\"compact_boundary\"")
+
+private const val CODEX_SOURCE_PREFIX = "openai/"
 
 /**
  * OpenAI 缓存按模型估多久（依据项目调研 docs/research/2026-12-04-cache）：GPT-5.6 及以后走新接口，30 分钟是读价保障，
@@ -289,74 +284,6 @@ internal fun openAiCacheTtl(model: String?): Duration {
 private val PI_OPENAI_PROVIDERS = setOf("openai", "openai-codex", "azure")
 
 private val GPT_VERSION = Regex("""^gpt-(\d+)(?:\.(\d+))?""")
-
-/** Codex 会话里换模型的时间线：每次换模型记一笔（这一轮开头的时间 → 模型）。 */
-internal class CodexModelTimeline(private val changes: List<Pair<Instant, String>>) {
-    /** 这个时刻用的模型：时刻之前（含）最后一次换上的；比第一轮还早时没有。 */
-    fun modelAt(time: Instant): String? = changes.lastOrNull { !it.first.isAfter(time) }?.second
-}
-
-/**
- * 每个 Codex 会话文件换模型的时间线。第一次从头扫一遍，之后只读新写进来的部分，文件再长也找得到，
- * 也不用每秒重读整个文件。文件变短（被截断、换了内容）时从头再扫。只认完整的行，半行留到下次再读。
- */
-internal object CodexTurnModels {
-    private class Memo(val scanned: Long, val changes: List<Pair<Instant, String>>)
-
-    private val memos = java.util.concurrent.ConcurrentHashMap<Path, Memo>()
-
-    /**
-     * 这个文件的换模型时间线；读不了（取不到大小、读新增部分出错）时返回 null，表示「不知道」，下次从上次读到的地方接着读。
-     * 不返回读失败前的旧时间线：新的一轮可能刚换了模型，用旧的会按旧模型的时长算，还被当成看全了、不再补读。
-     * 返回 null 时，估算退回在尾部找这一轮的模型记录，找不到就算没看全，交给查证和补读。[readTurns] 只在测试里替换。
-     */
-    fun timeline(
-        file: Path,
-        readTurns: (Path, Long, Long, List<Pair<Instant, String>>) -> Pair<List<Pair<Instant, String>>, Long> = ::scanTurns,
-    ): CodexModelTimeline? {
-        val size = runCatching { java.nio.file.Files.size(file) }.getOrNull() ?: return null
-        val memo = memos[file]?.takeIf { it.scanned <= size }
-        val known = memo?.changes.orEmpty()
-        val from = memo?.scanned ?: 0L
-        if (from == size) return CodexModelTimeline(known)
-        val (changes, scannedTo) = runCatching { readTurns(file, from, size, known) }.getOrNull() ?: return null
-        memos[file] = Memo(scannedTo, changes)
-        return CodexModelTimeline(changes)
-    }
-
-    /** 从 [from] 读到 [size]，在 [known] 后面接上新的换模型记录，并返回读完的最后一个完整行之后的位置。 */
-    private fun scanTurns(file: Path, from: Long, size: Long, known: List<Pair<Instant, String>>): Pair<List<Pair<Instant, String>>, Long> {
-        val changes = known.toMutableList()
-        val end = forEachCompleteLine(file, from, size) { text ->
-            if ("\"turn_context\"" in text) codexTurn(text)?.let { turn ->
-                if (changes.lastOrNull()?.second != turn.second) changes += turn
-            }
-        }
-        return changes to end
-    }
-}
-
-/** Codex 估算记下的模型（见 scanEstimate 里的 source）；没记下或不是 Codex 的估算返回 null。 */
-internal fun codexModelOf(estimate: PromptCacheEstimate?): String? =
-    estimate?.source?.takeIf { it.startsWith(CODEX_SOURCE_PREFIX) }?.removePrefix(CODEX_SOURCE_PREFIX)?.takeIf(String::isNotEmpty)
-
-private const val CODEX_SOURCE_PREFIX = "openai/"
-
-/** Codex 每轮开头的设置记录：时间和模型名。 */
-private fun codexTurn(line: String): Pair<Instant, String>? {
-    val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
-    if (row.str("type") != "turn_context") return null
-    val time = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
-    val model = row.obj("payload")?.str("model") ?: return null
-    return time to model
-}
-
-/** Codex 每轮开头的设置记录里写的模型名。 */
-private fun codexTurnModel(line: String): String? {
-    val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
-    if (row.str("type") != "turn_context") return null
-    return row.obj("payload")?.str("model")
-}
 
 /** 厂商：决定档位能不能沿用、默认估多久。 */
 internal enum class CacheVendor { ANTHROPIC, OPENAI, OTHER }
@@ -380,11 +307,8 @@ private class CacheRequest(
         (id != null && id == other.id) || (total != null && total == other.total)
 }
 
-private fun requestOf(agent: AgentType, line: String): CacheRequest? {
-    // 先按字面筛掉大段工具输出，再解析 JSON。
-    val marker = if (agent == AgentType.CODEX) "\"token_count\"" else "\"usage\""
-    if (marker !in line) return null
-    val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
+/** 这一行记录是不是一次请求（[row] 已解析好）；不是返回 null。 */
+private fun requestOf(agent: AgentType, row: JsonObject): CacheRequest? {
     val time = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
     return when (agent) {
         AgentType.CODEX -> {
