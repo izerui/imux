@@ -56,4 +56,11 @@ class AgentCapabilitiesTest {
         assertTrue(AgentType.CODEX.detectsInputWaiting)
         assertFalse(AgentType.PI.detectsInputWaiting)
     }
+
+    @Test
+    fun `三家的启动指定会话编号开关对 Claude 与 Pi 打开`() {
+        assertTrue(AgentType.CLAUDE.acceptsSessionIdAtLaunch)
+        assertFalse(AgentType.CODEX.acceptsSessionIdAtLaunch)
+        assertTrue(AgentType.PI.acceptsSessionIdAtLaunch)
+    }
 }

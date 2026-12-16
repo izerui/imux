@@ -19,8 +19,7 @@ class LaunchFormatSourceTest {
     @Test
     fun `启动与后台调用的每个文件，点名智能体的次数钉在约定值`() {
         assertEquals(3, named("launch/AgentLaunchFormat.kt"))
-        // 只剩 preassignedSessionId 的两处（会话编号预分配，归阶段四）
-        assertEquals(2, named("launch/AgentCommand.kt"))
+        assertEquals(0, named("launch/AgentCommand.kt"))
         assertEquals(3, named("agent/BackgroundCommandFormat.kt"))
         assertEquals(0, named("agent/OneShotAgentCommand.kt"))
         assertEquals(0, named("peer/PeerCli.kt"))

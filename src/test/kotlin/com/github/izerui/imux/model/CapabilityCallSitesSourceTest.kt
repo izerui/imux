@@ -9,7 +9,6 @@ import org.junit.Test
  * 这里钉住每个文件剩下的点名判断数量：有人顺手写回 `== AgentType.X`，新智能体就会悄悄落进某一家的分支。
  *
  * 剩下的都归属后续阶段（见 docs/superpowers/specs/2026-12-16-agent-adapter-and-freehand-design.md 第六节）：
- * - `AgentCommand.kt` 2 处：会话编号预分配（preassignedSessionId），阶段四；
  * - `SessionMonitor.kt` 2 处：Pi 恢复判断与 Codex 会话文件，阶段四。
  * 后续阶段处理掉一处，就把这里的数字减一。
  *
@@ -39,7 +38,7 @@ class CapabilityCallSitesSourceTest {
         assertEquals(0, remaining("turn/TurnWatcher.kt"))
         assertEquals(0, remaining("launch/IdeaMcpSupport.kt"))
         assertEquals(0, remaining("agent/OneShotAgentCommand.kt"))
-        assertEquals(2, remaining("launch/AgentCommand.kt"))
+        assertEquals(0, remaining("launch/AgentCommand.kt"))
         assertEquals(0, remaining("terminal/SessionInfoCapabilities.kt"))
         assertEquals(2, remaining("monitor/SessionMonitor.kt"))
     }

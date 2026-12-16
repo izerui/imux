@@ -52,6 +52,12 @@ enum class AgentType(
     val hasSessionReportChannel: Boolean,
     /** 需要从屏幕检测「等待用户输入」。现在只有 Codex。 */
     val detectsInputWaiting: Boolean,
+    /**
+     * 启动参数能指定会话编号（claude、pi 的 `--session-id`），imux 新建时预先生成。
+     * 与 [preassignsSessionId] 不同：那个说的是「一启动就绑定、不必事后探测进程」，
+     * Claude 虽能指定编号，绑定仍靠它的运行态文件，所以那个只对 Pi 为真。现在 Claude、Pi 为真。
+     */
+    val acceptsSessionIdAtLaunch: Boolean,
 ) {
     CLAUDE(
         "Claude Code",
@@ -66,6 +72,7 @@ enum class AgentType(
         mcpViaExtension = false,
         hasSessionReportChannel = false,
         detectsInputWaiting = false,
+        acceptsSessionIdAtLaunch = true,
     ),
     CODEX(
         "Codex",
@@ -80,6 +87,7 @@ enum class AgentType(
         mcpViaExtension = false,
         hasSessionReportChannel = false,
         detectsInputWaiting = true,
+        acceptsSessionIdAtLaunch = false,
     ),
     PI(
         "Pi",
@@ -95,6 +103,7 @@ enum class AgentType(
         mcpViaExtension = true,
         hasSessionReportChannel = true,
         detectsInputWaiting = false,
+        acceptsSessionIdAtLaunch = true,
     ),
 }
 

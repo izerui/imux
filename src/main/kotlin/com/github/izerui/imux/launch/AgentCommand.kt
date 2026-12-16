@@ -353,7 +353,7 @@ internal fun piMcpEnvironment(
  * （见 [com.github.izerui.imux.session.SessionListModel.registerPending]）。
  * 时间窗猜测在同时新建两个会话、却先在后开的那个里发言时会把两边绑反，且绑反后无从纠正。
  *
- * codex 没有对应能力，id 只能由 CLI 自己生成、插件事后认领。
+ * codex 没有对应能力，id 只能由 CLI 自己生成、插件事后认领。能力有无看 [AgentType.acceptsSessionIdAtLaunch]。
  */
 internal fun preassignedSessionId(
     agentType: AgentType,
@@ -362,4 +362,4 @@ internal fun preassignedSessionId(
             .randomUUID()
             .toString()
     },
-): String? = if (agentType == AgentType.PI || agentType == AgentType.CLAUDE) newId() else null
+): String? = if (agentType.acceptsSessionIdAtLaunch) newId() else null
