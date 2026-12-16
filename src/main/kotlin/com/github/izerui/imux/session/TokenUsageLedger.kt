@@ -112,11 +112,66 @@ internal object TokenLineParsers {
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.coerceAtLeast(0) ?: 0
 }
 
+/**
+ * 一家会话记录里用量行怎么认、怎么解析。新增智能体时在 [forAgent] 的穷举 `when` 里补一家。
+ */
+internal interface TokenUsageFormat {
+    /** 可能含用量的行的字面特征（按字节匹配），先按它筛掉其余的行。 */
+    val lineMarker: ByteArray
+
+    /** 每个文件一个解析器；[previousTotal] 是上次增量读留下的累计值（只有 Codex 用）。 */
+    fun parser(previousTotal: Long?): TokenUsageLineParser
+
+    companion object {
+        fun forAgent(agent: AgentType): TokenUsageFormat =
+            when (agent) {
+                AgentType.CLAUDE -> ClaudeTokenUsageFormat
+                AgentType.CODEX -> CodexTokenUsageFormat
+                AgentType.PI -> PiTokenUsageFormat
+            }
+    }
+}
+
+internal interface TokenUsageLineParser {
+    fun parse(line: String): TokenRecord?
+
+    /** 读到这里的累计值，存回文件状态供下次增量读续接；不需要的返回 null。 */
+    val lastTotal: Long?
+}
+
+private val USAGE_MARKER = "\"usage\"".toByteArray()
+private val TOKEN_COUNT_MARKER = "\"token_count\"".toByteArray()
+
+/** 无状态的逐行解析器（Claude、Pi）。 */
+private class StatelessTokenParser(private val parse: (String) -> TokenRecord?) : TokenUsageLineParser {
+    override fun parse(line: String): TokenRecord? = parse.invoke(line)
+
+    override val lastTotal: Long? = null
+}
+
+internal object ClaudeTokenUsageFormat : TokenUsageFormat {
+    override val lineMarker: ByteArray get() = USAGE_MARKER
+
+    override fun parser(previousTotal: Long?): TokenUsageLineParser = StatelessTokenParser(TokenLineParsers::claude)
+}
+
+internal object CodexTokenUsageFormat : TokenUsageFormat {
+    override val lineMarker: ByteArray get() = TOKEN_COUNT_MARKER
+
+    override fun parser(previousTotal: Long?): TokenUsageLineParser = CodexTokenParser(previousTotal)
+}
+
+internal object PiTokenUsageFormat : TokenUsageFormat {
+    override val lineMarker: ByteArray get() = USAGE_MARKER
+
+    override fun parser(previousTotal: Long?): TokenUsageLineParser = StatelessTokenParser(TokenLineParsers::pi)
+}
+
 /** Codex 要记住上一条事件的累计值才能认出重复事件，所以按文件各用一个实例，增量读时接着用。 */
 internal class CodexTokenParser(
-    var lastTotal: Long? = null,
-) {
-    fun parse(line: String): TokenRecord? {
+    override var lastTotal: Long? = null,
+) : TokenUsageLineParser {
+    override fun parse(line: String): TokenRecord? {
         if (!line.contains("\"token_count\"") || JsonLineScanner.objectStringValue(line, "payload", "type") != "token_count") {
             return null
         }
@@ -237,18 +292,12 @@ internal class TokenUsageLedger(
                 val resume = old?.takeIf { size >= it.offset }
                 val start = resume?.offset ?: 0L
                 val kept = resume?.records?.filter { it.atMillis >= cutoff }.orEmpty()
-                val codex = CodexTokenParser(resume?.codexTotal)
-                val parse: (String) -> TokenRecord? =
-                    when (agent) {
-                        AgentType.CLAUDE -> TokenLineParsers::claude
-                        AgentType.CODEX -> codex::parse
-                        AgentType.PI -> TokenLineParsers::pi
-                    }
+                val format = TokenUsageFormat.forAgent(agent)
+                val parser = format.parser(resume?.codexTotal)
                 channel.position(start)
                 val added = ArrayList<TokenRecord>()
-                val marker = if (agent == AgentType.CODEX) TOKEN_COUNT_MARKER else USAGE_MARKER
-                val consumed = readLines(Channels.newInputStream(channel), marker) { line -> parse(line)?.let(added::add) }
-                FileState(agent, modified, start + consumed, kept + added, codex.lastTotal)
+                val consumed = readLines(Channels.newInputStream(channel), format.lineMarker) { line -> parser.parse(line)?.let(added::add) }
+                FileState(agent, modified, start + consumed, kept + added, parser.lastTotal)
             }.also { files[path] = it }
         } catch (_: IOException) {
             files.remove(path)
@@ -362,8 +411,6 @@ internal class TokenUsageLedger(
             return false
         }
 
-        private val USAGE_MARKER = "\"usage\"".toByteArray()
-        private val TOKEN_COUNT_MARKER = "\"token_count\"".toByteArray()
     }
 }
 
