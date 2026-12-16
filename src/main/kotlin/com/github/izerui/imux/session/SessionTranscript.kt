@@ -94,8 +94,6 @@ internal fun parseNavigatorTranscriptMessage(
     )
 }
 
-private val CLAUDE_TRANSCRIPT_LINE_TYPES = setOf(null, "user", "assistant")
-
 internal fun transcriptMessage(
     line: String,
     agentType: AgentType,
@@ -106,23 +104,8 @@ internal fun transcriptMessage(
 ): SessionTranscriptMessage? {
     if (line.length > MAX_JSON_LINE_CHARS) return null
     val root = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
-    val message =
-        when (agentType) {
-            // Claude 只认对话行：api-request-blob 是发给模型的请求内容，会把已有消息再抄一遍（没有 type 的旧行照常读）
-            AgentType.CLAUDE -> {
-                root.takeIf { it.string("type") in CLAUDE_TRANSCRIPT_LINE_TYPES }?.getAsJsonObject("message")
-            }
-
-            AgentType.PI -> {
-                root.getAsJsonObject("message")
-            }
-
-            AgentType.CODEX -> {
-                root
-                    .takeIf { it.string("type") == "response_item" }
-                    ?.getAsJsonObject("payload")
-            }
-        } ?: return null
+    val format = ConversationRecordFormat.forAgent(agentType)
+    val message = format.messageOf(root) ?: return null
     val role = message.string("role")?.takeIf { it == "user" || it == "assistant" } ?: return null
     val text =
         (
@@ -137,8 +120,8 @@ internal fun transcriptMessage(
             }
         )?.trim()?.takeIf(String::isNotEmpty) ?: return null
     if (role == "user" && text.startsWith("<") && text.endsWith(">")) return null
-    // Codex 把 AGENTS.md 作为一条 user 消息注入会话开头，它不是用户说的话
-    if (agentType == AgentType.CODEX && role == "user" && text.startsWith(CODEX_AGENTS_INSTRUCTIONS_PREFIX)) return null
+    // CLI 注入的 user 消息（如 Codex 开头的 AGENTS.md）不是用户说的话
+    if (role == "user" && format.isInjectedUserText(text)) return null
     val normalized =
         (if (firstTextSegmentOnly) stripMarkdownForMatching(text) else text)
             .replace('\n', ' ')
@@ -148,14 +131,8 @@ internal fun transcriptMessage(
     return SessionTranscriptMessage(
         role,
         normalized,
-        hiddenFromTerminal =
-            agentType == AgentType.CLAUDE &&
-                role == "user" &&
-                root.get("isMeta")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
-        compactSummary =
-            agentType == AgentType.CLAUDE &&
-                role == "user" &&
-                root.get("isCompactSummary")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
+        hiddenFromTerminal = format.hiddenFromTerminal(root, role),
+        compactSummary = format.isCompactSummary(root, role),
     )
 }
 
@@ -383,5 +360,4 @@ private const val IMAGE_URL_KEY = "\"image_url\""
 private const val REDACTED_IMAGE_PAYLOAD = "<image-payload>"
 private const val IMAGE_OPEN_TAG_PREFIX = "<image "
 private const val IMAGE_CLOSE_TAG = "</image>"
-private const val CODEX_AGENTS_INSTRUCTIONS_PREFIX = "# AGENTS.md instructions"
 private const val CLAUDE_INTERRUPTED_PREFIX = "[Request interrupted by user"
