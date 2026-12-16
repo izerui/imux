@@ -414,7 +414,7 @@ class AgentTerminalFileEditor(
         val keepalive = CacheKeepaliveService.getInstance(project)
         fun running() = virtualFile.terminalView.sessionState.value is com.intellij.terminal.frontend.view.TerminalViewSessionState.Running
         val keepaliveButton =
-            if (virtualFile.agentType == AgentType.CLAUDE) ToolPill(
+            if (virtualFile.agentType.supportsCacheKeepalive) ToolPill(
                 KeepaliveTool(
                     view = { keepalive.view(virtualFile.tabId, running()) },
                     tier = { keepalive.tier(virtualFile.tabId) },
@@ -584,7 +584,7 @@ class AgentTerminalFileEditor(
             { meter ->
                 toolStrip.showMeter(meter)
                 // 保温按钮的剩余时间每秒走一格，跟着小表一起刷新。
-                if (virtualFile.agentType == AgentType.CLAUDE) toolStrip.refresh()
+                if (virtualFile.agentType.supportsCacheKeepalive) toolStrip.refresh()
             },
         )
         if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)

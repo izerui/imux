@@ -17,7 +17,7 @@ import java.nio.file.Path
  */
 class CacheKeepaliveLaunchContributor : TerminalLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
-        if (agentType != AgentType.CLAUDE) return TerminalLaunchContribution()
+        if (!agentType.supportsCacheKeepalive) return TerminalLaunchContribution()
         val warmer = otherWarmer(AgentHomes.current().claude, project.basePath)
         val dirs = keepaliveModDirs(agentType, keepaliveModDir(), warmer)
         // 保温跟着这次启动走：状态重置，并记下这次有没有别的保温插件（有就置灰写明「检测到 cache-warmer，保温由它负责」）。
@@ -31,7 +31,7 @@ class CacheKeepaliveLaunchContributor : TerminalLaunchContributor {
 
 /** 这个会话要带上的 mod 目录：只有 Claude、找得到打包的 mod、没有别的保温插件时才带。 */
 internal fun keepaliveModDirs(agentType: AgentType, modDir: Path?, otherWarmer: String?): List<Path> =
-    if (agentType == AgentType.CLAUDE && modDir != null && otherWarmer == null) listOf(modDir) else emptyList()
+    if (agentType.supportsCacheKeepalive && modDir != null && otherWarmer == null) listOf(modDir) else emptyList()
 
 private const val MOD_RELATIVE_PATH = "claude-mods/imux-cache-keepalive"
 

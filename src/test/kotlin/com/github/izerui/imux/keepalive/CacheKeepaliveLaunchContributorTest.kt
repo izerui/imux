@@ -20,8 +20,8 @@ class CacheKeepaliveLaunchContributorTest {
         assertEquals(emptyList<Path>(), keepaliveModDirs(AgentType.CODEX, mod, otherWarmer = null))
         val prepare = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveLaunchContributor.kt")
             .bodyAfter("override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution", '{')
-        val early = prepare.indexOf("if (agentType != AgentType.CLAUDE) return TerminalLaunchContribution()")
-        assertTrue("不是 Claude 时先返回", early >= 0 && early < prepare.indexOf("launched("))
+        val early = prepare.indexOf("if (!agentType.supportsCacheKeepalive) return TerminalLaunchContribution()")
+        assertTrue("不支持保温的智能体先返回", early >= 0 && early < prepare.indexOf("launched("))
     }
 
     @Test

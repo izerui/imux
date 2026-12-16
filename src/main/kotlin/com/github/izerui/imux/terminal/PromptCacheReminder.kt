@@ -407,7 +407,7 @@ internal fun CoroutineScope.watchPromptCache(
     fun apply(update: NoticeUpdate) {
         if (update is NoticeUpdate.Change) sink.persistent(update.notice)
     }
-    val keepalive = if (file.agentType == com.github.izerui.imux.model.AgentType.CLAUDE) com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project) else null
+    val keepalive = if (file.agentType.supportsCacheKeepalive) com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project) else null
     keys.collectLatest { key ->
         apply(state.reset())
         var readSize = -1L
@@ -479,7 +479,7 @@ internal fun PromptCacheEstimate.withKeepalive(warmedAt: Instant?): PromptCacheE
 
 /** 这个标签的缓存最后被用到的时刻（含保温请求）；只有 Claude 标签有保温。 */
 internal fun keepaliveWarmedAt(project: Project, file: AgentTerminalVirtualFile): Instant? =
-    if (project.isDisposed || file.agentType != com.github.izerui.imux.model.AgentType.CLAUDE) null
+    if (project.isDisposed || !file.agentType.supportsCacheKeepalive) null
     else com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project).last(file.tabId)
 
 /** 小表缓存那一行的悬停说明后面接上会话保温的状态（保温中、已停止及原因）；没有状态时不变。 */
