@@ -94,7 +94,7 @@ class TerminalHostWiringSourceTest {
      * - `piExtensions` 传空 → pi 的标签不跟随，也拿不到 IDEA MCP
      * - `ideaMcp` 传 null → Claude 与 Codex 不会获得 IDEA 能力，也拿不到项目定向请求头
      * - `ideaMcpGuidance` 传 null → 用户开启的提示词引导不生效
-     * - `replyGuidance` 传 null → 「最终回复说人话」不生效，关掉 MCP 时也一样
+     * - `sessionGuidance` 传 null → 「修问题先找根因」与「最终回复说人话」都不生效，关掉 MCP 时也一样
      * - `newSession` 漏掉 → claude 把预分配的 id 当成旧会话 `--resume`，找不到会话直接退出
      *
      * 整段比对而不是逐条 `contains`：这些实参都是具名的，逐条 `contains("pidFile")`
@@ -109,7 +109,7 @@ class TerminalHostWiringSourceTest {
             {
                 val ideaMcp = ideaMcpEndpoint()
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-                val replyGuidance = configuredPlainReplyGuidance()
+                val sessionGuidance = configuredSessionGuidance()
                 return launchCommand(
                     resolveShell(
                         System.getenv("SHELL"),
@@ -118,7 +118,7 @@ class TerminalHostWiringSourceTest {
                     ),
                     agentType,
                     resumeId = sessionId,
-                    piExtensions = piExtensionsFor(agentType, ideaMcp, replyGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
+                    piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
                     ideaMcp = ideaMcp,
                     ideaMcpGuidance = ideaMcpGuidance,
                     initialPrompt = initialPrompt,
@@ -127,7 +127,7 @@ class TerminalHostWiringSourceTest {
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
                     claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
                     newSession = true,
-                    replyGuidance = replyGuidance,
+                    sessionGuidance = sessionGuidance,
                 )
             }
             """,
@@ -157,7 +157,7 @@ class TerminalHostWiringSourceTest {
             {
                 val ideaMcp = ideaMcpEndpoint()
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-                val replyGuidance = configuredPlainReplyGuidance()
+                val sessionGuidance = configuredSessionGuidance()
                 return launchCommand(
                     resolveShell(
                         System.getenv("SHELL"),
@@ -166,14 +166,14 @@ class TerminalHostWiringSourceTest {
                     ),
                     agentType,
                     resumeId = sessionId,
-                    piExtensions = piExtensionsFor(agentType, ideaMcp, replyGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
+                    piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
                     ideaMcp = ideaMcp,
                     ideaMcpGuidance = ideaMcpGuidance,
                     pidFile = tabPidFileFor(tabId),
                     additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
                     claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
-                    replyGuidance = replyGuidance,
+                    sessionGuidance = sessionGuidance,
                 )
             }
             """,

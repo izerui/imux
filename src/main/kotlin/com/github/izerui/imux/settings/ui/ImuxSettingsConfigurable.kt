@@ -145,6 +145,11 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .comment(ImuxBundle.message("settings.reply.plain.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
                 row {
+                    checkBox(ImuxBundle.message("settings.fix.root.cause.enable"))
+                        .bindSelected(settings.state::rootCauseFixEnabled)
+                        .comment(ImuxBundle.message("settings.fix.root.cause.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                row {
                     checkBox(ImuxBundle.message("settings.progress.nudge.enable"))
                         .bindSelected(settings.state::progressNudgeEnabled)
                         .comment(ImuxBundle.message("settings.progress.nudge.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)

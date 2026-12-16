@@ -8,19 +8,19 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** 在 Node 中加载实际的 `pi-imux-reply-style.js`，验证它把回复引导加进 pi 的系统提示。 */
-class PiReplyStyleBehaviorTest {
+/** 在 Node 中加载实际的 `pi-imux-session-guidance.js`，验证它把会话引导加进 pi 的系统提示。 */
+class PiSessionGuidanceBehaviorTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
     @Test
-    fun `把回复引导加成系统提示里单独一段并清除启动环境`() {
+    fun `把会话引导加成系统提示里单独一段并清除启动环境`() {
         val output =
             runHarness(
                 """
-                process.env.IMUX_REPLY_STYLE = "Explain plainly";
+                process.env.IMUX_SESSION_GUIDANCE = "Explain plainly";
                 await load();
-                report({ section: await fire(), env: process.env.IMUX_REPLY_STYLE ?? null });
+                report({ section: await fire(), env: process.env.IMUX_SESSION_GUIDANCE ?? null });
                 """,
             )
 
@@ -29,11 +29,11 @@ class PiReplyStyleBehaviorTest {
 
     /** /new、/resume 会重载扩展，而环境变量首次加载就删了：重载后引导不能丢。 */
     @Test
-    fun `扩展重载后仍保留回复引导`() {
+    fun `扩展重载后仍保留会话引导`() {
         val output =
             runHarness(
                 """
-                process.env.IMUX_REPLY_STYLE = "Explain plainly";
+                process.env.IMUX_SESSION_GUIDANCE = "Explain plainly";
                 await load();
                 handlers.clear();
                 await load();
@@ -45,7 +45,7 @@ class PiReplyStyleBehaviorTest {
     }
 
     @Test
-    fun `没有回复引导时不注册钩子`() {
+    fun `没有会话引导时不注册钩子`() {
         val output = runHarness("await load(); report({ hooks: handlers.size });")
 
         assertEquals("""{"hooks":0}""", output)
@@ -56,7 +56,7 @@ class PiReplyStyleBehaviorTest {
         val output =
             runHarness(
                 """
-                process.env.IMUX_REPLY_STYLE = "Explain plainly";
+                process.env.IMUX_SESSION_GUIDANCE = "Explain plainly";
                 await load({ on() { throw new TypeError("unsupported"); } });
                 report("ok");
                 """,
@@ -67,21 +67,21 @@ class PiReplyStyleBehaviorTest {
 
     private fun runHarness(body: String): String {
         val module =
-            tmp.newFile("pi-imux-reply-style.mjs").apply {
-                writeText(File("src/main/js/pi-imux-reply-style.js").readText())
+            tmp.newFile("pi-imux-session-guidance.mjs").apply {
+                writeText(File("src/main/js/pi-imux-session-guidance.js").readText())
             }
         val harness =
             tmp.newFile("run.mjs").apply {
                 writeText(
                     """
-                    delete process.env.IMUX_REPLY_STYLE;
+                    delete process.env.IMUX_SESSION_GUIDANCE;
                     const handlers = new Map();
                     const api = { on(name, handler) { handlers.set(name, handler); } };
                     const report = (value) => console.log(JSON.stringify(value));
                     const fire = async () => {
                       const event = { systemPromptOptions: { sections: {} } };
                       await handlers.get("before_agent_start")?.(event);
-                      return event.systemPromptOptions.sections.imux_reply_style ?? null;
+                      return event.systemPromptOptions.sections.imux_session_guidance ?? null;
                     };
                     let loads = 0;
                     const load = async (target = api) => {
@@ -96,7 +96,7 @@ class PiReplyStyleBehaviorTest {
         val process = ProcessBuilder("node", harness.absolutePath).redirectErrorStream(true).start()
         val output = StringBuilder()
         val reader =
-            thread(name = "pi-reply-style-test-output", isDaemon = true) {
+            thread(name = "pi-session-guidance-test-output", isDaemon = true) {
                 process.inputStream.bufferedReader().useLines { lines -> lines.forEach { output.appendLine(it) } }
             }
         val finished = process.waitFor(10, TimeUnit.SECONDS)

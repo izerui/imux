@@ -129,7 +129,7 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
                 "codex() { if [ \"\$1\" = --help ]; then $helpOutput; else printf '%s\\n' \"\$@\"; fi; }"
             }
             val command = launchCommand(
-                shell, AgentType.CODEX, resumeId, replyGuidance = guidance,
+                shell, AgentType.CODEX, resumeId, sessionGuidance = guidance,
                 additionalMcpServers = servers, initialPrompt = "say hi",
             ).last()
             val process = ProcessBuilder(args + "$fake\n$command").redirectErrorStream(true).start()

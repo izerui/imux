@@ -43,6 +43,36 @@ internal val DEFAULT_PLAIN_REPLY_GUIDANCE_ZH =
         "没做完的、没验证的、失败的、有风险的照实说，不要省略。"
 
 /**
+ * 「修问题先找根因」的默认引导词：干活的智能体修 bug、处理审查意见时用。
+ *
+ * 要防的是「哪里报错堵哪里」：每次只在症状上加一个特例、标志位或多一处同步，单看每次都修好了，
+ * 合起来补丁越堆越多，同类问题换个地方又冒出来。智能体很少主动说「这是设计问题」，
+ * 因为悄悄补上看起来最快、最像把活干完了。所以这里要求：
+ * - 先说清为什么会出现，再决定怎么改；根因就在这一处的照常修，不把每个 bug 都升级成重构。
+ * - 根子在设计上时，点明缺陷并从设计上改掉，回复里讲清缺陷在哪、怎么调整的——直接改是用户明确要的，
+ *   只要求「暴露出来」而不让改，会把每个设计问题都变成一次来回询问。
+ * - 只有牵涉太大、会改动用户已定的行为、或超出这次要做的事时，才先把两条路的代价摆给用户选；
+ *   用户选了补丁，回复里写明是补丁、还留着什么隐患。
+ * 列出的几个信号（别处也会出、只能靠特例和多处同步来堵、同一块反复返工）都是补丁式修法最常见的样子，
+ * 给模型一个能自己对照的判据，比只说「要考虑设计」管用。
+ *
+ * 与 [DEFAULT_PLAIN_REPLY_GUIDANCE_ZH] 同一条注入通道，只给 imux 打开的会话终端；副驾驶审查有自己的提示词
+ * （见 PeerCoordinator 的默认提示词），在那边从审查者的角度提同一件事。
+ */
+internal val DEFAULT_ROOT_CAUSE_GUIDANCE_EN =
+    "When fixing a bug or acting on review feedback, first work out why the problem happens, then decide how to change it; don't just plug the spot that broke. " +
+        "If the cause is local, fix it there. If the cause is in the design (the same kind of problem can show up elsewhere, " +
+        "the fix only works by adding special cases, flags, or keeping several places in sync, or this area keeps needing rework), " +
+        "name the design flaw and fix it in the design instead of adding another patch, and say in your reply where the flaw was and how you restructured it. " +
+        "If the restructuring is too large, would change behavior the user has settled, or goes beyond this task, first tell the user the root cause and what each option would cost, and let them decide; " +
+        "if they choose a patch, say in your reply that it is a patch and what risk remains."
+
+internal val DEFAULT_ROOT_CAUSE_GUIDANCE_ZH =
+    "修 bug 或处理审查意见时，先弄清问题为什么会出现，再决定怎么改，不要哪里报错堵哪里。根因就在这一处的，直接修好。" +
+        "根子在设计上的（同类问题在别处也会冒出来、只能靠加特例、标志位或多处同步来堵、同一块反复返工），要把设计缺陷说出来，从设计上改掉，而不是再加一个补丁；回复里讲清缺陷在哪、怎么调整的。" +
+        "重构牵涉太大、会改动用户已定的行为、或超出这次要做的事时，先把根因和两种改法的代价告诉用户，由用户定；用户选了打补丁，就在回复里写明这是补丁、还留着什么隐患。"
+
+/**
  * 插件的全局偏好。
  *
  * 应用级而非项目级：这是操作手感，不是项目配置，换个项目还要重设一遍很别扭。
@@ -90,8 +120,11 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
          */
         var injectCodeTools: Boolean by property(true)
 
-        /** 是否要求 imux 打开的会话用大白话写最终回复；与 IDEA MCP 无关，单独注入。 */
+        /** 是否要求 imux 打开的会话用大白话写最终回复；与 IDEA MCP 无关，和「修问题先找根因」拼成同一段会话引导注入（见 sessionGuidanceOf）。 */
         var plainReplyEnabled: Boolean by property(true)
+
+        /** 是否要求 imux 打开的会话修问题先找根因，设计上的毛病点明并从设计上改，而不是悄悄打补丁；与回复引导拼成同一段会话引导注入。 */
+        var rootCauseFixEnabled: Boolean by property(true)
 
         /**
          * 是否在该上报进度的时刻（刚开工、子任务返回、久未上报）悄悄提醒 AI 一句「上报一下当前工作进度」。
@@ -177,6 +210,9 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
 
     val plainReplyGuidance: String
         get() = defaultPlainReplyGuidanceForLanguage(language)
+
+    val rootCauseGuidance: String
+        get() = if (language.isChinese()) DEFAULT_ROOT_CAUSE_GUIDANCE_ZH else DEFAULT_ROOT_CAUSE_GUIDANCE_EN
 
     val enabledAgentTypes: List<AgentType>
         get() =

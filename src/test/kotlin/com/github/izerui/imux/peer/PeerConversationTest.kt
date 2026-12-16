@@ -423,7 +423,7 @@ class PeerConversationTest {
         assertTrue("应要求业务和逻辑闭环", prompt.contains("业务和逻辑有没有闭环"))
         assertTrue("应提醒别捡了芝麻丢了西瓜", prompt.contains("捡了芝麻丢了西瓜") && prompt.contains("主要的东西却没做、做偏了或者弄坏了"))
         assertTrue("应说明工具调用比自述靠谱", prompt.contains("工具调用和返回值比搭档的自述靠谱"))
-        assertTrue("改法和验证都留给搭档", prompt.contains("说清楚问题在哪") && prompt.contains("怎么改、怎么验证，由搭档自己定"))
+        assertTrue("改法和验证都留给搭档", prompt.contains("说清楚问题在哪") && prompt.contains("具体怎么改、怎么验证，由搭档自己定"))
         assertTrue("只说影响结果的事", prompt.contains("只说会影响用户最后拿到什么的事") && prompt.contains("用户已经定了的照他定的来"))
         assertTrue("红线不受范围限制", prompt.contains("有一条红线不受上面的范围限制：很可能丢数据、绕过权限或者没法挽回的风险"))
         assertTrue("认得自己之前的意见", prompt.contains("标着 Peer 的是你之前提过的意见，不是用户说的"))
@@ -431,6 +431,10 @@ class PeerConversationTest {
         assertTrue("应要求说话直白", prompt.contains("直白") && prompt.contains("少贴代码"))
         assertTrue("没查实的应当疑问提", prompt.contains("没查实的当疑问提"))
         assertTrue("不应再带具体示例", !prompt.contains("别这么说") && !prompt.contains("空指针"))
+        assertTrue("应分清症状和根因", prompt.contains("分清是症状还是根因"))
+        assertTrue("应盯住搭档是不是在打补丁", prompt.contains("还是哪里报错堵哪里"))
+        assertTrue("应点明设计缺陷并推动从设计上改", prompt.contains("直接点明设计哪里有缺陷") && prompt.contains("从设计上改掉而不是再加一个补丁"))
+        assertTrue("改动大时让搭档先问用户", prompt.contains("让搭档先去问用户"))
         assertTrue("应包含 PASS", prompt.contains("PASS"))
     }
 
@@ -448,7 +452,7 @@ class PeerConversationTest {
         assertTrue("应要求业务和逻辑闭环", prompt.contains("closed-loop in both business flow and logic"))
         assertTrue("应提醒别捡了芝麻丢了西瓜", prompt.contains("picking up pennies and dropping dollars") && prompt.contains("left undone, off track, or broken"))
         assertTrue("应说明工具记录更可靠", prompt.contains("more reliable than your partner"))
-        assertTrue("改法和验证都留给搭档", prompt.contains("say clearly where the problem is") && prompt.contains("How to fix and verify it is your partner's call"))
+        assertTrue("改法和验证都留给搭档", prompt.contains("say clearly where the problem is") && prompt.contains("The specifics of how to fix and verify it are your partner's call"))
         assertTrue("只说影响结果的事", prompt.contains("Speak only to what affects what the user ends up with") && prompt.contains("what the user has decided stands"))
         assertTrue("红线不受范围限制", prompt.contains("One red line sits outside that scope: a likely risk of data loss, permission bypass, or something that can't be undone"))
         assertTrue("认得自己之前的意见", prompt.contains("entries labeled Peer are your own earlier feedback, not the user's words"))
@@ -456,6 +460,10 @@ class PeerConversationTest {
         assertTrue("应要求说话直白", prompt.contains("Be direct") && prompt.contains("code snippets"))
         assertTrue("没查实的应当疑问提", prompt.contains("if you haven't, raise it as a question"))
         assertTrue("不应再带具体示例", !prompt.contains("Don't say:") && !prompt.contains("null dereference"))
+        assertTrue("应分清症状和根因", prompt.contains("tell a symptom from its root cause"))
+        assertTrue("应盯住搭档是不是在打补丁", prompt.contains("just plugged the spot that broke"))
+        assertTrue("应点明设计缺陷并推动从设计上改", prompt.contains("where the design is flawed") && prompt.contains("fix it in the design rather than add another patch"))
+        assertTrue("改动大时让搭档先问用户", prompt.contains("have your partner ask the user first"))
         assertTrue("应包含 PASS", prompt.contains("PASS"))
     }
 

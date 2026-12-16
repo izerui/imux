@@ -844,7 +844,7 @@ class AgentCommandTest {
                 piReport: PiReportEndpoint? = null,
                 ideaMcp: IdeaMcpEndpoint? = null,
                 ideaMcpGuidance: String? = null,
-                replyGuidance: String? = null,
+                sessionGuidance: String? = null,
             )
             """,
             source.bodyAfter("internal fun launchEnvironment", '('),

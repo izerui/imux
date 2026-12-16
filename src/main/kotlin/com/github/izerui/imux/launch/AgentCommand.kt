@@ -38,7 +38,7 @@ import com.google.gson.JsonObject
  * [newSession] 为 true 时 [resumeId] 是新建前预分配的 id（见 [preassignedSessionId]），
  * 而不是要续聊的旧会话：claude 据此改用 `--session-id` 创建，pi 两种情形同一条命令。
  *
- * [replyGuidance] 是「最终回复说人话」引导词，与 IDEA MCP 无关：claude、codex 与
+ * [sessionGuidance] 是会话工作方式引导（「修问题先找根因」与「最终回复说人话」，见 configuredSessionGuidance），与 IDEA MCP 无关：claude、codex 与
  * [ideaMcpGuidance] 合并成同一段系统提示（两者各自只认一个值）；pi 走环境变量与独立扩展，
  * 见 [launchEnvironment]，命令行里一个字不加。
  */
@@ -54,7 +54,7 @@ internal fun launchCommand(
     additionalMcpServers: List<TerminalMcpServer> = emptyList(),
     claudeSettings: String? = null,
     newSession: Boolean = false,
-    replyGuidance: String? = null,
+    sessionGuidance: String? = null,
     claudePluginDirs: List<java.nio.file.Path> = emptyList(),
 ): List<String> {
     val dialect = dialectOf(shell)
@@ -65,10 +65,10 @@ internal fun launchCommand(
     // 两种 agent 都要带 IDEA_MCP_PROJECT_HEADER：不带它，多项目窗口下任何没写
     // projectPath 实参的工具调用都会被服务端拒绝，模型只能反过来问用户选哪个项目。
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, ideaMcp, null, additionalMcpServers)
-    // MCP 引导只在真的注入了 MCP 时才有意义；回复风格与 MCP 无关，单独也要注入。
+    // MCP 引导只在真的注入了 MCP 时才有意义；会话引导与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
-    // 回复引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
-    val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(replyGuidance, mcpGuidance))
+    // 会话引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
+    val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(sessionGuidance, mcpGuidance))
     val cli = when (agentType) {
         AgentType.CLAUDE -> agentType.cli
         AgentType.CODEX -> cliWithSupportedOptions(
@@ -400,7 +400,7 @@ internal fun launchEnvironment(
     piReport: PiReportEndpoint? = null,
     ideaMcp: IdeaMcpEndpoint? = null,
     ideaMcpGuidance: String? = null,
-    replyGuidance: String? = null,
+    sessionGuidance: String? = null,
 ): Map<String, String> =
     buildMap {
         put(IMUX_TAB_ENV, tabId)
@@ -418,8 +418,8 @@ internal fun launchEnvironment(
                     put("IMUX_TOKEN", it.token)
                 }
                 putAll(ideaMcpEnvironment(agentType, ideaMcp, ideaMcpGuidance))
-                // 回复风格由 pi-imux-reply-style.js 读取并立即删除，不留给 bash 子进程
-                replyGuidance?.takeIf(String::isNotBlank)?.let { put(PI_REPLY_STYLE_ENV, it) }
+                // 会话引导由 pi-imux-session-guidance.js 读取并立即删除，不留给 bash 子进程
+                sessionGuidance?.takeIf(String::isNotBlank)?.let { put(PI_SESSION_GUIDANCE_ENV, it) }
             }
 
             AgentType.CODEX -> {
@@ -432,7 +432,7 @@ internal fun launchEnvironment(
         }
     }
 
-internal const val PI_REPLY_STYLE_ENV = "IMUX_REPLY_STYLE"
+internal const val PI_SESSION_GUIDANCE_ENV = "IMUX_SESSION_GUIDANCE"
 
 /**
  * 引导词同时交给 pi 的两个扩展：`pi-imux-idea-mcp.js`（开着 IDEA MCP 时加载）读 `IMUX_IDEA_MCP_GUIDANCE`，

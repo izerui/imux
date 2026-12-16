@@ -82,11 +82,21 @@ internal fun ideaMcpAttached(
  * 与 IDEA MCP 无关：关掉 MCP 注入照样生效。只给 imux 打开的会话终端用——
  * 副驾驶审查、需求澄清等一次性调用的输出由程序解析，不能被改写法。
  */
-internal fun configuredPlainReplyGuidance(): String? {
-    val settings = ImuxSettings.getInstance()
-    if (!settings.state.plainReplyEnabled) return null
-    return settings.plainReplyGuidance.takeIf(String::isNotBlank)
-}
+internal fun plainReplyGuidanceOf(settings: ImuxSettings): String? =
+    settings.plainReplyGuidance.takeIf { settings.state.plainReplyEnabled && it.isNotBlank() }
+
+/** 「修问题先找根因」引导词；关闭或内容为空时返回 null。注入范围同 [plainReplyGuidanceOf]。 */
+internal fun rootCauseGuidanceOf(settings: ImuxSettings): String? =
+    settings.rootCauseGuidance.takeIf { settings.state.rootCauseFixEnabled && it.isNotBlank() }
+
+/**
+ * 会话终端启动时交给 CLI 的工作方式引导：修问题的做法在前，回复写法在后（回复引导讲的是「最终回复」，放最后读起来顺）。
+ * 两项都关时为 null。下游仍按「回复引导」那一条通道注入：claude、codex 合进系统提示，pi 走环境变量与独立扩展。
+ */
+internal fun configuredSessionGuidance(): String? = sessionGuidanceOf(ImuxSettings.getInstance())
+
+internal fun sessionGuidanceOf(settings: ImuxSettings): String? =
+    joinGuidance(rootCauseGuidanceOf(settings), plainReplyGuidanceOf(settings))
 
 internal fun canConnectToIdeaMcp(
     port: Int,

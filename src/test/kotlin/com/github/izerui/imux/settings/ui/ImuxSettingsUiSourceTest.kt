@@ -71,6 +71,7 @@ class ImuxSettingsUiSourceTest {
     @Test
     fun `回复风格只留开关，回复引导词和副驾驶提示词都没有文本框和恢复默认`() {
         assertTrue(source.contains("bindSelected(settings.state::plainReplyEnabled)"))
+        assertTrue(source.contains("bindSelected(settings.state::rootCauseFixEnabled)"))
         assertFalse(source.contains("textArea()"))
         assertFalse(source.contains("settings.reply.plain.prompt"))
         assertFalse(source.contains("settings.reply.plain.restore"))

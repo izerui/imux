@@ -5,11 +5,11 @@ import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
 import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
-import com.github.izerui.imux.launch.configuredPlainReplyGuidance
+import com.github.izerui.imux.launch.configuredSessionGuidance
 import com.github.izerui.imux.launch.launchCommand
 import com.github.izerui.imux.launch.launchEnvironment
 import com.github.izerui.imux.launch.piIdeaMcpScript
-import com.github.izerui.imux.launch.piReplyStyleScript
+import com.github.izerui.imux.launch.piSessionGuidanceScript
 import com.github.izerui.imux.launch.piReporterScript
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
@@ -799,7 +799,7 @@ class TerminalHost(
     ): TerminalView {
         val ideaMcp = ideaMcpEndpoint()
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val replyGuidance = configuredPlainReplyGuidance()
+        val sessionGuidance = configuredSessionGuidance()
         val contribution = launchContributions[tabId]
         val manager = TerminalToolWindowTabsManager.getInstance(project)
         val tab =
@@ -814,7 +814,7 @@ class TerminalHost(
                         piReport = if (agentType == AgentType.PI) PiReportEndpoint.current() else null,
                         ideaMcp = ideaMcp,
                         ideaMcpGuidance = ideaMcpGuidance,
-                        replyGuidance = replyGuidance,
+                        sessionGuidance = sessionGuidance,
                     ) + contribution?.environment.orEmpty(),
                 ).tabName(tabTitle)
                 .requestFocus(false)
@@ -854,7 +854,7 @@ class TerminalHost(
     ): List<String> {
         val ideaMcp = ideaMcpEndpoint()
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val replyGuidance = configuredPlainReplyGuidance()
+        val sessionGuidance = configuredSessionGuidance()
         return launchCommand(
             resolveShell(
                 System.getenv("SHELL"),
@@ -863,7 +863,7 @@ class TerminalHost(
             ),
             agentType,
             resumeId = sessionId,
-            piExtensions = piExtensionsFor(agentType, ideaMcp, replyGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
+            piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
             ideaMcp = ideaMcp,
             ideaMcpGuidance = ideaMcpGuidance,
             initialPrompt = initialPrompt,
@@ -872,7 +872,7 @@ class TerminalHost(
             claudeSettings = launchContributions[tabId]?.claudeSettings,
             claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
             newSession = true,
-            replyGuidance = replyGuidance,
+            sessionGuidance = sessionGuidance,
         )
     }
 
@@ -883,7 +883,7 @@ class TerminalHost(
     ): List<String> {
         val ideaMcp = ideaMcpEndpoint()
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val replyGuidance = configuredPlainReplyGuidance()
+        val sessionGuidance = configuredSessionGuidance()
         return launchCommand(
             resolveShell(
                 System.getenv("SHELL"),
@@ -892,14 +892,14 @@ class TerminalHost(
             ),
             agentType,
             resumeId = sessionId,
-            piExtensions = piExtensionsFor(agentType, ideaMcp, replyGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
+            piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
             ideaMcp = ideaMcp,
             ideaMcpGuidance = ideaMcpGuidance,
             pidFile = tabPidFileFor(tabId),
             additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
             claudeSettings = launchContributions[tabId]?.claudeSettings,
             claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
-            replyGuidance = replyGuidance,
+            sessionGuidance = sessionGuidance,
         )
     }
 
@@ -929,7 +929,7 @@ class TerminalHost(
     private fun piExtensionsFor(
         agentType: AgentType,
         ideaMcp: IdeaMcpEndpoint?,
-        replyGuidance: String?,
+        sessionGuidance: String?,
         tabId: String,
     ): List<java.nio.file.Path> {
         val ideaScript = if (agentType == AgentType.PI && ideaMcp != null) piIdeaMcpScript() else null
@@ -938,7 +938,7 @@ class TerminalHost(
         return buildList {
             piReporterScript()?.let(::add)
             ideaScript?.let(::add)
-            if (replyGuidance != null) piReplyStyleScript()?.let(::add)
+            if (sessionGuidance != null) piSessionGuidanceScript()?.let(::add)
         }
     }
 

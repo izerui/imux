@@ -172,7 +172,7 @@ tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> 
     from("src/main/js/pi-imux-reporter.js") { into("${project.name}/scripts") }
     from("src/main/cli-capabilities") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-idea-mcp.js") { into("${project.name}/scripts") }
-    from("src/main/js/pi-imux-reply-style.js") { into("${project.name}/scripts") }
+    from("src/main/js/pi-imux-session-guidance.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-mcp.js") { into("${project.name}/scripts") }
     // Claude Code 会话保温 mod：启动 Claude 会话时用 `--plugin-dir` 加载。Claude Code 加载时会在 mod 目录里
     // 生成 `.claude-plugin/types/`，那是本机产物，不打进插件。
