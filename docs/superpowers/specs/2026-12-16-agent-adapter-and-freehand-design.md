@@ -87,6 +87,8 @@
 
 **复核修正二：Pi 扩展脚本的失败范围要保持。** 手机、会话工具、代码工具三个 contributor 各自写了"是 Pi 就带 `piPluginMcpScript()`"（同一个脚本，`merge` 时去重）。挪进 Pi 适配器后改为"有内置服务就带一次"。但现状是脚本缺失时**单个 contributor 失败**（手机、会话工具用 `checkNotNull` 抛出，代码工具返回 null），影响面是那一个功能；迁移后失败范围必须一致，不能变成整个 Pi 会话起不来，也不能变成默默少了服务却不报。迁移前先补测试钉住现状。
 
+**阶段三结论（2026-12-16）：contributor 里的 Pi 脚本不挪。** 阶段一之后这三处已改为看 `mcpViaExtension` 开关、不点名 Pi；不挪进 Pi 适配器，失败范围（单个 contributor 失败、标为不可用、会话照常启动）就保持不变，上面"先补测试"的前提随之不成立。
+
 对外扩展点不动：`TerminalLaunchContributor` 照旧拿到 `agentType`；imux 自己的 contributor 迁移后不再按智能体分支，只交出"服务 + 环境变量 + 提示语 + 想要的生命周期钩子"，由"启动"分面去适配。外部 contributor 交来的 `piExtensions` / `claudeSettings` / `claudePluginDirs` 继续被对应适配器原样消费。
 
 ### 5.3 能力开关（阶段一的内容）
@@ -140,8 +142,8 @@
 
 1. **阶段一：能力开关。** 只做 5.3 的替换。改动记录里除了判断条件，其他代码不变。
 2. **阶段二：记录读取按用途拆。** 先给 `SessionTranscript` 补测试钉住现状；然后按 5.4 一个用途一个用途地搬，从测试多、范围小的开始（手机转发已是现成样子，可作模板），每搬一个跑全量测试。
-3. **阶段三：启动（含工具服务与提示语）与后台调用。** 先补测试钉住 Pi 扩展脚本缺失时的失败范围（5.2 修正二）；再把 `launchCommand` 及相关函数、`piExtensionsFor`、contributor 里的智能体分支、一次性 / 多轮 / 结对命令搬进适配器。`AgentCommandTest` 等逐字钉住命令，预期值不许改。
-4. **阶段四：认领、轮次事件、终端操作、会话库、体检。** 先给 `ImuxTerminalSessionPort` 补测试；理清两个"会话编号预分配"概念；把剩余分支搬完，上层不再出现 `AgentType.CLAUDE/CODEX/PI` 的判断（身份外观的并列 `when` 除外）。
+3. **阶段三：启动（含工具服务与提示语）与后台调用。（已完成）** 交互启动的命令、参数、环境变量收进 `launch/AgentLaunchFormat`；一次性任务、需求澄清、结对审查的命令收进 `agent/BackgroundCommandFormat`（结对与一次性任务共用一份命令）；起标题命令收进 `session/SessionTitleFormat`（`session` 层不能引用 `agent` 层）；三处"跑完清理 Claude 临时目录"改看 `leavesScratchDirs`。入口函数签名与 `TerminalHost` 都没动。未动：contributor 的 Pi 脚本（见 5.2 阶段三结论）、两份 CLI 输出事件解析器（`AgentJsonEventParser`、`PeerJsonEventParser`，失败判定与截断规则不同，合并会改行为）、需求澄清的长连接收发协议。
+4. **阶段四：认领、轮次事件、终端操作、会话库、体检。** 先给 `ImuxTerminalSessionPort` 补测试；理清两个"会话编号预分配"概念；把剩余分支搬完，上层不再出现 `AgentType.CLAUDE/CODEX/PI` 的判断（身份外观的并列 `when` 除外）。 阶段三留下的也归这里：`preassignedSessionId`（与 `AgentType.preassignsSessionId` 含义不同）、`storedTitle` / `writeSessionTitle`（可并入 `SessionTitleFormat`）；两份事件解析器与长连接协议是否拆成每家一个实现，届时再定。
 5. **阶段五：接入 freehand。** 只写 freehand 适配器、能力开关取值、图标文案和第七节的 freehand 专属部分（注入脚本、记录格式、认领），上层不再需要改。这也是对适配层好不好用的验收：如果接 freehand 还得改上层，说明适配层漏了东西，回头补。
 
 阶段一到四可以各自单独合入；任何一个阶段搬不动，停在上一阶段，三家始终可用。
