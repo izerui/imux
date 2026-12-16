@@ -5,7 +5,10 @@ import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.PromptCacheEstimate
 import com.github.izerui.imux.session.readContextFraction
-import com.github.izerui.imux.session.readPromptCacheEstimate
+import com.github.izerui.imux.session.EstimateScan
+import com.github.izerui.imux.session.SinceRead
+import com.github.izerui.imux.session.readPromptCacheScan
+import com.github.izerui.imux.session.readSince
 import com.github.izerui.imux.settings.ImuxSettings
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.EDT
@@ -376,6 +379,79 @@ internal sealed interface NoticeUpdate {
 }
 
 /**
+ * 一次读文件的结论：显示什么（[apply] 为 false 时保持上次的样子不动）、要不要隔 5 秒补读、查过的位置推进到哪里（null 不变）。
+ */
+internal data class ReadDecision(
+    val apply: Boolean,
+    val estimate: PromptCacheEstimate?,
+    val context: Double?,
+    val retry: Boolean,
+    val checkedTo: Long?,
+)
+
+/**
+ * 根据这次读到的东西决定显示什么（每秒刷新的循环只负责读文件，决定都在这里，便于逐支测试）：
+ * - 尾部看全了（[scan] 完整）：用尾部的结果，查过的位置推进到文件末尾。
+ * - 尾部读不到或没看全，就看查证（[since]，新写进来那一段的检查）：
+ *   - 查证没做成（读文件出错）：不能单用没看全的尾部结果（末尾只有一次重复上报时会从它的时间重新倒数），保持上次的样子，稍后补读；
+ *   - 查到新请求：用它；
+ *   - 查过确实没有新请求：接着上次读的（[continuing]）就沿用上次的倒计时，占比按 [mergeRead]（/compact 之后会变）；
+ *     第一次读而整个文件都没有请求，就是没有。两种都算查完，不定时补读（文件变了自然会再读），查过的位置推进到读完的地方。
+ */
+internal fun decideRead(
+    scan: EstimateScan?,
+    tailContext: Double?,
+    since: SinceRead?,
+    continuing: Boolean,
+    previous: PromptCacheEstimate?,
+    previousContext: Double?,
+    size: Long,
+): ReadDecision {
+    if (scan != null && scan.complete) return ReadDecision(true, scan.estimate, tailContext, retry = false, checkedTo = size)
+    if (since == null) return ReadDecision(false, previous, previousContext, retry = true, checkedTo = null)
+    // 查到新请求就用它。查证结果不确定（Codex 找不到这一轮的模型，先按保守的 5 分钟显示）时稍后补读，并且下次从文件开头查：
+    // 这次请求可能已被挤出尾部，而这一轮的换模型记录可能在上次查过的位置之前，从头查才都看得到。
+    // 本来就是从开头查的还不确定，说明文件里确实没有模型记录，再查也一样：当作查完，不再定时重扫整个文件。
+    since.estimate?.let {
+        val settled = since.certain || since.fromStart
+        return ReadDecision(true, it, since.context, retry = !settled, checkedTo = if (settled) size else 0L)
+    }
+    // 查过确实没有新请求就是查完了，不定时补读：文件不变时结论也不变（最后一次用量被挤出尾部时，补读只会每 5 秒白扫两遍）。
+    // 末尾那半行写完、或有新内容写进来，文件大小就变了，下一秒自然会再读（见 [shouldRead]）。
+    val (estimate, context) = mergeRead(previous, previousContext, null, tailContext, noNewRequest = continuing, contextChanged = since.compacted)
+    return ReadDecision(true, estimate, context, retry = false, checkedTo = since.scannedTo)
+}
+
+/**
+ * 这一秒要不要读会话文件：文件变了（大小变了、换了文件）就马上读；没变时只在上次读失败、补读的时刻（[retryAt]）到了才读。
+ * 补读的等待只拦「没变化的文件反复读」，不拦新写进来的内容——否则新请求写进来了，小表还要等几秒才更新，期间按旧请求倒数。
+ */
+internal fun shouldRead(size: Long, readSize: Long, pathChanged: Boolean, retryAt: Instant?, now: Instant): Boolean =
+    size != readSize || pathChanged || (retryAt != null && !now.isBefore(retryAt))
+
+/**
+ * 合并这次读到的结果（缓存估算、上下文占比）与上次的。
+ *
+ * 读到了新请求（[next] 不为空）：完全以这次为准，占比认不出（比如换成了认不出窗口大小的模型）就不显示，不沿用旧模型的数字。
+ * 没读到新请求：只有查证过上次之后确实没有新请求（[noNewRequest]，把新写进来的那一段从头查过）才沿用上次的倒计时；
+ * 占比则另算——没有新请求不等于占比没变（/compact 压缩上下文后不发请求占比也会变小）：这次算得出（[nextContext]）就用这次的，
+ * 算不出时，那一段里做过压缩（[contextChanged]）就不显示，没做过才沿用上次的。
+ * 没查证（换了文件、文件变短、查不了）就清空，宁可不显示也不显示过时的读数。
+ */
+internal fun mergeRead(
+    previous: PromptCacheEstimate?,
+    previousContext: Double?,
+    next: PromptCacheEstimate?,
+    nextContext: Double?,
+    noNewRequest: Boolean,
+    contextChanged: Boolean = false,
+): Pair<PromptCacheEstimate?, Double?> = when {
+    next != null -> next to nextContext
+    noNewRequest -> previous to (nextContext ?: previousContext.takeIf { !contextChanged })
+    else -> null to nextContext
+}
+
+/**
  * 在图标组的双轨小表里显示上下文占比和缓存剩余时间：会话执行中也一直显示、跟着每次请求更新
  * （执行中缓存不断被刷新，倒计时会一直接近满格，这正是真实情况）；停下后倒数，缓存快到期时在终端顶部倒数，
  * 到点闪一条「按估算已到期，可能已失效」。顶部倒数和到期提示只在停下后出现，执行中不打扰。显示的决定见 [PromptCacheWatchState]。
@@ -405,7 +481,12 @@ internal fun CoroutineScope.watchPromptCache(
         apply(state.reset())
         var readSize = -1L
         var readPath: java.nio.file.Path? = null
-        var retryAt = Instant.MIN
+        // 已经查过的文件和位置：这个位置之前有没有请求都已知道（上次尾部读到结果时的文件大小，或上次查证读到的位置）。
+        // 这次读不到时，只需查这个位置之后新写进来的那一段（见 [mergeRead]）。
+        var checkedPath: java.nio.file.Path? = null
+        var checkedTo = -1L
+        // 上次读失败、文件又没变时，到这个时刻再读一次；null 表示没有要补的重读。
+        var retryAt: Instant? = null
         var estimate: PromptCacheEstimate? = null
         var context: Double? = null
         while (true) {
@@ -419,20 +500,29 @@ internal fun CoroutineScope.watchPromptCache(
                     val transcript = monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
                     if (enabled && transcript != null) {
                         val size = withContext(Dispatchers.IO) { runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) }
-                        if ((size != readSize || transcript != readPath) && !Instant.now().isBefore(retryAt)) {
+                        if (shouldRead(size, readSize, transcript != readPath, retryAt, Instant.now())) {
+                            retryAt = null
                             readSize = size
                             readPath = transcript
-                            val (next, nextContext) = withContext(Dispatchers.IO) {
-                                readPromptCacheEstimate(file.agentType, transcript) to readContextFraction(file.agentType, transcript)
+                            val (scan, tailContext) = withContext(Dispatchers.IO) {
+                                readPromptCacheScan(file.agentType, transcript) to readContextFraction(file.agentType, transcript)
                             }
-                            if (next == null) {
-                                // 读失败和「确实还没有请求」分不清：隔 5 秒再读一次，既不一直空着，也不每秒重读大文件。
-                                readSize = -1L
-                                retryAt = Instant.now().plusSeconds(RETRY_SECONDS)
+                            // 尾部读不到请求或没看全时，查上次查过的位置之后新写进来的那一段（第一次读、换了文件、文件变短就从头查）。
+                            val continuing = transcript == checkedPath && checkedTo in 0..size
+                            val since = if (scan != null && scan.complete) null else withContext(Dispatchers.IO) {
+                                readSince(file.agentType, transcript, if (continuing) checkedTo else 0L, estimate?.takeIf { continuing })
                             }
-                            state.onEstimate(estimate, next, Instant.now())
-                            estimate = next
-                            context = nextContext
+                            val decision = decideRead(scan, tailContext, since, continuing, estimate, context, size)
+                            if (decision.retry) retryAt = Instant.now().plusSeconds(RETRY_SECONDS)
+                            decision.checkedTo?.let {
+                                checkedPath = transcript
+                                checkedTo = it
+                            }
+                            if (decision.apply) {
+                                state.onEstimate(estimate, decision.estimate, Instant.now())
+                                estimate = decision.estimate
+                                context = decision.context
+                            }
                         }
                     }
                     // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。

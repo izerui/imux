@@ -30,7 +30,9 @@ internal data class SessionUsage(
     /** 只认 Claude 的显式 Skill 调用；Pi、Codex 的技能清单和文件读取不能证明调用，返回 null。 */
     val skillCalls: Map<String, Int>? = null,
     val subagentSkillCalls: Map<String, Int> = emptyMap(),
-    /** 估算的上下文缓存失效时刻；没读到请求记录时为 null。由 [readPromptCacheEstimate] 另读文件尾部填入。 */
+    /** 最近一次有效请求所在的工作目录（Claude 查项目自己的 `.claude/` 配置用）；不显示。 */
+    val requestCwd: String? = null,
+    /** 估算的上下文缓存失效时刻；没读到请求记录时为 null。由 [readPromptCacheEstimateThorough] 另读文件填入。 */
     val cache: PromptCacheEstimate? = null,
 )
 
@@ -51,8 +53,15 @@ private const val MCP_PREFIX = "mcp__"
  * Claude 取会话文件尾部主对话最后一次请求用掉的 Token ÷ 上下文窗口（[claudeSessionWindow]：先看 Claude Code 配置里的 `[1m]`，再按模型名推算，认不出的模型不给）；
  * Codex 取最后一次用量 ÷ 记录里写明的上下文窗口。Pi 的占比由扩展上报，不在会话文件里，由调用方从上报里取。
  */
-internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = when (agent) {
-    AgentType.CLAUDE -> scanTail(transcript) { lines ->
+internal fun readContextFraction(agent: AgentType, transcript: Path): Double? =
+    if (agent == AgentType.PI) null else scanTail(transcript) { lines -> contextFractionIn(agent, transcript, lines) }?.takeIf { it >= 0 }
+
+/**
+ * 在一段完整的行里找主对话最后一次请求算占比；这段里没有请求返回 null（调用方可以再往前读），
+ * 有请求但认不出模型、给不出窗口时返回 -1（就此打住，调用方折成「不显示」）。
+ */
+internal fun contextFractionIn(agent: AgentType, transcript: Path, lines: List<String>): Double? = when (agent) {
+    AgentType.CLAUDE -> {
         // 从后往前找主对话最后一次请求；它之后若做过压缩（/compact），上下文已经变小，用压缩记录里写的压缩后大小。
         var compacted: Long? = null
         lines.asReversed().firstNotNullOfOrNull { line ->
@@ -65,22 +74,21 @@ internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = 
             val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return@firstNotNullOfOrNull null
             if (row.text("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return@firstNotNullOfOrNull null
             val message = row.obj("message")?.takeIf { it.text("model") != SYNTHETIC_MODEL } ?: return@firstNotNullOfOrNull null
-            val tokens = compacted ?: claudeContextTokens(message.obj("usage") ?: return@firstNotNullOfOrNull null)?.takeIf { it > 0 }
-                ?: return@firstNotNullOfOrNull null
-            // 认不出模型（经中转接了别家）就给不出窗口：返回 -1 让扫描停在这一条，最后折成 null。
+            val usage = message.obj("usage") ?: return@firstNotNullOfOrNull null
+            // 用量全为零的失败回复不算（不管之后有没有压缩）：它的模型可能是换了之后没成功的那个，不能拿来查窗口。
+            if ((claudeRequestTokens(usage) ?: 0) <= 0) return@firstNotNullOfOrNull null
+            val tokens = compacted ?: claudeContextTokens(usage)?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull null
             val window = claudeSessionWindow(transcript, message.text("model"), row.text("cwd")) ?: return@firstNotNullOfOrNull -1.0
             (tokens.toDouble() / window).coerceIn(0.0, 1.0)
         }
-    }?.takeIf { it >= 0 }
-    AgentType.CODEX -> scanTail(transcript) { lines ->
-        lines.asReversed().firstNotNullOfOrNull { line ->
-            if ("\"token_count\"" !in line) return@firstNotNullOfOrNull null
-            val info = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull()
-                ?.obj("payload")?.takeIf { it.text("type") == "token_count" }?.obj("info") ?: return@firstNotNullOfOrNull null
-            val window = info.number("model_context_window")?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull null
-            val last = info.obj("last_token_usage")?.number("total_tokens") ?: return@firstNotNullOfOrNull null
-            (last.toDouble() / window).coerceIn(0.0, 1.0)
-        }
+    }
+    AgentType.CODEX -> lines.asReversed().firstNotNullOfOrNull { line ->
+        if ("\"token_count\"" !in line) return@firstNotNullOfOrNull null
+        val info = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull()
+            ?.obj("payload")?.takeIf { it.text("type") == "token_count" }?.obj("info") ?: return@firstNotNullOfOrNull null
+        val last = info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull null
+        val window = info.number("model_context_window")?.takeIf { it > 0 } ?: return@firstNotNullOfOrNull -1.0
+        contextFraction(AgentType.CODEX, last, window)
     }
     AgentType.PI -> null
 }
@@ -98,6 +106,36 @@ private fun claudeContextTokens(usage: JsonObject): Long? =
     listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         .mapNotNull(usage::number).takeIf { it.isNotEmpty() }?.sum()
 
+/**
+ * 「最近一次请求占的上下文 ÷ 窗口」，按各 CLI 自己界面上的算法，显示的数字才和 CLI 里看到的一致：
+ * Codex 先从两边各扣掉固定的 1.2 万 Token（系统提示和工具说明，一直占着、用户管不了；Codex 源码 BASELINE_TOKENS），
+ * 并从它界面上四舍五入后的「还剩 X%」反推，两边显示的数字加起来正好 100；Claude Code 直接相除。窗口不足 1.2 万时（不正常的数据）直接相除。
+ */
+internal fun contextFraction(agent: AgentType, used: Long, window: Long): Double? {
+    if (window <= 0) return null
+    if (agent == AgentType.CODEX && window > CODEX_BASELINE_TOKENS) {
+        return (100 - codexRemainingPercent(used, window)) / 100.0
+    }
+    return (used.toDouble() / window).coerceIn(0.0, 1.0)
+}
+
+/**
+ * Codex 界面上显示的「还剩 X%」，逐步照 Codex 源码 `percent_of_context_window_remaining` 算：
+ * 先算剩余 Token（整数），再「剩余 ÷ 有效窗口 × 100」，最后四舍五入（Rust 的 round：.5 一律进位）。
+ * 运算顺序不能换：换成「1 − 已用比例」在浮点上会差一点点，卡在 .5 时就舍入到另一边。
+ */
+internal fun codexRemainingPercent(used: Long, window: Long): Long {
+    val effective = window - CODEX_BASELINE_TOKENS
+    if (effective <= 0) return 0
+    val usedPart = (used - CODEX_BASELINE_TOKENS).coerceAtLeast(0)
+    val remaining = (effective - usedPart).coerceAtLeast(0)
+    val percent = (remaining.toDouble() / effective.toDouble() * 100.0).coerceIn(0.0, 100.0)
+    val floor = kotlin.math.floor(percent)
+    return (if (percent - floor >= 0.5) floor + 1 else floor).toLong()
+}
+
+private const val CODEX_BASELINE_TOKENS = 12_000L
+
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
     val seen = mutableSetOf<String>()
     fun read(file: Path) = Files.newBufferedReader(file).useLines {
@@ -106,10 +144,10 @@ internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> 
     val main = read(transcript)
     val usage = withSubagentCalls(agent, transcript, main, ::read)
     // Claude 的记录里不写上下文窗口：先看 Claude Code 配置里的 `[1m]`，再按模型名推算（不依赖状态栏插件）；
-    // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取记录尾部最近一行写的 cwd（项目自己的 .claude 配置在那里）。
+    // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取最近一次有效请求那一行写的 cwd（项目自己的 .claude 配置在那里），
+    // 与终端图标组 [contextFractionIn] 取同一行：请求之后切到子目录，也不会两边读到不同的配置。
     if (agent != AgentType.CLAUDE) return usage
-    val cwd = scanTail(transcript) { lines -> lines.asReversed().firstNotNullOfOrNull { JsonLineScanner.topLevelStringValue(it, "cwd") } }
-    return usage.copy(window = claudeSessionWindow(transcript, usage.model, cwd))
+    return usage.copy(window = claudeSessionWindow(transcript, usage.model, usage.requestCwd))
 }
 
 /** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
@@ -189,6 +227,7 @@ private fun parseUsage(
     var last: Long? = null
     var window: Long? = null
     var model: String? = null
+    var requestCwd: String? = null
     var skills = emptyList<String>()
     var locations = emptyMap<String, String>()
     var skillsReported = false
@@ -257,8 +296,12 @@ private fun parseUsage(
                 } else if (payload?.text("type") == "token_count") {
                     val info = payload.obj("info") ?: continue
                     total = info.obj("total_token_usage")?.number("total_tokens") ?: total
-                    last = info.obj("last_token_usage")?.number("total_tokens") ?: last
-                    window = info.number("model_context_window") ?: window
+                    // 最近一次请求的用量和上下文窗口必须取自同一条记录：这条没写窗口（比如换模型后）就当不知道，
+                    // 不拿上一个模型的窗口去除新用量（与终端图标组 [contextFractionIn] 的口径一致，那边这时也不显示占比）。
+                    info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 }?.let { used ->
+                        last = used
+                        window = info.number("model_context_window")?.takeIf { it > 0 }
+                    }
                 }
             }
             continue
@@ -302,20 +345,25 @@ private fun parseUsage(
         // 子代理的 Token 不占主线上下文，不计入。
         if (sidechain) continue
         val usage = message.obj("usage") ?: continue
-        val count = (if (agent == AgentType.PI) usage.number("totalTokens") else claudeRequestTokens(usage)) ?: continue
+        // 用量全为零的回复（请求失败、被中断时照样写一条）不算一次请求：不当成最近一次请求，也不改模型名，
+        // 和终端图标组、缓存估算的口径一致，免得弹窗把占比显示成 0%。
+        val count = (if (agent == AgentType.PI) usage.number("totalTokens") else claudeRequestTokens(usage))?.takeIf { it > 0 } ?: continue
         // 「最近一次请求」占的上下文：Claude 不含输出（与 Claude Code 的占比同一口径）；Pi 用它报的总数。
         val context = if (agent == AgentType.PI) count else claudeContextTokens(usage) ?: count
         val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: continue
         messages[id] = count
         last = context
-        model = message.text("model") ?: model
+        // 模型名和工作目录都只取这一条自己写的，没写就当不知道，不沿用上一条的（与终端图标组取同一行、同一个值）：
+        // 沿用会拿上一款模型的窗口算占比、把旧模型名当成当前模型显示，而图标组这时是不显示占比的。
+        model = message.text("model")
+        requestCwd = row.text("cwd")
     }
     previousIds.addAll(seenCalls)
     return SessionUsage(total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(), last, window, model,
         skills, locations, skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
         subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
         toolCalls = tools, subagentToolCalls = childTools,
-        skillCalls = skillCalls.takeIf { agent == AgentType.CLAUDE }, subagentSkillCalls = childSkills)
+        skillCalls = skillCalls.takeIf { agent == AgentType.CLAUDE }, subagentSkillCalls = childSkills, requestCwd = requestCwd)
 }
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject

@@ -106,4 +106,73 @@ class ClaudeContextWindowTest {
             Files.deleteIfExists(file)
         }
     }
+
+    @Test fun `换模型后请求失败再压缩时，图标组按上次有效请求的模型窗口算压缩后的占比，与弹窗一致`() {
+        val file = Files.createTempFile("imux-claude-fail-compact", ".jsonl")
+        try {
+            val ok = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":8,"cache_read_input_tokens":500000,"cache_creation_input_tokens":0}}}"""
+            // 换成 20 万窗口的旧模型，请求失败：用量全为零
+            val failed = """{"type":"assistant","timestamp":"2026-12-15T10:02:00Z","message":{"id":"m2","role":"assistant","model":"claude-haiku-4-5","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"""
+            val compact = """{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-15T10:05:00Z","compactMetadata":{"preTokens":500010,"postTokens":20000}}"""
+            Files.writeString(file, listOf(ok, failed, compact).joinToString("\n", postfix = "\n"))
+            assertEquals("按 100 万窗口：2%", 0.02, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
+            val usage = readSessionUsage(AgentType.CLAUDE, file) {}
+            assertEquals("弹窗同样是 2 万 ÷ 100 万", 0.02, usage.last!!.toDouble() / usage.window!!, 1e-9)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test fun `请求之后切到子目录时，小表和弹窗都按请求那一行的工作目录读项目配置`() {
+        withHome("{}") { t ->
+            val project = Files.createTempDirectory("imux-project-root")
+            try {
+                Files.createDirectories(project.resolve(".claude"))
+                Files.writeString(project.resolve(".claude/settings.json"), """{"env":{"ANTHROPIC_MODEL":"claude-sonnet-4-5[1m]"}}""")
+                val sub = Files.createDirectories(project.resolve("sub"))
+                val request = """{"type":"assistant","cwd":"$project","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":0,"output_tokens":5,"cache_read_input_tokens":100000,"cache_creation_input_tokens":0}}}"""
+                val later = """{"type":"user","cwd":"$sub","timestamp":"2026-12-15T10:01:00Z","message":{"role":"user","content":"cd sub"}}"""
+                Files.writeString(t, listOf(request, later).joinToString("\n", postfix = "\n"))
+                assertEquals("小表：10 万 ÷ 100 万", 0.1, readContextFraction(AgentType.CLAUDE, t)!!, 1e-9)
+                val usage = readSessionUsage(AgentType.CLAUDE, t) {}
+                assertEquals("弹窗也读到项目根目录的 [1m]，窗口 100 万", 1_000_000L, usage.window)
+            } finally {
+                project.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun `最新一次请求没写工作目录时，小表和弹窗都不沿用上一条请求的目录`() {
+        withHome("{}") { t ->
+            val project = Files.createTempDirectory("imux-project-old")
+            try {
+                Files.createDirectories(project.resolve(".claude"))
+                Files.writeString(project.resolve(".claude/settings.json"), """{"env":{"ANTHROPIC_MODEL":"claude-sonnet-4-5[1m]"}}""")
+                val first = """{"type":"assistant","cwd":"$project","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":0,"output_tokens":5,"cache_read_input_tokens":50000,"cache_creation_input_tokens":0}}}"""
+                val latest = """{"type":"assistant","timestamp":"2026-12-15T10:05:00Z","message":{"id":"m2","role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":0,"output_tokens":5,"cache_read_input_tokens":100000,"cache_creation_input_tokens":0}}}"""
+                Files.writeString(t, listOf(first, latest).joinToString("\n", postfix = "\n"))
+                assertEquals("小表：10 万 ÷ 20 万", 0.5, readContextFraction(AgentType.CLAUDE, t)!!, 1e-9)
+                val usage = readSessionUsage(AgentType.CLAUDE, t) {}
+                assertEquals("弹窗同样按 20 万", 200_000L, usage.window)
+                assertEquals(0.5, usage.last!!.toDouble() / usage.window!!, 1e-9)
+            } finally {
+                project.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun `最新一次请求没写模型名时，小表和弹窗都不显示占比，也不把上一款模型当成当前模型`() {
+        val file = Files.createTempFile("imux-claude-nomodel", ".jsonl")
+        try {
+            val first = """{"type":"assistant","timestamp":"2026-12-15T10:00:00Z","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":5,"cache_read_input_tokens":50000,"cache_creation_input_tokens":0}}}"""
+            val latest = """{"type":"assistant","timestamp":"2026-12-15T10:05:00Z","message":{"id":"m2","role":"assistant","usage":{"input_tokens":0,"output_tokens":5,"cache_read_input_tokens":100000,"cache_creation_input_tokens":0}}}"""
+            Files.writeString(file, listOf(first, latest).joinToString("\n", postfix = "\n"))
+            assertNull("小表不显示占比", readContextFraction(AgentType.CLAUDE, file))
+            val usage = readSessionUsage(AgentType.CLAUDE, file) {}
+            assertNull("弹窗不知道窗口，同样不显示占比", usage.window)
+            assertNull("也不把上一款模型当成当前模型显示", usage.model)
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
 }

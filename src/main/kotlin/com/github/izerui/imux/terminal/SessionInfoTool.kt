@@ -4,7 +4,8 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.SessionUsage
-import com.github.izerui.imux.session.readPromptCacheEstimate
+import com.github.izerui.imux.session.contextFraction
+import com.github.izerui.imux.session.readPromptCacheEstimateThorough
 import com.github.izerui.imux.session.readSessionUsage
 import com.github.izerui.imux.session.projectGitBranch
 import com.intellij.icons.AllIcons
@@ -79,7 +80,7 @@ internal class SessionInfoTool(
             val sections = sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)
             // 占比优先用 CLI 自己报的（Pi）；没报时拿「最近一次请求 ÷ 上下文窗口」算（Claude Code、Codex），直接显示数字。
             val reported = pi?.contextPercent
-            val estimated = usage.window?.takeIf { it > 0 }?.let { window -> usage.last?.let { it.toDouble() / window } }
+            val estimated = usage.window?.let { window -> usage.last?.let { contextFraction(file.agentType, it, window) } }
             val context = reported?.let { "$it%" }
                 ?: estimated?.let { NumberFormat.getPercentInstance().format(it) }
                 ?: msg("session.info.contextUnknown")
@@ -136,7 +137,7 @@ internal class SessionInfoTool(
                 val usage = try {
                     if (transcript == null) SessionUsage()
                     else readSessionUsage(file.agentType, transcript) { ensureActive() }
-                        .copy(cache = readPromptCacheEstimate(file.agentType, transcript))
+                        .copy(cache = readPromptCacheEstimateThorough(file.agentType, transcript))
                 } catch (_: java.io.IOException) {
                     null
                 }

@@ -216,4 +216,25 @@ class SessionUsageTest {
         val after = request.replace("m1", "m2").replace("500000", "30000")
         assertEquals("压缩后又发了请求，就按那次请求", 30_002L, sessionUsage(AgentType.CLAUDE, sequenceOf(request, compact, after)).last)
     }
+
+    @Test fun `Codex 新用量记录没写窗口时，弹窗不拿上一条的窗口去算占比`() {
+        fun count(last: Int, window: Int?) =
+            """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":${last * 2}},"last_token_usage":{"total_tokens":$last}${window?.let { ",\"model_context_window\":$it" }.orEmpty()}}}}"""
+        val usage = sessionUsage(AgentType.CODEX, sequenceOf(count(100_000, 272_000), count(150_000, null)))
+        assertEquals(150_000L, usage.last)
+        assertEquals("窗口不知道，弹窗不显示占比", null, usage.window)
+        val both = sessionUsage(AgentType.CODEX, sequenceOf(count(100_000, 272_000), count(150_000, 400_000)))
+        assertEquals("同一条记录里写了窗口就用它", 400_000L, both.window)
+    }
+
+    @Test fun `用量全为零的失败回复不算最近一次请求，Claude Code 和 Pi 都一样`() {
+        val claudeReal = """{"type":"assistant","message":{"role":"assistant","id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1200,"output_tokens":30,"cache_read_input_tokens":80000}}}"""
+        val claudeFailed = """{"type":"assistant","message":{"role":"assistant","id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"""
+        val claude = sessionUsage(AgentType.CLAUDE, sequenceOf(claudeReal, claudeFailed))
+        assertEquals("Claude Code：仍是失败前那次的上下文", 81200L, claude.last)
+        val piReal = """{"type":"message","id":"a","message":{"role":"assistant","provider":"openai","model":"gpt-5.6","usage":{"input":100,"output":10,"cacheRead":5000,"cacheWrite":0,"totalTokens":5110}}}"""
+        val piFailed = """{"type":"message","id":"b","message":{"role":"assistant","provider":"openai","model":"gpt-5.6","stopReason":"error","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0}}}"""
+        val pi = sessionUsage(AgentType.PI, sequenceOf(piReal, piFailed))
+        assertEquals("Pi：仍是失败前那次的用量", 5110L, pi.last)
+    }
 }

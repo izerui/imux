@@ -96,3 +96,70 @@ private fun readFrom(file: Path, from: Long, size: Long): String {
         .decode(buffer)
         .toString()
 }
+
+/**
+ * 从 [from] 读到 [size]，把其中每个完整的行交给 [action]，返回读完的最后一个完整行之后的位置（半行留到下次；
+ * 末尾没有换行但已是完整 JSON 的那一行也算完整，见函数末尾）。
+ * [from] 落在一行中间时（上次读时这一行还没写完），往回退到这一行的开头，免得把它切成半截读漏了。
+ * 会话文件可能很大，按块读、不整个装进内存；用于只读「新写进来的那一段」。
+ */
+internal fun forEachCompleteLine(file: Path, from: Long, size: Long, action: (String) -> Unit): Long {
+    val start = lineStartAtOrBefore(file, from)
+    var lineStart = start
+    val line = java.io.ByteArrayOutputStream()
+    FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+        channel.position(start)
+        val buffer = ByteBuffer.allocate(1 shl 20)
+        var position = start
+        while (position < size) {
+            buffer.clear()
+            val read = channel.read(buffer)
+            if (read <= 0) break
+            val bytes = buffer.array()
+            for (i in 0 until minOf(read.toLong(), size - position).toInt()) {
+                val b = bytes[i]
+                if (b == '\n'.code.toByte()) {
+                    action(line.toString(Charsets.UTF_8))
+                    line.reset()
+                    lineStart = position + i + 1
+                } else {
+                    line.write(b.toInt())
+                }
+            }
+            position += read
+        }
+    }
+    // 最后一行没有换行、但已经是一条完整的 JSON 记录（写的人还没补换行，或者就停在这里了）：照样交出去，
+    // 和读尾部时的认法一致，否则会话里唯一的那次请求恰好在这一行时，从头查也找不到。读到的位置推进到末尾；
+    // 之后补上换行时，下次会退回这一行开头再读一遍，同一条记录由调用方按同一次请求去重。
+    // 还没写完的半行解析不成完整的 JSON，照旧留到下次。
+    if (line.size() > 0) {
+        val text = line.toString(Charsets.UTF_8)
+        if (runCatching { com.google.gson.JsonParser.parseString(text).isJsonObject }.getOrDefault(false)) {
+            action(text)
+            return size
+        }
+    }
+    return lineStart
+}
+
+/** [position] 所在那一行的开头（往回找上一个换行）；[position] 本身就在行首时原样返回。 */
+private fun lineStartAtOrBefore(file: Path, position: Long): Long {
+    if (position <= 0) return 0
+    FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+        var end = position
+        val chunk = 64L * 1024
+        while (end > 0) {
+            val begin = maxOf(0L, end - chunk)
+            val buffer = ByteBuffer.allocate((end - begin).toInt())
+            channel.position(begin)
+            while (buffer.hasRemaining() && channel.read(buffer) > 0) Unit
+            val bytes = buffer.array()
+            for (i in bytes.indices.reversed()) {
+                if (bytes[i] == '\n'.code.toByte()) return begin + i + 1
+            }
+            end = begin
+        }
+    }
+    return 0
+}
