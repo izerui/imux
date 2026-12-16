@@ -160,12 +160,14 @@ internal fun KeepaliveTab.withTier(tier: KeepaliveTier, lastRequest: Instant?): 
  * 用户选了保温时长 [duration]：成为这个会话的时长（可长可短，选哪个就是哪个）。随时能选，一轮还没结束也行：
  * 现在就能续时从现在起保温这么久；暂时没有可续的缓存（例如第一轮还没结束）时只记下时长，这一轮结束后按它开始。
  * 持久不能开（终端没运行、别的保温插件、插件没加载、空闲压缩）时不变。
+ * 没另选过、选的又正是设置里的默认值（例如点了打勾的那项，只为从现在起重新计时）时不记为会话自己选的，以后仍跟着设置里的默认值走。
  */
 internal fun KeepaliveTab.enabled(duration: Duration, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val tab = keepaliveSettle(this, env, now)
     val block = keepaliveBlock(tab, env, now)
     if (block != null && block != KeepaliveBlock.NoCache) return tab
-    val chosen = tab.copy(chosen = duration, closedByUser = false, stopReason = null)
+    val pinned = duration.takeUnless { tab.chosen == null && it == env.auto }
+    val chosen = tab.copy(chosen = pinned, closedByUser = false, stopReason = null)
     return if (block == null) chosen.copy(until = now.plus(duration)) else chosen
 }
 

@@ -3,6 +3,10 @@ package com.github.izerui.imux.keepalive
 import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.icons.NoticeTone
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.KeepPopupOnPerform
+import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.actionSystem.ToggleAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -125,7 +129,25 @@ class KeepaliveToolTest {
         assertFalse(KeepaliveMenuItem.Off in closed)
         assertTrue(closed.none { it is KeepaliveMenuItem.Choose && it.checked })
         val noDefault = keepaliveMenuItems(KeepaliveView.Off(null, closedByUser = false, resumeSpan = null), KeepaliveTier.FIVE_MINUTES)
+        assertEquals(6, noDefault.size)
         assertFalse(KeepaliveMenuItem.Off in noDefault)
+        assertTrue(noDefault.none { it is KeepaliveMenuItem.Choose && it.checked })
+    }
+
+    @Test
+    fun `下拉的时长项点完就关弹窗，当前时长挂勾号图标`() {
+        val items = listOf(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), false), KeepaliveMenuItem.Choose(Duration.ofMinutes(30), true), KeepaliveMenuItem.Off)
+        val actions = keepaliveMenuActions(items, {}, {})
+        val choices = actions.filterNot { it is Separator }
+        assertEquals(3, choices.size)
+        // 开关式动作在平台默认设置下点完不关弹窗，勾就停在旧时长上；时长项必须是点完就关的普通动作。
+        choices.forEach {
+            assertFalse("${it.templateText} 不能是开关式动作", it is ToggleAction)
+            assertEquals(it.templateText, KeepPopupOnPerform.Never, it.templatePresentation.keepPopupOnPerform)
+        }
+        assertNull("没打勾的不挂图标", choices[0].templatePresentation.icon)
+        assertEquals("当前时长挂勾号", AllIcons.Actions.Checked, choices[1].templatePresentation.icon)
+        assertTrue("关闭前有分隔线", actions[actions.size - 2] is Separator)
     }
 
     @Test

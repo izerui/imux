@@ -14,7 +14,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.ide.DataManager
 import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.project.DumbAwareToggleAction
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import java.time.Duration
 import java.time.Instant
@@ -115,6 +115,34 @@ private fun spanText(duration: Duration, message: PairMessages): String =
     else message("keepalive.duration.hours", listOf(duration.toHours()))
 
 /**
+ * 下拉里的菜单项。时长项用普通动作、当前时长挂勾号图标，不用开关式动作：开关式动作在平台默认设置下点完不关弹窗
+ * （`KeepPopupOnPerform.IfPreferred` + `keepPopupsForToggles` 默认开），而这里的勾是建弹窗时定下的，弹窗不关就会勾在旧时长上，
+ * 让人以为没选上再点一次（每点一次都从现在起重新计时）。点完关掉，下次打开按最新状态重新列。
+ */
+internal fun keepaliveMenuActions(items: List<KeepaliveMenuItem>, enable: (Duration) -> Unit, disable: () -> Unit): List<AnAction> = buildList {
+    for (item in items) {
+        when (item) {
+            // 打勾的是这个会话当前的保温时长；选任何一项都从现在起按它保温，之后每轮顺延。
+            is KeepaliveMenuItem.Choose -> add(object : DumbAwareAction(
+                ImuxBundle.message("keepalive.menu.start", durationText(item.span)), null, if (item.checked) AllIcons.Actions.Checked else null,
+            ) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                override fun actionPerformed(e: AnActionEvent) = enable(item.span)
+            })
+            KeepaliveMenuItem.Off -> {
+                add(Separator.getInstance())
+                add(object : DumbAwareAction(ImuxBundle.message("keepalive.menu.off")) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                    override fun actionPerformed(e: AnActionEvent) = disable()
+                })
+            }
+        }
+    }
+}
+
+/**
  * 图标组里的保温按钮（只有 Claude 标签有）。[view]、[tier] 由编辑器每次刷新时现取（按标签 id）；选了时长调 [enable]，关闭调 [disable]。
  */
 internal class KeepaliveTool(
@@ -130,26 +158,7 @@ internal class KeepaliveTool(
         if (items.isEmpty()) return
         val group = DefaultActionGroup()
         group.add(Separator.create(ImuxBundle.message("keepalive.description")))
-        for (item in items) {
-            when (item) {
-                // 打勾的是这个会话当前的保温时长；选任何一项都从现在起按它保温，之后每轮顺延。
-                is KeepaliveMenuItem.Choose -> group.add(object : DumbAwareToggleAction(ImuxBundle.message("keepalive.menu.start", durationText(item.span))) {
-                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
-
-                    override fun isSelected(e: AnActionEvent) = item.checked
-
-                    override fun setSelected(e: AnActionEvent, state: Boolean) = enable(item.span)
-                })
-                KeepaliveMenuItem.Off -> {
-                    group.addSeparator()
-                    group.add(object : DumbAwareAction(ImuxBundle.message("keepalive.menu.off")) {
-                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
-
-                        override fun actionPerformed(e: AnActionEvent) = disable()
-                    })
-                }
-            }
-        }
+        group.addAll(keepaliveMenuActions(items, enable, disable))
         JBPopupFactory.getInstance()
             .createActionGroupPopup(null, group, DataManager.getInstance().getDataContext(anchor), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, false)
             .showUnderneathOf(anchor)
