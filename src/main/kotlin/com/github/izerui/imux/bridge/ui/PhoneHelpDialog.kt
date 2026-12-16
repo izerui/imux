@@ -142,7 +142,7 @@ internal fun phoneHelpPanel(
         column.add(SectionCard(SectionTitle(icon, msg(titleKey), scope), panel(content)))
     }
 
-    val confirmSupported = agent == AgentType.CLAUDE
+    val confirmSupported = agent.answersPermissionsFromPhone
     column.add(panel { row { comment(msg("bridge.help.intro"), MAX_LINE_LENGTH_WORD_WRAP) } }.apply { isOpaque = false })
     run {
 
@@ -182,7 +182,7 @@ internal fun phoneHelpPanel(
             } else {
                 // Codex 只有 /review 审查菜单能从手机答（见 CodexReviewMenu），其余框与 Pi 一样答不了
                 val note =
-                    if (agent == AgentType.CODEX) {
+                    if (agent.hasReviewMenu) {
                         msg("bridge.help.confirm.codex.note")
                     } else {
                         ImuxBundle.message(language, "bridge.help.confirm.unsupported.note", agent.displayName)

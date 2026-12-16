@@ -40,7 +40,7 @@ class ImuxTerminalSessionPort internal constructor(
     private val pickerEntries: (SessionTarget, GitPicker) -> List<String> = { target, picker -> pickerEntriesForTab(target, picker) },
     private val projectAt: (String) -> Project? = ::openProjectAt,
 ) : TerminalSessionPort {
-    override fun supportsReviewMenu(target: SessionTarget): Boolean = target.agentType == AgentType.CODEX
+    override fun supportsReviewMenu(target: SessionTarget): Boolean = target.agentType.hasReviewMenu
 
     override suspend fun reviewTargetOnline(target: SessionTarget): Boolean =
         withContext(Dispatchers.EDT) { isAvailable(target) }
@@ -66,10 +66,10 @@ class ImuxTerminalSessionPort internal constructor(
 
     internal fun reviewView(binding: Binding): TerminalView? {
         val target = binding.target
-        if (target.agentType != AgentType.CODEX || bindings().bindingOf(binding.robotId) != binding) return null
+        if (!target.agentType.hasReviewMenu || bindings().bindingOf(binding.robotId) != binding) return null
         val view = liveView(target) ?: return null
         val host = projectAt(target.projectPath)?.serviceIfCreated<TerminalHost>() ?: return null
-        return view.takeIf { host.fileFor(it)?.agentType == AgentType.CODEX }
+        return view.takeIf { host.fileFor(it)?.agentType?.hasReviewMenu == true }
     }
 
     internal suspend fun reviewScreen(binding: Binding, view: TerminalView): String? =
@@ -155,7 +155,7 @@ class ImuxTerminalSessionPort internal constructor(
         text: String,
     ): SubmitResult {
         val view = liveView(target) ?: return SubmitResult.OFFLINE
-        if (target.agentType == AgentType.CODEX) {
+        if (target.agentType.hasReviewMenu) {
             val binding = bindings().bindingForTab(target.tabId)
             if (binding?.target != target) return SubmitResult.OFFLINE
             if (reviewScreen(binding, view)?.let(CodexReviewMenu::parse) != null) return SubmitResult.NOT_READY
