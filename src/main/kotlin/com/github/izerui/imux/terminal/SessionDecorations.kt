@@ -111,6 +111,16 @@ internal class GuardedSessionTool(
         guard("perform") { delegate.perform(anchor) }
     }
 
+    /** 被包的按钮声明了大号副本时，给出同样受保护的副本开关；出错时当作不显示。 */
+    fun hoverShortcut(): HoverShortcut? {
+        val shortcut = delegate as? HoverShortcut ?: return null
+        return object : HoverShortcut {
+            override fun shortcutEnabled() = guard("shortcutEnabled") { shortcut.shortcutEnabled() } ?: false
+
+            override fun shortcutPinned() = guard("shortcutPinned") { shortcut.shortcutPinned() } ?: false
+        }
+    }
+
     private fun <T> guard(what: String, call: () -> T): T? =
         try {
             call()

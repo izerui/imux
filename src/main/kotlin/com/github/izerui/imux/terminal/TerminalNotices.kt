@@ -195,6 +195,18 @@ interface SessionTool {
     fun perform(anchor: javax.swing.JComponent)
 }
 
+/**
+ * 常用的按钮在终端正文底部正中另放一个大号副本（[HoverShortcutButton]），鼠标在终端里时显示，点它与点图标组里的按钮相同。
+ * 一个标签只放一个，取图标组里最前面声明了它的那个。
+ */
+interface HoverShortcut {
+    /** 大按钮要不要显示（例如设置里关掉了）；false 时鼠标进终端也不出来。 */
+    fun shortcutEnabled(): Boolean
+
+    /** 鼠标不在终端里也一直显示（例如正在录音，要让人随时点得到「停止」）。 */
+    fun shortcutPinned(): Boolean
+}
+
 /** 功能可以让自己在图标组里完全不占位（例如总开关关闭），而不是只显示一个禁用图标。 */
 interface ToolVisibility {
     fun visible(): Boolean

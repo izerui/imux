@@ -134,4 +134,24 @@ class TerminalToolGroupSourceTest {
         // 弹层自己怎样把三项填进请求，见 ReviewOncePanelTest；这里守的是编辑器把请求原样交给协调器。
         assertTrue(editor.normalized.contains("coordinator.reviewOnce(file.sessionKey, request.reviewer, request.instruction, request.keepPairing)"))
     }
+
+    /**
+     * 大麦克风按钮显不显示取决于「鼠标在不在终端区域里」。这件事必须挂在整个终端区域上用平台的 HoverListener 判断：
+     * 只挂在终端文字区上时，鼠标移到图标组上就算离开、切标签收不到离开，曾为此打过计时复查和切标签两个补丁。
+     */
+    @Test
+    fun `大麦克风按钮按整个终端区域的进出显示，进、移动、出三件事各接到按钮上并随编辑器释放，拖选状态按拖、移、松三种鼠标事件各自接上`() {
+        val create = editor.bodyAfter("private fun createEditorComponent()", '{')
+        assertTrue("挂在整个终端区域上，随编辑器释放", create.contains("}.addTo(terminalLayer, this)"))
+        assertTrue("进入时显示", create.contains("override fun mouseEntered(component: java.awt.Component, x: Int, y: Int) = hoverShortcut.terminalEntered()"))
+        assertTrue("移动时补上进入（挂上监听前鼠标已在里面）", create.contains("override fun mouseMoved(component: java.awt.Component, x: Int, y: Int) = hoverShortcut.terminalEntered()"))
+        assertTrue("离开时藏起", create.contains("override fun mouseExited(component: java.awt.Component) = hoverShortcut.terminalExited()"))
+        assertFalse("不能再靠终端文字区的进出判断", editor.normalized.contains("override fun mouseExited(event: EditorMouseEvent)"))
+        val n = editor.normalized
+        assertTrue("拖着移动算拖选", n.contains("override fun mouseDragged(event: EditorMouseEvent) { toolStrip?.component?.isVisible = false hoverShortcut?.dragging(true) }"))
+        assertTrue("不按键地移动就不算（拖选中途切走窗口收不到松开时靠它恢复）", n.contains("override fun mouseMoved(event: EditorMouseEvent) { hoverShortcut?.dragging(false) }"))
+        assertTrue("松开不算", n.contains("toolStrip?.component?.isVisible = true hoverShortcut?.dragging(false)"))
+        assertTrue("大按钮在「回到底部」那一行之上", create.contains("(y - margin - size.height)"))
+        assertTrue("大按钮左右居中", create.contains("((width - size.width) / 2)"))
+    }
 }

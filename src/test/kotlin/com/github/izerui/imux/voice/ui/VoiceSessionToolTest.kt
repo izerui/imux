@@ -86,4 +86,25 @@ class VoiceSessionToolTest {
             assertEquals(state, sessionState(state, ownsVoice = false))
         }
     }
+
+    @Test
+    fun `大麦克风按钮在录音的各个阶段都钉住，空闲、出错、不可用时不钉住`() {
+        for (state in VoiceState.entries) {
+            val tool = VoiceSessionTool({ state }, { true }, {}, { it })
+            assertEquals("$state", state.inSession, tool.shortcutPinned())
+        }
+        assertTrue(VoiceSessionTool({ VoiceState.STARTING }, { true }, {}, { it }).shortcutPinned())
+        assertTrue(VoiceSessionTool({ VoiceState.RECORDING }, { true }, {}, { it }).shortcutPinned())
+        assertTrue(VoiceSessionTool({ VoiceState.STOPPING }, { true }, {}, { it }).shortcutPinned())
+        assertFalse(VoiceSessionTool({ VoiceState.IDLE }, { true }, {}, { it }).shortcutPinned())
+    }
+
+    @Test
+    fun `大麦克风按钮显不显示跟着设置走`() {
+        var on = true
+        val tool = VoiceSessionTool({ VoiceState.IDLE }, { true }, {}, { it }, hoverButton = { on })
+        assertTrue(tool.shortcutEnabled())
+        on = false
+        assertFalse(tool.shortcutEnabled())
+    }
 }

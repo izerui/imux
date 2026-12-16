@@ -5,6 +5,7 @@ import com.github.izerui.imux.voice.engine.DetectionResult
 import com.github.izerui.imux.voice.engine.NodeRuntimeDetector
 import com.github.izerui.imux.voice.engine.VoiceInstallationDetector
 import com.github.izerui.imux.voice.VoiceSettings
+import com.github.izerui.imux.voice.dictationSupportedOnThisPlatform
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
@@ -58,7 +59,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
             row {
                 comment(ImuxBundle.message("voice.settings.intro"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
             }
-            if (SystemInfo.isLinux) {
+            if (!dictationSupportedOnThisPlatform) {
                 row {
                     comment(
                         ImuxBundle.message("voice.settings.linux.unsupported"),
@@ -114,6 +115,14 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                         .bindSelected({ !settings.state.stopAfterSend }, { v -> settings.update { it.copy(stopAfterSend = !v) } })
                         .comment(
                             ImuxBundle.message("voice.settings.continuous.comment"),
+                            maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
+                        )
+                }
+                row {
+                    checkBox(ImuxBundle.message("voice.settings.hover.button"))
+                        .bindSelected({ settings.state.hoverButton }, { v -> settings.update { it.copy(hoverButton = v) } })
+                        .comment(
+                            ImuxBundle.message("voice.settings.hover.button.comment"),
                             maxLineLength = MAX_LINE_LENGTH_WORD_WRAP,
                         )
                 }
@@ -297,7 +306,7 @@ class ImuxVoiceConfigurable : BoundConfigurable(ImuxBundle.message("voice.settin
                         is DetectionResult.Missing -> {
                             sogouStatus?.text = result.reason
                             // Linux 上搜狗没有识别引擎，装了也没用，不引导下载。
-                            sogouInstallRow?.visible(!SystemInfo.isLinux)
+                            sogouInstallRow?.visible(dictationSupportedOnThisPlatform)
                         }
                     }
                 },

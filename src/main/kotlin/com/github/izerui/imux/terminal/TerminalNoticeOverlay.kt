@@ -504,14 +504,7 @@ internal class ToolPill(
     private fun colors(): Pair<java.awt.Color?, java.awt.Color?> {
         val tone = state.tone
         if (tone != null) {
-            val (fill, line) =
-                when (tone) {
-                    NoticeTone.SUCCESS -> JBUI.CurrentTheme.Banner.SUCCESS_BACKGROUND to JBUI.CurrentTheme.Banner.SUCCESS_BORDER_COLOR
-                    NoticeTone.INFO -> JBUI.CurrentTheme.Banner.INFO_BACKGROUND to JBUI.CurrentTheme.Banner.INFO_BORDER_COLOR
-                    NoticeTone.WARNING -> JBUI.CurrentTheme.Banner.WARNING_BACKGROUND to JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR
-                    // 红框：麦克风录音中、喇叭开着，与结对的绿框同一种「开着就有框」
-                    NoticeTone.LIVE -> JBUI.CurrentTheme.Banner.ERROR_BACKGROUND to JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR
-                }
+            val (fill, line) = tone.pillColors()
             return (if (pressed || hovered) line else fill) to line
         }
         return when {
@@ -538,6 +531,15 @@ internal class ToolPill(
     }
 }
 
+/** 有状态的按钮用提示条同源的底色与描边（图标组按钮与终端里的大按钮共用）。 */
+internal fun NoticeTone.pillColors(): Pair<java.awt.Color, java.awt.Color> = when (this) {
+    NoticeTone.SUCCESS -> JBUI.CurrentTheme.Banner.SUCCESS_BACKGROUND to JBUI.CurrentTheme.Banner.SUCCESS_BORDER_COLOR
+    NoticeTone.INFO -> JBUI.CurrentTheme.Banner.INFO_BACKGROUND to JBUI.CurrentTheme.Banner.INFO_BORDER_COLOR
+    NoticeTone.WARNING -> JBUI.CurrentTheme.Banner.WARNING_BACKGROUND to JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR
+    // 红框：麦克风录音中、喇叭开着，与结对的绿框同一种「开着就有框」
+    NoticeTone.LIVE -> JBUI.CurrentTheme.Banner.ERROR_BACKGROUND to JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR
+}
+
 /**
  * 终端右上角的浮动图标组：左边是可选的上一轮审查结果 chip，右边是一排功能按钮。
  * 底色与会话轨迹卡片相同；宽度不够时由 [fit] 按 [stripFit] 逐级收字，按钮本身始终保住。
@@ -547,6 +549,11 @@ internal class TerminalToolStrip(
     private val pills: List<ToolPill>,
     /** 双轨小表里上下文那条用这个智能体的品牌色；null 时用次要文字灰。 */
     agentType: com.github.izerui.imux.model.AgentType? = null,
+    /**
+     * 图标组之外、跟着这些按钮走的副本（终端底部的大麦克风按钮）：图标组每次刷新时一起刷新。
+     * 这样什么时候该刷新只有一处说了算，副本不用自己再列一遍要听哪些变化（曾因此漏了切换界面语言）。
+     */
+    private val followers: List<() -> Unit> = emptyList(),
 ) {
     private fun separatorLine() =
         JPanel().apply {
@@ -654,6 +661,7 @@ internal class TerminalToolStrip(
             component.revalidate()
             component.repaint()
         }
+        followers.forEach { it() }
     }
 
     private companion object {

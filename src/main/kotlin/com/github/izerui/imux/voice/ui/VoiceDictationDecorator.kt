@@ -12,9 +12,11 @@ import com.github.izerui.imux.voice.VoiceState
 import com.github.izerui.imux.voice.VoiceTarget
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.github.izerui.imux.voice.dictationSupportedOnThisPlatform
 
 /**
- * 语音听写接入会话标签：右上角图标组最前面的麦克风按钮，加终端底部独立的语音提示条。
+ * 语音听写接入会话标签：右上角图标组最前面的麦克风按钮、终端底部正中鼠标进来才出现的大麦克风按钮（两者同一个开关），
+ * 加终端底部独立的语音提示条。
  *
  * 同一时刻只有一个会话开着语音：录音状态只显示在那个会话的按钮上，别的会话的按钮显示「开始」，
  * 点它就把语音转过来。按钮的刷新由 [VoiceDictationController] 统一触发（状态变化、开关切换），这里不按标签各自监听。
@@ -41,6 +43,8 @@ class VoiceDictationDecorator : SessionDecorator {
             currentState = { sessionState(VoiceDictationService.getInstance().state, controller.isTarget(file)) },
             enabled = { VoiceSettings.getInstance().state.enabled },
             toggle = { controller.toggle(VoiceTarget(project, file)) },
+            // 这个系统不支持听写（Linux）时不放一个点了也用不了的大按钮；右上角的小麦克风照旧，点了会说明原因
+            hoverButton = { dictationSupportedOnThisPlatform && VoiceSettings.getInstance().state.hoverButton },
         )
     }
 }

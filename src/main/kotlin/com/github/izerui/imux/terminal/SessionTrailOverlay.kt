@@ -637,7 +637,7 @@ internal class TrailSurface(
         }
     }
 
-    private companion object {
+    companion object {
         val BACKGROUND = JBColor.namedColor("Imux.SessionMessageNavigator.previewBackground", JBColor(0xF7F8FA, 0x2B2D30))
         val BORDER = JBColor.namedColor("Imux.SessionMessageNavigator.previewBorder", JBColor(0xD1D5DB, 0x393B40))
     }

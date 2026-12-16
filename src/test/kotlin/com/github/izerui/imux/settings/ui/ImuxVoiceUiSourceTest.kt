@@ -99,7 +99,7 @@ class ImuxVoiceUiSourceTest {
         assertTrue(source.contains("voice.settings.sogou.install.hint"))
         assertTrue("初始隐藏，检测完再决定", source.contains("}.visible(false)"))
         assertTrue("找到搜狗后隐藏", source.contains("sogouInstallRow?.visible(false)"))
-        assertTrue("没找到时显示（Linux 除外）", source.contains("sogouInstallRow?.visible(!SystemInfo.isLinux)"))
+        assertTrue("没找到时显示（不支持听写的系统除外）", source.contains("sogouInstallRow?.visible(dictationSupportedOnThisPlatform)"))
     }
 
     @Test

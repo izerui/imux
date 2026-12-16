@@ -172,6 +172,7 @@ class AgentTerminalFileEditor(
 
             override fun mouseReleased(event: EditorMouseEvent) {
                 toolStrip?.component?.isVisible = true
+                hoverShortcut?.dragging(false)
             }
         }
 
@@ -180,6 +181,12 @@ class AgentTerminalFileEditor(
         object : EditorMouseMotionListener {
             override fun mouseDragged(event: EditorMouseEvent) {
                 toolStrip?.component?.isVisible = false
+                hoverShortcut?.dragging(true)
+            }
+
+            // 不按键地移动：不在拖选（大按钮的拖选状态只看最近一次鼠标事件）
+            override fun mouseMoved(event: EditorMouseEvent) {
+                hoverShortcut?.dragging(false)
             }
         }
     private var activeModelJob: Job? = null
@@ -226,6 +233,8 @@ class AgentTerminalFileEditor(
     /** 上一轮审查结果：结果提示收起后留在图标组左边，直到下一轮审查开始。 */
     private val resultChip = ResultChip { showPeerMenu(it) }
     private var toolStrip: TerminalToolStrip? = null
+    /** 终端正文底部正中的大号按钮（语音听写的副本）；没有按钮声明 [HoverShortcut] 时为 null。 */
+    private var hoverShortcut: HoverShortcutButton? = null
     // 审查进行时每秒刷新进度；终端不可见时跳过，切回来时由 SHOWING_CHANGED 补一次
     private val peerElapsedTimer =
         Timer(1_000) {
@@ -389,10 +398,17 @@ class AgentTerminalFileEditor(
             else noticeOverlay.sink(source)
         }
         // 语音听写排第一；连接手机等其余装饰仍在结对、先聊再做、轨迹之后的原位。
-        val leadingButtons =
-            SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = true).map(::ToolPill)
-        val decorationButtons =
-            SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = false).map(::ToolPill)
+        val leadingTools = SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = true)
+        val decorationTools = SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = false)
+        val leadingButtons = leadingTools.map(::ToolPill)
+        val decorationButtons = decorationTools.map(::ToolPill)
+        // 声明了大号副本的第一个按钮（语音听写）在终端正文底部正中再放一个大按钮，鼠标进终端时出现
+        val hoverShortcut = (leadingTools + decorationTools).firstNotNullOfOrNull { tool ->
+            (tool as? GuardedSessionTool)?.hoverShortcut()?.let { shortcut ->
+                HoverShortcutButton(tool, shortcut)
+            }
+        }
+        this.hoverShortcut = hoverShortcut
         // 会话保温按钮：只有 Claude 标签有（Pi 用自带保温，Codex 不支持），功能按钮里的第一个，一直显示。
         // 保温按标签记，跟着这个标签里的 Claude Code 进程走；规则见 keepalive/KeepaliveRules.kt。
         val keepalive = CacheKeepaliveService.getInstance(project)
@@ -410,7 +426,8 @@ class AgentTerminalFileEditor(
             listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
             decorationButtons +
             ToolPill(infoTool) + warning
-        val toolStrip = TerminalToolStrip(resultChip, toolButtons, virtualFile.agentType)
+        // 大按钮跟着图标组一起刷新：图标组什么时候刷新，它就什么时候刷新
+        val toolStrip = TerminalToolStrip(resultChip, toolButtons, virtualFile.agentType, listOfNotNull(hoverShortcut?.let { it::refresh }))
         if (keepaliveButton != null) {
             virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 keepalive.changes.collect { tabId -> if (tabId == virtualFile.tabId && !disposed) toolStrip.refresh() }
@@ -427,6 +444,7 @@ class AgentTerminalFileEditor(
         trailOutsideClicks.attach(scrollButton)
         trailOutsideClicks.attach(notices)
         trailOutsideClicks.attach(resultChip)
+        hoverShortcut?.let(trailOutsideClicks::attach)
         toolButtons.filter { it.tool !== trailOverlay.tool }.forEach(trailOutsideClicks::attach)
         startScrollTracking()
         startInputTracking()
@@ -443,6 +461,11 @@ class AgentTerminalFileEditor(
             setLayer(trailOverlay.card, JLayeredPane.PALETTE_LAYER)
             add(toolStrip.component)
             setLayer(toolStrip.component, JLayeredPane.PALETTE_LAYER)
+            // 同层里排在最后，压在图标组、轨迹卡片之下：展开的卡片盖住它，不会被它挡住
+            if (hoverShortcut != null) {
+                add(hoverShortcut)
+                setLayer(hoverShortcut, JLayeredPane.PALETTE_LAYER)
+            }
             // 提示条压在提问导航横线之上
             add(notices)
             setLayer(notices, JLayeredPane.PALETTE_LAYER + 1)
@@ -508,9 +531,30 @@ class AgentTerminalFileEditor(
                         strip.height,
                     )
                     trailOverlay.layout(width, height, rightReserve, stripY + strip.height)
+
+                    // 大按钮在底部正中，压在「回到底部」那一行之上（那一行整行都算按钮，放进去会被它挡住点不到）；
+                    // 听写条出来时跟着上移（y 已扣掉它的高度）。终端很矮时不压到图标组上。
+                    if (hoverShortcut != null) {
+                        val size = hoverShortcut.preferredSize
+                        val top = stripY + strip.height + margin
+                        val shortcutY = (y - margin - size.height).coerceAtLeast(top).coerceAtMost((height - size.height).coerceAtLeast(0))
+                        hoverShortcut.setBounds(((width - size.width) / 2).coerceAtLeast(0), shortcutY, size.width, size.height)
+                    }
                 }
             }
         this.terminalLayer = terminalLayer
+        // 鼠标在不在终端里：挂在整个终端区域上，文字区、图标组、大按钮等浮层都算在里面，离开整块区域才算离开。
+        // 用平台的 HoverListener（@ApiStatus.Experimental，只是警告级，插件验证不判失败）：平台在事件队列里统一判断进出，
+        // 不用自己拼编辑器进出事件、计时复查，终端换缓冲区换了编辑器也不受影响。随本编辑器释放。
+        if (hoverShortcut != null) {
+            object : com.intellij.ui.hover.HoverListener() {
+                override fun mouseEntered(component: java.awt.Component, x: Int, y: Int) = hoverShortcut.terminalEntered()
+
+                override fun mouseMoved(component: java.awt.Component, x: Int, y: Int) = hoverShortcut.terminalEntered()
+
+                override fun mouseExited(component: java.awt.Component) = hoverShortcut.terminalExited()
+            }.addTo(terminalLayer, this)
+        }
         // 进度条由三个状态流合成：当前会话的进度记录、标签图标所依据的运行态、界面语言。
         // 状态流只保存最新值，中途漏看几次也不会停在旧值；会话换 key 时 collectLatest 改订新 key 的进度。
         val progressKey = MutableStateFlow(virtualFile.sessionKey)
@@ -963,6 +1007,7 @@ class AgentTerminalFileEditor(
         Disposer.dispose(messageNavigator)
         observedEditor = null
         scrollButton = null
+        hoverShortcut = null
 
         // 摘监听器必须在下面的早退之前：拖动标签页会销毁本实例再建一个新的，
         // 早退时不摘就会把已死实例的转发器留在面板上，拖几次叠一串。

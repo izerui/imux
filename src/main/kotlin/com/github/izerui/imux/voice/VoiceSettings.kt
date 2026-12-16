@@ -6,7 +6,14 @@ import com.intellij.openapi.components.SerializablePersistentStateComponent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.xmlb.annotations.OptionTag
+
+/**
+ * 这个系统上能不能语音听写：识别引擎是搜狗语音助手，它只有 macOS、Windows 版，Linux 上不可用。
+ * 设置页的说明、下载引导和终端里的大麦克风按钮都按它判断，不各自再写一遍系统判断。
+ */
+internal val dictationSupportedOnThisPlatform: Boolean get() = !SystemInfo.isLinux
 
 /**
  * 语音听写的应用级设置。与搜狗识别相关的路径、开关都在这里；
@@ -43,6 +50,7 @@ class VoiceSettings : SerializablePersistentStateComponent<VoiceSettingsState>(V
  * @param autoSubmitDelaySeconds 自动发送前等待多久没有新句子，留出补充、改口的时间；0 表示不等待，识别出一句就放进并回车。
  * @param stopAfterSend 保留旧配置键；界面上的「持续听写」取反绑定。默认发送后停止，自动发送与手动回车都适用。
  * @param lastWorkingVersion 上次成功识别所用的搜狗版本，用于检测其升级后提示。
+ * @param hoverButton 鼠标进终端时在底部正中显示大麦克风按钮；默认开启。
  */
 data class VoiceSettingsState(
     // XML 持久化会跳过未标注的 final 字段；保留不可变状态，并显式声明原有配置键。
@@ -54,4 +62,5 @@ data class VoiceSettingsState(
     @field:OptionTag @JvmField val stopAfterSend: Boolean = true,
     @field:OptionTag @JvmField val language: String = "zh-cmn-Hans-CN",
     @field:OptionTag @JvmField val lastWorkingVersion: String = "",
+    @field:OptionTag @JvmField val hoverButton: Boolean = true,
 )

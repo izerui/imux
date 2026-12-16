@@ -25,7 +25,8 @@ internal interface TipWindow {
     fun close()
 }
 
-internal fun platformTipWindow(): TipWindow =
+/** [above] 为 true 时说明出现在按钮上方（终端底部的大按钮：下方空间少，被屏幕边缘挤回来会盖住鼠标，鼠标一被盖就算离开终端）。 */
+internal fun platformTipWindow(above: Boolean = false): TipWindow =
     object : TipWindow {
         private var popup: JBPopup? = null
 
@@ -43,7 +44,8 @@ internal fun platformTipWindow(): TipWindow =
                     .setCancelKeyEnabled(true)
                     .createPopup()
             popup = created
-            created.show(RelativePoint(owner, Point(0, owner.height + JBUI.scale(4))))
+            val y = if (above) -(content.preferredSize.height + JBUI.scale(4)) else owner.height + JBUI.scale(4)
+            created.show(RelativePoint(owner, Point(0, y)))
         }
 
         override fun repack() {
