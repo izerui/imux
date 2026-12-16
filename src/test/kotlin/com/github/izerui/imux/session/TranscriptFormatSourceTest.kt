@@ -22,5 +22,7 @@ class TranscriptFormatSourceTest {
     fun `读记录的每个文件，点名智能体只剩本用途的工厂`() {
         assertEquals(3, named("session/ConversationRecordFormat.kt"))
         assertEquals(0, named("session/SessionTranscript.kt"))
+        assertEquals(0, named("session/NavigationTranscriptIndex.kt"))
+        assertEquals(0, named("peer/PeerCoordinator.kt"))
     }
 }

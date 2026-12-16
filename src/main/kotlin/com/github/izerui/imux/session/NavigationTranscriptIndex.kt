@@ -206,22 +206,23 @@ internal class NavigationTranscriptIndex(
         agentType: AgentType,
     ) {
         val message = parseNavigatorTranscriptMessage(line, agentType, maxMessageChars)
-        if (agentType == AgentType.CODEX) {
+        val format = ConversationRecordFormat.forAgent(agentType)
+        // 线性记录（Codex）不建树，逐条接收
+        val keys = format.treeKeys
+        if (keys == null) {
             message?.let(::accept)
             return
         }
 
         val type = JsonLineScanner.topLevelStringValue(line, "type")
-        val idKey = if (agentType == AgentType.PI) "id" else "uuid"
-        val parentKey = if (agentType == AgentType.PI) "parentId" else "parentUuid"
-        val id = JsonLineScanner.topLevelStringValue(line, idKey)
-        if (id == null || (agentType == AgentType.PI && type == "session")) {
+        val id = JsonLineScanner.topLevelStringValue(line, keys.id)
+        if (id == null || format.isLinearRecordType(type)) {
             // 兼容旧版线性记录与测试 fixture；现代 Pi/Claude 生产记录都有树节点 id。
             message?.let(::accept)
             return
         }
 
-        treeNodes[id] = TranscriptNode(JsonLineScanner.topLevelStringValue(line, parentKey), message)
+        treeNodes[id] = TranscriptNode(JsonLineScanner.topLevelStringValue(line, keys.parent), message)
         treeLeafId = id
         treeDirty = true
         while (treeNodes.size > MAX_TREE_NODES) treeNodes.remove(treeNodes.keys.first())

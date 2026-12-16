@@ -22,6 +22,19 @@ internal interface ConversationRecordFormat {
     /** 压缩上下文后生成的摘要消息（以 user 身份写入，但不是用户说的话）。 */
     fun isCompactSummary(root: JsonObject, role: String): Boolean
 
+    /** 记录是树（每行有自己的 id 与父 id，`/tree` 分支）时的两个键名；线性记录为 null。 */
+    val treeKeys: TreeKeys?
+
+    /** 树形记录里不参与建树、按线性接收的行类型。 */
+    fun isLinearRecordType(type: String?): Boolean
+
+    /**
+     * 原始行是不是工具调用记录（只看字面，不解析 JSON）。
+     * Claude 与 Pi 把工具调用放在助手记录的内容块里（同一条记录前面可能还有一段说明文字），
+     * Codex 则是独立的 `*_call` 记录（function_call、custom_tool_call、web_search_call……）。
+     */
+    fun isToolCallLine(line: String): Boolean
+
     companion object {
         fun forAgent(agent: AgentType): ConversationRecordFormat =
             when (agent) {
@@ -46,6 +59,12 @@ internal object ClaudeConversationFormat : ConversationRecordFormat {
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean =
         role == "user" && root.get("isCompactSummary")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+
+    override val treeKeys = TreeKeys("uuid", "parentUuid")
+
+    override fun isLinearRecordType(type: String?): Boolean = false
+
+    override fun isToolCallLine(line: String): Boolean = line.contains("\"type\":\"tool_use\"")
 }
 
 internal object CodexConversationFormat : ConversationRecordFormat {
@@ -60,6 +79,18 @@ internal object CodexConversationFormat : ConversationRecordFormat {
     override fun hiddenFromTerminal(root: JsonObject, role: String): Boolean = false
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean = false
+
+    /** 线性记录，不建树。 */
+    override val treeKeys: TreeKeys? = null
+
+    override fun isLinearRecordType(type: String?): Boolean = false
+
+    private val TOOL_CALL = Regex(""""payload":\{"type":"[a-z_]+_call"""")
+
+    /** 记录头部之后的正文可能很长，只在前面这么多个字符里找 payload 类型。 */
+    private const val RECORD_HEAD_CHARS = 200
+
+    override fun isToolCallLine(line: String): Boolean = TOOL_CALL.containsMatchIn(line.take(RECORD_HEAD_CHARS))
 }
 
 internal object PiConversationFormat : ConversationRecordFormat {
@@ -70,7 +101,17 @@ internal object PiConversationFormat : ConversationRecordFormat {
     override fun hiddenFromTerminal(root: JsonObject, role: String): Boolean = false
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean = false
+
+    override val treeKeys = TreeKeys("id", "parentId")
+
+    /** 会话头那一行（`type=session`）不是树节点。 */
+    override fun isLinearRecordType(type: String?): Boolean = type == "session"
+
+    override fun isToolCallLine(line: String): Boolean = line.contains("\"type\":\"toolCall\"")
 }
+
+/** 树形会话记录里每行自己的 id 与父 id 的键名。 */
+internal data class TreeKeys(val id: String, val parent: String)
 
 private fun JsonObject.stringValue(key: String): String? =
     get(key)

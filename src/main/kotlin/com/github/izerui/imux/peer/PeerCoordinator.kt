@@ -9,6 +9,7 @@ import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
 import com.github.izerui.imux.launch.piIdeaMcpScript
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.ConversationRecordFormat
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.session.SessionTranscriptMessage
 import com.github.izerui.imux.session.isPeerFeedbackMessage
@@ -1178,7 +1179,7 @@ internal fun peerTask(
                         replyEnded = true
                     }
                 }
-                if (isToolCallRecord(line, session.agentType)) replyEnded = true
+                if (ConversationRecordFormat.forAgent(session.agentType).isToolCallLine(line)) replyEnded = true
             }
         }
         val (current, repliedTo) = latest ?: return@runCatching PeerTask("")
@@ -1191,22 +1192,6 @@ internal fun peerTask(
         }
         PeerTask(current, repliedTo, history)
     }.getOrDefault(PeerTask(""))
-
-/**
- * Claude 与 Pi 把工具调用放在助手记录的内容块里（同一条记录前面可能还有一段说明文字），
- * Codex 则是独立的 `*_call` 记录（function_call、custom_tool_call、web_search_call……）。
- */
-private fun isToolCallRecord(
-    line: String,
-    agentType: AgentType,
-): Boolean =
-    when (agentType) {
-        AgentType.CLAUDE -> line.contains("\"type\":\"tool_use\"")
-        AgentType.PI -> line.contains("\"type\":\"toolCall\"")
-        AgentType.CODEX -> CODEX_TOOL_CALL.containsMatchIn(line.take(CODEX_RECORD_HEAD_CHARS))
-    }
-
-private val CODEX_TOOL_CALL = Regex(""""payload":\{"type":"[a-z_]+_call"""")
 
 /** 助手回复常常很长，而用户回应的问题或选项多在结尾，超长时留头留尾。 */
 internal fun condenseReply(reply: String): String =
@@ -1264,7 +1249,6 @@ internal fun formatPeerTask(
 
 
 private const val PEER_TASK_PARSE_CHARS = 20_000
-private const val CODEX_RECORD_HEAD_CHARS = 200
 private const val PEER_REPLY_HEAD_CHARS = 1_000
 private const val PEER_REPLY_TAIL_CHARS = 2_000
 private const val PEER_TASK_HISTORY_CHARS = 8_000
