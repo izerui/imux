@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.ide.DataManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.actionSystem.AnAction
@@ -46,7 +47,7 @@ internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List
     return if (current != null) choices + KeepaliveMenuItem.Off else choices
 }
 
-/** 按钮此刻的样子（方案第 4.1 节）：保温中绿色写剩余时间；关着只有图标；不能开置灰写原因。 */
+/** 按钮此刻的样子（方案第 4.1 节）：保温中（缓存有效）绿色写剩余时间；选了时长而缓存暂时不能续时写时长、不着色；没有时长只有图标；不能开置灰写原因。 */
 internal fun keepaliveToolState(view: KeepaliveView, now: Instant, zone: ZoneId = ZoneId.systemDefault(), message: PairMessages = pluginMessages): ToolState {
     val title = message("keepalive.tool.title", emptyList())
     return when (view) {
@@ -63,10 +64,12 @@ internal fun keepaliveToolState(view: KeepaliveView, now: Instant, zone: ZoneId 
             val stopped = view.stopReason?.let { stoppedLine(it, message) }
             ToolState(AllIcons.General.RefreshAuto, title, listOfNotNull(message(key, args), stopped).joinToString("\n"), enabled = false)
         }
+        // 选了时长、缓存暂时不能续（还没开始、已过期、闲置到点暂停）：没有倒计时，写出选的时长，看得出选了什么。
         is KeepaliveView.Off -> ToolState(
             AllIcons.General.RefreshAuto,
             title,
             keepaliveStatusLine(view, zone, message) ?: message("keepalive.description", emptyList()),
+            label = view.resumeSpan?.let { message("keepalive.menu.start", listOf(spanText(it, message))) },
         )
     }
 }
@@ -115,18 +118,23 @@ private fun spanText(duration: Duration, message: PairMessages): String =
     else message("keepalive.duration.hours", listOf(duration.toHours()))
 
 /**
- * 下拉里的菜单项。时长项用普通动作、当前时长挂勾号图标，不用开关式动作：开关式动作在平台默认设置下点完不关弹窗
- * （`KeepPopupOnPerform.IfPreferred` + `keepPopupsForToggles` 默认开），而这里的勾是建弹窗时定下的，弹窗不关就会勾在旧时长上，
- * 让人以为没选上再点一次（每点一次都从现在起重新计时）。点完关掉，下次打开按最新状态重新列。
+ * 下拉里的菜单项，和结对编程的下拉一样：点完就关弹窗，选了什么由按钮显示（缓存有效时写倒计时，暂时不能续时写时长）。
+ * 时长项是普通动作，另外实现 [Toggleable] 并在模板外观上标好选中，菜单照原来的样子画平台自带的勾。不用开关式动作：
+ * 它在平台默认设置下点完不关弹窗（`ToggleAction` 把模板的 `keepPopupOnPerform` 设为 `IfPreferred`），
+ * 而这里的勾是建弹窗时定下的，弹窗不关就会勾在旧时长上，让人以为没选上再点一次（每点一次都从现在起重新计时）。
+ * 改这个默认值要用 `KeepPopupOnPerform`，它在 262 是实验性 API，所以绕开开关式动作，而不是改它的默认值。
  */
 internal fun keepaliveMenuActions(items: List<KeepaliveMenuItem>, enable: (Duration) -> Unit, disable: () -> Unit): List<AnAction> = buildList {
     for (item in items) {
         when (item) {
             // 打勾的是这个会话当前的保温时长；选任何一项都从现在起按它保温，之后每轮顺延。
-            is KeepaliveMenuItem.Choose -> add(object : DumbAwareAction(
-                ImuxBundle.message("keepalive.menu.start", durationText(item.span)), null, if (item.checked) AllIcons.Actions.Checked else null,
-            ) {
+            is KeepaliveMenuItem.Choose -> add(object : DumbAwareAction(ImuxBundle.message("keepalive.menu.start", durationText(item.span))), Toggleable {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                init {
+                    // 弹窗每次展示都从模板复制外观，勾写在模板上即可；动作建一次只用于这一次弹窗。
+                    Toggleable.setSelected(templatePresentation, item.checked)
+                }
 
                 override fun actionPerformed(e: AnActionEvent) = enable(item.span)
             })

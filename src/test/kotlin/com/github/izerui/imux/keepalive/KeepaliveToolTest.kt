@@ -3,10 +3,10 @@ package com.github.izerui.imux.keepalive
 import com.github.izerui.imux.PairMessages
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.icons.NoticeTone
-import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.Toggleable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,6 +71,20 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `选了时长而缓存暂时不能续（还没开始、到点暂停、已过期）：写出时长，不着色不算开着`() {
+        for ((view, text) in listOf(
+            KeepaliveView.Off(null, false, Duration.ofMinutes(30)) to "keepalive.menu.start(keepalive.duration.minutes(30))",
+            KeepaliveView.Off("expired", false, Duration.ofHours(2)) to "keepalive.menu.start(keepalive.duration.hours(2))",
+        )) {
+            val state = keepaliveToolState(view, now, ZoneOffset.UTC, messages)
+            assertEquals("$view", text, state.label)
+            assertNull("$view", state.tone)
+            assertFalse("$view", state.selected)
+        }
+        assertNull("没有时长（手动关了）只有图标", keepaliveToolState(KeepaliveView.Off(null, true, null), now, ZoneOffset.UTC, messages).label)
+    }
+
+    @Test
     fun `不能开：灰色，悬停写各自的原因`() {
         for ((block, text) in listOf(
             KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
@@ -93,17 +107,23 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `下拉：5 分钟档列六项，当前时长打勾，保温中末尾有关闭`() {
+    fun `下拉：5 分钟档列四项（最长 2 小时），当前时长打勾，保温中末尾有关闭`() {
         val on = KeepaliveView.On(now.plus(Duration.ofMinutes(40)), Duration.ofHours(1))
         assertEquals(
             listOf(
                 KeepaliveMenuItem.Choose(Duration.ofMinutes(15), false), KeepaliveMenuItem.Choose(Duration.ofMinutes(30), false),
                 KeepaliveMenuItem.Choose(Duration.ofHours(1), true), KeepaliveMenuItem.Choose(Duration.ofHours(2), false),
-                KeepaliveMenuItem.Choose(Duration.ofHours(3), false), KeepaliveMenuItem.Choose(Duration.ofHours(5), false),
                 KeepaliveMenuItem.Off,
             ),
             keepaliveMenuItems(on, KeepaliveTier.FIVE_MINUTES),
         )
+    }
+
+    @Test
+    fun `下拉：改版前选的 3 小时（5 分钟档已不列）照常保温，下拉里没有它也就不打勾，仍能关`() {
+        val items = keepaliveMenuItems(KeepaliveView.On(now.plus(Duration.ofHours(3)), Duration.ofHours(3)), KeepaliveTier.FIVE_MINUTES)
+        assertTrue(items.none { it is KeepaliveMenuItem.Choose && it.checked })
+        assertEquals(KeepaliveMenuItem.Off, items.last())
     }
 
     @Test
@@ -117,7 +137,7 @@ class KeepaliveToolTest {
     @Test
     fun `下拉：关着但有保温时长时勾着它、末尾有关闭；还没读到档位时按 5 分钟档列`() {
         val items = keepaliveMenuItems(KeepaliveView.Off(null, false, Duration.ofMinutes(15)), null)
-        assertEquals(7, items.size)
+        assertEquals(5, items.size)
         assertEquals(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), true), items.first())
         assertEquals(KeepaliveMenuItem.Off, items.last())
     }
@@ -125,17 +145,17 @@ class KeepaliveToolTest {
     @Test
     fun `下拉：没有保温时长（手动关过、默认值关掉）时只有时长，没有关闭`() {
         val closed = keepaliveMenuItems(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), KeepaliveTier.FIVE_MINUTES)
-        assertEquals(6, closed.size)
+        assertEquals(4, closed.size)
         assertFalse(KeepaliveMenuItem.Off in closed)
         assertTrue(closed.none { it is KeepaliveMenuItem.Choose && it.checked })
         val noDefault = keepaliveMenuItems(KeepaliveView.Off(null, closedByUser = false, resumeSpan = null), KeepaliveTier.FIVE_MINUTES)
-        assertEquals(6, noDefault.size)
+        assertEquals(4, noDefault.size)
         assertFalse(KeepaliveMenuItem.Off in noDefault)
         assertTrue(noDefault.none { it is KeepaliveMenuItem.Choose && it.checked })
     }
 
     @Test
-    fun `下拉的时长项点完就关弹窗，当前时长挂勾号图标`() {
+    fun `下拉的时长项点完就关弹窗，当前时长用平台自带的勾`() {
         val items = listOf(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), false), KeepaliveMenuItem.Choose(Duration.ofMinutes(30), true), KeepaliveMenuItem.Off)
         val actions = keepaliveMenuActions(items, {}, {})
         val choices = actions.filterNot { it is Separator }
@@ -145,8 +165,14 @@ class KeepaliveToolTest {
             assertFalse("${it.templateText} 不能是开关式动作", it is ToggleAction)
             assertEquals(it.templateText, KeepPopupOnPerform.Never, it.templatePresentation.keepPopupOnPerform)
         }
-        assertNull("没打勾的不挂图标", choices[0].templatePresentation.icon)
-        assertEquals("当前时长挂勾号", AllIcons.Actions.Checked, choices[1].templatePresentation.icon)
+        // 勾由平台按 Toggleable 画（原来的样式），不挂自己的图标。
+        val shown = choices.take(2).map { action ->
+            assertTrue("${action.templateText} 要实现 Toggleable 才会画勾", action is Toggleable)
+            assertNull("${action.templateText} 不挂图标", action.templatePresentation.icon)
+            Toggleable.isSelected(action.templatePresentation.clone())
+        }
+        assertEquals("只有当前时长打勾", listOf(false, true), shown)
+        assertFalse("关闭保温不打勾", choices[2] is Toggleable)
         assertTrue("关闭前有分隔线", actions[actions.size - 2] is Separator)
     }
 
@@ -198,7 +224,7 @@ class KeepaliveToolTest {
     fun `每秒刷新循环按标签记下档位，关掉缓存提醒时照样读`() {
         val loop = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/PromptCacheReminder.kt")
         val code = loop.compact(loop.normalized)
-        assertTrue(code.contains(loop.compact("keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest)")))
+        assertTrue(code.contains(loop.compact("keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest, key)")))
         assertTrue(code.contains(loop.compact("val reading = enabled || (keepalive != null && !project.isDisposed && running())")))
     }
 }

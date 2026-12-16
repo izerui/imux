@@ -23,6 +23,62 @@ class KeepaliveRulesTest {
     private val ready = KeepaliveTab(modLoaded = true, sessionId = "s", tier = five, last = t0)
     private fun at(seconds: Long): Instant = t0.plusSeconds(seconds)
 
+    // ---- 一轮跑得久时，靠会话记录里最新的请求判断缓存还活着
+
+    @Test
+    fun `一轮跑了十分钟、mod 中途没报：读到同一会话的最新请求后，选时长立刻开始倒计时`() {
+        // mod 只在 t0 报过一轮结束；之后这一轮一直在跑，会话记录里最后一次请求在 9 分 50 秒。
+        val stale = ready.copy(until = null)
+        val now = at(600)
+        assertEquals("只靠 mod 报的时刻会当成过期", KeepaliveBlock.NoCache, keepaliveBlock(stale, env, now))
+        val read = stale.withTier(five, at(590), transcriptSession = "s")
+        assertEquals(at(590), read.last)
+        val view = keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, now)
+        assertEquals(KeepaliveView.On(now.plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), view)
+    }
+
+    @Test
+    fun `上一轮结束两分钟、没发新消息就选 30 分钟：立刻倒计时，mod 一直在来问，到点真的续`() {
+        // 设置里没开默认保温：上一轮结束后关着，但缓存还活着，mod 仍按档位隔一会儿来问。
+        val turnEnd = ready.copy(last = null).onEvent(KeepaliveEvent.Turn("s", t0, five), env, at(1))
+        val polling = keepaliveReply(turnEnd, env, at(1), asking = false)
+        assertTrue("关着时 mod 也按时来问", polling.wakeAt != null && polling.wakeAt!!.isBefore(at(300)))
+        val chosen = turnEnd.enabled(Duration.ofMinutes(30), env, at(120))
+        assertEquals(KeepaliveView.On(at(120).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(chosen, env, at(120)))
+        val warmAt = t0.plus(five.warmDelay())
+        assertEquals("到该续的时刻 mod 来问，回复续", KeepaliveReply(null, warm = true), keepaliveReply(chosen.onEvent(KeepaliveEvent.Ask("s", t0, five), env, warmAt), env, warmAt, asking = true))
+    }
+
+    @Test
+    fun `重启后恢复的会话还没发消息：mod 没有可重放的请求，选时长不倒计时，等下一轮结束开始`() {
+        // 会话记录里一分钟前有请求（缓存在服务端还活着），但这次进程里 mod 还没报过请求，续不了。
+        val restored = KeepaliveTab(modLoaded = true, sessionId = "s", launchedAt = at(0))
+        val now = at(100)
+        val read = restored.withTier(five, at(-60), transcriptSession = "s")
+        assertNull(read.last)
+        val view = keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, now)
+        assertEquals(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), view)
+    }
+
+    @Test
+    fun `会话记录不是当前会话（清空、切换后 mod 还没报到）时，不拿它的请求时刻续`() {
+        assertEquals("会话 id 不同", t0, ready.withTier(five, at(590), transcriptSession = "other").last)
+        assertEquals("mod 还没报会话 id", null, KeepaliveTab(modLoaded = true).withTier(five, at(590), transcriptSession = "s").last)
+        assertEquals("没给会话 id", t0, ready.withTier(five, at(590)).last)
+        assertEquals("更早的请求不往回拨", t0, ready.copy(last = t0).withTier(five, t0.minusSeconds(30), transcriptSession = "s").last)
+    }
+
+    @Test
+    fun `压缩、换模型后缓存作废：会话记录里的请求不能把它补回来，要等下一轮结束`() {
+        for (reason in listOf("compact", "model")) {
+            val dropped = ready.onEvent(KeepaliveEvent.Ended("s", reason), env, at(20))
+            // 会话 id 没变，会话记录里最后一次请求还是压缩、换模型前后那一次。
+            val read = dropped.withTier(five, at(15), transcriptSession = "s")
+            assertNull(reason, read.last)
+            assertEquals(reason, KeepaliveBlock.NoCache, keepaliveBlock(read, env, at(25)))
+        }
+    }
+
     // ---- 4.2 不能开的原因（按先后）
 
     @Test

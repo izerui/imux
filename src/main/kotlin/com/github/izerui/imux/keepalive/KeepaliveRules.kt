@@ -152,9 +152,18 @@ internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant)
 /** 启动 Claude Code：状态全部重置。 */
 internal fun keepaliveLaunched(warmer: String?, now: Instant): KeepaliveTab = KeepaliveTab(warmer = warmer, launchedAt = now)
 
-/** 每秒刷新从会话记录读到的档位和最后一次请求的时刻；请求晚于这次启动，记为这次启动后发过消息。 */
-internal fun KeepaliveTab.withTier(tier: KeepaliveTier, lastRequest: Instant?): KeepaliveTab =
-    copy(tier = tier, sawRequest = sawRequest || (lastRequest != null && launchedAt != null && lastRequest.isAfter(launchedAt)))
+/**
+ * 每秒刷新从会话记录读到的档位和最后一次请求的时刻；请求晚于这次启动，记为这次启动后发过消息。
+ * 读的是当前会话（[transcriptSession] 与 mod 报来的会话 id 相同）时，用最后一次请求把缓存最后被用到的时刻往后刷新：
+ * mod 只在每轮结束时报，一轮跑得久（连续调工具十几分钟）时只靠它会把还活着的缓存当成过期，选时长就不会开始倒计时。
+ * 只刷新 mod 报过的时刻，不从空补上：mod 续缓存是重放这次进程里主对话的最后一次请求，它还没报过（重启后恢复的会话还没发消息）
+ * 就没有可重放的，补上了按钮会显示倒计时、实际却续不了；压缩、换模型后规则特意清空（旧缓存作废），也要等下一轮结束由 mod 报来。
+ * 会话对不上（清空、切换后还没报到）时不刷新，免得拿旧会话的时刻续新会话。
+ */
+internal fun KeepaliveTab.withTier(tier: KeepaliveTier, lastRequest: Instant?, transcriptSession: String? = null): KeepaliveTab {
+    val tab = copy(tier = tier, sawRequest = sawRequest || (lastRequest != null && launchedAt != null && lastRequest.isAfter(launchedAt)))
+    return if (last != null && transcriptSession != null && transcriptSession == sessionId) tab.touched(lastRequest) else tab
+}
 
 /**
  * 用户选了保温时长 [duration]：成为这个会话的时长（可长可短，选哪个就是哪个）。随时能选，一轮还没结束也行：

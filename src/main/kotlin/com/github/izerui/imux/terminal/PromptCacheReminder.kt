@@ -443,7 +443,7 @@ internal fun CoroutineScope.watchPromptCache(
                                 estimate = snapshot.estimate
                                 context = snapshot.context
                                 // 保温按钮要用的档位在这里（后台读文件时）记下，按钮在界面线程上直接取。
-                                keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest)
+                                keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest, key)
                             }
                         }
                     }

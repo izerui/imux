@@ -20,9 +20,9 @@ class CacheKeepaliveTest {
     private val start: Instant = Instant.parse("2026-12-16T10:00:00Z")
 
     @Test
-    fun `时长选项只列比档位更长的：5 分钟档六项，1 小时档 2、3、5 小时`() {
+    fun `时长选项比档位更长、不超过这一档划算的上限：5 分钟档 15 分钟到 2 小时，1 小时档 2、3、5 小时`() {
         assertEquals(
-            listOf(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)),
+            listOf(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2)),
             keepaliveOptions(KeepaliveTier.FIVE_MINUTES),
         )
         assertEquals(listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)), keepaliveOptions(KeepaliveTier.ONE_HOUR))

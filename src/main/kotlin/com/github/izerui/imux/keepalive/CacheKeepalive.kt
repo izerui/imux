@@ -34,8 +34,19 @@ internal val KEEPALIVE_SPANS: List<Duration> = listOf(
 /** 保温时长比缓存本身的保留时间（档位）更长才有用；档位不知道时按 5 分钟算。 */
 internal fun keepaliveSpanUseful(span: Duration, tier: KeepaliveTier?): Boolean = span > (tier ?: KeepaliveTier.FIVE_MINUTES).ttl
 
-/** 下拉里的时长：只列比缓存档位更长的（5 分钟档六项全列，1 小时档只有 2、3、5 小时）。 */
-internal fun keepaliveOptions(tier: KeepaliveTier): List<Duration> = KEEPALIVE_SPANS.filter { keepaliveSpanUseful(it, tier) }
+/**
+ * 下拉里的时长：比缓存档位更长、又不超过这一档划算的上限（5 分钟档 15 分钟到 2 小时，1 小时档 2、3、5 小时）。
+ * 上限按续命花费追平一次重建来定：5 分钟档每 4 分半续一次，以 Opus 5.5 读缓存 0.05 倍、重建 1.25 倍算，约 1 小时 50 分追平，
+ * 再长白等的花费就超过回来重建；1 小时档每 54 分钟才续一次、重建 2 倍，几十小时才追平，5 小时仍划算。
+ */
+internal fun keepaliveOptions(tier: KeepaliveTier): List<Duration> =
+    KEEPALIVE_SPANS.filter { keepaliveSpanUseful(it, tier) && it <= tier.maxSpan() }
+
+/** 这一档下拉里最长的保温时长。 */
+private fun KeepaliveTier.maxSpan(): Duration = when (this) {
+    KeepaliveTier.FIVE_MINUTES -> Duration.ofHours(2)
+    KeepaliveTier.ONE_HOUR -> Duration.ofHours(5)
+}
 
 /**
  * Claude Code 的空闲自动压缩开没开：配置目录 [home] 与项目 [cwd] 的 settings 里 `idleCompaction`，后读的覆盖先读的；都没写就是开着

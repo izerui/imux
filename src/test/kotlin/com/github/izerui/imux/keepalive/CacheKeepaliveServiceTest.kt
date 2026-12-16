@@ -73,7 +73,7 @@ class CacheKeepaliveServiceTest {
         service.launched("a", null, t0)
         service.closed("a")
         service.view("a", running = true, now = at(1))
-        service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(1), at(1))
+        service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(1), now = at(1))
         assertNull("每秒刷新读到档位也不记", service.tier("a"))
         assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", turn(atSeconds = 1), at(2)))
         assertTrue("没有重建", service.needsTier("a", "s"))
@@ -84,9 +84,9 @@ class CacheKeepaliveServiceTest {
     fun `每秒刷新读到的请求晚于这次启动时，才算这次启动后发过消息`() {
         val service = CacheKeepaliveService { null }
         service.launched("a", null, t0)
-        service.setTier("a", KeepaliveTier.FIVE_MINUTES, t0.minusSeconds(60), at(1))
+        service.setTier("a", KeepaliveTier.FIVE_MINUTES, t0.minusSeconds(60), now = at(1))
         assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Off(null, false), service.view("a", running = true, now = at(2)))
-        service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(3), at(4))
+        service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(3), now = at(4))
         assertEquals("发过消息、插件却没报到", KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null), service.view("a", running = true, now = at(5)))
     }
 

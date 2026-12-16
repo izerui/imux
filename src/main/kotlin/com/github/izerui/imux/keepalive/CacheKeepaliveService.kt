@@ -67,11 +67,11 @@ internal class CacheKeepaliveService(private val autoDuration: () -> Duration?) 
         update(tabId, running = true, now) { tab, _ -> tab.disabled() }
     }
 
-    /** 屏幕上的标签每秒刷新时从会话记录读到的档位。 */
+    /** 屏幕上的标签每秒刷新时从会话记录读到的档位和最后一次请求；[sessionId] 是读的那份会话记录的会话 id。 */
     @Synchronized
-    fun setTier(tabId: String, tier: KeepaliveTier?, lastRequest: Instant?, now: Instant = Instant.now()) {
+    fun setTier(tabId: String, tier: KeepaliveTier?, lastRequest: Instant?, sessionId: String? = null, now: Instant = Instant.now()) {
         if (tier == null) return
-        update(tabId, running = true, now) { tab, _ -> tab.withTier(tier, lastRequest) }
+        update(tabId, running = true, now) { tab, _ -> tab.withTier(tier, lastRequest, sessionId) }
     }
 
     /** 这个会话还要不要读一次档位（会话换了，或还没读到）。 */
