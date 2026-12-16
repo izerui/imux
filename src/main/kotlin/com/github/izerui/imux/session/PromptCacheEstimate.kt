@@ -158,47 +158,28 @@ internal object CacheLedgers {
  * Codex 只有回复结束后的用量记录，本机统计与发出请求的时刻差距几乎都在 1 分钟内，直接用它。
  */
 internal class CacheLedger(private val agent: AgentType) {
+    private val format = CacheRecordFormat.forAgent(agent)
+    /** 只有某一家用的状态（Codex 的模型与窗口、Claude 的上下文与压缩后大小），见各家的 [CacheFormatState]。 */
+    private var state = format.newState()
     private var last: CacheRequest? = null
-    /** Codex：最后一次请求那一轮的模型；读到它之前没有 `turn_context` 时为 null（按认不出的型号估）。 */
-    private var lastModel: String? = null
-    /** Codex：读到这里为止这一轮的模型。 */
-    private var turnModel: String? = null
     /** 最近一段连续同一家（[CacheRequest.source]）的请求，以及这段里最近一次写入的档位。 */
     private var runSource: String? = null
     private var runTier: Duration? = null
-    /** 上下文：最后一次有效请求占的 Token（Claude 不含输出）、模型、工作目录；Codex 的上下文窗口；压缩后大小。 */
-    private var contextTokens: Long? = null
-    private var contextModel: String? = null
-    private var contextCwd: String? = null
-    private var codexWindow: Long? = null
-    private var compactedTokens: Long? = null
 
     fun copy(): CacheLedger = CacheLedger(agent).also {
+        it.state = state.copy()
         it.last = last
-        it.lastModel = lastModel
-        it.turnModel = turnModel
         it.runSource = runSource
         it.runTier = runTier
-        it.contextTokens = contextTokens
-        it.contextModel = contextModel
-        it.contextCwd = contextCwd
-        it.codexWindow = codexWindow
-        it.compactedTokens = compactedTokens
     }
 
     fun accept(line: String) {
         // 先按字面筛掉大段工具输出，再解析 JSON。
         if (LINE_MARKERS.none { it in line }) return
         val row = runCatching { JsonParser.parseString(line) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return
-        if (agent == AgentType.CODEX && row.str("type") == "turn_context") {
-            row.obj("payload")?.str("model")?.let { turnModel = it }
-            return
-        }
-        if (agent == AgentType.CLAUDE && row.str("subtype") == "compact_boundary") {
-            row.obj("compactMetadata")?.long("postTokens")?.takeIf { it >= 0 }?.let { compactedTokens = it }
-            return
-        }
-        val request = requestOf(agent, row) ?: return
+        if (state.consume(row)) return
+        val time = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return
+        val request = format.requestOf(row, time) ?: return
         if (request.source != runSource) {
             runSource = request.source
             runTier = null
@@ -207,39 +188,18 @@ internal class CacheLedger(private val agent: AgentType) {
         val previous = last
         if (previous == null || !request.sameRequestAs(previous)) {
             last = request
-            lastModel = turnModel
+            state.onNewRequest()
         }
-        updateContext(row)
-    }
-
-    private fun updateContext(row: JsonObject) {
-        when (agent) {
-            AgentType.CLAUDE -> {
-                val message = row.obj("message") ?: return
-                val tokens = message.obj("usage")?.let(::claudeContextTokens)?.takeIf { it > 0 } ?: return
-                contextTokens = tokens
-                contextModel = message.str("model")
-                contextCwd = row.str("cwd")
-                compactedTokens = null
-            }
-            AgentType.CODEX -> {
-                val info = row.obj("payload")?.obj("info") ?: return
-                contextTokens = info.obj("last_token_usage")?.long("total_tokens")?.takeIf { it > 0 } ?: return
-                // 窗口取同一条记录里写的；没写就不显示占比，不拿上一条的窗口去除这次的用量。
-                codexWindow = info.long("model_context_window")?.takeIf { it > 0 }
-            }
-            AgentType.PI -> Unit
-        }
+        state.updateContext(row)
     }
 
     fun estimate(): PromptCacheEstimate? {
         val request = last ?: return null
-        val ttl = when {
-            agent == AgentType.CODEX -> openAiCacheTtl(lastModel)
+        val ttl = state.ttlOverride() ?: when {
             runSource == request.source && runTier != null -> runTier!!
             else -> request.fallback
         }
-        val source = if (agent == AgentType.CODEX) CODEX_SOURCE_PREFIX + lastModel.orEmpty() else request.source
+        val source = state.sourceOverride() ?: request.source
         return PromptCacheEstimate(request.time, ttl, request.id ?: request.total, source)
     }
 
@@ -248,19 +208,152 @@ internal class CacheLedger(private val agent: AgentType) {
      * Claude 的窗口先看 Claude Code 配置里的 `[1m]`，再按模型名推算（[claudeSessionWindow]），认不出的模型不显示；
      * Codex 用记录里写明的窗口；Pi 的占比由扩展上报，不在会话文件里，由调用方另取。
      */
-    fun context(transcript: Path): Double? = when (agent) {
-        AgentType.CLAUDE -> {
-            val tokens = compactedTokens ?: contextTokens
-            val window = contextModel?.let { claudeSessionWindow(transcript, it, contextCwd) }
-            if (tokens == null || window == null) null else contextFraction(AgentType.CLAUDE, tokens, window)
-        }
-        AgentType.CODEX -> {
-            val tokens = contextTokens
-            val window = codexWindow
-            if (tokens == null || window == null) null else contextFraction(AgentType.CODEX, tokens, window)
-        }
-        AgentType.PI -> null
+    fun context(transcript: Path): Double? = state.context(transcript) { used, window -> contextFraction(agent, used, window) }
+}
+
+/**
+ * 一家会话记录里「哪一行是一次请求、上下文怎么算」。新增智能体时在 [forAgent] 的穷举 `when` 里补一家。
+ * 各家规则从原来的 `CacheLedger` / `requestOf` 原样搬来。
+ */
+private interface CacheRecordFormat {
+    fun newState(): CacheFormatState
+
+    /** 已解析出时间的一行是不是一次请求；不是返回 null。 */
+    fun requestOf(row: JsonObject, time: Instant): CacheRequest?
+
+    companion object {
+        fun forAgent(agent: AgentType): CacheRecordFormat =
+            when (agent) {
+                AgentType.CLAUDE -> ClaudeCacheRecordFormat
+                AgentType.CODEX -> CodexCacheRecordFormat
+                AgentType.PI -> PiCacheRecordFormat
+            }
     }
+}
+
+/** 一本账里只属于某一家的状态；增量读续接时随 [CacheLedger.copy] 一起复制。 */
+private interface CacheFormatState {
+    fun copy(): CacheFormatState
+
+    /** 本家自己消费的行（不是请求）；返回 true 表示已处理、不再当请求读。 */
+    fun consume(row: JsonObject): Boolean
+
+    /** 认出一次新请求时。 */
+    fun onNewRequest()
+
+    fun updateContext(row: JsonObject)
+
+    /** 不为 null 时取代按请求档位推算的保留时长。 */
+    fun ttlOverride(): Duration?
+
+    /** 不为 null 时取代请求自带的来源。 */
+    fun sourceOverride(): String?
+
+    /** [fraction] 由账本传入（按这一家界面的算法算占比），本家只负责取用量与窗口。 */
+    fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double?
+}
+
+private class ClaudeCacheState : CacheFormatState {
+    /** 最后一次有效请求占的 Token（不含输出）、模型、工作目录；压缩后的大小。 */
+    private var contextTokens: Long? = null
+    private var contextModel: String? = null
+    private var contextCwd: String? = null
+    private var compactedTokens: Long? = null
+
+    override fun copy() = ClaudeCacheState().also {
+        it.contextTokens = contextTokens
+        it.contextModel = contextModel
+        it.contextCwd = contextCwd
+        it.compactedTokens = compactedTokens
+    }
+
+    override fun consume(row: JsonObject): Boolean {
+        if (row.str("subtype") != "compact_boundary") return false
+        row.obj("compactMetadata")?.long("postTokens")?.takeIf { it >= 0 }?.let { compactedTokens = it }
+        return true
+    }
+
+    override fun onNewRequest() = Unit
+
+    override fun updateContext(row: JsonObject) {
+        val message = row.obj("message") ?: return
+        val tokens = message.obj("usage")?.let(::claudeContextTokens)?.takeIf { it > 0 } ?: return
+        contextTokens = tokens
+        contextModel = message.str("model")
+        contextCwd = row.str("cwd")
+        compactedTokens = null
+    }
+
+    override fun ttlOverride(): Duration? = null
+
+    override fun sourceOverride(): String? = null
+
+    override fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double? {
+        val tokens = compactedTokens ?: contextTokens
+        val window = contextModel?.let { claudeSessionWindow(transcript, it, contextCwd) }
+        return if (tokens == null || window == null) null else fraction(tokens, window)
+    }
+}
+
+private class CodexCacheState : CacheFormatState {
+    /** 最后一次请求那一轮的模型；读到它之前没有 `turn_context` 时为 null（按认不出的型号估）。 */
+    private var lastModel: String? = null
+    /** 读到这里为止这一轮的模型。 */
+    private var turnModel: String? = null
+    private var contextTokens: Long? = null
+    private var codexWindow: Long? = null
+
+    override fun copy() = CodexCacheState().also {
+        it.lastModel = lastModel
+        it.turnModel = turnModel
+        it.contextTokens = contextTokens
+        it.codexWindow = codexWindow
+    }
+
+    override fun consume(row: JsonObject): Boolean {
+        if (row.str("type") != "turn_context") return false
+        row.obj("payload")?.str("model")?.let { turnModel = it }
+        return true
+    }
+
+    override fun onNewRequest() {
+        lastModel = turnModel
+    }
+
+    override fun updateContext(row: JsonObject) {
+        val info = row.obj("payload")?.obj("info") ?: return
+        contextTokens = info.obj("last_token_usage")?.long("total_tokens")?.takeIf { it > 0 } ?: return
+        // 窗口取同一条记录里写的；没写就不显示占比，不拿上一条的窗口去除这次的用量。
+        codexWindow = info.long("model_context_window")?.takeIf { it > 0 }
+    }
+
+    /** Codex 的档位按模型算、不沿用。 */
+    override fun ttlOverride(): Duration = openAiCacheTtl(lastModel)
+
+    override fun sourceOverride(): String = CODEX_SOURCE_PREFIX + lastModel.orEmpty()
+
+    override fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double? {
+        val tokens = contextTokens
+        val window = codexWindow
+        return if (tokens == null || window == null) null else fraction(tokens, window)
+    }
+}
+
+/** Pi 没有只属于它的账本状态；上下文占比由扩展上报，不在会话文件里。 */
+private object PiCacheState : CacheFormatState {
+    override fun copy() = this
+
+    override fun consume(row: JsonObject): Boolean = false
+
+    override fun onNewRequest() = Unit
+
+    override fun updateContext(row: JsonObject) = Unit
+
+    override fun ttlOverride(): Duration? = null
+
+    override fun sourceOverride(): String? = null
+
+    override fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double? = null
 }
 
 /** 可能有用的行（请求、Codex 每轮开头的模型、Claude 的压缩记录）的字面特征，先按它筛掉其余的行再解析。 */
@@ -307,75 +400,83 @@ private class CacheRequest(
         (id != null && id == other.id) || (total != null && total == other.total)
 }
 
-/** 这一行记录是不是一次请求（[row] 已解析好）；不是返回 null。 */
-private fun requestOf(agent: AgentType, row: JsonObject): CacheRequest? {
-    val time = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
-    return when (agent) {
-        AgentType.CODEX -> {
-            val payload = row.obj("payload") ?: return null
-            if (row.str("type") != "event_msg" || payload.str("type") != "token_count") return null
-            val info = payload.obj("info") ?: return null
-            if ((info.obj("last_token_usage")?.long("total_tokens") ?: 0) <= 0) return null
-            // 认重复上报靠累计用量；有的记录没有累计用量，退一步用这次用量的完整内容（重复上报时一字不差）。
-            val identity = info.obj("total_token_usage")?.long("total_tokens")?.toString() ?: info.obj("last_token_usage")?.toString()
-            CacheRequest(time, CacheVendor.OPENAI, null, PromptCacheEstimate.OPENAI, identity)
+private object CodexCacheRecordFormat : CacheRecordFormat {
+    override fun newState(): CacheFormatState = CodexCacheState()
+
+    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+        val payload = row.obj("payload") ?: return null
+        if (row.str("type") != "event_msg" || payload.str("type") != "token_count") return null
+        val info = payload.obj("info") ?: return null
+        if ((info.obj("last_token_usage")?.long("total_tokens") ?: 0) <= 0) return null
+        // 认重复上报靠累计用量；有的记录没有累计用量，退一步用这次用量的完整内容（重复上报时一字不差）。
+        val identity = info.obj("total_token_usage")?.long("total_tokens")?.toString() ?: info.obj("last_token_usage")?.toString()
+        return CacheRequest(time, CacheVendor.OPENAI, null, PromptCacheEstimate.OPENAI, identity)
+    }
+}
+
+private object ClaudeCacheRecordFormat : CacheRecordFormat {
+    override fun newState(): CacheFormatState = ClaudeCacheState()
+
+    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+        if (row.str("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return null
+        val message = row.obj("message") ?: return null
+        if (message.str("model") == "<synthetic>") return null
+        val usage = message.obj("usage") ?: return null
+        if (usage.sum("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens") <= 0) return null
+        val creation = usage.obj("cache_creation")
+        // 同一次请求两档都写了时按较短的 5 分钟算：对话尾部通常在 5 分钟档，按 1 小时会把到期估晚。
+        val ttl = when {
+            (creation?.long("ephemeral_5m_input_tokens") ?: 0) > 0 -> PromptCacheEstimate.CLAUDE_DEFAULT
+            (creation?.long("ephemeral_1h_input_tokens") ?: 0) > 0 -> PromptCacheEstimate.CLAUDE_LONG
+            else -> null
         }
-        AgentType.CLAUDE -> {
-            if (row.str("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return null
-            val message = row.obj("message") ?: return null
-            if (message.str("model") == "<synthetic>") return null
-            val usage = message.obj("usage") ?: return null
-            if (usage.sum("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens") <= 0) return null
-            val creation = usage.obj("cache_creation")
-            // 同一次请求两档都写了时按较短的 5 分钟算：对话尾部通常在 5 分钟档，按 1 小时会把到期估晚。
-            val ttl = when {
-                (creation?.long("ephemeral_5m_input_tokens") ?: 0) > 0 -> PromptCacheEstimate.CLAUDE_DEFAULT
-                (creation?.long("ephemeral_1h_input_tokens") ?: 0) > 0 -> PromptCacheEstimate.CLAUDE_LONG
-                else -> null
-            }
-            CacheRequest(time, CacheVendor.ANTHROPIC, ttl, PromptCacheEstimate.CLAUDE_DEFAULT, id = message.str("id"),
-                source = "anthropic/" + message.str("model").orEmpty())
-        }
-        AgentType.PI -> {
-            // 两种行算请求：对话里的模型回复，以及 Pi 空闲时自动发的保温请求（`type:usage, kind:cache_warm`，
-            // 重放原对话、只读缓存，会把缓存续上；Pi 默认开着，Claude 缓存最多续到原请求后 30 分钟）。
-            // 压缩、分支摘要等其他 usage 用的是另一份内容，不续主对话的缓存，不算。
-            val warm = row.str("type") == "usage" && row.str("kind") == "cache_warm"
-            val message = if (warm) row else row.takeIf { it.str("type") == "message" }?.obj("message")
-                ?.takeIf { it.str("role") == "assistant" } ?: return null
-            val usage = message.obj("usage") ?: return null
-            if (usage.sum("input", "output", "cacheRead", "cacheWrite") <= 0) return null
-            val provider = message.str("provider").orEmpty()
-            val api = message.str("api").orEmpty()
-            // 回复自带的 timestamp 是请求开始时记下的（毫秒数，个别版本是 ISO 时间）；外层的写入时间要等回复写完。
-            // 保温请求只输出一个 Token，写入时间就是请求时间。
-            val started = if (warm) time else message.long("timestamp")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
-                ?: message.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                ?: time
-            when {
-                // 走 Claude 格式的接口时档位写在记录里，没写就按 5 分钟，偏保守，所以按接口格式定档位；
-                // 但「是不是同一家」按厂商名（source），兼容 Claude 接口的第三方模型不沿用 Claude 的档位。
-                provider == "anthropic" || api == "anthropic-messages" -> {
-                    // Pi 把写进 1 小时档的数量记作 cacheWrite1h（包含在 cacheWrite 里）。
-                    // 写入里有不在 1 小时档的部分就按 5 分钟算（同 Claude Code：两档都写时取较短的）。
-                    val written = usage.long("cacheWrite") ?: 0
-                    val longWritten = usage.long("cacheWrite1h") ?: 0
-                    val ttl = when {
-                        written > longWritten -> PromptCacheEstimate.CLAUDE_DEFAULT
-                        longWritten > 0 -> PromptCacheEstimate.CLAUDE_LONG
-                        else -> null
-                    }
-                    CacheRequest(started, CacheVendor.ANTHROPIC, ttl, PromptCacheEstimate.CLAUDE_DEFAULT, id = row.str("id"),
-                        source = provider.ifEmpty { api } + "/" + message.str("model").orEmpty())
+        return CacheRequest(time, CacheVendor.ANTHROPIC, ttl, PromptCacheEstimate.CLAUDE_DEFAULT, id = message.str("id"),
+            source = "anthropic/" + message.str("model").orEmpty())
+    }
+}
+
+private object PiCacheRecordFormat : CacheRecordFormat {
+    override fun newState(): CacheFormatState = PiCacheState
+
+    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+        // 两种行算请求：对话里的模型回复，以及 Pi 空闲时自动发的保温请求（`type:usage, kind:cache_warm`，
+        // 重放原对话、只读缓存，会把缓存续上；Pi 默认开着，Claude 缓存最多续到原请求后 30 分钟）。
+        // 压缩、分支摘要等其他 usage 用的是另一份内容，不续主对话的缓存，不算。
+        val warm = row.str("type") == "usage" && row.str("kind") == "cache_warm"
+        val message = if (warm) row else row.takeIf { it.str("type") == "message" }?.obj("message")
+            ?.takeIf { it.str("role") == "assistant" } ?: return null
+        val usage = message.obj("usage") ?: return null
+        if (usage.sum("input", "output", "cacheRead", "cacheWrite") <= 0) return null
+        val provider = message.str("provider").orEmpty()
+        val api = message.str("api").orEmpty()
+        // 回复自带的 timestamp 是请求开始时记下的（毫秒数，个别版本是 ISO 时间）；外层的写入时间要等回复写完。
+        // 保温请求只输出一个 Token，写入时间就是请求时间。
+        val started = if (warm) time else message.long("timestamp")?.takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+            ?: message.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: time
+        return when {
+            // 走 Claude 格式的接口时档位写在记录里，没写就按 5 分钟，偏保守，所以按接口格式定档位；
+            // 但「是不是同一家」按厂商名（source），兼容 Claude 接口的第三方模型不沿用 Claude 的档位。
+            provider == "anthropic" || api == "anthropic-messages" -> {
+                // Pi 把写进 1 小时档的数量记作 cacheWrite1h（包含在 cacheWrite 里）。
+                // 写入里有不在 1 小时档的部分就按 5 分钟算（同 Claude Code：两档都写时取较短的）。
+                val written = usage.long("cacheWrite") ?: 0
+                val longWritten = usage.long("cacheWrite1h") ?: 0
+                val ttl = when {
+                    written > longWritten -> PromptCacheEstimate.CLAUDE_DEFAULT
+                    longWritten > 0 -> PromptCacheEstimate.CLAUDE_LONG
+                    else -> null
                 }
-                // 30 分钟只对 OpenAI 自家成立：只认 Pi 内置的 OpenAI 厂商名（完全一致），自定义的第三方厂商
-                // 即使名字带 openai、模型名像 gpt-5.6，也按「其他」估 5 分钟。Azure 的部署名可能是自定义的，仍按模型名判断。
-                provider in PI_OPENAI_PROVIDERS ->
-                    CacheRequest(started, CacheVendor.OPENAI, null, openAiCacheTtl(message.str("model")), id = row.str("id"),
-                        source = provider + "/" + message.str("model").orEmpty())
-                else -> CacheRequest(started, CacheVendor.OTHER, null, PromptCacheEstimate.OTHER, id = row.str("id"),
+                CacheRequest(started, CacheVendor.ANTHROPIC, ttl, PromptCacheEstimate.CLAUDE_DEFAULT, id = row.str("id"),
                     source = provider.ifEmpty { api } + "/" + message.str("model").orEmpty())
             }
+            // 30 分钟只对 OpenAI 自家成立：只认 Pi 内置的 OpenAI 厂商名（完全一致），自定义的第三方厂商
+            // 即使名字带 openai、模型名像 gpt-5.6，也按「其他」估 5 分钟。Azure 的部署名可能是自定义的，仍按模型名判断。
+            provider in PI_OPENAI_PROVIDERS ->
+                CacheRequest(started, CacheVendor.OPENAI, null, openAiCacheTtl(message.str("model")), id = row.str("id"),
+                    source = provider + "/" + message.str("model").orEmpty())
+            else -> CacheRequest(started, CacheVendor.OTHER, null, PromptCacheEstimate.OTHER, id = row.str("id"),
+                source = provider.ifEmpty { api } + "/" + message.str("model").orEmpty())
         }
     }
 }

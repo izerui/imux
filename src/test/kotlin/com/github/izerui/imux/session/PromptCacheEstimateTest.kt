@@ -365,4 +365,34 @@ class PromptCacheEstimateTest {
         assertEquals(Duration.ofMinutes(5), estimate.ttl)
         assertEquals("openai/", estimate.source)
     }
+
+    /** 增量读要靠 copy() 续接：漏复制某一家的状态，续读后的估算就会跳回。前半段的状态必须影响结果，否则测不出漏复制。 */
+    private fun assertCopyMidwayMatches(agent: AgentType, first: List<String>, rest: List<String>) {
+        val transcript = Files.createTempFile("ledger", ".jsonl")
+        val whole = CacheLedger(agent).apply { (first + rest).forEach(::accept) }
+        val half = CacheLedger(agent).apply { first.forEach(::accept) }
+        val resumed = half.copy().apply { rest.forEach(::accept) }
+        assertTrue("一次读完要有估算，否则比较没有意义", whole.estimate() != null)
+        assertEquals(whole.estimate(), resumed.estimate())
+        assertEquals(whole.context(transcript), resumed.context(transcript))
+    }
+
+    @Test fun `每家的账本读到一半复制后接着读，与一次读完结果相同`() {
+        assertCopyMidwayMatches(
+            AgentType.CLAUDE,
+            listOf(claude("2026-12-15T10:00:00Z", oneHour = 300),
+                """{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-15T10:00:30Z","compactMetadata":{"postTokens":50}}"""),
+            listOf(claude("2026-12-15T10:01:00Z")),
+        )
+        assertCopyMidwayMatches(
+            AgentType.CODEX,
+            listOf(codexTurn("2026-12-15T09:59:00Z", "gpt-5.6")),
+            listOf("""{"timestamp":"2026-12-15T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100},"last_token_usage":{"total_tokens":100},"model_context_window":200000}}}"""),
+        )
+        assertCopyMidwayMatches(
+            AgentType.PI,
+            listOf(pi("2026-12-15T10:00:00Z", "anthropic", "anthropic-messages", cacheWrite = 300, cacheWrite1h = 300)),
+            listOf(pi("2026-12-15T10:01:00Z", "anthropic", "anthropic-messages")),
+        )
+    }
 }
