@@ -95,7 +95,7 @@
 
 | 开关 | 现在为真的 | freehand | 位置 |
 |---|---|---|---|
-| 支持缓存保温 | Claude | 否 | `CacheKeepaliveLaunchContributor` 2 处、`CacheKeepaliveService` 1 处、`SessionMcpService.keepaliveMod` 1 处、`PromptCacheReminder` 2 处、`AgentTerminalFileEditor` 保温按钮 2 处 |
+| 支持缓存保温 | Claude | 否 | `CacheKeepaliveLaunchContributor` 2 处、`SessionMcpService.keepaliveMod` 1 处、`PromptCacheReminder` 2 处、`AgentTerminalFileEditor` 保温按钮 2 处（`CacheKeepaliveService` 里按 Claude 记录格式读档位的那处属格式而非能力，归阶段二） |
 | 有审查菜单（手机能答 /review） | Codex | 否 | `ImuxTerminalSessionPort` 4 处、`PhoneHelpDialog` 1 处 |
 | 手机能答复权限确认 | Claude | 否（它不问权限） | `PhoneHelpDialog` 1 处 |
 | 通过设置文件挂钩子 | Claude | 否 | `SessionLaunchContributor`、`MobileLaunchContributor` 各 1 处；`SessionMcpService.lifecycle`（Claude 钩子报来的轮次事件）1 处 |
