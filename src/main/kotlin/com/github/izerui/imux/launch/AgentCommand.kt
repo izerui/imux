@@ -69,59 +69,13 @@ internal fun launchCommand(
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
     // 会话引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
     val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(sessionGuidance, mcpGuidance))
-    val cli = when (agentType) {
-        AgentType.CLAUDE -> agentType.cli
-        AgentType.CODEX -> cliWithSupportedOptions(
-            dialect, agentType.cli,
-            listOfNotNull(
-                listOf("--no-alt-screen"),
-                // Codex 0.173 uses embedded mode for -c overrides. Select it explicitly to avoid
-                // the fallback warning, but only when advertised by this installed CLI.
-                listOf("--no-daemon").takeIf { ideaMcpArgument != null || guidanceArgument != null },
-            ),
-        )
-        AgentType.PI -> cliWithSupportedOptions(dialect, agentType.cli, listOf(listOf("--tui-mode", "regular")))
-    }
-    // --settings 只给 Claude：Codex、Pi 不支持这个参数，一个字不加。
-    // 值内部含双引号（JSON），走 quoteEmbeddingDoubleQuotes 保证 Windows 不丢引号。
-    val settingsArgument = claudeSettings
-        ?.takeIf { agentType == AgentType.CLAUDE }
-        ?.let { "--settings ${quoteEmbeddingDoubleQuotes(dialect, it, agentType.cli)}" }
-    // --plugin-dir 只给 Claude（会话保温 mod 等）；Codex、Pi 没有这个参数。
-    val pluginDirArgument = claudePluginDirs
-        .takeIf { agentType == AgentType.CLAUDE && it.isNotEmpty() }
-        ?.joinToString(" ") { "--plugin-dir ${quoteNativeArgument(dialect, it.toString(), agentType.cli)}" }
-    val script =
-        when {
-            resumeId == null -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument).joinToString(" ")
-            }
-
-            // pi 的 --session-id 对已存在的 id 是打开、不存在则以该 id 创建，
-            // 所以新建与续聊是同一条命令——新建时 id 由 imux 预先生成传进来。
-            agentType == AgentType.PI -> {
-                buildString {
-                    append("$cli --session-id ${quoteNativeArgument(dialect, resumeId, agentType.cli)}")
-                    // 脚本缺失时调用方不把它放进列表：拼出一个加载不了的扩展会让 pi
-                    // 启动失败，而少一个集成扩展只会让对应能力降级。
-                    piExtensions.forEach { append(" -e ${quoteNativeArgument(dialect, it.toString(), agentType.cli)}") }
-                }
-            }
-
-            // claude 的 --session-id 只能创建：id 已存在会直接报错退出，所以只用于新建，
-            // 续聊仍走 --resume。
-            agentType == AgentType.CLAUDE && newSession -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument, "--session-id", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
-            }
-
-            agentType == AgentType.CODEX -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, "resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
-            }
-
-            else -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument, "--resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
-            }
-        }
+    val format = AgentLaunchFormat.forAgent(agentType)
+    val cli = format.interactiveCli(dialect, injecting = ideaMcpArgument != null || guidanceArgument != null)
+    val script = format.interactiveScript(
+        InteractiveLaunch(
+            dialect, cli, ideaMcpArgument, guidanceArgument, resumeId, newSession, piExtensions, claudeSettings, claudePluginDirs,
+        ),
+    )
     // 初始 prompt 是**位置参数**，前面必须有 `--` 把选项解析截断。
     //
     // 不加就踩 claude 的 `--mcp-config`：它是 variadic（可接多个配置），会把紧随其后的
@@ -158,7 +112,7 @@ internal fun launchCommand(
 }
 
 
-private fun cliWithSupportedOptions(dialect: ShellDialect, cli: String, options: List<List<String>>): String {
+internal fun cliWithSupportedOptions(dialect: ShellDialect, cli: String, options: List<List<String>>): String {
     val help = cliHelpCommand(dialect, cli)
     return when (dialect) {
         ShellDialect.POSIX -> {
@@ -196,53 +150,7 @@ internal fun ideaMcpCliArgument(
     additionalServers: List<TerminalMcpServer> = emptyList(),
 ): String? {
     if (ideaMcp == null && additionalServers.isEmpty()) return null
-    return run {
-        val endpoint = ideaMcp
-        when (agentType) {
-            AgentType.CLAUDE -> {
-                val config = claudeIdeaMcpConfig(endpoint, additionalServers)
-                buildString {
-                    append("--mcp-config ${quoteEmbeddingDoubleQuotes(dialect, config, agentType.cli)}")
-                    systemGuidanceArgument(dialect, agentType, ideaMcpGuidance)?.let { append(" $it") }
-                }
-            }
-
-            AgentType.CODEX -> {
-                buildString {
-                    // `omit_tools_from = ["deferred"]`：Codex（实测 0.172）把外接 MCP 工具一律放在工具搜索后面，这一项让该服务的
-                    // 工具不进「先搜索」那一层、一开始就交给模型（理由见 [claudeIdeaMcpConfig]）。实测加上后模型不经搜索直接调用；
-                    // 不认这一项的旧版 Codex 读配置时忽略未知字段，不会报错。IDEA MCP 与 imux 自带的几组一样整组提前。
-                    val deferred = tomlStringArray(listOf("deferred"))
-                    val arguments = buildList {
-                        if (endpoint != null) {
-                            add("mcp_servers.idea.url=${tomlBasicString(endpoint.url)}")
-                            add("mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(endpoint.projectPath)}")
-                            add("mcp_servers.idea.omit_tools_from=$deferred")
-                        }
-                    }
-                    arguments.forEach { argument ->
-                        if (isNotEmpty()) append(' ')
-                        append("-c ${quoteEmbeddingDoubleQuotes(dialect, argument, agentType.cli)}")
-                    }
-                    additionalServers.forEach { server ->
-                        val prefix = "mcp_servers.${server.name}"
-                        listOf(
-                            "$prefix.url=${tomlBasicString(server.url)}",
-                            "$prefix.bearer_token_env_var=${tomlBasicString(server.tokenEnvironment)}",
-                            "$prefix.tool_timeout_sec=${server.timeoutSeconds}",
-                            "$prefix.omit_tools_from=$deferred",
-                        ).forEach { argument ->
-                            if (isNotEmpty()) append(' ')
-                            append("-c ${quoteEmbeddingDoubleQuotes(dialect, argument, agentType.cli)}")
-                        }
-                    }
-                    systemGuidanceArgument(dialect, agentType, ideaMcpGuidance)?.let { append(" $it") }
-                }
-            }
-
-            AgentType.PI -> null
-        }
-    }
+    return AgentLaunchFormat.forAgent(agentType).mcpArgument(dialect, ideaMcp, ideaMcpGuidance, additionalServers)
 }
 
 /**
@@ -259,11 +167,7 @@ internal fun systemGuidanceArgument(
     guidance: String?,
 ): String? {
     val text = guidance?.takeIf(String::isNotBlank) ?: return null
-    return when (agentType) {
-        AgentType.CLAUDE -> "--append-system-prompt ${quoteEmbeddingDoubleQuotes(dialect, text, agentType.cli)}"
-        AgentType.CODEX -> "-c ${quoteEmbeddingDoubleQuotes(dialect, "developer_instructions=${tomlBasicString(text)}", agentType.cli)}"
-        AgentType.PI -> null
-    }
+    return AgentLaunchFormat.forAgent(agentType).guidanceArgument(dialect, text)
 }
 
 /** 多段引导词按空行拼成一段；全空返回 null。claude、codex 都只接收一个值，分开传后一个会盖掉前一个。 */
@@ -404,32 +308,7 @@ internal fun launchEnvironment(
 ): Map<String, String> =
     buildMap {
         put(IMUX_TAB_ENV, tabId)
-        when (agentType) {
-            AgentType.CLAUDE -> {
-                put("CLAUDE_CODE_NATIVE_CURSOR", "1")
-                put("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN", "1")
-            }
-
-            AgentType.PI -> {
-                put("PI_HARDWARE_CURSOR", "1")
-                // 令牌只发给 pi：它是上报接口唯一的门禁，多发一个进程就多一份泄漏面
-                piReport?.let {
-                    put("IMUX_REPORT_URL", it.url)
-                    put("IMUX_TOKEN", it.token)
-                }
-                putAll(ideaMcpEnvironment(agentType, ideaMcp, ideaMcpGuidance))
-                // 会话引导由 pi-imux-session-guidance.js 读取并立即删除，不留给 bash 子进程
-                sessionGuidance?.takeIf(String::isNotBlank)?.let { put(PI_SESSION_GUIDANCE_ENV, it) }
-            }
-
-            AgentType.CODEX -> {
-                // codex 不上报：它在所有平台上都由 imux 自己观测——macOS 与 Linux 读它
-                // 持有的会话文件句柄，Windows 读它自己写的运行态 sqlite
-                // （见 [com.github.izerui.imux.session.CodexRuntimeIndex]）。
-                // 令牌因此不发给它：那是上报接口唯一的门禁，多发一个进程就多一份泄漏面。
-                Unit
-            }
-        }
+        putAll(AgentLaunchFormat.forAgent(agentType).environment(piReport, ideaMcp, ideaMcpGuidance, sessionGuidance))
     }
 
 internal const val PI_SESSION_GUIDANCE_ENV = "IMUX_SESSION_GUIDANCE"
@@ -447,6 +326,14 @@ internal fun ideaMcpEnvironment(
     ideaMcpGuidance: String?,
 ): Map<String, String> {
     if (!agentType.mcpViaExtension) return emptyMap()
+    return piMcpEnvironment(ideaMcp, ideaMcpGuidance)
+}
+
+/** 交给 pi 扩展的 IDEA MCP 地址与引导词（扩展读这些变量登记服务、写系统提示）。 */
+internal fun piMcpEnvironment(
+    ideaMcp: IdeaMcpEndpoint?,
+    ideaMcpGuidance: String?,
+): Map<String, String> {
     val guidance = ideaMcpGuidance?.takeIf(String::isNotBlank)
     return buildMap {
         guidance?.let { put(PI_PLUGIN_GUIDANCE_ENV, it) }
