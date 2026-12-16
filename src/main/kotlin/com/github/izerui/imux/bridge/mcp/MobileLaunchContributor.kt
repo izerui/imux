@@ -18,7 +18,7 @@ class MobileLaunchContributor : CatalogLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }
         check(port > 0)
-        val script = if (agentType == AgentType.PI) checkNotNull(piPluginMcpScript()) { "mobile MCP extension unavailable" } else null
+        val script = if (agentType.mcpViaExtension) checkNotNull(piPluginMcpScript()) { "mobile MCP extension unavailable" } else null
         val service = MobileMcpService.getInstance()
         val token = service.register(project.basePath ?: System.getProperty("user.home"), tabId)
         val url = "http://127.0.0.1:$port$MOBILE_MCP_PATH"

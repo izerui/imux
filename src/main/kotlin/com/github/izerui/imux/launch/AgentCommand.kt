@@ -446,7 +446,7 @@ internal fun ideaMcpEnvironment(
     ideaMcp: IdeaMcpEndpoint?,
     ideaMcpGuidance: String?,
 ): Map<String, String> {
-    if (agentType != AgentType.PI) return emptyMap()
+    if (!agentType.mcpViaExtension) return emptyMap()
     val guidance = ideaMcpGuidance?.takeIf(String::isNotBlank)
     return buildMap {
         guidance?.let { put(PI_PLUGIN_GUIDANCE_ENV, it) }

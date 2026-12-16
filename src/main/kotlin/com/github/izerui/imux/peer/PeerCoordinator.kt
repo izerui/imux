@@ -204,7 +204,7 @@ class PeerCoordinator internal constructor(
         try {
             // 副驾驶只查不改：引导词只讲怎么用 IDE 查清事实（含审查时核对调用链），不讲改、构建、调试。
             val guidance = configuredAgentGuidance(ideaMcp = ideaMcpAttached(agentType, ep), capabilities = codeTools?.guidance.orEmpty(), role = GuidanceRole.INVESTIGATOR)
-            val piScript = if (agentType == AgentType.PI && ep != null) piIdeaMcpScript() else null
+            val piScript = if (agentType.mcpViaExtension && ep != null) piIdeaMcpScript() else null
             PeerMcpConfig(ep, guidance, piScript, codeTools)
         } catch (e: Throwable) {
             codeTools?.release()

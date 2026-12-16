@@ -16,7 +16,7 @@ class SessionLaunchContributor : CatalogLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
         val port = runInterruptible(Dispatchers.IO) { BuiltInServerManager.getInstance().waitForStart().port }
         check(port > 0)
-        val script = if (agentType == AgentType.PI) checkNotNull(piPluginMcpScript()) { "session MCP extension unavailable" } else null
+        val script = if (agentType.mcpViaExtension) checkNotNull(piPluginMcpScript()) { "session MCP extension unavailable" } else null
         val service = SessionMcpService.getInstance()
         val token = service.register(project, tabId, agentType)
         val url = "http://127.0.0.1:$port$SESSION_MCP_PATH"

@@ -932,9 +932,9 @@ class TerminalHost(
         sessionGuidance: String?,
         tabId: String,
     ): List<java.nio.file.Path> {
-        val ideaScript = if (agentType == AgentType.PI && ideaMcp != null) piIdeaMcpScript() else null
-        launchContributions[tabId]?.ideaEndpoint = ideaMcp?.takeIf { agentType != AgentType.PI || ideaScript != null }
-        if (agentType != AgentType.PI) return emptyList()
+        val ideaScript = if (agentType.mcpViaExtension && ideaMcp != null) piIdeaMcpScript() else null
+        launchContributions[tabId]?.ideaEndpoint = ideaMcp?.takeIf { ideaEndpointRecorded(agentType, ideaScriptPresent = ideaScript != null) }
+        if (!agentType.mcpViaExtension) return emptyList()
         return buildList {
             piReporterScript()?.let(::add)
             ideaScript?.let(::add)
@@ -1014,6 +1014,13 @@ class TerminalHost(
         fun getInstance(project: Project): TerminalHost = project.getService(TerminalHost::class.java)
     }
 }
+
+/**
+ * 这个标签要不要记下 IDE 工具端点（会话信息据此显示 IDE 工具）。
+ * 靠扩展脚本登记服务的智能体（Pi），脚本缺失就没接上，不能记；其余用启动参数直接带，有端点就记。
+ */
+internal fun ideaEndpointRecorded(agentType: AgentType, ideaScriptPresent: Boolean): Boolean =
+    !agentType.mcpViaExtension || ideaScriptPresent
 
 /**
  * 已打开的标签页里，标题落后于最新扫描结果的那些。
