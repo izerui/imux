@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -29,7 +28,11 @@ class AgentConversationTest {
         ProcessStarter { _, _ -> FakeAgentProcess(script = script).also { started += it } }
 
     private fun live(agentType: AgentType, timeoutSeconds: Long = 10, claudeHome: Path? = null, script: FakeAgentProcess.(java.io.BufferedReader) -> Unit) =
-        LiveAgentConversation(agentType, invocation, cwd, timeoutSeconds, starter(script), claudeHome = { claudeHome }, descendantPollMillis = 50)
+        LiveAgentConversation(
+            agentType,
+            if (agentType == AgentType.CLAUDE) LiveProtocol.CLAUDE_STREAM_JSON else LiveProtocol.PI_RPC,
+            invocation, cwd, timeoutSeconds, starter(script), claudeHome = { claudeHome }, descendantPollMillis = 50,
+        )
 
     private fun textOf(claudeLine: String): String =
         JsonParser.parseString(claudeLine).asJsonObject
@@ -452,10 +455,12 @@ class AgentConversationTest {
         assertTrue(claude is LiveAgentConversation)
         assertTrue(pi is LiveAgentConversation)
         assertTrue(codex is CodexConversation)
-        try {
-            LiveAgentConversation(AgentType.CODEX, invocation, cwd, 10)
-            fail("Codex 没有常驻对话模式")
-        } catch (_: IllegalArgumentException) {
-        }
+    }
+
+    @Test
+    fun `三家的需求澄清各用本家的对话方式`() {
+        assertEquals(LiveProtocol.CLAUDE_STREAM_JSON, (agentConversation(AgentType.CLAUDE, { invocation }, cwd, 10) as LiveAgentConversation).protocol)
+        assertEquals(LiveProtocol.PI_RPC, (agentConversation(AgentType.PI, { invocation }, cwd, 10) as LiveAgentConversation).protocol)
+        assertTrue(agentConversation(AgentType.CODEX, { invocation }, cwd, 10) is CodexConversation)
     }
 }

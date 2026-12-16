@@ -237,7 +237,11 @@ internal class AgentJsonEventParser(
      * 没有 stopReason 的旧版本按正常结束处理。
      */
     private fun piTerminalFailure(): String? {
-        if (agentType != AgentType.PI || !piSawAssistant) return null
+        when (agentType) {
+            AgentType.PI -> Unit
+            AgentType.CLAUDE, AgentType.CODEX -> return null
+        }
+        if (!piSawAssistant) return null
         val reason = piLastStopReason ?: return null
         if (reason == "stop") return null
         return "Pi stopped with stopReason=$reason" + piLastErrorMessage?.takeIf(String::isNotBlank)?.let { ": $it" }.orEmpty()
@@ -245,7 +249,10 @@ internal class AgentJsonEventParser(
 
     /** Codex 只有收到 turn.completed 才算这一轮正常结束；事件流中途断掉时，已收到的回答不能用。 */
     private fun codexIncomplete(): String? =
-        if (agentType == AgentType.CODEX && !codexTurnCompleted) "Codex turn did not complete (no turn.completed event)" else null
+        when (agentType) {
+            AgentType.CODEX -> if (!codexTurnCompleted) "Codex turn did not complete (no turn.completed event)" else null
+            AgentType.CLAUDE, AgentType.PI -> null
+        }
 
     private fun emit(kind: AgentProgressKind, subject: String = "") {
         onProgress(AgentProgressEvent(kind, subject.take(MAX_PROGRESS_SUBJECT_CHARS)))

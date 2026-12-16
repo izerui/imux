@@ -26,7 +26,7 @@ class LaunchFormatSourceTest {
         assertEquals(0, named("agent/OneShotAgentRunner.kt"))
         assertEquals(3, named("session/SessionTitleFormat.kt"))
         assertEquals(0, named("session/SessionTitleRegenerator.kt"))
-        // 需求澄清的长连接协议（Claude stream-json、Pi RPC）不动，见计划「范围」
-        assertEquals(7, named("agent/AgentConversation.kt"))
+        // 工厂 3 处 + Codex 专用对话类里调用 runOneShotAgent(AgentType.CODEX, …) 1 处
+        assertEquals(4, named("agent/AgentConversation.kt"))
     }
 }

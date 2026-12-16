@@ -52,8 +52,12 @@ internal fun agentConversation(
 ): AgentConversation =
     when (agentType) {
         AgentType.CODEX -> CodexConversation(invocationFor, cwd, turnTimeoutSeconds)
-        AgentType.CLAUDE, AgentType.PI -> LiveAgentConversation(agentType, invocationFor(null), cwd, turnTimeoutSeconds)
+        AgentType.CLAUDE -> LiveAgentConversation(agentType, LiveProtocol.CLAUDE_STREAM_JSON, invocationFor(null), cwd, turnTimeoutSeconds)
+        AgentType.PI -> LiveAgentConversation(agentType, LiveProtocol.PI_RPC, invocationFor(null), cwd, turnTimeoutSeconds)
     }
+
+/** 常驻进程的收发协议：Claude 的 stream-json（stdin 逐行写 user 消息，每轮读到 `result`），Pi 的 RPC（写 `prompt` 命令，每轮读到 `agent_settled`）。 */
+internal enum class LiveProtocol { CLAUDE_STREAM_JSON, PI_RPC }
 
 /**
  * Claude、Pi 的常驻进程：第一次 [send] 时启动，之后每轮经 stdin 写一行消息，读 stdout 到这一轮结束。
@@ -67,6 +71,8 @@ internal fun agentConversation(
  */
 internal class LiveAgentConversation(
     private val agentType: AgentType,
+    /** 收发协议由 [agentConversation] 按家选定；Codex 没有常驻对话模式，走 [CodexConversation]。 */
+    internal val protocol: LiveProtocol,
     private val invocation: OneShotAgentInvocation,
     private val cwd: Path,
     private val turnTimeoutSeconds: Long,
@@ -75,9 +81,6 @@ internal class LiveAgentConversation(
     private val descendantPollMillis: Long = DESCENDANT_POLL_MILLIS,
     private val exitTimeoutNanos: Long = PROCESS_EXIT_TIMEOUT_NANOS,
 ) : AgentConversation {
-    init {
-        require(agentType != AgentType.CODEX) { "Codex has no long-lived conversation mode; use CodexConversation" }
-    }
 
     private val lock = Any()
     @Volatile private var closed = false
@@ -113,9 +116,9 @@ internal class LiveAgentConversation(
                 throw OneShotAgentException(exitDetail())
             }
             val ended =
-                when (agentType) {
-                    AgentType.CLAUDE -> acceptClaude(line as String, parser)
-                    else -> acceptPi(line as String, parser, turnId, writer, deadline)
+                when (protocol) {
+                    LiveProtocol.CLAUDE_STREAM_JSON -> acceptClaude(line as String, parser)
+                    LiveProtocol.PI_RPC -> acceptPi(line as String, parser, turnId, writer, deadline)
                 }
             if (ended) return turnAnswer(parser)
         }
@@ -179,9 +182,9 @@ internal class LiveAgentConversation(
         }
 
     private fun userLine(message: String, turnId: Int): String =
-        when (agentType) {
-            AgentType.CLAUDE -> claudeUserMessage(message)
-            else -> piPromptCommand(message, piTurnId(turnId))
+        when (protocol) {
+            LiveProtocol.CLAUDE_STREAM_JSON -> claudeUserMessage(message)
+            LiveProtocol.PI_RPC -> piPromptCommand(message, piTurnId(turnId))
         }
 
     private fun writeLine(writer: Writer, line: String) {
