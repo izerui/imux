@@ -22,8 +22,9 @@ internal fun sessionInfoPages(
     val labels = SessionToolLabels(ImuxBundle.currentLanguage())
     val tools = pi?.activeTools?.distinct()?.sorted()
     val byServer = tools.orEmpty().groupBy { mcpServerOf(it) }
+    val hidden = com.github.izerui.imux.session.UsageFormat.forAgent(agent).hiddenToolNames
     val history = (usage.toolCalls.orEmpty().keys + usage.subagentToolCalls.keys)
-        .filterNot { agent == AgentType.CLAUDE && it == "Skill" }.sorted().groupBy { mcpServerOf(it) }
+        .filterNot { it in hidden }.sorted().groupBy { mcpServerOf(it) }
     fun toolPage(name: String, listed: List<String>?, server: String? = null): InfoPage {
         val names = listed ?: history[server]
         val rows = names.orEmpty().map { id ->

@@ -10,7 +10,6 @@ import org.junit.Test
  *
  * 剩下的都归属后续阶段（见 docs/superpowers/specs/2026-12-16-agent-adapter-and-freehand-design.md 第六节）：
  * - `AgentCommand.kt` 7 处：启动命令拼装，阶段三；
- * - `SessionInfoCapabilities.kt` 1 处：认 Claude 的 `Skill` 工具名，属记录格式，阶段二；
  * - `SessionMonitor.kt` 2 处：Pi 恢复判断与 Codex 会话文件，阶段四。
  * 后续阶段处理掉一处，就把这里的数字减一。
  *
@@ -41,7 +40,7 @@ class CapabilityCallSitesSourceTest {
         assertEquals(0, remaining("launch/IdeaMcpSupport.kt"))
         assertEquals(0, remaining("agent/OneShotAgentCommand.kt"))
         assertEquals(7, remaining("launch/AgentCommand.kt"))
-        assertEquals(1, remaining("terminal/SessionInfoCapabilities.kt"))
+        assertEquals(0, remaining("terminal/SessionInfoCapabilities.kt"))
         assertEquals(2, remaining("monitor/SessionMonitor.kt"))
     }
 }

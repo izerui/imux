@@ -76,11 +76,11 @@ internal fun claudeContextTokens(usage: JsonObject): Long? =
  */
 internal fun contextFraction(agent: AgentType, used: Long, window: Long): Double? {
     if (window <= 0) return null
-    if (agent == AgentType.CODEX && window > CODEX_BASELINE_TOKENS) {
-        return (100 - codexRemainingPercent(used, window)) / 100.0
-    }
-    return (used.toDouble() / window).coerceIn(0.0, 1.0)
+    return UsageFormat.forAgent(agent).contextFraction(used, window)
 }
+
+/** 直接相除（Claude Code 界面的算法，也是别家的默认）。 */
+private fun plainContextFraction(used: Long, window: Long): Double = (used.toDouble() / window).coerceIn(0.0, 1.0)
 
 /**
  * Codex 界面上显示的「还剩 X%」，逐步照 Codex 源码 `percent_of_context_window_remaining` 算：
@@ -100,22 +100,19 @@ internal fun codexRemainingPercent(used: Long, window: Long): Long {
 private const val CODEX_BASELINE_TOKENS = 12_000L
 
 internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
+    val format = UsageFormat.forAgent(agent)
     val seen = mutableSetOf<String>()
     fun read(file: Path) = Files.newBufferedReader(file).useLines {
-        parseUsage(agent, it.onEach { onLine() }, seen, file != transcript)
+        parseUsage(format, it.onEach { onLine() }, seen, file != transcript)
     }
     val main = read(transcript)
-    val usage = withSubagentCalls(agent, transcript, main, ::read)
-    // Claude 的记录里不写上下文窗口：先看 Claude Code 配置里的 `[1m]`，再按模型名推算（不依赖状态栏插件）；
-    // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取最近一次有效请求那一行写的 cwd（项目自己的 .claude 配置在那里），
-    // 与终端图标组的账本（[CacheLedger]）取同一行：请求之后切到子目录，也不会两边读到不同的配置。
-    if (agent != AgentType.CLAUDE) return usage
-    return usage.copy(window = claudeSessionWindow(transcript, usage.model, usage.requestCwd))
+    val usage = withSubagentCalls(format, transcript, main, ::read)
+    return format.withSessionWindow(usage, transcript)
 }
 
 /** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
 private fun withSubagentCalls(
-    agent: AgentType, transcript: Path, main: SessionUsage, read: (Path) -> SessionUsage,
+    format: UsageFormat, transcript: Path, main: SessionUsage, read: (Path) -> SessionUsage,
 ): SessionUsage {
     val servers = main.subagentMcpCalls.toMutableMap()
     val tools = main.subagentToolCalls.toMutableMap()
@@ -130,22 +127,7 @@ private fun withSubagentCalls(
         usage.subagentSkillCalls.forEach { (key, count) -> skills.merge(key, count, Int::plus) }
         return usage
     }
-    when (agent) {
-        AgentType.CLAUDE -> claudeSubagentTranscripts(transcript).forEach(::add)
-        AgentType.CODEX -> {
-            if (main.subagentThreadIds.isEmpty()) return main
-            val files = codexSessionFilesFrom(transcript)
-            val visited = mutableSetOf<String>()
-            var pending = main.subagentThreadIds
-            // 子代理还能再派子代理：逐层往下找，visited 防止记录互相引用时打转。
-            while (pending.isNotEmpty()) {
-                pending = pending.filter(visited::add).flatMap { id ->
-                    files[id]?.let(::add)?.subagentThreadIds.orEmpty()
-                }.toSet()
-            }
-        }
-        else -> Unit
-    }
+    format.forEachSubagentFile(transcript, main, ::add)
     return main.copy(subagentMcpCalls = servers, subagentToolCalls = tools, subagentSkillCalls = skills)
 }
 
@@ -181,11 +163,56 @@ internal fun codexSessionFilesFrom(transcript: Path): Map<String, Path> {
 }
 
 internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsage =
-    parseUsage(agent, lines, mutableSetOf(), false)
+    parseUsage(UsageFormat.forAgent(agent), lines, mutableSetOf(), false)
 
 private fun parseUsage(
-    agent: AgentType, lines: Sequence<String>, previousIds: MutableSet<String>, childFile: Boolean,
+    format: UsageFormat, lines: Sequence<String>, previousIds: MutableSet<String>, childFile: Boolean,
 ): SessionUsage {
+    val acc = UsageAccumulator(previousIds, childFile)
+    for (line in lines) {
+        if (line.none { it == '{' }) continue
+        val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: continue
+        format.accept(row, acc)
+    }
+    return acc.build(format.countsSkillCalls)
+}
+
+/**
+ * 一家会话记录里用量、工具调用、技能怎么读。新增智能体时在 [forAgent] 的穷举 `when` 里补一家。
+ * 各家规则从原来的 `parseUsage` / `readSessionUsage` / `contextFraction` 原样搬来；Claude 与 Pi 共用的
+ * 助手回复段只有一份（[acceptAssistantRow]），由两家各自传入字段名与取值方式。
+ */
+internal interface UsageFormat {
+    /** 「最近一次请求 ÷ 窗口」按这一家 CLI 界面的算法；[window] 已保证大于 0。 */
+    fun contextFraction(used: Long, window: Long): Double?
+
+    /** 记录里不写窗口时补上；不需要时原样返回。 */
+    fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage
+
+    /** 子代理记录文件，按本家布局逐个交给 [add]。 */
+    fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?)
+
+    /** 解析一行（已确认是 JSON 对象），把结果累加进 [acc]。 */
+    fun accept(row: JsonObject, acc: UsageAccumulator)
+
+    /** 统计 Skill 调用次数；为 false 时 [SessionUsage.skillCalls] 为 null。 */
+    val countsSkillCalls: Boolean
+
+    /** 会话信息「工具」页里不列出的工具名。 */
+    val hiddenToolNames: Set<String>
+
+    companion object {
+        fun forAgent(agent: AgentType): UsageFormat =
+            when (agent) {
+                AgentType.CLAUDE -> ClaudeUsageFormat
+                AgentType.CODEX -> CodexUsageFormat
+                AgentType.PI -> PiUsageFormat
+            }
+    }
+}
+
+/** 读一份会话记录时累加的全部结果。 */
+internal class UsageAccumulator(private val previousIds: MutableSet<String>, private val childFile: Boolean) {
     var total: Long? = null
     var last: Long? = null
     var window: Long? = null
@@ -196,137 +223,227 @@ private fun parseUsage(
     var skillsReported = false
     val descriptions = mutableMapOf<String, String>()
     val messages = mutableMapOf<String, Long>()
-    val mcpCalls = mutableMapOf<String, Int>()
-    val subagentCalls = mutableMapOf<String, Int>()
-    val tools = mutableMapOf<String, Int>()
-    val childTools = mutableMapOf<String, Int>()
-    val skillCalls = mutableMapOf<String, Int>()
-    val childSkills = mutableMapOf<String, Int>()
+    private val mcpCalls = mutableMapOf<String, Int>()
+    private val subagentCalls = mutableMapOf<String, Int>()
+    private val tools = mutableMapOf<String, Int>()
+    private val childTools = mutableMapOf<String, Int>()
+    private val skillCalls = mutableMapOf<String, Int>()
+    private val childSkills = mutableMapOf<String, Int>()
     val childThreads = mutableSetOf<String>()
     // 文件读完才登记 id，避免半途读失败时把后续文件里的有效副本也排除。
-    val seenCalls = mutableSetOf<String>()
-    fun countCall(call: JsonObject, sidechain: Boolean = false) {
+    private val seenCalls = mutableSetOf<String>()
+
+    /**
+     * 计一次工具调用。[callIdKey] 是调用 id 的键名；[mcpNamespace] 为真时 MCP 服务名可能单独放在 namespace 里；
+     * [skillTool] 是显式技能调用的工具名（没有就为 null）。
+     */
+    fun countCall(call: JsonObject, sidechain: Boolean, callIdKey: String, mcpNamespace: Boolean, skillTool: String?) {
         val name = call.text("name")?.takeIf(String::isNotBlank) ?: return
-        val id = call.text(if (agent == AgentType.CODEX) "call_id" else "id")
+        val id = call.text(callIdKey)
         if (!id.isNullOrBlank() && (id in previousIds || !seenCalls.add(id))) return
         val child = childFile || sidechain
-        val namespace = call.text("namespace")?.takeIf { agent == AgentType.CODEX && it.startsWith(MCP_PREFIX) }
+        val namespace = call.text("namespace")?.takeIf { mcpNamespace && it.startsWith(MCP_PREFIX) }
         val fullName = if (namespace != null && !name.startsWith(MCP_PREFIX)) "${namespace}__$name" else name
         (if (child) childTools else tools).merge(fullName, 1, Int::plus)
         mcpServerOf(name, namespace)?.let { server ->
             (if (child) subagentCalls else mcpCalls).merge(server, 1, Int::plus)
         }
-        if (agent == AgentType.CLAUDE && name == "Skill") {
+        if (skillTool != null && name == skillTool) {
             val skill = call.obj("input")?.text("skill")?.trim()?.takeIf(String::isNotEmpty) ?: return
             (if (child) childSkills else skillCalls).merge(skill, 1, Int::plus)
         }
     }
-    for (line in lines) {
-        if (line.none { it == '{' }) continue
-        val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: continue
-        val payload = row.obj("payload")
-        if (agent == AgentType.CODEX) {
-            when (row.text("type")) {
-                "response_item" -> when (payload?.text("type")) {
-                    "function_call", "custom_tool_call" -> countCall(payload)
-                }
-                "turn_context" -> model = payload?.text("model") ?: model
-                "world_state" -> payload?.obj("state")?.obj("host_skills")?.text("body")?.let { body ->
-                    skillsReported = true
-                    descriptions.clear()
-                    val roots = body.lineSequence().mapNotNull { line ->
-                        ROOT_ENTRY.matchEntire(line)?.destructured?.let { (key, path) -> key to path }
-                    }.toMap()
-                    locations = body.lineSequence().filter { it.startsWith("- ") && " (file: " in it }
-                        .associate { line ->
-                            val path = line.substringAfterLast(" (file: ").removeSuffix(")")
-                            val base = roots[path.substringBefore('/')]
-                            val location = if (base != null && '/' in path) "$base/${path.substringAfter('/')}" else path
-                            val entry = line.removePrefix("- ").substringBeforeLast(" (file: ")
-                            val name = entry.substringBefore(": ")
-                            entry.substringAfter(": ", "").trim().takeIf(String::isNotEmpty)?.let { descriptions[name] = it }
-                            name to location
-                        }
-                    skills = locations.keys.sorted()
-                }
-                "event_msg" -> if (payload?.text("type") == "item_completed") {
-                    // 派生子线程的记录：0.173 起写成 CollabAgentToolCall，receiver_thread_ids 是子线程 id。
-                    val item = payload.obj("item")
-                    if (item?.text("type") == "CollabAgentToolCall" && item.text("tool") == "spawn_agent") {
-                        item.get("receiver_thread_ids")?.takeIf { it.isJsonArray }?.asJsonArray
-                            ?.filter { it.isJsonPrimitive }?.forEach { childThreads += it.asString }
-                    }
-                } else if (payload?.text("type") == "token_count") {
-                    val info = payload.obj("info") ?: continue
-                    total = info.obj("total_token_usage")?.number("total_tokens") ?: total
-                    // 最近一次请求的用量和上下文窗口必须取自同一条记录：这条没写窗口（比如换模型后）就当不知道，
-                    // 不拿上一个模型的窗口去除新用量（与终端图标组的账本（[CacheLedger]）口径一致，那边这时也不显示占比）。
-                    info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 }?.let { used ->
-                        last = used
-                        window = info.number("model_context_window")?.takeIf { it > 0 }
-                    }
-                }
-            }
-            continue
+
+    fun build(countsSkillCalls: Boolean): SessionUsage {
+        previousIds.addAll(seenCalls)
+        return SessionUsage(total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(), last, window, model,
+            skills, locations, skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
+            subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
+            toolCalls = tools, subagentToolCalls = childTools,
+            skillCalls = skillCalls.takeIf { countsSkillCalls }, subagentSkillCalls = childSkills, requestCwd = requestCwd)
+    }
+}
+
+/**
+ * Claude 与 Pi 共用的助手回复段：数工具调用、记最近一次请求的用量、模型与工作目录。
+ * 两家只差行类型、工具调用块类型与用量的取法，由调用方传入。
+ */
+private fun acceptAssistantRow(
+    row: JsonObject,
+    acc: UsageAccumulator,
+    rowType: String,
+    callType: String,
+    skillTool: String?,
+    requestTokens: (JsonObject) -> Long?,
+    contextTokens: (usage: JsonObject, count: Long) -> Long,
+) {
+    val message = row.obj("message") ?: return
+    if (message.text("role") != "assistant") return
+    // Claude Code 恢复会话、出错时补的占位回复：model 写 <synthetic>、用量全 0，不是真的请求。
+    // 算进来会把模型显示成 <synthetic>、最近一次请求显示成 0（TranscriptDecoders 也跳过它）。
+    if (message.text("model") == SYNTHETIC_MODEL) return
+    val sidechain = row.get("isSidechain")?.toString() == "true"
+    // Claude 的回复行类型是 assistant（另有 api-request-blob 等副本行要跳过）；Pi 是 message。
+    if (row.text("type") == rowType) {
+        message.get("content")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { block ->
+            val call = block.takeIf { it.isJsonObject }?.asJsonObject?.takeIf { it.text("type") == callType }
+                ?: return@forEach
+            acc.countCall(call, sidechain, "id", mcpNamespace = false, skillTool = skillTool)
         }
-        if (agent == AgentType.CLAUDE && row.text("type") == "attachment") {
+    }
+    // 子代理的 Token 不占主线上下文，不计入。
+    if (sidechain) return
+    val usage = message.obj("usage") ?: return
+    // 用量全为零的回复（请求失败、被中断时照样写一条）不算一次请求：不当成最近一次请求，也不改模型名，
+    // 和终端图标组、缓存估算的口径一致，免得弹窗把占比显示成 0%。
+    val count = requestTokens(usage)?.takeIf { it > 0 } ?: return
+    // 「最近一次请求」占的上下文：Claude 不含输出（与 Claude Code 的占比同一口径）；Pi 用它报的总数。
+    val context = contextTokens(usage, count)
+    val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: return
+    acc.messages[id] = count
+    acc.last = context
+    // 模型名和工作目录都只取这一条自己写的，没写就当不知道，不沿用上一条的（与终端图标组取同一行、同一个值）：
+    // 沿用会拿上一款模型的窗口算占比、把旧模型名当成当前模型显示，而图标组这时是不显示占比的。
+    acc.model = message.text("model")
+    acc.requestCwd = row.text("cwd")
+}
+
+internal object ClaudeUsageFormat : UsageFormat {
+    private const val SKILL_TOOL = "Skill"
+
+    override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
+
+    // Claude 的记录里不写上下文窗口：先看 Claude Code 配置里的 `[1m]`，再按模型名推算（不依赖状态栏插件）；
+    // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取最近一次有效请求那一行写的 cwd（项目自己的 .claude 配置在那里），
+    // 与终端图标组的账本（[CacheLedger]）取同一行：请求之后切到子目录，也不会两边读到不同的配置。
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage =
+        usage.copy(window = claudeSessionWindow(transcript, usage.model, usage.requestCwd))
+
+    override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) {
+        claudeSubagentTranscripts(transcript).forEach { add(it) }
+    }
+
+    override fun accept(row: JsonObject, acc: UsageAccumulator) {
+        if (row.text("type") == "attachment") {
             val attachment = row.obj("attachment")
             if (attachment?.text("type") == "skill_listing" && row.get("isSidechain")?.toString() != "true") {
-                val names = attachment.get("names")?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+                val names = attachment.get("names")?.takeIf { it.isJsonArray }?.asJsonArray ?: return
                 val listed = names.filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }.map { it.asString }
-                if (attachment.get("isInitial")?.toString() == "true") descriptions.clear()
+                if (attachment.get("isInitial")?.toString() == "true") acc.descriptions.clear()
                 attachment.text("content")?.lineSequence()?.filter { it.startsWith("- ") }?.forEach { line ->
                     val entry = line.removePrefix("- ")
                     val name = entry.substringBefore(": ")
                     val description = entry.substringAfter(": ", "").trim()
-                    if (name in listed && description.isNotEmpty()) descriptions[name] = description
+                    if (name in listed && description.isNotEmpty()) acc.descriptions[name] = description
                 }
-                skills = (if (attachment.get("isInitial")?.toString() == "true") listed else skills + listed).distinct().sorted()
-                skillsReported = true
+                acc.skills = (if (attachment.get("isInitial")?.toString() == "true") listed else acc.skills + listed).distinct().sorted()
+                acc.skillsReported = true
             }
         }
         // 压缩上下文（/compact）后、下一次请求前，上下文就是压缩后的大小（压缩记录里写着）。
-        if (agent == AgentType.CLAUDE && row.text("type") == "system" && row.text("subtype") == "compact_boundary") {
-            row.obj("compactMetadata")?.number("postTokens")?.let { last = it }
-            continue
+        if (row.text("type") == "system" && row.text("subtype") == "compact_boundary") {
+            row.obj("compactMetadata")?.number("postTokens")?.let { acc.last = it }
+            return
         }
-        val message = row.obj("message") ?: continue
-        if (message.text("role") != "assistant") continue
-        // Claude Code 恢复会话、出错时补的占位回复：model 写 <synthetic>、用量全 0，不是真的请求。
-        // 算进来会把模型显示成 <synthetic>、最近一次请求显示成 0（TranscriptDecoders 也跳过它）。
-        if (message.text("model") == SYNTHETIC_MODEL) continue
-        val sidechain = row.get("isSidechain")?.toString() == "true"
-        // Claude 的回复行类型是 assistant（另有 api-request-blob 等副本行要跳过）；Pi 是 message。
-        if (row.text("type") == (if (agent == AgentType.PI) "message" else "assistant")) {
-            val callType = if (agent == AgentType.PI) "toolCall" else "tool_use"
-            message.get("content")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { block ->
-                val call = block.takeIf { it.isJsonObject }?.asJsonObject?.takeIf { it.text("type") == callType }
-                    ?: return@forEach
-                countCall(call, sidechain)
+        acceptAssistantRow(row, acc, "assistant", "tool_use", SKILL_TOOL, ::claudeRequestTokens) { usage, count ->
+            claudeContextTokens(usage) ?: count
+        }
+    }
+
+    override val countsSkillCalls = true
+
+    override val hiddenToolNames = setOf(SKILL_TOOL)
+}
+
+internal object CodexUsageFormat : UsageFormat {
+    /**
+     * Codex 先从两边各扣掉固定的 1.2 万 Token 再从它界面上的「还剩 X%」反推（见 [codexRemainingPercent]）；
+     * 窗口不足 1.2 万时（不正常的数据）直接相除。
+     */
+    override fun contextFraction(used: Long, window: Long): Double =
+        if (window > CODEX_BASELINE_TOKENS) (100 - codexRemainingPercent(used, window)) / 100.0
+        else plainContextFraction(used, window)
+
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage = usage
+
+    override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) {
+        if (main.subagentThreadIds.isEmpty()) return
+        val files = codexSessionFilesFrom(transcript)
+        val visited = mutableSetOf<String>()
+        var pending = main.subagentThreadIds
+        // 子代理还能再派子代理：逐层往下找，visited 防止记录互相引用时打转。
+        while (pending.isNotEmpty()) {
+            pending = pending.filter(visited::add).flatMap { id ->
+                files[id]?.let(add)?.subagentThreadIds.orEmpty()
+            }.toSet()
+        }
+    }
+
+    override fun accept(row: JsonObject, acc: UsageAccumulator) {
+        val payload = row.obj("payload")
+        when (row.text("type")) {
+            "response_item" -> when (payload?.text("type")) {
+                "function_call", "custom_tool_call" -> acc.countCall(payload, false, "call_id", mcpNamespace = true, skillTool = null)
+            }
+            "turn_context" -> acc.model = payload?.text("model") ?: acc.model
+            "world_state" -> payload?.obj("state")?.obj("host_skills")?.text("body")?.let { body ->
+                acc.skillsReported = true
+                acc.descriptions.clear()
+                val roots = body.lineSequence().mapNotNull { line ->
+                    ROOT_ENTRY.matchEntire(line)?.destructured?.let { (key, path) -> key to path }
+                }.toMap()
+                acc.locations = body.lineSequence().filter { it.startsWith("- ") && " (file: " in it }
+                    .associate { line ->
+                        val path = line.substringAfterLast(" (file: ").removeSuffix(")")
+                        val base = roots[path.substringBefore('/')]
+                        val location = if (base != null && '/' in path) "$base/${path.substringAfter('/')}" else path
+                        val entry = line.removePrefix("- ").substringBeforeLast(" (file: ")
+                        val name = entry.substringBefore(": ")
+                        entry.substringAfter(": ", "").trim().takeIf(String::isNotEmpty)?.let { acc.descriptions[name] = it }
+                        name to location
+                    }
+                acc.skills = acc.locations.keys.sorted()
+            }
+            "event_msg" -> if (payload?.text("type") == "item_completed") {
+                // 派生子线程的记录：0.173 起写成 CollabAgentToolCall，receiver_thread_ids 是子线程 id。
+                val item = payload.obj("item")
+                if (item?.text("type") == "CollabAgentToolCall" && item.text("tool") == "spawn_agent") {
+                    item.get("receiver_thread_ids")?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?.filter { it.isJsonPrimitive }?.forEach { acc.childThreads += it.asString }
+                }
+            } else if (payload?.text("type") == "token_count") {
+                val info = payload.obj("info") ?: return
+                acc.total = info.obj("total_token_usage")?.number("total_tokens") ?: acc.total
+                // 最近一次请求的用量和上下文窗口必须取自同一条记录：这条没写窗口（比如换模型后）就当不知道，
+                // 不拿上一个模型的窗口去除新用量（与终端图标组的账本（[CacheLedger]）口径一致，那边这时也不显示占比）。
+                info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 }?.let { used ->
+                    acc.last = used
+                    acc.window = info.number("model_context_window")?.takeIf { it > 0 }
+                }
             }
         }
-        // 子代理的 Token 不占主线上下文，不计入。
-        if (sidechain) continue
-        val usage = message.obj("usage") ?: continue
-        // 用量全为零的回复（请求失败、被中断时照样写一条）不算一次请求：不当成最近一次请求，也不改模型名，
-        // 和终端图标组、缓存估算的口径一致，免得弹窗把占比显示成 0%。
-        val count = (if (agent == AgentType.PI) usage.number("totalTokens") else claudeRequestTokens(usage))?.takeIf { it > 0 } ?: continue
-        // 「最近一次请求」占的上下文：Claude 不含输出（与 Claude Code 的占比同一口径）；Pi 用它报的总数。
-        val context = if (agent == AgentType.PI) count else claudeContextTokens(usage) ?: count
-        val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: continue
-        messages[id] = count
-        last = context
-        // 模型名和工作目录都只取这一条自己写的，没写就当不知道，不沿用上一条的（与终端图标组取同一行、同一个值）：
-        // 沿用会拿上一款模型的窗口算占比、把旧模型名当成当前模型显示，而图标组这时是不显示占比的。
-        model = message.text("model")
-        requestCwd = row.text("cwd")
     }
-    previousIds.addAll(seenCalls)
-    return SessionUsage(total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(), last, window, model,
-        skills, locations, skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
-        subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
-        toolCalls = tools, subagentToolCalls = childTools,
-        skillCalls = skillCalls.takeIf { agent == AgentType.CLAUDE }, subagentSkillCalls = childSkills, requestCwd = requestCwd)
+
+    override val countsSkillCalls = false
+
+    override val hiddenToolNames = emptySet<String>()
+}
+
+internal object PiUsageFormat : UsageFormat {
+    override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
+
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage = usage
+
+    /** Pi 没有内置子代理。 */
+    override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) = Unit
+
+    override fun accept(row: JsonObject, acc: UsageAccumulator) {
+        acceptAssistantRow(row, acc, "message", "toolCall", null, { it.number("totalTokens") }) { _, count -> count }
+    }
+
+    override val countsSkillCalls = false
+
+    override val hiddenToolNames = emptySet<String>()
 }
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
