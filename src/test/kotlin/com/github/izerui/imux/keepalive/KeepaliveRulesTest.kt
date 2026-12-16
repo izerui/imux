@@ -190,6 +190,16 @@ class KeepaliveRulesTest {
     }
 
     @Test
+    fun `还没开始或暂停着时点关：下一轮结束不再开，按钮显示手动关过`() {
+        val waiting = ready.copy(last = null, tier = null).enabled(Duration.ofHours(1), env, at(10)).disabled()
+        assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), keepaliveView(waiting, autoEnv, at(11)))
+        assertNull("第一轮结束也不开", waiting.onEvent(KeepaliveEvent.Turn("s", at(600), five), autoEnv, at(601)).until)
+        val paused = keepaliveSettle(ready.enabled(Duration.ofMinutes(15), env, at(10)).copy(last = at(890)), env, at(910)).disabled()
+        assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), keepaliveView(paused, autoEnv, at(911)))
+        assertNull("闲置暂停后也不再恢复", paused.onEvent(KeepaliveEvent.Turn("s", at(2000), five), autoEnv, at(2001)).until)
+    }
+
+    @Test
     fun `mod 来问、保温中、到了该续的时刻：回现在续`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
         assertEquals(KeepaliveReply(wakeAt = null, warm = true), keepaliveReply(on, env, at(270), asking = true))

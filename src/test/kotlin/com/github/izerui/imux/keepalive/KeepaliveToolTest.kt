@@ -111,11 +111,21 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `下拉：关着时勾着会话的保温时长，没有关闭；还没读到档位时按 5 分钟档列`() {
+    fun `下拉：关着但有保温时长时勾着它、末尾有关闭；还没读到档位时按 5 分钟档列`() {
         val items = keepaliveMenuItems(KeepaliveView.Off(null, false, Duration.ofMinutes(15)), null)
-        assertEquals(6, items.size)
+        assertEquals(7, items.size)
         assertEquals(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), true), items.first())
-        assertFalse(KeepaliveMenuItem.Off in items)
+        assertEquals(KeepaliveMenuItem.Off, items.last())
+    }
+
+    @Test
+    fun `下拉：没有保温时长（手动关过、默认值关掉）时只有时长，没有关闭`() {
+        val closed = keepaliveMenuItems(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), KeepaliveTier.FIVE_MINUTES)
+        assertEquals(6, closed.size)
+        assertFalse(KeepaliveMenuItem.Off in closed)
+        assertTrue(closed.none { it is KeepaliveMenuItem.Choose && it.checked })
+        val noDefault = keepaliveMenuItems(KeepaliveView.Off(null, closedByUser = false, resumeSpan = null), KeepaliveTier.FIVE_MINUTES)
+        assertFalse(KeepaliveMenuItem.Off in noDefault)
     }
 
     @Test

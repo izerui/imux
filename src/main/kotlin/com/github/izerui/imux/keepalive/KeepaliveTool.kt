@@ -32,7 +32,8 @@ internal sealed interface KeepaliveMenuItem {
 
 /**
  * 下拉的内容：列比当前缓存档位更长的时长（[keepaliveOptions]；第一轮还没读到档位时按 5 分钟档列），当前时长打勾；
- * 保温中末尾加「关闭保温」；不能选时没有选项。选任何一项都是「从现在起保温这么久，之后每轮顺延」，没有单独的「延长」。
+ * 只要这个会话有保温时长（保温中，或等下一轮结束开始、闲置暂停后等着恢复），末尾就有「关闭保温」，不必等它开起来才能关；
+ * 不能选时没有选项。选任何一项都是「从现在起保温这么久，之后每轮顺延」，没有单独的「延长」。
  */
 internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List<KeepaliveMenuItem> {
     val options = keepaliveOptions(tier ?: KeepaliveTier.FIVE_MINUTES)
@@ -42,7 +43,7 @@ internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List
         is KeepaliveView.Off -> view.resumeSpan
     }
     val choices = options.map { KeepaliveMenuItem.Choose(it, checked = it == current) }
-    return if (view is KeepaliveView.On) choices + KeepaliveMenuItem.Off else choices
+    return if (current != null) choices + KeepaliveMenuItem.Off else choices
 }
 
 /** 按钮此刻的样子（方案第 4.1 节）：保温中绿色写剩余时间；关着只有图标；不能开置灰写原因。 */
