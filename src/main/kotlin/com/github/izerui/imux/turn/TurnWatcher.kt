@@ -208,7 +208,7 @@ class TurnWatcher(
         sessionId: String,
         entry: Entry,
     ): TurnEvent {
-        if (entry.agentType != AgentType.PI || entry.state != TurnState.WORKING) return TurnEvent.NONE
+        if (!entry.agentType.hasSessionReportChannel || entry.state != TurnState.WORKING) return TurnEvent.NONE
         val settled = piSettled[sessionId] ?: return TurnEvent.NONE
         if (entry.lastPiMessageId != settled.messageId) return TurnEvent.NONE
         piSettled.remove(sessionId, settled)
@@ -258,7 +258,7 @@ class TurnWatcher(
             val lines = appended.lines()
             val result = TurnSignalParser.parse(entry.agentType, entry.state, lines)
             progressTransitions[sessionId] = result.transitions
-            if (entry.agentType == AgentType.PI) {
+            if (entry.agentType.hasSessionReportChannel) {
                 lastPiMessageId(lines)?.let { entry.lastPiMessageId = it }
             }
             val observedAt = clock()

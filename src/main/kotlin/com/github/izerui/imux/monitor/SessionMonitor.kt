@@ -845,7 +845,7 @@ class SessionMonitor(
                     val currentProgressSessions = host.openTabKeys()
                     progressSessionIds.forEach { sessionId ->
                         if (sessionId !in currentProgressSessions) return@forEach
-                        val waiting = if (model.sessionOf(sessionId)?.agentType == AgentType.CLAUDE)
+                        val waiting = if (model.sessionOf(sessionId)?.agentType?.hasRuntimeStatusFile == true)
                             snapshot[sessionId]?.isWaiting == true else null
                         progress.observe(
                             sessionId = sessionId,

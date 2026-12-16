@@ -18,7 +18,7 @@ internal fun sessionInfoPages(
     catalogs: Map<String, List<String>> = emptyMap(),
     descriptions: Map<String, String> = emptyMap(),
 ): List<InfoPage> {
-    val pi = piReport.takeIf { agent == AgentType.PI }
+    val pi = piReport.takeIf { agent.hasSessionReportChannel }
     val labels = SessionToolLabels(ImuxBundle.currentLanguage())
     val tools = pi?.activeTools?.distinct()?.sorted()
     val byServer = tools.orEmpty().groupBy { mcpServerOf(it) }

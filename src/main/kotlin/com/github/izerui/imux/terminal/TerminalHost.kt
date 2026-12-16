@@ -132,7 +132,7 @@ class TerminalHost(
     }
     internal fun recordPiCapabilities(report: com.github.izerui.imux.session.PiSessionReport) {
         val file = files.values.firstOrNull {
-            it.tabId == report.tabId && it.agentType == AgentType.PI
+            it.tabId == report.tabId && it.agentType.hasSessionReportChannel
         } ?: return
         file.recordPiCapabilities(report)
     }
@@ -811,7 +811,7 @@ class TerminalHost(
                     launchEnvironment(
                         agentType,
                         tabId,
-                        piReport = if (agentType == AgentType.PI) PiReportEndpoint.current() else null,
+                        piReport = if (agentType.hasSessionReportChannel) PiReportEndpoint.current() else null,
                         ideaMcp = ideaMcp,
                         ideaMcpGuidance = ideaMcpGuidance,
                         sessionGuidance = sessionGuidance,

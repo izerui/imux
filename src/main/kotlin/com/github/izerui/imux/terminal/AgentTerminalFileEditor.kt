@@ -587,7 +587,7 @@ class AgentTerminalFileEditor(
                 if (virtualFile.agentType.supportsCacheKeepalive) toolStrip.refresh()
             },
         )
-        if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)
+        if (virtualFile.agentType.detectsInputWaiting) CodexInputWaiting(project, virtualFile, this)
         terminalLayer.addHierarchyListener { event ->
             val showingChanged = event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L
             if (showingChanged && terminalLayer.isShowing && !disposed) refreshPeer()
