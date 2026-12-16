@@ -1,0 +1,118 @@
+package com.github.izerui.imux.keepalive
+
+import com.github.izerui.imux.session.PromptCacheEstimate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+
+class CacheKeepaliveTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val start: Instant = Instant.parse("2026-12-16T10:00:00Z")
+
+    @Test
+    fun `时长选项跟随档位`() {
+        assertEquals(
+            listOf(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2)),
+            keepaliveOptions(KeepaliveTier.FIVE_MINUTES),
+        )
+        assertEquals(listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)), keepaliveOptions(KeepaliveTier.ONE_HOUR))
+    }
+
+    @Test
+    fun `档位按缓存保留时长认，还没有请求时读不出档位`() {
+        assertNull(keepaliveTierOf(null))
+        assertEquals(KeepaliveTier.ONE_HOUR, keepaliveTierOf(PromptCacheEstimate(start, Duration.ofHours(1))))
+        assertEquals(KeepaliveTier.FIVE_MINUTES, keepaliveTierOf(PromptCacheEstimate(start, Duration.ofMinutes(5))))
+    }
+
+    @Test
+    fun `空闲压缩没写时按开着算，用户配置关掉就是关`() {
+        val home = tmp.newFolder("home").toPath()
+        assertTrue(idleCompactionEnabled(home, null))
+        Files.writeString(home.resolve("settings.json"), """{"idleCompaction": false}""")
+        assertFalse(idleCompactionEnabled(home, null))
+    }
+
+    @Test
+    fun `项目配置覆盖用户配置`() {
+        val home = tmp.newFolder("home2").toPath()
+        val project = tmp.newFolder("project").toPath()
+        Files.writeString(home.resolve("settings.json"), """{"idleCompaction": true}""")
+        Files.createDirectories(project.resolve(".claude"))
+        Files.writeString(project.resolve(".claude/settings.local.json"), """{"idleCompaction": false}""")
+        assertFalse(idleCompactionEnabled(home, project.toString()))
+    }
+
+    @Test
+    fun `装了并启用别的保温插件时让开，装了但停用时不让`() {
+        fun home(enabled: Boolean): Path {
+            val home = tmp.newFolder().toPath()
+            Files.createDirectories(home.resolve("plugins"))
+            Files.writeString(
+                home.resolve("plugins/installed_plugins.json"),
+                """{"version":2,"plugins":{"cache-warmer@claude-code-cache-warmer":[{"scope":"user"}],"other@m":[{"scope":"user"}]}}""",
+            )
+            Files.writeString(home.resolve("settings.json"), """{"enabledPlugins":{"cache-warmer@claude-code-cache-warmer":$enabled,"other@m":true}}""")
+            return home
+        }
+        assertEquals("cache-warmer", otherWarmer(home(enabled = true), null))
+        assertNull(otherWarmer(home(enabled = false), null))
+    }
+
+    @Test
+    fun `项目里启用的别的保温插件也让开`() {
+        val home = tmp.newFolder("h6").toPath()
+        val project = tmp.newFolder("p6").toPath()
+        Files.createDirectories(home.resolve("plugins"))
+        Files.writeString(home.resolve("plugins/installed_plugins.json"), """{"version":2,"plugins":{"cache-warmer@m":[{"scope":"project"}]}}""")
+        Files.createDirectories(project.resolve(".claude"))
+        Files.writeString(project.resolve(".claude/settings.json"), """{"enabledPlugins":{"cache-warmer@m":true}}""")
+        assertNull("只看用户目录时没有", otherWarmer(home, null))
+        assertEquals("cache-warmer", otherWarmer(home, project.toString()))
+    }
+
+    @Test
+    fun `自动保温默认开、默认 30 分钟`() {
+        val defaults = com.github.izerui.imux.settings.ImuxSettings.State()
+        assertTrue(defaults.cacheKeepaliveAutoEnabled)
+        assertEquals(Duration.ofMinutes(30), keepaliveAutoDuration(defaults.cacheKeepaliveAutoEnabled, defaults.cacheKeepaliveAutoMinutes))
+    }
+
+    @Test
+    fun `自动保温关着时没有时长，时长不在可选范围内按 30 分钟`() {
+        assertNull(keepaliveAutoDuration(enabled = false, minutes = 30))
+        assertEquals(Duration.ofMinutes(15), keepaliveAutoDuration(enabled = true, minutes = 15))
+        assertEquals(Duration.ofMinutes(30), keepaliveAutoDuration(enabled = true, minutes = 7))
+    }
+
+    @Test
+    fun `设置页有自动保温开关和时长`() {
+        val page = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt")
+        val code = page.compact(page.normalized)
+        assertTrue("开关绑定设置", code.contains(page.compact("bindSelected(settings.state::cacheKeepaliveAutoEnabled)")))
+        assertTrue("时长下拉只列可选的几档", code.contains(page.compact("comboBox(KEEPALIVE_AUTO_MINUTES")))
+    }
+
+    @Test
+    fun `按工程目录和会话 id 直接找到 Claude 会话记录，不等会话列表`() {
+        val home = tmp.newFolder("h7").toPath()
+        val dir = home.resolve("projects/-work-my-app")
+        Files.createDirectories(dir)
+        val file = Files.writeString(dir.resolve("0b1c2d3e-aaaa-bbbb-cccc-111122223333.jsonl"), "")
+        assertEquals(file, claudeTranscriptOf(home, "/work/my.app", "0b1c2d3e-aaaa-bbbb-cccc-111122223333"))
+        assertNull("还没写出文件时没有", claudeTranscriptOf(home, "/work/my.app", "ffffffff-aaaa-bbbb-cccc-111122223333"))
+        assertNull("会话 id 不能带路径", claudeTranscriptOf(home, "/work/my.app", "../-work-my-app/0b1c2d3e-aaaa-bbbb-cccc-111122223333"))
+        assertNull("没有工程目录时没有", claudeTranscriptOf(home, null, "0b1c2d3e-aaaa-bbbb-cccc-111122223333"))
+    }
+
+}

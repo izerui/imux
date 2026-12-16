@@ -78,11 +78,10 @@ abstract class LocalMcpHandler(private val path: String) : HttpRequestHandler() 
         val receive = loopbackBearer(request, context)?.let(::receiver)
         if (receive == null) { respond(403); return true }
         if (request.method() != HttpMethod.POST) { respond(405); return true }
-        if (!request.headers().get(HttpHeaderNames.CONTENT_TYPE).orEmpty().startsWith("application/json", true)) {
-            respond(415); return true
-        }
-        val accept = request.headers().getAll(HttpHeaderNames.ACCEPT).joinToString(",")
-        if (!accept.contains("application/json") || !accept.contains("text/event-stream")) { respond(406); return true }
+        mcpHeaderRejection(
+            request.headers().get(HttpHeaderNames.CONTENT_TYPE).orEmpty(),
+            request.headers().getAll(HttpHeaderNames.ACCEPT).joinToString(","),
+        )?.let { respond(it); return true }
         val protocolVersion = request.headers().get("MCP-Protocol-Version")
         if (protocolVersion != null && protocolVersion !in McpJsonRpc.VERSIONS) { respond(400); return true }
         val root = try {
@@ -105,4 +104,14 @@ abstract class LocalMcpHandler(private val path: String) : HttpRequestHandler() 
         }
         return true
     }
+}
+
+/**
+ * imux 本机入口的请求头检查：正文不是 JSON 回 415；不同时接受 JSON 与 SSE（MCP 流式 HTTP 的要求）回 406；通过返回 null。
+ * 与 MCP 共用这个入口的还有 Claude Code 的 HTTP 钩子和会话保温 mod，它们发请求时都要带齐这两个类型。
+ */
+internal fun mcpHeaderRejection(contentType: String, accept: String): Int? = when {
+    !contentType.startsWith("application/json", true) -> 415
+    !accept.contains("application/json") || !accept.contains("text/event-stream") -> 406
+    else -> null
 }

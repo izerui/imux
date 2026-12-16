@@ -25,7 +25,7 @@ class PackageLayeringSourceTest {
         "monitor" to 3,
         "terminal" to 4,
         "agent" to 5, "code" to 5, "lsp" to 5, "speech" to 5, "voice" to 5, "peer" to 5, "overview" to 5,
-        "clarification" to 5, "toolwindow" to 5, "frame" to 5, "update" to 5, "bridge" to 5, "desktop" to 5,
+        "clarification" to 5, "toolwindow" to 5, "frame" to 5, "update" to 5, "bridge" to 5, "desktop" to 5, "keepalive" to 5,
         "sessiontools" to 6, "settings.ui" to 6,
     )
 
@@ -46,6 +46,9 @@ class PackageLayeringSourceTest {
         "terminal/SessionTrailOverlay.kt -> overview" to "总览浮层",
         "terminal/SessionTrailOverlay.kt -> overview.report" to "总览浮层里的会话报告",
         "terminal/ToggleSessionTrailAction.kt -> overview" to "总览浮层开关",
+        // 会话保温按钮与结对按钮同一种挂法，挂在编辑器的图标组上；倒计时要接上保温续上的时刻。
+        "terminal/AgentTerminalFileEditor.kt -> keepalive" to "保温按钮挂在编辑器上",
+        "terminal/PromptCacheReminder.kt -> keepalive" to "倒计时接上保温结果、记下保温按钮要用的档位",
     )
 
     /** 技改过程中尚未处理的现状。每完成一步删去对应条目；技改已完成，保持为空，新的例外要么修掉要么写明理由放进上面。 */

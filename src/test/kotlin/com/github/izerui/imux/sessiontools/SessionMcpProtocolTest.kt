@@ -32,6 +32,10 @@ class SessionMcpProtocolTest {
             return nudge
         }
         override suspend fun backgroundReturned() { calls += "background" }
+        override suspend fun keepaliveMod(event: JsonObject): JsonObject {
+            calls += "keepalive:$event"
+            return JsonObject().apply { addProperty("wakeAt", 1797400000000L); addProperty("warm", false) }
+        }
         override suspend fun reportStarting() { calls += "reportStarting" }
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
@@ -85,6 +89,31 @@ class SessionMcpProtocolTest {
         input.remove("agent_id")
         SessionMcpProtocol(backend, this).receive(readProgressHook(input.toString().reader())).body!!.await()
         assertEquals(listOf("Stop:main"), backend.calls)
+    }
+
+    @Test fun `插件的报告交给保温服务并原样返回回复`() = runBlocking {
+        val backend = Backend()
+        val reply = SessionMcpProtocol(backend, this).receive(json("""{"imux_keepalive":{"event":"hello"}}"""))
+        assertEquals(200, reply.status)
+        assertEquals(json("""{"wakeAt":1797400000000,"warm":false}"""), reply.body!!.await())
+        assertEquals(listOf("""keepalive:{"event":"hello"}"""), backend.calls)
+    }
+
+    @Test fun `插件的报到请求不当作工具调用也不当作钩子`() = runBlocking {
+        val backend = Backend()
+        SessionMcpProtocol(backend, this)
+            .receive(json("""{"imux_keepalive":{"event":"turn","at":1,"promptTokens":2,"sessionId":"s"},"hook_event_name":"Stop","session_id":"main"}"""))
+            .body!!.await()
+        assertTrue("没有转去钩子：${backend.calls}", backend.calls.none { it.startsWith("Stop") || it.startsWith("tool:") })
+        assertEquals(1, backend.calls.count { it.startsWith("keepalive:") })
+    }
+
+    @Test fun `imux_keepalive 不是对象时回不用再问、也不续`() = runBlocking {
+        val backend = Backend()
+        val reply = SessionMcpProtocol(backend, this).receive(json("""{"imux_keepalive":"hello"}""")).body!!.await()
+        assertTrue(reply.get("wakeAt").isJsonNull)
+        assertFalse(reply.get("warm").asBoolean)
+        assertTrue(backend.calls.isEmpty())
     }
 
     @Test fun `工具列表是会话工具包含单个进度入口且不暴露内部身份`() = runBlocking {

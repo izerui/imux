@@ -30,12 +30,27 @@ interface SessionToolsBackend {
     suspend fun reportStarting() = Unit
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    /** Claude Code 会话保温 mod 的报告；回 `{"wakeAt", "warm"}`。默认不用再问、不续。 */
+    suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive()
+}
+
+/** 给保温 mod 的「不用再问、也不续」（不是 Claude 标签、工程已关、请求坏掉时用）。 */
+internal fun closedKeepalive(): JsonObject = JsonObject().apply {
+    add("wakeAt", com.google.gson.JsonNull.INSTANCE)
+    addProperty("warm", false)
 }
 
 
 /** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写。 */
 class SessionMcpProtocol(private val backend: SessionToolsBackend, private val scope: CoroutineScope) {
     fun receive(root: JsonObject): McpRpcReply {
+        // Claude Code 会话保温 mod 直接用 HTTP 发来的报到与问询（mod 是沙箱，只能 $.http.fetch）。共用这个会话的地址与令牌，
+        // 但它不是 MCP 请求：不进工具清单、模型看不到，也不当作钩子处理。
+        if (root.has(KEEPALIVE_KEY)) {
+            val event = root.get(KEEPALIVE_KEY)?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return McpRpcReply(200, scope.async { closedKeepalive() })
+            return McpRpcReply(200, scope.async { runCatching { backend.keepaliveMod(event) }.getOrElse { closedKeepalive() } })
+        }
         // Passive Claude HTTP hooks share the terminal credential, but are not model-facing tools.
         if (root.has("hook_event_name")) {
             val event = root.text("hook_event_name")
@@ -121,6 +136,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
 
     companion object {
         private const val REPORT_PROGRESS = "report_progress"
+        private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val CONTINUOUS_DICTATION = "continuous_dictation"
         private const val STATUS = "get_pair_status"
         private const val ENABLE = "enable_pair_programming"

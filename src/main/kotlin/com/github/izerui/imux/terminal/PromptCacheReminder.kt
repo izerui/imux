@@ -401,12 +401,13 @@ internal fun CoroutineScope.watchPromptCache(
     meter: (SessionMeter?) -> Unit,
 ): Job = launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
     val monitor = SessionMonitor.getInstance(project)
-    fun enabled() = !project.isDisposed && ImuxSettings.getInstance().state.promptCacheReminderEnabled &&
-        file.terminalView.sessionState.value is TerminalViewSessionState.Running
+    fun running() = file.terminalView.sessionState.value is TerminalViewSessionState.Running
+    fun enabled() = !project.isDisposed && ImuxSettings.getInstance().state.promptCacheReminderEnabled && running()
     val state = PromptCacheWatchState()
     fun apply(update: NoticeUpdate) {
         if (update is NoticeUpdate.Change) sink.persistent(update.notice)
     }
+    val keepalive = if (file.agentType == com.github.izerui.imux.model.AgentType.CLAUDE) com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project) else null
     keys.collectLatest { key ->
         apply(state.reset())
         var readSize = -1L
@@ -419,12 +420,16 @@ internal fun CoroutineScope.watchPromptCache(
             var wait = 1000L
             try {
                 val now = Instant.now()
+                // 开着会话保温时，mod 报来的最后一次续上时刻让倒计时重新开始（会话记录里没有保温的痕迹）。
+                val shown = estimate?.withKeepalive(keepaliveWarmedAt(project, file))
                 if (!onScreen()) {
-                    state.offscreen(estimate, now)
+                    state.offscreen(shown, now)
                 } else {
                     val enabled = enabled()
                     val transcript = monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
-                    if (enabled && transcript != null) {
+                    // 关掉缓存提醒时小表不显示，但 Claude 标签的保温按钮仍要会话档位，照样读。
+                    val reading = enabled || (keepalive != null && !project.isDisposed && running())
+                    if (reading && transcript != null) {
                         val size = withContext(Dispatchers.IO) { runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) }
                         if (shouldRead(size, readSize, transcript != readPath, retryAt, Instant.now())) {
                             retryAt = null
@@ -437,18 +442,21 @@ internal fun CoroutineScope.watchPromptCache(
                                 state.onEstimate(estimate, snapshot.estimate, Instant.now())
                                 estimate = snapshot.estimate
                                 context = snapshot.context
+                                // 保温按钮要用的档位在这里（后台读文件时）记下，按钮在界面线程上直接取。
+                                keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest)
                             }
                         }
                     }
                     // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。
                     val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
                     val frameAt = Instant.now()
-                    val frame = state.frame(key, estimate, fraction, frameAt, enabled, running = key in monitor.runningFlow.value)
-                    meter(frame.meter)
+                    val current = estimate?.withKeepalive(keepaliveWarmedAt(project, file))
+                    val frame = state.frame(key, current, fraction, frameAt, enabled, running = key in monitor.runningFlow.value)
+                    meter(frame.meter?.withKeepaliveStatus(keepalive?.let { keepaliveStatusLineOf(it, file.tabId, running(), frameAt) }))
                     apply(frame.notice)
                     frame.flash?.let(sink::flash)
                     // 倒数中对齐到整秒跳动，读数不会忽快忽慢。
-                    estimate?.remaining(frameAt)?.takeIf { it.isPositive }?.let { left ->
+                    current?.remaining(frameAt)?.takeIf { it.isPositive }?.let { left ->
                         wait = (left.toMillis() % 1000).takeIf { it > 0 } ?: 1000
                     }
                 }
@@ -465,3 +473,18 @@ internal fun CoroutineScope.watchPromptCache(
 private const val RETRY_SECONDS = 5L
 private val WATCH_LOG = com.intellij.openapi.diagnostic.logger<PromptCacheWatchState>()
 
+/** 会话保温续上之后，倒计时从续上的时刻重新开始；续上的时刻早于（或等于）最后一次请求时不改。档位不变。 */
+internal fun PromptCacheEstimate.withKeepalive(warmedAt: Instant?): PromptCacheEstimate =
+    if (warmedAt != null && warmedAt.isAfter(lastRequest)) copy(lastRequest = warmedAt) else this
+
+/** 这个标签的缓存最后被用到的时刻（含保温请求）；只有 Claude 标签有保温。 */
+internal fun keepaliveWarmedAt(project: Project, file: AgentTerminalVirtualFile): Instant? =
+    if (project.isDisposed || file.agentType != com.github.izerui.imux.model.AgentType.CLAUDE) null
+    else com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project).last(file.tabId)
+
+/** 小表缓存那一行的悬停说明后面接上会话保温的状态（保温中、已停止及原因）；没有状态时不变。 */
+internal fun SessionMeter.withKeepaliveStatus(status: String?): SessionMeter =
+    if (status == null || cache == null) this else copy(cache = cache.copy(tooltip = cache.tooltip + "\n" + status))
+
+private fun keepaliveStatusLineOf(service: com.github.izerui.imux.keepalive.CacheKeepaliveService, tabId: String, running: Boolean, now: Instant): String? =
+    com.github.izerui.imux.keepalive.keepaliveStatusLine(service.view(tabId, running, now), ZoneId.systemDefault())

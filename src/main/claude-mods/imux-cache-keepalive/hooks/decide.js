@@ -1,0 +1,33 @@
+// imux 会话保温 mod 的几个纯函数：不碰 `$`，在 Node 里也能直接测试（KeepaliveDecideBehaviorTest）。
+// 什么时候续、续不续，全由 imux 判断（keepalive/KeepaliveRules.kt）；mod 只照回复做。
+
+/** 一次请求的前缀 Token：未缓存的输入 + 读缓存 + 写缓存。 */
+export function promptTokensOf(usage) {
+  if (!usage) return 0;
+  return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+}
+
+/**
+ * 一次保温的结果：没有回答算 failed；读到的缓存不少于前缀一半算 warmed；否则 lost（缓存已丢失，这次请求重新写入了）。
+ */
+export function outcomeOf({ cacheRead, promptTokens, answered }) {
+  if (!answered) return "failed";
+  return cacheRead * 2 >= promptTokens ? "warmed" : "lost";
+}
+
+/**
+ * imux 的回复：`{"wakeAt": 毫秒数或 null, "warm": true/false}`。读不到、不是 JSON、字段不对，一律返回 null（不再问，等下一轮结束）。
+ */
+export function parseReply(text) {
+  if (typeof text !== "string") return null;
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
+  const wakeAt = typeof value.wakeAt === "number" && Number.isFinite(value.wakeAt) ? value.wakeAt : null;
+  if (value.wakeAt !== null && wakeAt === null) return null;
+  return { wakeAt, warm: value.warm === true };
+}

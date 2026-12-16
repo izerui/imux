@@ -125,6 +125,7 @@ class TerminalHostWiringSourceTest {
                     pidFile = tabPidFileFor(tabId),
                     additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
+                    claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
                     newSession = true,
                     replyGuidance = replyGuidance,
                 )
@@ -171,6 +172,7 @@ class TerminalHostWiringSourceTest {
                     pidFile = tabPidFileFor(tabId),
                     additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
+                    claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
                     replyGuidance = replyGuidance,
                 )
             }

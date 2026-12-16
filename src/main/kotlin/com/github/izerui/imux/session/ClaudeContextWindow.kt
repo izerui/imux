@@ -27,9 +27,7 @@ private class ConfiguredModel(private val base: String) {
 
 private fun configuredOneMillion(transcript: Path, cwd: String?): List<ConfiguredModel> {
     val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
-    val project = cwd?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it).resolve(".claude") }.getOrNull() }
-    return listOfNotNull(home, project)
-        .flatMap { dir -> listOf(dir.resolve("settings.json"), dir.resolve("settings.local.json")) }
+    return claudeSettingsObjects(home, cwd)
         .flatMap(::modelsIn)
         .mapNotNull { value ->
             val lower = value.trim().lowercase()
@@ -38,14 +36,26 @@ private fun configuredOneMillion(transcript: Path, cwd: String?): List<Configure
         }
 }
 
-/** settings 里会写模型名的地方：顶层 `model`，以及 `env` 里的 ANTHROPIC_MODEL、ANTHROPIC_DEFAULT_*_MODEL。读不了就当没有。 */
-private fun modelsIn(file: Path): List<String> {
-    val json = try {
-        if (!Files.isRegularFile(file)) return emptyList()
-        Files.newBufferedReader(file).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyList()
-    } catch (_: Exception) {
-        return emptyList()
-    }
+/**
+ * Claude Code 的配置文件，按读取顺序：配置目录 [home]（`~/.claude` 或 CLAUDE_CONFIG_DIR）下的 settings.json、settings.local.json，
+ * 再是工作目录 [cwd] 下项目 `.claude/` 里的这两个。后读的覆盖先读的。不存在、读不了、不是 JSON 对象的跳过。
+ */
+internal fun claudeSettingsObjects(home: Path?, cwd: String?): List<JsonObject> {
+    val project = cwd?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it).resolve(".claude") }.getOrNull() }
+    return listOfNotNull(home, project)
+        .flatMap { dir -> listOf(dir.resolve("settings.json"), dir.resolve("settings.local.json")) }
+        .mapNotNull(::settingsObject)
+}
+
+private fun settingsObject(file: Path): JsonObject? = try {
+    if (!Files.isRegularFile(file)) null
+    else Files.newBufferedReader(file).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject
+} catch (_: Exception) {
+    null
+}
+
+/** settings 里会写模型名的地方：顶层 `model`，以及 `env` 里的 ANTHROPIC_MODEL、ANTHROPIC_DEFAULT_*_MODEL。 */
+private fun modelsIn(json: JsonObject): List<String> {
     fun JsonObject.str(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
     val env = json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject
     val fromEnv = env?.keySet()?.filter { it == "ANTHROPIC_MODEL" || MODEL_ENV.matches(it) }?.mapNotNull(env::str).orEmpty()

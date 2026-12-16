@@ -3,6 +3,8 @@ package com.github.izerui.imux.settings.ui
 import com.github.izerui.imux.NEW_AGENT_SESSION_ACTION_ID
 import com.github.izerui.imux.activeShortcutText
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.keepalive.KEEPALIVE_AUTO_MINUTES
+import com.github.izerui.imux.keepalive.durationText
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
@@ -23,6 +25,7 @@ import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
+import com.intellij.ui.dsl.builder.selected
 import javax.swing.JLabel
 
 /** Application-level imux preferences. */
@@ -150,6 +153,15 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                     checkBox(ImuxBundle.message("settings.cache.reminder.enable"))
                         .bindSelected(settings.state::promptCacheReminderEnabled)
                         .comment(ImuxBundle.message("settings.cache.reminder.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                // Claude Code 会话每轮做完后自动保温一段时间（默认开）；按钮上手动选的更长时长优先，手动关掉的会话不再自动开。
+                row {
+                    val auto = checkBox(ImuxBundle.message("settings.keepalive.auto"))
+                        .bindSelected(settings.state::cacheKeepaliveAutoEnabled)
+                    comboBox(KEEPALIVE_AUTO_MINUTES, textListCellRenderer("") { durationText(java.time.Duration.ofMinutes(it.toLong())) })
+                        .bindItem({ settings.state.cacheKeepaliveAutoMinutes }, { settings.state.cacheKeepaliveAutoMinutes = it ?: 30 })
+                        .enabledIf(auto.selected)
+                        .comment(ImuxBundle.message("settings.keepalive.auto.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
             }
             group(ImuxBundle.message("settings.group.peer.programming")) {

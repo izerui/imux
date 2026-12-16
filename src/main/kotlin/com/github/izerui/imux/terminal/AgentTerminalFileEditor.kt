@@ -4,6 +4,8 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.clarification.ClarificationService
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
+import com.github.izerui.imux.keepalive.CacheKeepaliveService
+import com.github.izerui.imux.keepalive.KeepaliveTool
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.peer.PeerOutcome
@@ -391,12 +393,29 @@ class AgentTerminalFileEditor(
             SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = true).map(::ToolPill)
         val decorationButtons =
             SessionDecorations.tools(project, virtualFile, this, decorationNotices, leading = false).map(::ToolPill)
-        val toolButtons =
-            leadingButtons +
-                listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
-                decorationButtons +
-                ToolPill(infoTool) + warning
+        // 会话保温按钮：只有 Claude 标签有（Pi 用自带保温，Codex 不支持），功能按钮里的第一个，一直显示。
+        // 保温按标签记，跟着这个标签里的 Claude Code 进程走；规则见 keepalive/KeepaliveRules.kt。
+        val keepalive = CacheKeepaliveService.getInstance(project)
+        fun running() = virtualFile.terminalView.sessionState.value is com.intellij.terminal.frontend.view.TerminalViewSessionState.Running
+        val keepaliveButton =
+            if (virtualFile.agentType == AgentType.CLAUDE) ToolPill(
+                KeepaliveTool(
+                    view = { keepalive.view(virtualFile.tabId, running()) },
+                    tier = { keepalive.tier(virtualFile.tabId) },
+                    enable = { duration -> keepalive.enable(virtualFile.tabId, duration, running()) },
+                    disable = { keepalive.disable(virtualFile.tabId) },
+                ),
+            ) else null
+        val toolButtons = listOfNotNull(keepaliveButton) + leadingButtons +
+            listOf(ToolPill(pairTool, pinned = true), ToolPill(talkTool), ToolPill(trailOverlay.tool)) +
+            decorationButtons +
+            ToolPill(infoTool) + warning
         val toolStrip = TerminalToolStrip(resultChip, toolButtons, virtualFile.agentType)
+        if (keepaliveButton != null) {
+            virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                keepalive.changes.collect { tabId -> if (tabId == virtualFile.tabId && !disposed) toolStrip.refresh() }
+            }
+        }
         this.toolStrip = toolStrip
         toolStrip.refresh()
         val notices = noticeOverlay.component
@@ -515,7 +534,12 @@ class AgentTerminalFileEditor(
         }
         // 图标组双轨小表里的上下文占比与缓存倒计时、缓存快到期的顶部倒数；与进度条共用会话 key 的变化，编辑器关闭时一起取消。
         cacheJob = virtualFile.terminalView.coroutineScope.watchPromptCache(
-            project, virtualFile, progressKey, noticeOverlay.sink(NoticeSource.CACHE), { terminalLayer?.isShowing == true }, toolStrip::showMeter,
+            project, virtualFile, progressKey, noticeOverlay.sink(NoticeSource.CACHE), { terminalLayer?.isShowing == true },
+            { meter ->
+                toolStrip.showMeter(meter)
+                // 保温按钮的剩余时间每秒走一格，跟着小表一起刷新。
+                if (virtualFile.agentType == AgentType.CLAUDE) toolStrip.refresh()
+            },
         )
         if (virtualFile.agentType == AgentType.CODEX) CodexInputWaiting(project, virtualFile, this)
         terminalLayer.addHierarchyListener { event ->

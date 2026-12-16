@@ -137,7 +137,7 @@ internal class SessionInfoTool(
                 val usage = try {
                     if (transcript == null) SessionUsage()
                     else readSessionUsage(file.agentType, transcript) { ensureActive() }
-                        .copy(cache = readPromptCacheEstimate(file.agentType, transcript))
+                        .copy(cache = readPromptCacheEstimate(file.agentType, transcript)?.withKeepalive(keepaliveWarmedAt(project, file)))
                 } catch (_: java.io.IOException) {
                     null
                 }

@@ -55,6 +55,7 @@ internal fun launchCommand(
     claudeSettings: String? = null,
     newSession: Boolean = false,
     replyGuidance: String? = null,
+    claudePluginDirs: List<java.nio.file.Path> = emptyList(),
 ): List<String> {
     val dialect = dialectOf(shell)
     // 这些参数内部都带双引号（JSON / TOML 的值），因此必须走
@@ -86,10 +87,14 @@ internal fun launchCommand(
     val settingsArgument = claudeSettings
         ?.takeIf { agentType == AgentType.CLAUDE }
         ?.let { "--settings ${quoteEmbeddingDoubleQuotes(dialect, it, agentType.cli)}" }
+    // --plugin-dir 只给 Claude（会话保温 mod 等）；Codex、Pi 没有这个参数。
+    val pluginDirArgument = claudePluginDirs
+        .takeIf { agentType == AgentType.CLAUDE && it.isNotEmpty() }
+        ?.joinToString(" ") { "--plugin-dir ${quoteNativeArgument(dialect, it.toString(), agentType.cli)}" }
     val script =
         when {
             resumeId == null -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument).joinToString(" ")
             }
 
             // pi 的 --session-id 对已存在的 id 是打开、不存在则以该 id 创建，
@@ -106,7 +111,7 @@ internal fun launchCommand(
             // claude 的 --session-id 只能创建：id 已存在会直接报错退出，所以只用于新建，
             // 续聊仍走 --resume。
             agentType == AgentType.CLAUDE && newSession -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--session-id", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument, "--session-id", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
             }
 
             agentType == AgentType.CODEX -> {
@@ -114,7 +119,7 @@ internal fun launchCommand(
             }
 
             else -> {
-                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, "--resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
+                listOfNotNull(cli, ideaMcpArgument, guidanceArgument, settingsArgument, pluginDirArgument, "--resume", quoteNativeArgument(dialect, resumeId, agentType.cli)).joinToString(" ")
             }
         }
     // 初始 prompt 是**位置参数**，前面必须有 `--` 把选项解析截断。

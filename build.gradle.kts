@@ -174,6 +174,9 @@ tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> 
     from("src/main/js/pi-imux-idea-mcp.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-reply-style.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-mcp.js") { into("${project.name}/scripts") }
+    // Claude Code 会话保温 mod：启动 Claude 会话时用 `--plugin-dir` 加载。Claude Code 加载时会在 mod 目录里
+    // 生成 `.claude-plugin/types/`，那是本机产物，不打进插件。
+    from("src/main/claude-mods") { into("${project.name}/claude-mods"); exclude("**/.claude-plugin/types/**") }
 }
 
 // 朗读的默认语音服务（地址与 Key）：不进公开仓库，打包时从本机文件注入。
@@ -232,7 +235,7 @@ tasks.test {
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Native process test prerequisites can change without source or PATH changes") { true }
     inputs.dir("src/main/cli-capabilities")
-    listOf("src/main/kotlin", "src/main/resources", "src/main/js").forEach { dir ->
+    listOf("src/main/kotlin", "src/main/resources", "src/main/js", "src/main/claude-mods").forEach { dir ->
         inputs
             .dir(dir)
             .withPropertyName("sourceReadAtRuntime-${dir.replace('/', '-')}")

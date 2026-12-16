@@ -361,6 +361,28 @@ class PromptCacheReminderTest {
         assertNull("占比不显示", snapshot.context)
     }
 
+    @Test fun `续上之后倒计时从续上的时刻重新开始，档位不变`() {
+        val estimate = PromptCacheEstimate(start, Duration.ofMinutes(5), requestKey = "k", source = "anthropic/claude-opus-5-5")
+        val warmed = start.plusSeconds(270)
+        val next = estimate.withKeepalive(warmed)
+        assertEquals(warmed, next.lastRequest)
+        assertEquals(Duration.ofMinutes(5), next.ttl)
+        assertEquals("k", next.requestKey)
+    }
+
+    @Test fun `续上的时间早于最后一次请求时不改`() {
+        val estimate = PromptCacheEstimate(start, Duration.ofMinutes(5))
+        assertEquals(estimate, estimate.withKeepalive(start.minusSeconds(1)))
+        assertEquals(estimate, estimate.withKeepalive(null))
+    }
+
+    @Test fun `小表缓存行的悬停说明接上保温状态，没有状态时不变`() {
+        val bar = promptCacheBar(fiveMin, start)
+        val meter = SessionMeter(0.1, bar)
+        assertEquals(bar.tooltip + "\n保温中，至 10:30", meter.withKeepaliveStatus("保温中，至 10:30").cache!!.tooltip)
+        assertEquals(meter, meter.withKeepaliveStatus(null))
+    }
+
     @Test fun `文件有新内容时马上读，不受读失败后的补读等待限制；没变化时等到补读时刻才读`() {
         val now = start
         val retryLater = now.plusSeconds(5)

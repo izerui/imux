@@ -1,0 +1,5 @@
+{
+  "name": "imux-cache-keepalive",
+  "version": "1.0.0",
+  "description": "Loaded by imux into the Claude Code sessions it starts. Silent until the person turns on keepalive for that session in imux; then refreshes the main conversation's prompt cache shortly before it expires by forking its last request, tools denied, never entering the conversation."
+}

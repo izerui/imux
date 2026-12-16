@@ -18,8 +18,23 @@ class TerminalLaunchContribution(
     val claudeSettings: String? = null,
     /** 这些工具需要引导词带上的部分；终端只负责汇总交给引导词，不关心是哪组工具。 */
     val guidance: Set<GuidanceCapability> = emptySet(),
+    /** 只给 Claude 的插件目录，启动时拼成 `--plugin-dir`（例如会话保温 mod）。 */
+    val claudePluginDirs: List<Path> = emptyList(),
     private val release: () -> Unit = {},
 ) : AutoCloseable {
+    /**
+     * 加 [claudePluginDirs] 之前的构造方法，只留在字节码里，理由同下面那个。
+     */
+    @Deprecated("Use the constructor with claudePluginDirs", level = DeprecationLevel.HIDDEN)
+    constructor(
+        servers: List<TerminalMcpServer> = emptyList(),
+        environment: Map<String, String> = emptyMap(),
+        piExtensions: List<Path> = emptyList(),
+        claudeSettings: String? = null,
+        guidance: Set<GuidanceCapability> = emptySet(),
+        release: () -> Unit = {},
+    ) : this(servers, environment, piExtensions, claudeSettings, guidance, emptyList(), release)
+
     /**
      * 加 [guidance] 之前的构造方法，只留在字节码里：按旧版编译的终端扩展调用的就是它（含默认参数那个），
      * 删掉会在升级后报 NoSuchMethodError。对 Kotlin 源码隐藏，免得和主构造方法产生调用歧义。
@@ -31,7 +46,7 @@ class TerminalLaunchContribution(
         piExtensions: List<Path> = emptyList(),
         claudeSettings: String? = null,
         release: () -> Unit = {},
-    ) : this(servers, environment, piExtensions, claudeSettings, emptySet(), release)
+    ) : this(servers, environment, piExtensions, claudeSettings, emptySet(), emptyList(), release)
 
     private val closed = AtomicBoolean()
     internal var unavailableTools: Set<String> = emptySet()
@@ -76,6 +91,7 @@ object TerminalLaunchContributions {
             parts.flatMap { it.piExtensions }.distinct(),
             mergeClaudeSettings(parts.mapNotNull { it.claudeSettings }),
             parts.flatMapTo(LinkedHashSet()) { it.guidance },
+            parts.flatMap { it.claudePluginDirs }.distinct(),
         ) { closeAll(parts) }
 
     /**

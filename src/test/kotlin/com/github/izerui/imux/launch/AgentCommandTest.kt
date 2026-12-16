@@ -13,6 +13,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.github.izerui.imux.shell.dialectOf
+import com.github.izerui.imux.shell.quoteNativeArgument
 import org.junit.Test
 import java.nio.file.Path
 
@@ -292,6 +294,41 @@ class AgentCommandTest {
             launchCommand("/bin/zsh", AgentType.PI, resumeId = "abc-123", newSession = true).last(),
         )
         assertEquals("$CODEX_POSIX", launchCommand("/bin/zsh", AgentType.CODEX, resumeId = null, newSession = true).last())
+    }
+
+    @Test
+    fun `插件目录拼成 plugin-dir 参数，POSIX 与 PowerShell 引号各自正确`() {
+        // 路径里有空格、中文和单引号：两种方言的转义写法不同，期望值手写，不用被测函数自己算。
+        val mod = Path.of("/tmp/it's 插件 目录/imux-cache-keepalive")
+        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
+        assertTrue(posix, posix.contains("""--plugin-dir '/tmp/it'\''s 插件 目录/imux-cache-keepalive'"""))
+        val powershell = launchCommand("powershell.exe", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
+        assertTrue(powershell, powershell.contains("""--plugin-dir '/tmp/it''s 插件 目录/imux-cache-keepalive'"""))
+    }
+
+    @Test
+    fun `新建、续聊、指定会话 id 三种启动都带 plugin-dir`() {
+        val mod = Path.of("/tmp/imux-cache-keepalive")
+        val expected = "--plugin-dir '$mod'"
+        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
+        val resumed = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", claudePluginDirs = listOf(mod)).last()
+        val created = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", newSession = true, claudePluginDirs = listOf(mod)).last()
+        assertTrue("新建：$fresh", fresh.contains(expected))
+        assertTrue("续聊：$resumed", resumed.contains(expected) && resumed.indexOf(expected) < resumed.indexOf("--resume"))
+        assertTrue("指定会话 id：$created", created.contains(expected) && created.indexOf(expected) < created.indexOf("--session-id"))
+    }
+
+    @Test
+    fun `plugin-dir 只给 Claude，Pi 与 Codex 一个字不加`() {
+        val mod = Path.of("/tmp/imux-cache-keepalive")
+        assertFalse(launchCommand("/bin/zsh", AgentType.PI, "abc-123", claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
+        assertFalse(launchCommand("/bin/zsh", AgentType.CODEX, null, claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
+    }
+
+    @Test
+    fun `启动命令里没有档位和空闲压缩设置`() {
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(Path.of("/tmp/m"))).last()
+        listOf("promptCacheTtl", "PROMPT_CACHE_TTL", "idleCompaction").forEach { assertFalse(it, command.contains(it)) }
     }
 
     @Test

@@ -95,7 +95,7 @@ internal fun piPluginMcpScript(): Path? {
     return pluginScriptIn(pluginPath, PLUGIN_MCP_SCRIPT_RELATIVE_PATH) ?: pluginScriptNear(classPathEntry, PLUGIN_MCP_SCRIPT_RELATIVE_PATH)
 }
 
-private fun pluginScriptRoots(): Pair<Path?, Path?> {
+internal fun pluginScriptRoots(): Pair<Path?, Path?> {
     val pluginPath =
         runCatching {
             PathManager.getPluginsDir().resolve(PLUGIN_DIRECTORY_NAME)

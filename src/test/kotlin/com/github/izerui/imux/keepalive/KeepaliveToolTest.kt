@@ -1,0 +1,151 @@
+package com.github.izerui.imux.keepalive
+
+import com.github.izerui.imux.PairMessages
+import com.github.izerui.imux.SourceCode
+import com.github.izerui.imux.icons.NoticeTone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+
+/** 保温按钮：方案第 4.1 节的三种状态怎么显示，下拉里有什么。 */
+class KeepaliveToolTest {
+    private val now: Instant = Instant.parse("2026-12-16T10:00:00Z")
+    private val messages: PairMessages = { key, args -> if (args.isEmpty()) key else "$key(${args.joinToString(",")})" }
+
+    @Test
+    fun `保温中：绿色，写剩余时间，悬停写截止`() {
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(28).plusSeconds(10)), auto = false), now, ZoneOffset.UTC, messages)
+        assertEquals("keepalive.tool.remaining(28:10)", state.label)
+        assertTrue(state.selected)
+        assertEquals(NoticeTone.SUCCESS, state.tone)
+        assertEquals("keepalive.status.on(10:28)", state.description)
+    }
+
+    @Test
+    fun `保温中：自动开的悬停写自动保温，一小时以上写时分秒`() {
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), auto = true), now, ZoneOffset.UTC, messages)
+        assertEquals("keepalive.tool.remaining(2:03:04)", state.label)
+        assertEquals("keepalive.status.auto(12:03)", state.description)
+    }
+
+    @Test
+    fun `关着：只有图标，悬停写说明`() {
+        val state = keepaliveToolState(KeepaliveView.Off(stopReason = null, closedByUser = false), now, ZoneOffset.UTC, messages)
+        assertNull(state.label)
+        assertFalse(state.selected)
+        assertTrue(state.enabled)
+        assertEquals("keepalive.description", state.description)
+    }
+
+    @Test
+    fun `关着：悬停写上次停止的原因，或手动关过`() {
+        assertEquals(
+            "keepalive.status.stopped(keepalive.reason.model)",
+            keepaliveToolState(KeepaliveView.Off("model", closedByUser = false), now, ZoneOffset.UTC, messages).description,
+        )
+        assertEquals(
+            "keepalive.status.closedByUser",
+            keepaliveToolState(KeepaliveView.Off(null, closedByUser = true), now, ZoneOffset.UTC, messages).description,
+        )
+    }
+
+    @Test
+    fun `不能开：灰色，悬停写各自的原因`() {
+        for ((block, text) in listOf(
+            KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
+            KeepaliveBlock.OtherWarmer("cache-warmer") to "keepalive.hint.otherWarmer(cache-warmer)",
+            KeepaliveBlock.NotLoaded to "keepalive.hint.notLoaded",
+            KeepaliveBlock.IdleCompaction to "keepalive.hint.idleCompaction",
+            KeepaliveBlock.NoCache to "keepalive.hint.noCache",
+        )) {
+            val state = keepaliveToolState(KeepaliveView.Blocked(block, null), now, ZoneOffset.UTC, messages)
+            assertFalse("$block 置灰", state.enabled)
+            assertEquals("$block 写原因", text, state.description)
+        }
+    }
+
+    @Test
+    fun `不能开：刚停止的另起一行写停止原因`() {
+        assertEquals(
+            "keepalive.hint.noCache\nkeepalive.status.stopped(keepalive.reason.expired)",
+            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.NoCache, "expired"), now, ZoneOffset.UTC, messages).description,
+        )
+    }
+
+    @Test
+    fun `下拉：关着时列当前档位的时长`() {
+        assertEquals(
+            keepaliveOptions(KeepaliveTier.FIVE_MINUTES).map { KeepaliveMenuItem.Start(it) },
+            keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.FIVE_MINUTES, now),
+        )
+        assertEquals(
+            keepaliveOptions(KeepaliveTier.ONE_HOUR).map { KeepaliveMenuItem.Start(it) },
+            keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.ONE_HOUR, now),
+        )
+    }
+
+    @Test
+    fun `下拉：保温中只列比剩余更长的，再加关闭`() {
+        val on = KeepaliveView.On(now.plus(Duration.ofMinutes(40)), auto = true)
+        assertEquals(
+            listOf(KeepaliveMenuItem.Extend(Duration.ofHours(1)), KeepaliveMenuItem.Extend(Duration.ofHours(2)), KeepaliveMenuItem.Off),
+            keepaliveMenuItems(on, KeepaliveTier.FIVE_MINUTES, now),
+        )
+    }
+
+    @Test
+    fun `下拉：不能开时没有选项`() {
+        assertEquals(emptyList<KeepaliveMenuItem>(), keepaliveMenuItems(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), KeepaliveTier.FIVE_MINUTES, now))
+    }
+
+    @Test
+    fun `小表悬停的状态句：保温中、停止原因、手动关过，别的情况没有`() {
+        assertEquals("keepalive.status.on(10:30)", keepaliveStatusLine(KeepaliveView.On(now.plusSeconds(1800), false), ZoneOffset.UTC, messages))
+        assertEquals("keepalive.status.stopped(keepalive.reason.relay)", keepaliveStatusLine(KeepaliveView.Off("relay", false), ZoneOffset.UTC, messages))
+        assertEquals("keepalive.status.closedByUser", keepaliveStatusLine(KeepaliveView.Off(null, true), ZoneOffset.UTC, messages))
+        assertNull(keepaliveStatusLine(KeepaliveView.Off(null, false), ZoneOffset.UTC, messages))
+        assertNull(keepaliveStatusLine(KeepaliveView.Blocked(KeepaliveBlock.NoCache, null), ZoneOffset.UTC, messages))
+    }
+
+    @Test
+    fun `编辑器按标签 id 接上保温服务：按钮、点开点关`() {
+        val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt")
+        val code = editor.compact(editor.normalized)
+        fun has(text: String) = assertTrue(text, code.contains(editor.compact(text)))
+        has("view = { keepalive.view(virtualFile.tabId, running()) }")
+        has("enable = { duration -> keepalive.enable(virtualFile.tabId, duration, running()) }")
+        has("disable = { keepalive.disable(virtualFile.tabId) }")
+        assertFalse("不再按会话 id 取保温状态", code.contains(editor.compact("keepaliveSession()")))
+    }
+
+    @Test
+    fun `启动 Claude Code 时按标签记下这次启动的情况，终端结束或关标签时删掉`() {
+        val contributor = SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveLaunchContributor.kt")
+        val code = contributor.compact(contributor.normalized)
+        assertTrue("启动时", code.contains(contributor.compact("service.launched(tabId, warmer)")))
+        assertTrue("释放时", code.contains(contributor.compact("release = { service.closed(tabId) }")))
+        val host = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalHost.kt")
+        val hostCode = host.compact(host.normalized)
+        assertTrue("关标签时释放", hostCode.contains(host.compact("launchContributions.remove(file.tabId)?.close()")))
+        assertTrue("终端结束时释放", host.bodyAfter("private fun closeTabWhenTerminated(file: AgentTerminalVirtualFile)", '{').contains("contribution?.close()"))
+    }
+
+    @Test
+    fun `会话入口把令牌对应的标签交给保温服务`() {
+        val service = SourceCode("src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt")
+        assertTrue(service.compact(service.normalized).contains(service.compact("keepaliveModReply(project, tabId, event)")))
+    }
+
+    @Test
+    fun `每秒刷新循环按标签记下档位，关掉缓存提醒时照样读`() {
+        val loop = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/PromptCacheReminder.kt")
+        val code = loop.compact(loop.normalized)
+        assertTrue(code.contains(loop.compact("keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest)")))
+        assertTrue(code.contains(loop.compact("val reading = enabled || (keepalive != null && !project.isDisposed && running())")))
+    }
+}
