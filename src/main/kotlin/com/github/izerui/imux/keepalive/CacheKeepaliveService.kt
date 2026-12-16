@@ -142,6 +142,10 @@ internal fun idleKeepaliveReply(): JsonObject = KeepaliveReply(null, false).toJs
 /**
  * imux 会话入口收到 mod 的报告（[tabId] 是令牌对应的标签）。报到和每轮结束时在后台线程读一次空闲压缩设置；
  * 会话换了或还没读到档位时，按「工程目录 + 会话 id」直接读会话记录，找不到再查会话列表。状态都在内存里，不上界面线程。
+ *
+ * 这条通道只接 Claude Code 里的保温 mod（`--plugin-dir` 加载，见 [CacheKeepaliveLaunchContributor]）：会话 id 是它报的，
+ * 记录目录、空闲压缩设置都是 Claude 的。`supportsCacheKeepalive` 只决定哪家有保温按钮、启动时带不带 mod；别家要保温得另做
+ * 报告通道并在这里按家分派，不是打开开关就能走这条路。会话列表里查到的记录按它自己那家的格式读，读法与文件格式始终对得上。
  */
 internal suspend fun keepaliveModReply(project: Project, tabId: String, json: JsonObject): JsonObject {
     val service = CacheKeepaliveService.getInstance(project)
@@ -155,10 +159,12 @@ internal suspend fun keepaliveModReply(project: Project, tabId: String, json: Js
     }
     val tier = if (sessionId != null && (type == "turn" || type == "ask") && service.needsTier(tabId, sessionId)) {
         withContext(Dispatchers.IO) {
-            val transcript = claudeTranscriptOf(com.github.izerui.imux.session.AgentHomes.current().claude, project.basePath, sessionId)
+            // 记录连同它的格式一起取：Claude 目录里直接找到的按 Claude 读，会话列表里查到的按那份记录所属的那家读。
+            val record = claudeTranscriptOf(com.github.izerui.imux.session.AgentHomes.current().claude, project.basePath, sessionId)
+                ?.let { AgentType.CLAUDE to it }
                 ?: com.github.izerui.imux.monitor.SessionMonitor.getInstance(project).model.sessionOf(sessionId)
-                    ?.takeIf { it.agentType.supportsCacheKeepalive }?.filePath
-            transcript?.let { keepaliveTierOf(com.github.izerui.imux.session.readPromptCacheEstimate(AgentType.CLAUDE, it)) }
+                    ?.takeIf { it.agentType.supportsCacheKeepalive }?.let { it.agentType to it.filePath }
+            record?.let { (agent, path) -> keepaliveTierOf(com.github.izerui.imux.session.readPromptCacheEstimate(agent, path)) }
         }
     } else null
     val event = parseKeepaliveEvent(json, tier) ?: return idleKeepaliveReply()
