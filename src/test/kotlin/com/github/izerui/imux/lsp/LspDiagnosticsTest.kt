@@ -48,14 +48,14 @@ class LspDiagnosticsTest {
     private fun LspReport.of(type: AgentType) = cliReports.single { it.agentType == type }
 
     @Test
-    fun `Claude、Pi、Codex 各产出一份报告，freehand 接入代码智能前不出现`() {
+    fun `每个 CLI 各产出一份报告`() {
         val report = diagnostics().run()
 
-        assertEquals(3, report.cliReports.size)
+        assertEquals(4, report.cliReports.size)
         report.of(AgentType.CLAUDE)
         report.of(AgentType.PI)
         report.of(AgentType.CODEX)
-        assertTrue("freehand 的代码智能还没接入，体检页不显示它", report.cliReports.none { it.agentType == AgentType.FREEHAND })
+        report.of(AgentType.FREEHAND)
     }
 
     @Test

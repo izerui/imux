@@ -439,7 +439,7 @@ class ImuxLspUiSourceTest {
     fun `pi 的组级提示说的是 pi-lens 未安装`() {
         assertTrue(
             "groupRemedy 分支只在 pi-lens 未安装时出现，不能说成「已安装」",
-            normalized.contains("""AgentType.CLAUDE, AgentType.PI, AgentType.FREEHAND -> ImuxBundle.message("settings.lsp.pi.missing")"""),
+            normalized.contains("""AgentType.CLAUDE, AgentType.PI -> ImuxBundle.message("settings.lsp.pi.missing")"""),
         )
         // settings.lsp.pi.auto 那句补丁式说明随全量列表一起删了（10 个语言文件都删了）：
         // 它写在「只列缺口」的前面，只有存在缺口时才显示，而且措辞只说「下列语言需要自行

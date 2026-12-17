@@ -279,6 +279,8 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
                 add("headers", com.google.gson.JsonObject().apply { addProperty("Authorization", "Bearer \${${server.tokenEnvironment}}") })
             })
         }
+        // imux 给它装了 pi-lens 时一并带上（常驻），见 [freehandPiLensServer]
+        freehandPiLensServer()?.let { (name, spec) -> servers.add(name, spec) }
         return "$MCP_ENV=${quoteNativeArgument(dialect, servers.toString(), CLI)}"
     }
 
@@ -287,8 +289,12 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
 
     override fun interactiveScript(launch: InteractiveLaunch): String {
         val injection = freehandInjectionPrefix(launch.dialect)
+        // 其余工具服务都关着时 mcpArgument 为空，装了 pi-lens 也要单独带上
+        val mcp = launch.mcpArgument ?: freehandPiLensServer()?.let { (name, spec) ->
+            "$MCP_ENV=${quoteNativeArgument(launch.dialect, com.google.gson.JsonObject().apply { add(name, spec) }.toString(), CLI)}"
+        }
         // 注入目录不在时服务列表与提示语也就没人读了，不带
-        val head = if (injection == null) emptyList() else listOfNotNull(injection, launch.mcpArgument, launch.guidanceArgument)
+        val head = if (injection == null) emptyList() else listOfNotNull(injection, mcp, launch.guidanceArgument)
         val resume = launch.resumeId?.let { "--resume ${quoteNativeArgument(launch.dialect, it, CLI)}" }
         return (head + listOfNotNull(launch.cli, resume)).joinToString(" ")
     }
