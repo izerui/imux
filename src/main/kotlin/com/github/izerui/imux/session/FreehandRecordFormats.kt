@@ -66,9 +66,20 @@ internal object FreehandConversationFormat : ConversationRecordFormat {
 }
 
 /**
+ * bash 命令里的 MCP 调用：freehand 告诉模型用 `<调用命令> mcp call <服务> <工具> '<JSON 参数>'` 调工具（`mcp.note`），
+ * 调用命令是 `freehand`、`python -m freehand` 或 imux 换成的那一条，都以 ` mcp call ` 接服务名与工具名。
+ * [args] 是 tool_call 记的参数（JSON 文本，`command` 是命令）；认不出返回空。只列出工具（`mcp tools …`）的不算调用。
+ */
+internal fun freehandMcpCalls(args: String?): List<Pair<String, String>> {
+    val command = args?.let { runCatching { JsonParser.parseString(it).asJsonObject }.getOrNull() }?.text("command") ?: return emptyList()
+    return MCP_CALL.findAll(command).map { it.groupValues[1].trim('\'', '"') to it.groupValues[2].trim('\'', '"') }.toList()
+}
+
+private val MCP_CALL = Regex("""\bmcp\s+call\s+(['"]?[\w.-]+['"]?)\s+(['"]?[\w.-]+['"]?)""")
+
+/**
  * 用量：每条 `model_call` 是一次请求，「最近一次请求」占的上下文是它的输入（已含缓存部分）；窗口取会话自己的配置。
- * 工具调用按 `tool_call` 的工具名计。freehand 调 MCP 工具是在 bash 里执行 `<调用脚本> mcp tools/call …`，按服务统计 MCP 调用次数
- * 要从命令文本里解析，这里先不做，MCP 调用记在 bash 名下。
+ * 工具调用按 `tool_call` 的工具名计；在 bash 里调的 MCP 工具从命令里认出服务与工具名，按服务汇总（见 [freehandMcpCalls]）。
  */
 internal object FreehandUsageFormat : UsageFormat {
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
@@ -84,7 +95,11 @@ internal object FreehandUsageFormat : UsageFormat {
             "user" -> row.text("text")?.takeIf { it.startsWith("<context>") }?.let { acceptSkills(it, acc) }
             "tool_call" -> {
                 val name = row.text("tool")?.takeIf(String::isNotBlank) ?: return
-                acc.countCall(JsonObject().apply { addProperty("name", name) }, false, "id", mcpNamespace = false, skillTool = null)
+                // 调 MCP 工具是在 bash 里跑 `<调用命令> mcp call <服务> <工具> '<参数>'`（它给模型的说明就是这个写法）：
+                // 认出来的按「服务的工具」记（与另外三家同一种名字，按服务汇总），不再记在 bash 名下；一条命令里调了几个就记几个
+                val mcpCalls = if (name == "bash") freehandMcpCalls(row.text("args")) else emptyList()
+                val names = mcpCalls.map { (server, tool) -> "mcp__${server}__$tool" }.ifEmpty { listOf(name) }
+                names.forEach { acc.countCall(JsonObject().apply { addProperty("name", it) }, false, "id", mcpNamespace = false, skillTool = null) }
             }
             "model_call" -> {
                 val input = row.long("input_tokens")

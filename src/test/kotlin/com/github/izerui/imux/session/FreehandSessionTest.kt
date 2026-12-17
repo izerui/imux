@@ -169,4 +169,18 @@ class FreehandSessionTest {
         val none = sessionUsage(AgentType.FREEHAND, sequenceOf("""{"ts": 1.0, "turn": 0, "kind": "user", "text": "<context>\\n<environment>x</environment>\\n</context>\\n\\n你好"}"""))
         assertTrue(none.skillsReported && none.skills.isEmpty())
     }
+
+    @Test
+    fun `在 bash 里调的 MCP 工具按服务统计，列工具和普通命令仍算 bash`() {
+        fun call(command: String) = """{"ts": 1.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": ${com.google.gson.JsonPrimitive(com.google.gson.JsonObject().apply { addProperty("command", command) }.toString())}}"""
+        val usage = sessionUsage(AgentType.FREEHAND, sequenceOf(
+            call("env PYTHONPATH=/p /x/python3 -m freehand mcp call idea get_project_modules '{}'"),
+            call("freehand mcp call imux_session get_pair_status '{}' && freehand mcp call idea get_file_problems '{\"filePath\": \"a\"}'"),
+            call("freehand mcp tools idea"),
+            call("ls -la"),
+        ))
+        assertEquals(mapOf("idea" to 2, "imux_session" to 1), usage.mcpCalls)
+        assertEquals(1, usage.toolCalls?.get("mcp__idea__get_project_modules"))
+        assertEquals("列工具与普通命令", 2, usage.toolCalls?.get("bash"))
+    }
 }
