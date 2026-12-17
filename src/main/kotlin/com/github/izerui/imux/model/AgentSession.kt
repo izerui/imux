@@ -146,7 +146,7 @@ enum class AgentType(
         "Freehand",
         "freehand",
         "Microsoft",
-        // 输入行在普通显示模式下也随输出重绘，先按要覆盖层处理（与 Codex、Pi 一样），imux 标签里的中文输入待实测
+        // 输入行在普通显示模式下也随输出重绘，与 Codex、Pi 一样画在覆盖层上（用户在 imux 标签里实测中文输入正常）
         needsImeCompositionOverlay = true,
         supportsCacheKeepalive = false,
         hasReviewMenu = false,
