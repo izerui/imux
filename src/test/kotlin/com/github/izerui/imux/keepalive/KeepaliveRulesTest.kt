@@ -259,11 +259,14 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `保温中档位变成 5 分钟档：截止时间立刻收到现在起 2 小时以内`() {
-        val on = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
-        assertEquals(at(10).plus(Duration.ofHours(5)), on.until)
-        val shrunk = keepaliveSettle(on.withTier(five, at(20), transcriptSession = "s"), hourEnv, at(30))
-        assertEquals(at(30).plus(Duration.ofHours(2)), shrunk.until)
+    fun `改小设置里的默认时长：正在倒计时的这一轮不受影响，下一轮结束起按新时长`() {
+        val sixty = env.copy(auto = Duration.ofMinutes(60))
+        val on = ready.onEvent(KeepaliveEvent.Turn("s", at(0), five), sixty, at(1))
+        assertEquals(at(1).plus(Duration.ofMinutes(60)), on.until)
+        val fifteen = env.copy(auto = Duration.ofMinutes(15))
+        assertEquals("这一轮照原来的截止", at(1).plus(Duration.ofMinutes(60)), keepaliveSettle(on.copy(last = at(290)), fifteen, at(300)).until)
+        val next = on.copy(last = at(290)).onEvent(KeepaliveEvent.Turn("s", at(400), five), fifteen, at(401))
+        assertEquals("下一轮结束起按 15 分钟", at(401).plus(Duration.ofMinutes(15)), next.until)
     }
 
     @Test

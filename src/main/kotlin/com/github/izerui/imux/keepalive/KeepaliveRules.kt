@@ -135,18 +135,17 @@ private fun KeepaliveBlock.persistent(): Boolean =
 
 /**
  * 按时间和条件收尾：到截止（闲置太久，暂停到下一轮）、没有保温时长了（设置里关掉了默认值而会话没选过，或档位变得比时长还长）、
- * 缓存过期、变得不能开，都关掉。档位变小、时长被上限收短时，截止时间最多到「现在 + 收短后的时长」。每次读写状态前先调用。
+ * 缓存过期、变得不能开，都关掉。正在倒计时的截止时间不在这里改：时长变了（改设置里的默认值、档位变了）从下一轮结束起按新的算。
+ * 每次读写状态前先调用。
  */
 internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val until = tab.until ?: return tab
     val block = keepaliveBlock(tab, env, now)
-    val span = keepaliveSpan(tab, env)
     return when {
         !now.isBefore(until) -> tab.off(null)
-        span == null -> tab.off(null)
+        keepaliveSpan(tab, env) == null -> tab.off(null)
         block == KeepaliveBlock.NoCache && tab.last != null -> tab.off("expired")
         block != null -> tab.off(null)
-        until.isAfter(now.plus(span)) -> tab.copy(until = now.plus(span))
         else -> tab
     }
 }
