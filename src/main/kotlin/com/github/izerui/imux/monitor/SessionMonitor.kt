@@ -367,7 +367,8 @@ class SessionMonitor(
                     if (host.openTabsByTabId()[report.tabId] != report.sessionId) return@launch
                     val reason = report.stopReason ?: return@launch
                     val messageId = report.messageId ?: return@launch
-                    host.turnWatcher().reportPiSettled(report.sessionId, reason, messageId)
+                    com.github.izerui.imux.turn.PiTurnSource.settlement(reason, messageId)
+                        ?.let { host.turnWatcher().reportSettled(report.sessionId, it) }
                     checkCompletedTurns()
                 }
 

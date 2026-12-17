@@ -535,7 +535,7 @@ class TurnWatcherTest {
         assertTrue(watcher.poll().isEmpty())
         assertEquals(setOf("p1"), watcher.workingIds(AgentType.PI))
 
-        watcher.reportPiSettled("p1", PiStopReason.ERROR, "a2")
+        watcher.reportSettled("p1", PiTurnSource.settlement(PiStopReason.ERROR, "a2")!!)
 
         assertEquals(listOf("p1"), watcher.poll())
         assertEquals("a2", watcher.settledFailureMessageId("p1"))
@@ -551,7 +551,7 @@ class TurnWatcherTest {
         file.append(piUser)
         file.append(piError)
         watcher.poll()
-        watcher.reportPiSettled("p1", PiStopReason.ERROR, "a2")
+        watcher.reportSettled("p1", PiTurnSource.settlement(PiStopReason.ERROR, "a2")!!)
         file.append(
             """{"type":"message","id":"u2","timestamp":"2026-08-13T08:04:00.000Z","message":{"role":"user","content":"继续"}}""",
         )

@@ -1,8 +1,6 @@
 package com.github.izerui.imux.turn
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.session.JsonLineScanner
-import com.github.izerui.imux.session.PiStopReason
 import com.github.izerui.imux.session.scanTail
 import com.intellij.openapi.diagnostic.logger
 import java.nio.ByteBuffer
@@ -25,11 +23,13 @@ import java.util.concurrent.ConcurrentHashMap
  * codex 与 pi 没有等价的运行态文件（codex 那个运行态 sqlite 只答「这个 pid 在写哪个
  * 会话」，不答「在不在跑」），只能从会话文件的轮次信号推断
  * （codex 是 `task_started` / `task_complete`，pi 是 assistant 消息的 `stopReason`），
- * 因此这里保留。[TurnSignalParser] 的 claude 分支不再被生产链路调用，但作为纯函数保留：
+ * 因此这里保留。Claude 的那份轮次来源不再被生产链路调用，但作为纯函数保留：
  * 它是按 8535 条真实记录调出来的，将来 claude 若不再写运行态文件可以直接启用。
  *
- * 增量读取：每个会话记住已读到的字节偏移，每轮只读新追加的部分。
- * 会话文件的单行可达数 MB，全量重读不可接受。
+ * 各家盯哪些文件、读到什么算开始和结束，由各家登记的 [TurnSource] 决定；这里只做共用的事，不认是哪一家。
+ *
+ * 增量读取：追加写的文件每个记住已读到的字节偏移，每轮只读新追加的部分（会话文件的单行可达数 MB，全量重读不可接受）；
+ * 整份改写的文件（[TurnFile.rewritten]）变了才整份重读。
  *
  * 开始监控时偏移直接设到文件末尾——只关心「开始监控之后」的跃迁，
  * 历史内容不参与**提醒**判定。这也是插件启动后历史会话不会被误标的原因。
@@ -39,18 +39,28 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class TurnWatcher(
     private val clock: () -> Instant = { Instant.now() },
+    /** 各家的轮次来源；测试换成自造的来源，验证多文件、整份改写这些各家可能用到的读法。 */
+    private val sourceOf: (AgentType, Path) -> TurnSource = TurnSource::forAgent,
 ) {
+    /** 一个被盯的文件读到了哪里。 */
+    private class FileCursor(
+        val file: TurnFile,
+        /** 追加读：已读到的字节偏移。 */
+        var offset: Long,
+        /** 追加读：上一拍看到文件末尾有一段没换行的半行时的文件大小；没有半行时为 -1。 */
+        var pendingTailSize: Long = -1,
+        /** 整读：上次读时的大小与修改时间；文件不存在时为 null。 */
+        var stamp: String? = null,
+    )
+
     private class Entry(
         val agentType: AgentType,
-        val file: Path,
-        var offset: Long,
+        val source: TurnSource,
+        val cursors: List<FileCursor>,
         /** 后台轮询线程写，EDT 渲染时读，故必须 volatile。 */
         @Volatile var state: TurnState,
         /** 本轮开始执行的时刻；不在执行中时为 null。 */
         @Volatile var workingSince: Instant? = null,
-        var lastPiMessageId: String? = null,
-        /** 上一拍看到文件末尾有一段没换行的半行时的文件大小；没有半行时为 -1。 */
-        var pendingTailSize: Long = -1,
     )
 
     /** 最近一次完成的耗时，供提醒展示。 */
@@ -63,8 +73,8 @@ class TurnWatcher(
      */
     private val entries = ConcurrentHashMap<String, Entry>()
 
-    /** pi 最终失败的明确终态；等文件里的 error / length 先把状态推进到 WORKING 后再收口。 */
-    private val piSettled = ConcurrentHashMap<String, PiSettlement>()
+    /** 文件之外报来的最终失败收口（Pi 扩展的上报）；等文件里的信号先把状态推进到执行中后，由这家的来源判断能不能收。 */
+    private val settlements = ConcurrentHashMap<String, TurnSettlement>()
     private val settledFailures = ConcurrentHashMap<String, String>()
     private val progressTransitions = ConcurrentHashMap<String, List<TurnTransition>>()
 
@@ -85,20 +95,18 @@ class TurnWatcher(
     ) {
         if (agentType.hasRuntimeStatusFile) return
         if (entries.containsKey(sessionId)) return
-        val initial =
-            if (inferInitialState) {
-                initialStateOf(agentType, file)
-            } else {
-                InitialState(TurnState.IDLE, null)
-            }
+        val source = sourceOf(agentType, file)
+        val initial = if (inferInitialState) initialStateOf(source, file) else TurnState.IDLE
         entries[sessionId] =
             Entry(
                 agentType = agentType,
-                file = file,
-                offset = currentSize(file),
+                source = source,
+                // 监控从此刻起：追加读的文件偏移设到末尾，整读的文件记下当前的样子，之前的内容都不算新内容
+                cursors = source.files.map { f ->
+                    if (f.rewritten) FileCursor(f, offset = 0, stamp = stampOf(f.path)) else FileCursor(f, offset = currentSize(f.path))
+                },
                 // workingSince 保持 null：起点在观察窗口之外，报一个从此刻算起的耗时是错的
-                state = initial.state,
-                lastPiMessageId = initial.lastPiMessageId,
+                state = initial,
             )
     }
 
@@ -115,40 +123,27 @@ class TurnWatcher(
      * 到了文件头仍找不到，说明这个文件里就没有轮次信号，按空闲处理。
      */
     private fun initialStateOf(
-        agentType: AgentType,
+        source: TurnSource,
         file: Path,
-    ): InitialState =
-        scanTail(file) { lines ->
-            val result = TurnSignalParser.parse(agentType, TurnState.IDLE, lines)
-            if (result.transitions.isEmpty()) {
-                null
-            } else {
-                InitialState(result.state, lastPiMessageId(lines))
-            }
-        } ?: InitialState(TurnState.IDLE, null)
+    ): TurnState = scanTail(file) { lines -> source.initialState(lines) } ?: TurnState.IDLE
 
     fun unwatch(sessionId: String) {
         entries.remove(sessionId)
         durations.remove(sessionId)
-        piSettled.remove(sessionId)
+        settlements.remove(sessionId)
         settledFailures.remove(sessionId)
         progressTransitions.remove(sessionId)
     }
 
     /**
-     * pi 已确认自动重试、压缩重试和后续消息全部结束。
-     *
-     * 正常 stop 仍由会话文件直接判定；这里只接管会被自动恢复的 error / length，
-     * 因而不会与文件信号重复提醒。
+     * 文件之外的渠道确认这一轮最终失败（Pi：自动重试、压缩重试和后续消息全部结束，见 [PiTurnSource.settlement]）。
+     * 下一次 [poll] 时，这一轮还在执行中、且这家的来源认这个收口，才算结束；正常结束仍由会话文件直接判定，不会重复提醒。
      */
-    fun reportPiSettled(
+    fun reportSettled(
         sessionId: String,
-        stopReason: PiStopReason,
-        messageId: String,
+        settlement: TurnSettlement,
     ) {
-        if (stopReason == PiStopReason.ERROR || stopReason == PiStopReason.LENGTH) {
-            piSettled[sessionId] = PiSettlement(stopReason, messageId)
-        }
+        settlements[sessionId] = settlement
     }
 
     /** 该会话最近一轮跑了多久；未观察到完整的一轮时为 null。 */
@@ -194,7 +189,7 @@ class TurnWatcher(
         val completed = mutableListOf<String>()
         for ((sessionId, entry) in entries) {
             val fileEvent = advance(sessionId, entry)
-            val settledEvent = applyPiSettled(sessionId, entry)
+            val settledEvent = applySettled(sessionId, entry)
             if (fileEvent == TurnEvent.COMPLETED || settledEvent == TurnEvent.COMPLETED) {
                 completed += sessionId
             } else if (fileEvent == TurnEvent.ABORTED && entry.state == TurnState.IDLE) {
@@ -204,14 +199,14 @@ class TurnWatcher(
         return completed
     }
 
-    private fun applyPiSettled(
+    private fun applySettled(
         sessionId: String,
         entry: Entry,
     ): TurnEvent {
-        if (!entry.agentType.hasSessionReportChannel || entry.state != TurnState.WORKING) return TurnEvent.NONE
-        val settled = piSettled[sessionId] ?: return TurnEvent.NONE
-        if (entry.lastPiMessageId != settled.messageId) return TurnEvent.NONE
-        piSettled.remove(sessionId, settled)
+        if (entry.state != TurnState.WORKING) return TurnEvent.NONE
+        val settled = settlements[sessionId] ?: return TurnEvent.NONE
+        if (!entry.source.settles(settled)) return TurnEvent.NONE
+        settlements.remove(sessionId, settled)
         settledFailures[sessionId] = settled.messageId
         progressTransitions[sessionId] = progressTransitions(sessionId) +
             TurnTransition(TurnState.WORKING, TurnState.IDLE, TurnEvent.COMPLETED, clock().toEpochMilli())
@@ -228,39 +223,43 @@ class TurnWatcher(
         entry: Entry,
     ): TurnEvent =
         runCatching {
-            val size = currentSize(entry.file)
-
-            // 文件被截断或重建：重置到末尾、回到空闲，不产出事件
-            if (size < entry.offset) {
-                entry.offset = size
-                entry.state = TurnState.IDLE
-                entry.workingSince = null
-                entry.pendingTailSize = -1
-                return@runCatching TurnEvent.NONE
-            }
-            if (size == entry.offset) return@runCatching TurnEvent.NONE
-
-            // 只解析到最后一个换行符：CLI 写一行可能分几次落盘，写到一半的行前后两半都解析不出来，
-            // 恰好是完成信号时会一直显示执行中。末尾那段半行留到下一拍；它连着两拍都不再增长，
-            // 说明这一行就是没有换行符的最后一行，照常解析。按字节切，不会把多字节字符切成乱码。
-            val bytes = readRange(entry.file, entry.offset, size)
-            val lastNewline = bytes.lastIndexOf('\n'.code.toByte())
-            val consumed =
-                when {
-                    lastNewline == bytes.size - 1 || size == entry.pendingTailSize -> bytes.size
-                    else -> lastNewline + 1
+            val inputs = mutableListOf<TurnInput>()
+            for (cursor in entry.cursors) {
+                if (cursor.file.rewritten) {
+                    readRewritten(cursor)?.let { inputs += it }
+                    continue
                 }
-            entry.pendingTailSize = if (consumed < bytes.size) size else -1
-            if (consumed == 0) return@runCatching TurnEvent.NONE
-            entry.offset += consumed
-            val appended = String(bytes, 0, consumed, Charsets.UTF_8)
+                val size = currentSize(cursor.file.path)
 
-            val lines = appended.lines()
-            val result = TurnSignalParser.parse(entry.agentType, entry.state, lines)
-            progressTransitions[sessionId] = result.transitions
-            if (entry.agentType.hasSessionReportChannel) {
-                lastPiMessageId(lines)?.let { entry.lastPiMessageId = it }
+                // 文件被截断或重建：重置到末尾、回到空闲，不产出事件
+                if (size < cursor.offset) {
+                    cursor.offset = size
+                    cursor.pendingTailSize = -1
+                    entry.state = TurnState.IDLE
+                    entry.workingSince = null
+                    return@runCatching TurnEvent.NONE
+                }
+                if (size == cursor.offset) continue
+
+                // 只解析到最后一个换行符：CLI 写一行可能分几次落盘，写到一半的行前后两半都解析不出来，
+                // 恰好是完成信号时会一直显示执行中。末尾那段半行留到下一拍；它连着两拍都不再增长，
+                // 说明这一行就是没有换行符的最后一行，照常解析。按字节切，不会把多字节字符切成乱码。
+                val bytes = readRange(cursor.file.path, cursor.offset, size)
+                val lastNewline = bytes.lastIndexOf('\n'.code.toByte())
+                val consumed =
+                    when {
+                        lastNewline == bytes.size - 1 || size == cursor.pendingTailSize -> bytes.size
+                        else -> lastNewline + 1
+                    }
+                cursor.pendingTailSize = if (consumed < bytes.size) size else -1
+                if (consumed == 0) continue
+                cursor.offset += consumed
+                inputs += TurnInput.Appended(cursor.file, String(bytes, 0, consumed, Charsets.UTF_8).lines())
             }
+            if (inputs.isEmpty()) return@runCatching TurnEvent.NONE
+
+            val result = entry.source.parse(entry.state, inputs)
+            progressTransitions[sessionId] = result.transitions
             val observedAt = clock()
             var startedInThisBatch = false
 
@@ -289,10 +288,29 @@ class TurnWatcher(
 
             entry.state = result.state
             result.event
-        }.getOrElse {
-            LOG.warn("轮次监控读取失败：${entry.file}", it)
+        }.getOrElse { error ->
+            LOG.warn("轮次监控读取失败：${entry.cursors.joinToString { it.file.path.toString() }}", error)
             TurnEvent.NONE
         }
+
+    /** 整份改写的文件：大小或修改时间变了才重读，返回改写后的全文；没变、不存在或读不了返回 null。 */
+    private fun readRewritten(cursor: FileCursor): TurnInput? {
+        val stamp = stampOf(cursor.file.path)
+        if (stamp == cursor.stamp) return null
+        if (stamp == null) {
+            cursor.stamp = null
+            return null
+        }
+        // 读成功才记下：读的那一刻正被改写或删掉时，下一拍再读
+        val text = runCatching { Files.readString(cursor.file.path) }.getOrNull() ?: return null
+        cursor.stamp = stamp
+        return TurnInput.Rewritten(cursor.file, text)
+    }
+
+    private fun stampOf(file: Path): String? =
+        runCatching {
+            if (!Files.isRegularFile(file)) null else "${Files.size(file)}:${Files.getLastModifiedTime(file).toMillis()}"
+        }.getOrNull()
 
     private fun currentSize(file: Path): Long = if (Files.isRegularFile(file)) Files.size(file) else 0L
 
@@ -308,30 +326,7 @@ class TurnWatcher(
             buffer.array().copyOf(buffer.position())
         }
 
-    private fun lastPiMessageId(lines: List<String>): String? =
-        lines
-            .asReversed()
-            .firstNotNullOfOrNull { line ->
-                if (JsonLineScanner.topLevelStringValue(line, "type") != PI_MESSAGE) return@firstNotNullOfOrNull null
-                val role = JsonLineScanner.objectStringValue(line, "message", "role")
-                if (role != PI_USER && role != PI_ASSISTANT) return@firstNotNullOfOrNull null
-                JsonLineScanner.topLevelStringValue(line, "id")
-            }
-
-    private data class InitialState(
-        val state: TurnState,
-        val lastPiMessageId: String?,
-    )
-
-    private data class PiSettlement(
-        val reason: PiStopReason,
-        val messageId: String,
-    )
-
     private companion object {
         val LOG = logger<TurnWatcher>()
-        const val PI_MESSAGE = "message"
-        const val PI_USER = "user"
-        const val PI_ASSISTANT = "assistant"
     }
 }

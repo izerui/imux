@@ -6,11 +6,17 @@ import org.junit.Test
 
 class TurnSignalParserTest {
 
+    /** 经各家登记的轮次来源解析，与监控实际走的是同一条路。 */
+    private fun parse(agent: AgentType, previous: TurnState, lines: List<String>): TurnParseResult {
+        val source = TurnSource.forAgent(agent, java.nio.file.Path.of("record.jsonl"))
+        return source.parse(previous, listOf(TurnInput.Appended(source.files.first(), lines)))
+    }
+
     private fun claude(previous: TurnState, vararg lines: String) =
-        TurnSignalParser.parse(AgentType.CLAUDE, previous, lines.toList())
+        parse(AgentType.CLAUDE, previous, lines.toList())
 
     private fun codex(previous: TurnState, vararg lines: String) =
-        TurnSignalParser.parse(AgentType.CODEX, previous, lines.toList())
+        parse(AgentType.CODEX, previous, lines.toList())
 
     private fun assistant(stopReason: String?) =
         """{"type":"assistant","message":{"role":"assistant","stop_reason":${
@@ -24,7 +30,7 @@ class TurnSignalParserTest {
     private val aborted = """{"type":"event_msg","payload":{"type":"turn_aborted"}}"""
 
     private fun pi(previous: TurnState, vararg lines: String) =
-        TurnSignalParser.parse(AgentType.PI, previous, lines.toList())
+        parse(AgentType.PI, previous, lines.toList())
 
     private fun piAssistant(stopReason: String) =
         """{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-13T08:03:21.444Z","message":{"role":"assistant","content":[{"type":"text","text":"回复"}],"stopReason":"$stopReason"}}"""
