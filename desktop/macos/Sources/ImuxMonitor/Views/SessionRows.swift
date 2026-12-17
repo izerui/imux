@@ -6,6 +6,7 @@ func agentDisplayName(_ agent: String) -> String {
     case "claude": return "Claude Code"
     case "codex": return "Codex"
     case "pi": return "Pi"
+    case "freehand": return "Freehand"
     default: return agent
     }
 }
