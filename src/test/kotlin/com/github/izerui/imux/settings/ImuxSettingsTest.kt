@@ -255,4 +255,17 @@ class ImuxSettingsTest {
         }
         assertEquals(AgentType.entries, settings.enabledAgentTypes)
     }
+
+    /** 读和写各走一处的话，新加的智能体会读得到、存不住；这里每家单独启用一次，读回来、并经存档再读一次。 */
+    @Test
+    fun `每个智能体单独启用都能存住`() {
+        AgentType.entries.forEach { agent ->
+            val settings = ImuxSettings()
+            settings.setEnabledAgentTypes(setOf(agent))
+            assertEquals(agent.name, listOf(agent), settings.enabledAgentTypes)
+
+            val restored = ImuxSettings().apply { loadState(settings.state) }
+            assertEquals("${agent.name} 存档后", listOf(agent), restored.enabledAgentTypes)
+        }
+    }
 }

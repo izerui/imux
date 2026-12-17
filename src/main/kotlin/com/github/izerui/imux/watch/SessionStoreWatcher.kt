@@ -27,21 +27,12 @@ import java.util.concurrent.atomic.AtomicReference
  * 3. 依赖 fsnotifier，Linux 上受 inotify 数量上限约束，超限时静默收不到事件，比轮询更难察觉。
  */
 class SessionStoreWatcher(
-    private val claudeHome: Path,
-    private val codexHome: Path,
     /**
-     * 每轮重新求值：超长路径的目录名带哈希，Claude 建出目录之前只能猜，
-     * 建出之后才能在磁盘上认出来，见 ClaudeSessionReader.projectDirName。
+     * 要盯的目录，每轮按当天日期重新求值：目录名可能随磁盘状态或设置变（Claude 超长路径的目录建出来之前只能猜，
+     * Pi 的会话目录可来自设置），各家规则见 `AgentSessionStore.watchedDirs`。
+     * 指定了 Pi 会话目录时那是所有项目共用的平铺目录，别的项目写会话也会触发 [onChange]；多一次重扫而已，结果由读取时按 cwd 过滤。
      */
-    private val claudeProjectDirName: () -> String,
-    /**
-     * 本项目的 pi 会话目录，见 PiSessionReader.sessionDir。
-     *
-     * 每轮重新求值：目录可能来自 pi 设置里的 `sessionDir`，用户改了设置要能跟上。
-     * 指定了会话目录时这是所有项目共用的平铺目录，别的项目写会话也会触发 [onChange]。
-     * 多一次重扫而已，结果由 reader 按 cwd 过滤。
-     */
-    private val piSessionDir: () -> Path,
+    private val dirsOf: (LocalDate) -> List<Path>,
     private val onChange: () -> Unit,
     /**
      * 刷新运行状态，与会话文件是否变化无关。
@@ -65,7 +56,7 @@ class SessionStoreWatcher(
     private val slowEveryTicks: Int = DEFAULT_SLOW_EVERY_TICKS,
     /**
      * 目录之外还要单独盯的会话文件，每轮重新求值：开着标签的 codex 会话。`codex resume` 往原来的
-     * rollout 文件里追加，几天前的日期目录不在 [watchedDirs] 里，不单独盯的话续聊旧会话时列表停住。
+     * rollout 文件里追加，几天前的日期目录不在要盯的目录里，不单独盯的话续聊旧会话时列表停住。
      */
     private val watchedFiles: () -> List<Path> = { emptyList() },
 ) : Disposable {
@@ -138,19 +129,7 @@ class SessionStoreWatcher(
             .joinToString("|")
     }
 
-    fun watchedDirs(): List<Path> {
-        val day = today()
-        val codexSessions = codexHome.resolve("sessions")
-        return listOf(
-            claudeHome.resolve("projects").resolve(claudeProjectDirName()),
-            codexSessions.resolve(datePath(day)),
-            codexSessions.resolve(datePath(day.minusDays(1))),
-            // pi 与 claude 一样按 cwd 分目录，一个项目一个目录，不必按日期回看
-            piSessionDir(),
-        )
-    }
-
-    private fun datePath(date: LocalDate): String = "%04d/%02d/%02d".format(date.year, date.monthValue, date.dayOfMonth)
+    fun watchedDirs(): List<Path> = dirsOf(today())
 
     override fun dispose() {
         future?.cancel(false)

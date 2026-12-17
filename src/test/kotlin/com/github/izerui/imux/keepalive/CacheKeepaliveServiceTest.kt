@@ -1,6 +1,7 @@
 package com.github.izerui.imux.keepalive
 
 import com.github.izerui.imux.SourceCode
+import com.github.izerui.imux.model.AgentType
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
@@ -23,8 +24,8 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `每个标签各记各的`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", null, t0)
-        service.launched("b", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        service.launched("b", AgentType.CLAUDE, null, t0)
         service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
         service.onMod("a", turn(), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
@@ -35,22 +36,22 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `启动时记下这次有没有别的保温插件；终端结束或关标签时这个标签的状态删掉`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", "cache-warmer", t0)
+        service.launched("a", AgentType.CLAUDE, "cache-warmer", t0)
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.OtherWarmer("cache-warmer"), null), service.view("a", running = true, now = t0))
         service.closed("a")
         assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = t0))
     }
 
     @Test
-    fun `空闲压缩按工程记：读到一次，每个标签都按它判断`() {
+    fun `空闲压缩按工程、按智能体记：读到一次，这家的每个标签都按它判断`() {
         val service = CacheKeepaliveService { null }
         for (tab in listOf("b", "c")) {
-            service.launched(tab, null, t0)
+            service.launched(tab, AgentType.CLAUDE, null, t0)
             service.onMod(tab, event("""{"event":"hello","sessionId":"$tab"}"""), at(1))
             service.onMod(tab, parseKeepaliveEvent(json("""{"event":"turn","sessionId":"$tab","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
             assertEquals(tab, KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view(tab, running = true, now = at(3)))
         }
-        service.setIdleCompaction(false)
+        service.setIdleCompaction(AgentType.CLAUDE, false)
         assertEquals("b", KeepaliveView.Off(null, false), service.view("b", running = true, now = at(3)))
         assertEquals("c", KeepaliveView.Off(null, false), service.view("c", running = true, now = at(3)))
     }
@@ -59,7 +60,7 @@ class CacheKeepaliveServiceTest {
     fun `默认保温时长取自设置，设置关掉后按默认值保温的立即关掉`() {
         var auto: Duration? = Duration.ofMinutes(30)
         val service = CacheKeepaliveService { auto }
-        service.launched("a", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
         service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
         service.onMod("a", turn(atSeconds = 1), at(2))
         assertEquals(KeepaliveView.On(at(2).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), service.view("a", running = true, now = at(3)))
@@ -70,7 +71,7 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `没登记过的标签不记状态：关标签后的刷新和迟到的报告都不会重建`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
         service.closed("a")
         service.view("a", running = true, now = at(1))
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(1), now = at(1))
@@ -83,7 +84,7 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `每秒刷新读到的请求晚于这次启动时，才算这次启动后发过消息`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, t0.minusSeconds(60), now = at(1))
         assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Off(null, false), service.view("a", running = true, now = at(2)))
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(3), now = at(4))
@@ -93,7 +94,7 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `模型正在生成时来问，到了该续的时刻也不回现在续`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
         service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
         service.onMod("a", turn(atSeconds = 1), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
@@ -126,7 +127,7 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `会话换了或还没读到档位时要读一次`() {
         val service = CacheKeepaliveService { null }
-        service.launched("a", null, t0)
+        service.launched("a", AgentType.CLAUDE, null, t0)
         assertTrue(service.needsTier("a", "s"))
         service.onMod("a", turn("s"), at(1))
         assertFalse("同一会话、已有档位", service.needsTier("a", "s"))
@@ -143,14 +144,27 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `回复 mod 时：报到和每轮结束读空闲压缩，档位先按算出的会话记录位置读、找不到再查会话列表`() {
+    fun `回复续问器时：报到和每轮结束读这家的空闲压缩，档位先按这家算出的会话记录位置读、找不到再查会话列表`() {
         val source = SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveService.kt")
-        val body = source.bodyAfter("internal suspend fun keepaliveModReply(project: Project, tabId: String, json: JsonObject): JsonObject", '{')
+        val body = source.bodyAfter("internal suspend fun keepaliveModReply(project: Project, tabId: String, agentType: AgentType, json: JsonObject): JsonObject", '{')
         val code = source.compact(body)
-        assertTrue("报到和每轮结束读空闲压缩", code.contains(source.compact("""if (type == "hello" || type == "turn")""")) && "idleCompactionEnabled(" in body)
-        val direct = body.indexOf("claudeTranscriptOf(")
+        val early = code.indexOf(source.compact("val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply()"))
+        assertTrue("不支持保温的先回不用再问", early >= 0 && early < code.indexOf("CacheKeepaliveService.getInstance"))
+        assertTrue("报到和每轮结束读空闲压缩", code.contains(source.compact("""if (type == "hello" || type == "turn")""")) && "format.idleCompaction(" in body)
+        val direct = body.indexOf("format.transcriptOf(")
         val monitor = body.indexOf("sessionOf(")
         assertTrue("先按位置算", direct >= 0)
         assertTrue("会话列表只作后备", monitor > direct)
+        assertTrue("会话列表里只认同一家的会话", code.contains(source.compact("?.takeIf { it.agentType == agentType }")))
+    }
+
+    @Test
+    fun `空闲压缩各家分开记：一家关掉不影响另一家的标签`() {
+        val service = CacheKeepaliveService { null }
+        service.launched("claude", AgentType.CLAUDE, null, t0)
+        service.onMod("claude", event("""{"event":"hello","sessionId":"s"}"""), at(1))
+        service.onMod("claude", parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
+        service.setIdleCompaction(AgentType.CODEX, false)
+        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view("claude", running = true, now = at(3)))
     }
 }

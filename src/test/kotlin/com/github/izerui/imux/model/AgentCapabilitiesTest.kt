@@ -70,4 +70,16 @@ class AgentCapabilitiesTest {
         assertTrue(AgentType.CODEX.watchesSessionFileDirectly)
         assertFalse(AgentType.PI.watchesSessionFileDirectly)
     }
+
+    /**
+     * 运行态文件只有 Claude 一种读法（总调度整体按 Claude 的格式读），没按家拆开。别家把这个开关设成真，
+     * 就会被当成「状态由运行态文件判定」而不再从会话文件推断轮次，结果哪条路都看不到它在跑。要放开先把读取按家拆开，再改这里。
+     */
+    @Test
+    fun `运行态文件开关只有 Claude 能开，新智能体不能直接打开`() {
+        assertTrue(AgentType.CLAUDE.hasRuntimeStatusFile)
+        AgentType.entries.filter { it.name != "CLAUDE" }.forEach { agent ->
+            assertFalse(agent.name, agent.hasRuntimeStatusFile)
+        }
+    }
 }

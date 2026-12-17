@@ -18,6 +18,9 @@ enum class AgentType(
      *
      * 有的话状态是一手的，打开会话就知道在不在跑；没有的话只能从会话文件的轮次信号推断，
      * 归 [com.github.izerui.imux.turn.TurnWatcher] 监控。两条路同时走会让同一轮完成被报两次。
+     *
+     * 读运行态文件的只有 Claude 一种读法（`ClaudeRuntimeIndex`，总调度里按 Claude 的格式整体读），还没按家拆开：
+     * 新接的智能体即便也有运行态文件，也不能直接把这里设成真，得先把那份读取改成按家分派。`AgentCapabilitiesTest` 钉住了这一点。
      */
     val hasRuntimeStatusFile: Boolean = false,
     /**

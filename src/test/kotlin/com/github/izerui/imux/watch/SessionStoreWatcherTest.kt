@@ -1,7 +1,9 @@
 package com.github.izerui.imux.watch
 
 import com.github.izerui.imux.session.ClaudeSessionReader
+import com.github.izerui.imux.session.CodexSessionReader
 import com.github.izerui.imux.session.PiSessionReader
+import com.github.izerui.imux.session.SessionRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +34,18 @@ class SessionStoreWatcherTest {
     private var changes = 0
     private var ticks = 0
 
+    /** 与生产同一套拼法：各家会话库按智能体顺序给出本项目要盯的目录。 */
+    private fun dirsOf(claude: File, codex: File, piAgent: File, projectPath: String = "/Users/demo/proj"): (LocalDate) -> List<java.nio.file.Path> {
+        val repository = SessionRepository(
+            listOf(
+                ClaudeSessionReader(claude.toPath(), isWindows = false),
+                CodexSessionReader(codex.toPath(), isWindows = false),
+                PiSessionReader(piAgent.toPath(), userHome = tmp.root.toPath(), isWindows = false),
+            ),
+        )
+        return { day -> repository.watchedDirs(projectPath, day) }
+    }
+
     private fun watcher(
         fastTickWanted: () -> Boolean = { false },
         slowEveryTicks: Int = 3,
@@ -41,10 +55,7 @@ class SessionStoreWatcherTest {
         codexHome = File(tmp.root, "codex").apply { mkdirs() }
         piHome = File(tmp.root, "pi").apply { mkdirs() }
         return SessionStoreWatcher(
-            claudeHome = claudeHome.toPath(),
-            codexHome = codexHome.toPath(),
-            claudeProjectDirName = { "-Users-demo-proj" },
-            piSessionDir = { piHome.toPath().resolve("agent/sessions/--Users-demo-proj--") },
+            dirsOf = dirsOf(claudeHome, codexHome, File(piHome, "agent")),
             onChange = { changes++ },
             onTick = onTick,
             fastTickWanted = fastTickWanted,
@@ -104,10 +115,7 @@ class SessionStoreWatcherTest {
         val reader = ClaudeSessionReader(claudeHome.toPath(), isWindows = false)
         val w =
             SessionStoreWatcher(
-                claudeHome = claudeHome.toPath(),
-                codexHome = File(tmp.root, "codex").apply { mkdirs() }.toPath(),
-                claudeProjectDirName = { reader.projectDirName(projectPath) },
-                piSessionDir = { File(tmp.root, "pi/agent/sessions/--p--").toPath() },
+                dirsOf = { day -> reader.watchedDirs(projectPath, day) },
                 onChange = { changes++ },
                 today = { today },
             )
@@ -159,10 +167,7 @@ class SessionStoreWatcherTest {
         val reader = PiSessionReader(agentDir, userHome = tmp.root.toPath())
         val w =
             SessionStoreWatcher(
-                claudeHome = File(tmp.root, "claude").toPath(),
-                codexHome = File(tmp.root, "codex").toPath(),
-                claudeProjectDirName = { "p" },
-                piSessionDir = { reader.sessionDir(project.toString()) },
+                dirsOf = { day -> reader.watchedDirs(project.toString(), day) },
                 onChange = { changes++ },
                 today = { today },
             )
@@ -187,10 +192,7 @@ class SessionStoreWatcherTest {
         codexHome = File(tmp.root, "codex").apply { mkdirs() }
         val w =
             SessionStoreWatcher(
-                claudeHome = claudeHome.toPath(),
-                codexHome = codexHome.toPath(),
-                claudeProjectDirName = { "p" },
-                piSessionDir = { File(tmp.root, "pi/agent/sessions/--p--").toPath() },
+                dirsOf = dirsOf(claudeHome, codexHome, File(tmp.root, "pi/agent")),
                 onChange = {},
                 today = { LocalDate.of(2026, 8, 1) },
             )
@@ -316,10 +318,7 @@ class SessionStoreWatcherTest {
         val old = File(tmp.root, "codex/sessions/2026/07/01").apply { mkdirs() }
         val rollout = File(old, "rollout-2026-07-01T10-00-00-abc.jsonl").apply { writeText("{}\n") }
         val w = SessionStoreWatcher(
-            claudeHome = File(tmp.root, "claude").apply { mkdirs() }.toPath(),
-            codexHome = File(tmp.root, "codex").toPath(),
-            claudeProjectDirName = { "-p" },
-            piSessionDir = { File(tmp.root, "pi").toPath() },
+            dirsOf = dirsOf(File(tmp.root, "claude").apply { mkdirs() }, File(tmp.root, "codex"), File(tmp.root, "pi/agent")),
             onChange = { changes++ },
             today = { today },
             watchedFiles = { listOf(rollout.toPath()) },

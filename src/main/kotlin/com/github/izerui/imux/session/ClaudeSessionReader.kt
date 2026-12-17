@@ -29,7 +29,7 @@ class ClaudeSessionReader(
      * 注入而不是就地读 `SystemInfo`，理由同 [CodexSessionReader]：Windows 分支要能在 macOS 上被测到。
      */
     private val isWindows: Boolean = SystemInfo.isWindows,
-) {
+) : AgentSessionStore {
     private val historyIndex = ClaudeHistoryIndex(claudeHome)
 
     /** 已在磁盘上核实过的长路径目录名。只缓存命中，未命中下一次还要重新找。 */
@@ -100,7 +100,11 @@ class ClaudeSessionReader(
             }
         }.getOrDefault(false)
 
-    fun read(projectPath: String): List<AgentSession> {
+    /** 本项目的会话目录，见 [projectDirName]。 */
+    override fun watchedDirs(projectPath: String, today: java.time.LocalDate): List<Path> =
+        listOf(claudeHome.resolve("projects").resolve(projectDirName(projectPath)))
+
+    override fun read(projectPath: String): List<AgentSession> {
         val dir = claudeHome.resolve("projects").resolve(projectDirName(projectPath))
         if (!Files.isDirectory(dir)) return emptyList()
 

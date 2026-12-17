@@ -132,10 +132,10 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun reviewOnce(agent: String?, instruction: String?) =
                 withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { tools.reviewOnce(agent, instruction) }
 
-            // Claude Code 会话保温 mod 的报到、问询与结果；档位与读取见 keepaliveModReply。
+            // 保温续问器（Claude Code 里是 mod）的报到、问询与结果；各家的读法见 KeepaliveFormat、keepaliveModReply。
             override suspend fun keepaliveMod(event: com.google.gson.JsonObject): com.google.gson.JsonObject =
                 if (!agentType.supportsCacheKeepalive || project.isDisposed) closedKeepalive()
-                else com.github.izerui.imux.keepalive.keepaliveModReply(project, tabId, event)
+                else com.github.izerui.imux.keepalive.keepaliveModReply(project, tabId, agentType, event)
         }, scope))
     }
 

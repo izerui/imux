@@ -7,11 +7,9 @@ import com.github.izerui.imux.peer.PeerCoordinator
 import com.github.izerui.imux.session.AgentHomes
 import com.github.izerui.imux.session.ClaudeRuntimeIndex
 import com.github.izerui.imux.session.ClaudeRuntimeSession
-import com.github.izerui.imux.session.ClaudeSessionReader
 import com.github.izerui.imux.session.LiveTab
 import com.github.izerui.imux.session.PiReportEndpointCache
 import com.github.izerui.imux.session.PiReportType
-import com.github.izerui.imux.session.PiSessionReader
 import com.github.izerui.imux.session.PiSessionReport
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.session.SessionRepository
@@ -872,19 +870,7 @@ class SessionMonitor(
     private fun startWatching() {
         val watcher =
             SessionStoreWatcher(
-                claudeHome = agentHomes.claude,
-                codexHome = agentHomes.codex,
-                claudeProjectDirName = ClaudeSessionReader(agentHomes.claude).let { reader ->
-                    {
-                        reader.projectDirName(
-                            projectPath
-                        )
-                    }
-                },
-                piSessionDir = PiSessionReader(
-                    agentHomes.piAgent,
-                    agentHomes.piSessions
-                ).let { reader -> { reader.sessionDir(projectPath) } },
+                dirsOf = { today -> repository.watchedDirs(projectPath, today) },
                 onChange = ::refresh,
                 onTick = ::checkCompletedTurns,
                 // 一个标签页都没开时没人看运行中标记，退回慢节奏

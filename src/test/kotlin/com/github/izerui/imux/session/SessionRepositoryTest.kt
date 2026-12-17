@@ -18,10 +18,15 @@ class SessionRepositoryTest {
         val claudeHome = File(tmp.root, "claude").apply { mkdirs() }
         val codexHome = File(tmp.root, "codex").apply { mkdirs() }
         val piHome = File(tmp.root, "pi").apply { mkdirs() }
-        return SessionRepository(
-            ClaudeSessionReader(claudeHome.toPath()),
-            CodexSessionReader(codexHome.toPath()),
-            PiSessionReader(piHome.toPath().resolve("agent")),
+        // 经生产的拼法（每家一份会话库）组装，新增智能体漏配会话库时这里的三家断言照样要过
+        return SessionRepository.of(
+            AgentHomes(
+                claude = claudeHome.toPath(),
+                codex = codexHome.toPath(),
+                codexSqlite = null,
+                piAgent = piHome.toPath().resolve("agent"),
+                piSessions = null,
+            ),
         )
     }
 

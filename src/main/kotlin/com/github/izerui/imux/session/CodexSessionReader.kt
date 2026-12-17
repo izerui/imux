@@ -65,10 +65,21 @@ class CodexSessionReader(
     private val isWindows: Boolean = SystemInfo.isWindows,
     /** `CODEX_SQLITE_HOME`，见 [codexSqliteDir]。 */
     sqliteHome: Path? = null,
-) {
+) : AgentSessionStore {
     private val threadIndex = CodexThreadIndex(codexHome, sqliteHome)
 
-    fun read(projectPath: String): List<AgentSession> {
+    /**
+     * 会话按日期分目录、不按项目，新会话必然落在今天的目录；跨零点的会话还在昨天的目录里写，所以盯最近两天。
+     * 续聊几天前的会话写的是旧日期目录，那份文件由开着的标签单独盯（`watchesSessionFileDirectly`）。
+     */
+    override fun watchedDirs(projectPath: String, today: java.time.LocalDate): List<Path> {
+        val sessions = codexHome.resolve("sessions")
+        return listOf(today, today.minusDays(1)).map { day ->
+            sessions.resolve("%04d/%02d/%02d".format(day.year, day.monthValue, day.dayOfMonth))
+        }
+    }
+
+    override fun read(projectPath: String): List<AgentSession> {
         val root = codexHome.resolve("sessions")
         if (!Files.isDirectory(root)) return emptyList()
 

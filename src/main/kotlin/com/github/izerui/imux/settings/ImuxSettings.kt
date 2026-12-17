@@ -215,14 +215,17 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         get() = if (language.isChinese()) DEFAULT_ROOT_CAUSE_GUIDANCE_ZH else DEFAULT_ROOT_CAUSE_GUIDANCE_EN
 
     val enabledAgentTypes: List<AgentType>
-        get() =
-            AgentType.entries.filter { agentType ->
-                when (agentType) {
-                    AgentType.CLAUDE -> state.claudeEnabled
-                    AgentType.CODEX -> state.codexEnabled
-                    AgentType.PI -> state.piEnabled
-                }
-            }
+        get() = AgentType.entries.filter { enabledFlag(it).get() }
+
+    /**
+     * 每家「启用」勾选存在哪个字段。读和写都经这里：新增智能体时这个 `when` 逼着给它配字段，
+     * 不会出现读得到、存不住（设置页勾了，重开又没了）。
+     */
+    private fun enabledFlag(agentType: AgentType): kotlin.reflect.KMutableProperty0<Boolean> = when (agentType) {
+        AgentType.CLAUDE -> state::claudeEnabled
+        AgentType.CODEX -> state::codexEnabled
+        AgentType.PI -> state::piEnabled
+    }
 
     fun setLanguage(language: PluginLanguage) {
         val changed = this.language != language
@@ -234,9 +237,7 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
     fun setEnabledAgentTypes(agentTypes: Set<AgentType>) {
         require(agentTypes.isNotEmpty()) { "At least one agent must be enabled" }
         if (enabledAgentTypes.toSet() == agentTypes) return
-        state.claudeEnabled = AgentType.CLAUDE in agentTypes
-        state.codexEnabled = AgentType.CODEX in agentTypes
-        state.piEnabled = AgentType.PI in agentTypes
+        AgentType.entries.forEach { enabledFlag(it).set(it in agentTypes) }
         enabledAgentsListeners.multicaster.enabledAgentsChanged()
     }
 

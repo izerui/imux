@@ -34,7 +34,7 @@ class PiSessionReader(
     private val userHome: Path = Path.of(System.getProperty("user.home")),
     /** 比较首行 cwd 时是否按 Windows 归一化分隔符，见 [sameCodexCwd]；测试显式传。 */
     private val isWindows: Boolean = com.intellij.openapi.util.SystemInfo.isWindows,
-) {
+) : AgentSessionStore {
 
     /**
      * 目录名编码，与 pi 的 `dist/core/session-manager.js` 保持一致：
@@ -78,7 +78,10 @@ class PiSessionReader(
     private fun readText(file: () -> Path): String? =
         runCatching { file().takeIf { Files.isRegularFile(it) }?.let(Files::readString) }.getOrNull()
 
-    fun read(projectPath: String): List<AgentSession> {
+    /** 与 Claude 一样按 cwd 分目录，一个项目一个目录，不必按日期回看；目录可能来自设置，每次重算，见 [sessionDir]。 */
+    override fun watchedDirs(projectPath: String, today: java.time.LocalDate): List<Path> = listOf(sessionDir(projectPath))
+
+    override fun read(projectPath: String): List<AgentSession> {
         val dir = sessionDir(projectPath)
         if (!Files.isDirectory(dir)) return emptyList()
 

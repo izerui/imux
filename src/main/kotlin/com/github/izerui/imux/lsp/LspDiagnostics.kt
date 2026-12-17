@@ -30,34 +30,35 @@ internal class LspDiagnostics(
                 LspCatalog.allProbeTargets + AgentType.entries.map { it.cli } + setOf(PI_LENS_MCP_BIN, NPX_BIN),
             )
 
-        val claude =
-            claudeReport(
-                configuredCommands =
-                    parseConfiguredCommands(
-                        read(homes.claude, "settings.json"),
-                        read(homes.claude, "plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json"),
-                    ),
-                binaries = located,
-                cliInstalled = isInstalled(located, AgentType.CLAUDE),
-            )
+        // 每家一份报告：新增智能体时这个 `when` 逼着给它配一份体检，不会接进来了体检页上却没有它。
+        fun report(agent: AgentType): CliReport = when (agent) {
+            AgentType.CLAUDE ->
+                claudeReport(
+                    configuredCommands =
+                        parseConfiguredCommands(
+                            read(homes.claude, "settings.json"),
+                            read(homes.claude, "plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json"),
+                        ),
+                    binaries = located,
+                    cliInstalled = isInstalled(located, AgentType.CLAUDE),
+                )
+            AgentType.PI ->
+                piReport(
+                    piLensInstalled = hasPiLens(read(homes.piAgent, "settings.json")),
+                    binaries = located,
+                    cliInstalled = isInstalled(located, AgentType.PI),
+                )
+            AgentType.CODEX ->
+                codexReport(
+                    mounted = mountsPiLensMcp(read(homes.codex, "config.toml"), userHome, located, handshake),
+                    // 与 pi 共用同一张 pi-lens 能力矩阵，但各自算各自的：两份安装彼此独立
+                    binaries = located,
+                    cliInstalled = isInstalled(located, AgentType.CODEX),
+                    userHome = userHome,
+                )
+        }
 
-        val pi =
-            piReport(
-                piLensInstalled = hasPiLens(read(homes.piAgent, "settings.json")),
-                binaries = located,
-                cliInstalled = isInstalled(located, AgentType.PI),
-            )
-
-        val codex =
-            codexReport(
-                mounted = mountsPiLensMcp(read(homes.codex, "config.toml"), userHome, located, handshake),
-                // 与 pi 共用同一张 pi-lens 能力矩阵，但各自算各自的：两份安装彼此独立
-                binaries = located,
-                cliInstalled = isInstalled(located, AgentType.CODEX),
-                userHome = userHome,
-            )
-
-        return LspReport(listOf(claude, pi, codex))
+        return LspReport(AgentType.entries.sortedBy(::reportOrder).map(::report))
     }
 
     /**
@@ -92,4 +93,11 @@ internal class LspDiagnostics(
     private companion object {
         val LOG = logger<LspDiagnostics>()
     }
+}
+
+/** 体检页上各家的先后，保持原来的 Claude、Pi、Codex。 */
+private fun reportOrder(agent: AgentType): Int = when (agent) {
+    AgentType.CLAUDE -> 0
+    AgentType.PI -> 1
+    AgentType.CODEX -> 2
 }

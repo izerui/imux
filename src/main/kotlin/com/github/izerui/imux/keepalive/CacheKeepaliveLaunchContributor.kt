@@ -10,28 +10,27 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Claude Code 会话启动时用 `--plugin-dir` 带上会话保温 mod。不管这次会不会开保温都带上：mod 只能在启动时加载，
- * 没开保温时它什么都不做。用户自己装了别的保温插件时不带，免得两边一起续。Pi、Codex 什么都不加。
+ * 支持保温的智能体启动时带上它的续问器（Claude Code 是 `--plugin-dir` 加载的 mod），各家怎么带见 [KeepaliveFormat]。
+ * 用户自己装了别的保温插件时不带，免得两边一起续。不支持保温的智能体什么都不加。
  *
- * mod 和 imux 的通道复用会话工具已经注入的 IMUX_SESSION_URL、IMUX_SESSION_TOKEN，这里不另加环境变量。
+ * 续问器和 imux 的通道复用会话工具已经注入的 IMUX_SESSION_URL、IMUX_SESSION_TOKEN，这里不另加环境变量。
  */
 class CacheKeepaliveLaunchContributor : TerminalLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution {
-        if (!agentType.supportsCacheKeepalive) return TerminalLaunchContribution()
-        val warmer = otherWarmer(AgentHomes.current().claude, project.basePath)
-        val dirs = keepaliveModDirs(agentType, keepaliveModDir(), warmer)
+        val format = KeepaliveFormat.forAgent(agentType) ?: return TerminalLaunchContribution()
+        val warmer = format.otherWarmer(AgentHomes.current(), project.basePath)
+        if (project.isDisposed) return format.warmerLaunch(warmer) {}
         // 保温跟着这次启动走：状态重置，并记下这次有没有别的保温插件（有就置灰写明「检测到 cache-warmer，保温由它负责」）。
-        if (project.isDisposed) return TerminalLaunchContribution(claudePluginDirs = dirs)
         val service = CacheKeepaliveService.getInstance(project)
-        service.launched(tabId, warmer)
+        service.launched(tabId, agentType, warmer)
         // 终端结束或关标签时（imux 关标签即结束进程）释放：这个标签的保温状态整个删掉。
-        return TerminalLaunchContribution(claudePluginDirs = dirs, release = { service.closed(tabId) })
+        return format.warmerLaunch(warmer) { service.closed(tabId) }
     }
 }
 
-/** 这个会话要带上的 mod 目录：只有 Claude、找得到打包的 mod、没有别的保温插件时才带。 */
-internal fun keepaliveModDirs(agentType: AgentType, modDir: Path?, otherWarmer: String?): List<Path> =
-    if (agentType.supportsCacheKeepalive && modDir != null && otherWarmer == null) listOf(modDir) else emptyList()
+/** Claude 会话要带上的 mod 目录：找得到打包的 mod、没有别的保温插件时才带。 */
+internal fun keepaliveModDirs(modDir: Path?, otherWarmer: String?): List<Path> =
+    if (modDir != null && otherWarmer == null) listOf(modDir) else emptyList()
 
 private const val MOD_RELATIVE_PATH = "claude-mods/imux-cache-keepalive"
 

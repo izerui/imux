@@ -49,7 +49,8 @@ object AgentBrand {
 
     fun buttonForeground(agent: AgentType): Color =
         when (agent) {
+            AgentType.CLAUDE, AgentType.CODEX -> JBColor(0xFFFFFF, 0xFFFFFF)
+            // 暗色主题下 Pi 的按钮底是浅灰，字要反过来用深色
             AgentType.PI -> JBColor(0xFFFFFF, 0x1E1F22)
-            else -> JBColor(0xFFFFFF, 0xFFFFFF)
         }
 }

@@ -203,11 +203,11 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `启动 Claude Code 时按标签记下这次启动的情况，终端结束或关标签时删掉`() {
+    fun `启动支持保温的智能体时按标签记下这次启动的情况，终端结束或关标签时删掉`() {
         val contributor = SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveLaunchContributor.kt")
         val code = contributor.compact(contributor.normalized)
-        assertTrue("启动时", code.contains(contributor.compact("service.launched(tabId, warmer)")))
-        assertTrue("释放时", code.contains(contributor.compact("release = { service.closed(tabId) }")))
+        assertTrue("启动时", code.contains(contributor.compact("service.launched(tabId, agentType, warmer)")))
+        assertTrue("释放时", code.contains(contributor.compact("format.warmerLaunch(warmer) { service.closed(tabId) }")))
         val host = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalHost.kt")
         val hostCode = host.compact(host.normalized)
         assertTrue("关标签时释放", hostCode.contains(host.compact("launchContributions.remove(file.tabId)?.close()")))
@@ -215,9 +215,9 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `会话入口把令牌对应的标签交给保温服务`() {
+    fun `会话入口把令牌对应的标签和它的智能体交给保温服务`() {
         val service = SourceCode("src/main/kotlin/com/github/izerui/imux/sessiontools/SessionMcpService.kt")
-        assertTrue(service.compact(service.normalized).contains(service.compact("keepaliveModReply(project, tabId, event)")))
+        assertTrue(service.compact(service.normalized).contains(service.compact("keepaliveModReply(project, tabId, agentType, event)")))
     }
 
     @Test
