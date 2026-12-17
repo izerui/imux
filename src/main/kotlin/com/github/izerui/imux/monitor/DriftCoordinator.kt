@@ -1,20 +1,17 @@
 package com.github.izerui.imux.monitor
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.session.ClaudeRuntimeIndex
 import com.github.izerui.imux.session.KeyDrift
+import com.github.izerui.imux.session.AgentHomes
+import com.github.izerui.imux.session.LiveSessionLookup
 import com.github.izerui.imux.session.LiveSessionProbe
 import com.github.izerui.imux.session.LiveTab
 import com.github.izerui.imux.session.SessionListModel
-import com.github.izerui.imux.session.claudeDriftPids
-import com.github.izerui.imux.session.codexPids
 import com.github.izerui.imux.session.driftOf
-import com.github.izerui.imux.session.readHeldRollouts
 import com.github.izerui.imux.session.readTabId
 import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.SystemInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,7 +38,7 @@ internal class DriftCoordinator(
     private val coroutineScope: CoroutineScope,
     private val projectPath: String,
     private val model: SessionListModel,
-    private val runtimeIndex: ClaudeRuntimeIndex,
+    private val agentHomes: AgentHomes,
     private val terminalHost: () -> TerminalHost,
     private val notifyListeners: () -> Unit,
     private val clearUnread: (String) -> Unit,
@@ -139,26 +136,12 @@ internal class DriftCoordinator(
                 if (openTabs.isEmpty()) return@launch
                 val openTypes = host.openTabAgentTypes()
 
-                val runtimeSessions = runtimeIndex.load(projectPath).values
-                val byPid = runtimeSessions.associateBy { it.pid }
-                val claudePids = claudeDriftPids(runtimeSessions)
+                // 只探测开着标签的那几家；每家怎么找进程、怎么认会话见各家的认领方式
                 val live =
                     LiveSessionProbe(
-                        pidsOf = { type ->
-                            if (type !in openTypes) {
-                                emptyList()
-                            } else {
-                                when (type) {
-                                    AgentType.CLAUDE -> claudePids
-                                    // Pi 在 LiveSessionProbe 里按 preassignsSessionId 先被滤掉；这里照原样与 Codex 同取
-                                    AgentType.CODEX, AgentType.PI -> codexPids()
-                                }
-                            }
-                        },
+                        lookups = AgentType.entries.filter { it in openTypes }
+                            .mapNotNull { LiveSessionLookup.forAgent(it, agentHomes, projectPath) },
                         tabIdOf = ::readTabId,
-                        claudeSessionOf = { pid -> byPid[pid]?.sessionId },
-                        rolloutsHeldBy = ::readHeldRollouts,
-                        isWindows = SystemInfo.isWindows,
                     ).probe()
 
                 val drifts = driftOf(openTabs, live)

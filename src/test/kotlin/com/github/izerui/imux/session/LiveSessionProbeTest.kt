@@ -38,11 +38,10 @@ class LiveSessionProbeTest {
             )
         }
         val probe = LiveSessionProbe(
-            pidsOf = { if (it == AgentType.CODEX) listOf(1L) else emptyList() },
+            lookups = listOf(
+                CodexLiveSessionLookup(pidsOf = { listOf(1L) }, rolloutsHeldBy = { listOf(main.path, child.path) }, isWindows = false),
+            ),
             tabIdOf = { "tab" },
-            claudeSessionOf = { null },
-            rolloutsHeldBy = { listOf(main.path, child.path) },
-            isWindows = false,
         )
         val live = probe.probe()
         assertEquals(listOf(LiveTab("tab", oldThread)), live)
@@ -68,27 +67,25 @@ class LiveSessionProbeTest {
     private fun probe(
         claudePids: List<Long> = emptyList(),
         codexPids: List<Long> = emptyList(),
-        piPids: List<Long> = emptyList(),
         env: Map<Long, String> = emptyMap(),
         claudeSession: Map<Long, String> = emptyMap(),
         rollouts: Map<Long, List<String>> = emptyMap(),
         isWindows: Boolean = false,
     ) = LiveSessionProbe(
-        pidsOf = { type ->
-            when (type) {
-                AgentType.CLAUDE -> claudePids
-                AgentType.CODEX -> codexPids
-                AgentType.PI -> piPids
-            }
-        },
+        // 与生产的探测顺序一致：Claude、Codex；Pi 没有认领方式（启动时就定下会话编号），给了进程号也不会被问到
+        lookups = listOf(
+            ClaudeLiveSessionLookup(claudePids) { pid -> claudeSession[pid] },
+            CodexLiveSessionLookup(
+                pidsOf = { codexPids },
+                rolloutsHeldBy = { pid -> rollouts[pid].orEmpty() },
+                // 默认 false：绝大多数用例说的是 macOS 上正在工作的行为，
+                // 不显式传的话它们会在 Windows 主机上换一条路走。
+                isWindows = isWindows,
+                // 此组只验证进程与路径分派；真实来源文件由子任务回归用例覆盖。
+                interactiveRollout = { true },
+            ),
+        ),
         tabIdOf = { pid -> env[pid] },
-        claudeSessionOf = { pid -> claudeSession[pid] },
-        rolloutsHeldBy = { pid -> rollouts[pid].orEmpty() },
-        // 默认 false：绝大多数用例说的是 macOS 上正在工作的行为，
-        // 不显式传的话它们会在 Windows 主机上换一条路走。
-        isWindows = isWindows,
-        // 此组只验证进程与路径分派；真实来源文件由子任务回归用例覆盖。
-        interactiveRollout = { true },
     )
 
     private fun rollout(threadId: String, stamp: String = "2026-08-06T13-59-47") =
@@ -108,19 +105,30 @@ class LiveSessionProbeTest {
      */
     @Test
     fun `pi 不参与进程探测`() {
-        var askedForPiPids = false
-        val probe = LiveSessionProbe(
-            pidsOf = { type ->
-                if (type == AgentType.PI) askedForPiPids = true
-                emptyList()
-            },
-            tabIdOf = { null },
-            claudeSessionOf = { null },
-            rolloutsHeldBy = { emptyList() },
-        )
+        // 探测只问各家登记的认领方式；Pi 没有登记，就不会有人为它去翻进程表
+        assertNull("不该为 pi 去翻进程表", LiveSessionLookup.forAgent(AgentType.PI, homes(), "/Users/x/proj"))
+    }
 
-        assertTrue(probe.probe().isEmpty())
-        assertFalse("不该为 pi 去翻进程表", askedForPiPids)
+    private fun homes() = AgentHomes.defaults(tmp.root.toPath())
+
+    /** 有没有认领方式与「启动时能不能定下会话编号」对得上：定得下的不用探测，定不下的必须能探测，否则标签永远认不上会话。 */
+    @Test
+    fun `每家的认领方式与能否预先定下会话编号一致`() {
+        AgentType.entries.forEach { agent ->
+            assertEquals(agent.name, !agent.preassignsSessionId, LiveSessionLookup.forAgent(agent, homes(), "/Users/x/proj") != null)
+        }
+    }
+
+    @Test
+    fun `Claude 的认领方式从运行态文件取进程与会话`() {
+        val sessions = java.io.File(tmp.root, ".claude/sessions").apply { mkdirs() }
+        val pid = ProcessHandle.current().pid()
+        java.io.File(sessions, "$pid.json").writeText(
+            """{"pid":$pid,"sessionId":"运行态里的会话","cwd":"/Users/x/proj","kind":"interactive"}""",
+        )
+        val lookup = LiveSessionLookup.forAgent(AgentType.CLAUDE, homes(), "/Users/x/proj")!!
+        assertEquals(listOf(pid), lookup.pids())
+        assertEquals("运行态里的会话", lookup.sessionOf(pid))
     }
 
     @Test

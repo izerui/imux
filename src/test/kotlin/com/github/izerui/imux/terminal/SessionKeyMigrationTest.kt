@@ -179,10 +179,12 @@ class SessionKeyMigrationTest {
             File(
                 "src/main/kotlin/com/github/izerui/imux/monitor/SessionDriftApplier.kt",
             ).readText()
+        // Claude 的探测进程号由它自己的认领方式取（总调度不再点名各家）
+        val claudeLookup = File("src/main/kotlin/com/github/izerui/imux/session/LiveSessionLookup.kt").readText()
 
         assertTrue(
             "daemon 接管后的用户会话也标成 bg，必须进入探测并由歧义闸门决定是否迁移",
-            coordinator.contains("claudeDriftPids(runtimeSessions)"),
+            claudeLookup.contains("claudeDriftPids(runtimeSessions)"),
         )
         assertTrue(
             "探测是异步的，结果落地前标签页可能已经关掉或被重新打开成另一个终端",

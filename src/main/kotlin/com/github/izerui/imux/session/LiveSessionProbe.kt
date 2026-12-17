@@ -1,6 +1,5 @@
 package com.github.izerui.imux.session
 
-import com.github.izerui.imux.model.AgentType
 import com.intellij.openapi.util.SystemInfo
 
 /** 注入给 CLI 进程的标记，值是终端的 tabId。见 [LiveSessionProbe]。 */
@@ -68,58 +67,30 @@ data class KeyDrift(val tabId: String, val from: String, val to: String)
  * （正在工作，不动），Windows 读不到别的进程的文件句柄，改读那个运行态 sqlite，
  * 见 [CodexRuntimeIndex]。
  *
+ * 各家怎么找进程、怎么认会话在各家的 [LiveSessionLookup] 里，本类只按它们去问、再按终端身份对号入座。
  * 所有 IO 以函数注入，本类因此完全脱离进程表与文件系统，可直接测试。
  */
 class LiveSessionProbe(
-    /** 活着的 CLI 进程 pid。 */
-    private val pidsOf: (AgentType) -> List<Long>,
+    /** 各家此刻要探测的认领方式，顺序即探测顺序；没有漂移可探测的家（Pi）不在其中，见 [LiveSessionLookup.forAgent]。 */
+    private val lookups: List<LiveSessionLookup>,
     /** 该进程环境变量里的 [IMUX_TAB_ENV]；不是 imux 开的进程返回 null。 */
     private val tabIdOf: (Long) -> String?,
-    /** claude：该 pid 此刻在跑的会话 id。 */
-    private val claudeSessionOf: (Long) -> String?,
-    /** codex：该 pid 正持有的 rollout 文件路径。 */
-    private val rolloutsHeldBy: (Long) -> List<String>,
-    /**
-     * rollout 路径用的是哪个平台的分隔符。
-     *
-     * 与 [executableMatches] 同一条理由：POSIX 上 `\` 是合法文件名字符，无条件切它
-     * 会改坏 macOS 上正在工作的行为。默认取 `SystemInfo`，测试显式传两侧。
-     */
-    private val isWindows: Boolean = SystemInfo.isWindows,
-    /** 同一个进程会持有并行子任务的文件；只从交互会话中选当前终端。 */
-    private val interactiveRollout: (String) -> Boolean = ::isInteractiveCodexRollout,
 ) {
 
     /**
      * 探测所有带 imux 标记的进程。
      *
      * 认不出当前会话的进程直接略过而不是猜——宁可这一轮不认领，也不能认错：
-     * 认错会把终端迁到别人的会话上，比不迁移更糟。
+     * 认错会把终端迁到别人的会话上，比不迁移更糟。先认终端身份再问会话：不是 imux 开的进程不去查它持有的文件。
      */
     fun probe(): List<LiveTab> =
-        // 预绑定会话 id 的 agent（pi）没有可探测的漂移，连进程表都不必翻
-        AgentType.entries.filterNot { it.preassignsSessionId }.flatMap { type ->
-            pidsOf(type).mapNotNull { pid ->
+        lookups.flatMap { lookup ->
+            lookup.pids().mapNotNull { pid ->
                 val tabId = tabIdOf(pid) ?: return@mapNotNull null
-                val sessionId = when (type) {
-                    AgentType.CLAUDE -> claudeSessionOf(pid)
-                    AgentType.CODEX -> currentThreadOf(rolloutsHeldBy(pid))
-                    // 上面已按 preassignsSessionId 滤掉，走不到这里
-                    AgentType.PI -> null
-                } ?: return@mapNotNull null
+                val sessionId = lookup.sessionOf(pid) ?: return@mapNotNull null
                 LiveTab(tabId, sessionId)
             }
         }
-
-    /**
-     * 进程可能同时持有新旧两个 rollout——`/new` 之后旧句柄未必立刻关闭。
-     * 子任务也在同一进程中持有文件，必须先排除，不能把新建子任务当作 `/new`。
-     * 交互会话文件名里的时间戳是零填充的 `YYYY-MM-DDThh-mm-ss`，字典序即时间序。
-     */
-    private fun currentThreadOf(rollouts: List<String>): String? =
-        rollouts.filter { threadIdOfRollout(it, isWindows) != null && interactiveRollout(it) }
-            .maxByOrNull { fileNameOf(it, isWindows) }
-            ?.let { threadIdOfRollout(it, isWindows) }
 }
 
 /**

@@ -303,7 +303,7 @@ class SessionMonitor(
             coroutineScope = coroutineScope,
             projectPath = projectPath,
             model = model,
-            runtimeIndex = runtimeIndex,
+            agentHomes = agentHomes,
             terminalHost = { TerminalHost.getInstance(project) },
             notifyListeners = ::notifyListeners,
             clearUnread = { clearUnread(it) },
