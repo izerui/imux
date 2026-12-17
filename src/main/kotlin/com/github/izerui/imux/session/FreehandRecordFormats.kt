@@ -81,6 +81,7 @@ internal object FreehandUsageFormat : UsageFormat {
 
     override fun accept(row: JsonObject, acc: UsageAccumulator) {
         when (row.text("kind")) {
+            "user" -> row.text("text")?.takeIf { it.startsWith("<context>") }?.let { acceptSkills(it, acc) }
             "tool_call" -> {
                 val name = row.text("tool")?.takeIf(String::isNotBlank) ?: return
                 acc.countCall(JsonObject().apply { addProperty("name", name) }, false, "id", mcpNamespace = false, skillTool = null)
@@ -98,6 +99,27 @@ internal object FreehandUsageFormat : UsageFormat {
     override val countsSkillCalls = false
 
     override val hiddenToolNames = emptySet<String>()
+
+    /**
+     * 第一条用户消息附带的环境信息里有技能清单：`<skills>` 段落里每行 `- 名字: 说明 (SKILL.md 路径)`。
+     * 有环境信息却没有这一段（没有技能，或文件夹不受信任时它不列工程技能）就是确认没有技能。
+     */
+    private fun acceptSkills(context: String, acc: UsageAccumulator) {
+        acc.skillsReported = true
+        val start = context.indexOf("<skills>")
+        if (start < 0) {
+            acc.skills = emptyList()
+            return
+        }
+        val end = context.indexOf("</skills>", start).takeIf { it > 0 } ?: context.length
+        val entries = context.substring(start, end).lineSequence().mapNotNull { SKILL_LINE.matchEntire(it.trim()) }.toList()
+        acc.descriptions.clear()
+        acc.skills = entries.map { it.groupValues[1] }
+        acc.locations = entries.associate { it.groupValues[1] to it.groupValues[3] }
+        entries.forEach { acc.descriptions[it.groupValues[1]] = it.groupValues[2] }
+    }
+
+    private val SKILL_LINE = Regex("""^- ([^:]+): (.*) \(([^()]+SKILL\.md)\)$""")
 }
 
 /**

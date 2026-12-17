@@ -157,4 +157,16 @@ class FreehandSessionTest {
         assertEquals("你好", stripFreehandContext("<context>\nx\n</context>\n\n你好"))
         assertEquals("说说 <context> 是什么", stripFreehandContext("说说 <context> 是什么"))
     }
+
+    @Test
+    fun `技能：从第一条消息附带的清单里取名字、说明与位置；没有清单就是确认没有`() {
+        val context = "<context>\\n<skills>\\nInstructions...\\n- design-patterns: 设计模式选型 (/Users/x/.agents/skills/design-patterns/SKILL.md)\\n</skills>\\n</context>\\n\\n你好"
+        val usage = sessionUsage(AgentType.FREEHAND, sequenceOf("""{"ts": 1.0, "turn": 0, "kind": "user", "text": "$context"}"""))
+        assertTrue(usage.skillsReported)
+        assertEquals(listOf("design-patterns"), usage.skills)
+        assertEquals("/Users/x/.agents/skills/design-patterns/SKILL.md", usage.skillLocations["design-patterns"])
+        assertEquals("设计模式选型", usage.skillDescriptions["design-patterns"])
+        val none = sessionUsage(AgentType.FREEHAND, sequenceOf("""{"ts": 1.0, "turn": 0, "kind": "user", "text": "<context>\\n<environment>x</environment>\\n</context>\\n\\n你好"}"""))
+        assertTrue(none.skillsReported && none.skills.isEmpty())
+    }
 }
