@@ -1,13 +1,15 @@
 """imux 给 freehand 的启动注入（只对 imux 开的标签生效，不写 freehand 的任何配置文件）。
 
-imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改五处，每处单独 try，
+imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改四处，每处单独 try，
 失败只少这一项、freehand 照常运行：
 1. 提示语：Agent.load_prompt 读完会话的系统提示后，接上 imux 的提示语（IMUX_FREEHAND_PROMPT）；
 2. 普通显示模式：Interactive 没传 console 时给它一个普通 Console，走它自带的非全屏分支（不切备用画面、不抢鼠标）；
 3. 工具服务：mcp.servers 在它从全局配置读出的结果上补进 imux 这个标签的服务（IMUX_FREEHAND_MCP）；告诉模型的调用命令
    （session.own_command）换成带着本目录的同一个 Python，模型调工具时起的子进程也能看到这些服务；
-4. 环境变量过滤：shellenv.filter_env 无论用户怎么设置，都放行 IMUX_ 开头的变量（工具服务的地址与通行证），其余照用户的规则；
-5. 自动压缩：用户没在配置里写 compaction 时打开它（只改这次进程内存里的配置）。
+4. 环境变量过滤：shellenv.filter_env 无论用户怎么设置，都放行 IMUX_ 开头的变量（工具服务的地址与通行证），其余照用户的规则。
+
+不碰它的上下文压缩：它的开关默认关，但关着时上下文快满也会自动压缩（与 Pi 同一套，开关只在另设更早的阈值时才起作用），
+与另外三家一样交给它自己。
 
 每项是否生效写进 IMUX_FREEHAND_STATUS_DIR/<IMUX_TAB>.json，imux 的会话信息里显示。只给注入用的变量（提示语、原 PYTHONPATH）
 读完就从环境里拿掉，模型执行的命令看不到；工具服务列表与通行证留着，模型调工具时起的子进程要用。
@@ -115,25 +117,8 @@ def _wrap_env_filter():
     shellenv.filter_env = filter_env
 
 
-def _wrap_compaction():
-    from freehand.runtime import agent
-
-    original = agent.Agent.load_config
-
-    def load_config(self, *args, **kwargs):
-        result = original(self, *args, **kwargs)
-        compaction = self.cfg.get("compaction")
-        from freehand.runtime import compaction as defaults
-
-        if isinstance(compaction, dict) and compaction == dict(defaults.DEFAULTS):
-            self.cfg["compaction"] = dict(compaction, enabled=True)
-        return result
-
-    agent.Agent.load_config = load_config
-
-
 for _name, _step in (("prompt", _wrap_prompt), ("plain", _wrap_plain_console), ("mcp", _wrap_mcp),
-                     ("env", _wrap_env_filter), ("compaction", _wrap_compaction)):
+                     ("env", _wrap_env_filter)):
     try:
         _step()
         _mark(_name, True)
