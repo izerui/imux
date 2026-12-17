@@ -102,11 +102,11 @@ private fun KeepaliveTab.touched(at: Instant?): KeepaliveTab = if (at == null ||
 private fun KeepaliveTab.off(reason: String?): KeepaliveTab = copy(until = null, stopReason = reason ?: stopReason)
 
 /**
- * 这个会话的保温时长：会话里选过的，没选过用设置里的默认值；点了关、或时长不比缓存档位更长（例如默认 30 分钟遇上 1 小时档）时为 null。
- * 每轮结束、到点暂停后的恢复都只看它。
+ * 这个会话的保温时长：会话里选过的，没选过用设置里的默认值；点了关、或时长不比缓存档位更长（例如默认 30 分钟遇上 1 小时档）时为 null；
+ * 超过当下这一档划算上限的按上限算（见 [keepaliveEffectiveSpan]）。每轮结束、到点暂停后的恢复都只看它。
  */
 internal fun keepaliveSpan(tab: KeepaliveTab, env: KeepaliveEnv): Duration? =
-    if (tab.closedByUser) null else (tab.chosen ?: env.auto)?.takeIf { keepaliveSpanUseful(it, tab.tier) }
+    if (tab.closedByUser) null else (tab.chosen ?: env.auto)?.let { keepaliveEffectiveSpan(it, tab.tier) }
 
 /** 换会话（`/clear`、`/resume`、退出）：只留这次启动的信息。 */
 private fun KeepaliveTab.sessionReset(): KeepaliveTab = KeepaliveTab(warmer = warmer, modLoaded = modLoaded, launchedAt = launchedAt, sawRequest = sawRequest)
@@ -135,16 +135,18 @@ private fun KeepaliveBlock.persistent(): Boolean =
 
 /**
  * 按时间和条件收尾：到截止（闲置太久，暂停到下一轮）、没有保温时长了（设置里关掉了默认值而会话没选过，或档位变得比时长还长）、
- * 缓存过期、变得不能开，都关掉。每次读写状态前先调用。
+ * 缓存过期、变得不能开，都关掉。档位变小、时长被上限收短时，截止时间最多到「现在 + 收短后的时长」。每次读写状态前先调用。
  */
 internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val until = tab.until ?: return tab
     val block = keepaliveBlock(tab, env, now)
+    val span = keepaliveSpan(tab, env)
     return when {
         !now.isBefore(until) -> tab.off(null)
-        keepaliveSpan(tab, env) == null -> tab.off(null)
+        span == null -> tab.off(null)
         block == KeepaliveBlock.NoCache && tab.last != null -> tab.off("expired")
         block != null -> tab.off(null)
+        until.isAfter(now.plus(span)) -> tab.copy(until = now.plus(span))
         else -> tab
     }
 }
@@ -211,7 +213,10 @@ internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now:
             }
         }
         is KeepaliveEvent.Ended -> when (event.reason) {
-            "compact", "model" -> off(event.reason).copy(last = null, lostStreak = 0)
+            // 换模型后缓存档位可能跟着变：档位也清掉，下一轮结束重新读（保温服务看到没有档位就去读会话记录），
+            // 不拿旧模型的档位去算时长上限和该续的时刻。压缩不换模型，档位不变。
+            "model" -> off(event.reason).copy(last = null, lostStreak = 0, tier = null)
+            "compact" -> off(event.reason).copy(last = null, lostStreak = 0)
             else -> sessionReset()
         }
     }

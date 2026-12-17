@@ -42,6 +42,14 @@ internal fun keepaliveSpanUseful(span: Duration, tier: KeepaliveTier?): Boolean 
 internal fun keepaliveOptions(tier: KeepaliveTier): List<Duration> =
     KEEPALIVE_SPANS.filter { keepaliveSpanUseful(it, tier) && it <= tier.maxSpan() }
 
+/**
+ * 选的时长 [span] 在档位 [tier] 上实际按多久保温：不比档位长的没用（null）；超过这一档划算上限的按上限算。
+ * 时长记在会话上，档位却可能中途变（例如 1 小时档选了 5 小时，换模型后成了 5 分钟档）：每轮结束、每次收尾都按当下的档位重算，
+ * 不会按 5 分钟档续满 5 小时；档位变回来，又按原来选的时长。档位不知道时按 5 分钟档算。
+ */
+internal fun keepaliveEffectiveSpan(span: Duration, tier: KeepaliveTier?): Duration? =
+    span.takeIf { keepaliveSpanUseful(it, tier) }?.let { minOf(it, (tier ?: KeepaliveTier.FIVE_MINUTES).maxSpan()) }
+
 /** 这一档下拉里最长的保温时长。 */
 private fun KeepaliveTier.maxSpan(): Duration = when (this) {
     KeepaliveTier.FIVE_MINUTES -> Duration.ofHours(2)

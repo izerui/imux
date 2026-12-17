@@ -246,6 +246,47 @@ class KeepaliveRulesTest {
         assertNull(tab.until)
     }
 
+    // ---- 档位中途变了（换模型）：时长按当下这一档的上限收
+
+    private val hourEnv = env.copy(idleCompaction = false)
+
+    @Test
+    fun `1 小时档选了 5 小时，换模型后成了 5 分钟档：每轮结束按 2 小时保温，按钮写 2 小时`() {
+        val chosen = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
+        val tab = chosen.onEvent(KeepaliveEvent.Turn("s", at(60), five), hourEnv, at(61))
+        assertEquals(at(61).plus(Duration.ofHours(2)), tab.until)
+        assertEquals(KeepaliveView.On(at(61).plus(Duration.ofHours(2)), Duration.ofHours(2)), keepaliveView(tab, hourEnv, at(62)))
+    }
+
+    @Test
+    fun `保温中档位变成 5 分钟档：截止时间立刻收到现在起 2 小时以内`() {
+        val on = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
+        assertEquals(at(10).plus(Duration.ofHours(5)), on.until)
+        val shrunk = keepaliveSettle(on.withTier(five, at(20), transcriptSession = "s"), hourEnv, at(30))
+        assertEquals(at(30).plus(Duration.ofHours(2)), shrunk.until)
+    }
+
+    @Test
+    fun `档位变回 1 小时档：又按原来选的 5 小时`() {
+        val chosen = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
+        val onFive = chosen.onEvent(KeepaliveEvent.Turn("s", at(60), five), hourEnv, at(61))
+        val back = onFive.onEvent(KeepaliveEvent.Turn("s", at(120), hour), hourEnv, at(121))
+        assertEquals(at(121).plus(Duration.ofHours(5)), back.until)
+    }
+
+    @Test
+    fun `换模型后档位清掉，下一轮结束重新读；压缩不换模型，档位留着`() {
+        val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
+        assertNull("换模型", on.onEvent(KeepaliveEvent.Ended("s", "model"), env, at(20)).tier)
+        assertEquals("压缩", five, on.onEvent(KeepaliveEvent.Ended("s", "compact"), env, at(20)).tier)
+    }
+
+    @Test
+    fun `下拉的选项与生效的时长用同一个上限：选项里最长的那项原样生效`() {
+        assertEquals(Duration.ofHours(2), keepaliveEffectiveSpan(keepaliveOptions(five).last(), five))
+        assertEquals(Duration.ofHours(5), keepaliveEffectiveSpan(keepaliveOptions(hour).last(), hour))
+    }
+
     @Test
     fun `闲置到点暂停后下一轮结束按原时长恢复，悬停可知会恢复`() {
         val chosen = ready.enabled(Duration.ofMinutes(15), env, at(10))
