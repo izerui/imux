@@ -331,13 +331,13 @@ class AgentConversationTest {
         val resumeIds = CopyOnWriteArrayList<String?>()
         val sessions = tmp.newFolder("sessions").toPath()
         val conversation =
-            CodexConversation(
+            codexConversation(
                 { id -> resumeIds += id; invocation },
                 cwd, 10, sessionsDir = { sessions }, start = starter(codexTurn()), descendantPollMillis = 50,
             )
 
         assertEquals("got: first", conversation.send("first"))
-        assertEquals(threadId, conversation.threadId)
+        assertEquals(threadId, conversation.sessionId)
         assertEquals("got: second", conversation.send("second"))
         assertEquals("got: third", conversation.send("third"))
 
@@ -346,12 +346,25 @@ class AgentConversationTest {
         conversation.close()
     }
 
+    /** 每轮起进程续聊是各家共用的：清理方式由各家给，关闭时按它删掉这段对话的会话，且只交出这段对话自己的会话 ID。 */
+    @Test
+    fun `每轮起进程续聊：关闭时按各家给的清理方式删掉这段对话的会话`() {
+        val cleaned = CopyOnWriteArrayList<String>()
+        val conversation = ResumingConversation(AgentType.CODEX, { invocation }, cwd, 10, cleanup = { cleaned += it }, start = starter(codexTurn()))
+        conversation.send("x")
+        assertTrue("对话进行中不清理", cleaned.isEmpty())
+
+        conversation.close()
+
+        assertEquals(listOf(threadId), cleaned)
+    }
+
     @Test
     fun `Codex 关闭时只删除这个会话的 rollout 文件`() {
         val sessions = tmp.newFolder("sessions").toPath()
         val mine = rollout(sessions, threadId)
         val other = rollout(sessions, "99999999-3d47-7b90-ad5a-97f82254eaa6")
-        val conversation = CodexConversation({ invocation }, cwd, 10, sessionsDir = { sessions }, start = starter(codexTurn()))
+        val conversation = codexConversation({ invocation }, cwd, 10, sessionsDir = { sessions }, start = starter(codexTurn()))
         conversation.send("x")
 
         conversation.close()
@@ -365,7 +378,7 @@ class AgentConversationTest {
         val sessions = tmp.newFolder("sessions").toPath()
         val mine = rollout(sessions, threadId)
         val conversation =
-            CodexConversation(
+            codexConversation(
                 { invocation }, cwd, 60, sessionsDir = { sessions },
                 start = starter { stdin ->
                     stdin.readText()
@@ -378,8 +391,8 @@ class AgentConversationTest {
         val error = AtomicReference<Throwable?>()
         val worker = thread { error.set(runCatching { conversation.send("x") }.exceptionOrNull()) }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (conversation.threadId == null && System.nanoTime() < deadline) Thread.sleep(10)
-        assertEquals("一到 thread.started 就记下会话 ID", threadId, conversation.threadId)
+        while (conversation.sessionId == null && System.nanoTime() < deadline) Thread.sleep(10)
+        assertEquals("一到 thread.started 就记下会话 ID", threadId, conversation.sessionId)
 
         conversation.close()
         worker.join(10_000)
@@ -396,7 +409,7 @@ class AgentConversationTest {
         val mine = rollout(sessions, threadId)
         val gate = java.util.concurrent.CountDownLatch(1)
         val conversation =
-            CodexConversation(
+            codexConversation(
                 { invocation }, cwd, 60, sessionsDir = { sessions },
                 // 截止时间内结束不了的进程：关闭之后它还在输出
                 start = ProcessStarter { _, _ ->
@@ -431,9 +444,9 @@ class AgentConversationTest {
     fun `Codex 首轮还没拿到会话 ID 就关闭时不删除任何文件`() {
         val sessions = tmp.newFolder("sessions").toPath()
         val other = rollout(sessions, threadId)
-        val conversation = CodexConversation({ invocation }, cwd, 10, sessionsDir = { sessions }, start = starter(codexTurn()))
+        val conversation = codexConversation({ invocation }, cwd, 10, sessionsDir = { sessions }, start = starter(codexTurn()))
         conversation.close()
-        assertNull(conversation.threadId)
+        assertNull(conversation.sessionId)
         assertTrue(Files.exists(other))
         assertTrue("关闭后不再发", runCatching { conversation.send("x") }.exceptionOrNull() is ConversationClosedException)
     }
@@ -454,13 +467,13 @@ class AgentConversationTest {
         val codex = agentConversation(AgentType.CODEX, { invocation }, cwd, 10)
         assertTrue(claude is LiveAgentConversation)
         assertTrue(pi is LiveAgentConversation)
-        assertTrue(codex is CodexConversation)
+        assertTrue(codex is ResumingConversation)
     }
 
     @Test
     fun `三家的需求澄清各用本家的对话方式`() {
         assertEquals(LiveProtocol.CLAUDE_STREAM_JSON, (agentConversation(AgentType.CLAUDE, { invocation }, cwd, 10) as LiveAgentConversation).protocol)
         assertEquals(LiveProtocol.PI_RPC, (agentConversation(AgentType.PI, { invocation }, cwd, 10) as LiveAgentConversation).protocol)
-        assertTrue(agentConversation(AgentType.CODEX, { invocation }, cwd, 10) is CodexConversation)
+        assertTrue(agentConversation(AgentType.CODEX, { invocation }, cwd, 10) is ResumingConversation)
     }
 }

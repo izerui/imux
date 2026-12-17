@@ -86,19 +86,19 @@ internal fun oneShotAgentInvocation(
  * - Claude：常驻进程，stdin 逐行写入 stream-json 的 user 消息，每轮读到 `result` 为止；不保存会话。
  * - Pi：常驻进程，RPC 模式（stdin 写 `prompt` 命令，每轮读到 `agent_settled` 为止）；不保存会话。
  * - Codex：每轮一次 `codex exec`，首轮不加 `--ephemeral`（需要会话文件才能续接），
- *   之后以 [codexResumeId] 续接（`resume <id> -`，消息仍经 stdin 写入）。
+ *   之后以 [resumeId] 续接（`resume <id> -`，消息仍经 stdin 写入）。
  */
 internal fun conversationInvocation(
     shell: String,
     agentType: AgentType,
     projectPath: String,
     mcp: AgentMcpConfig = AgentMcpConfig.NONE,
-    codexResumeId: String? = null,
+    resumeId: String? = null,
 ): OneShotAgentInvocation {
     val dialect = dialectOf(shell)
     val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server))
     val cli = BackgroundCommandFormat.forAgent(agentType).conversation(
-        dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension), codexResumeId,
+        dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension), resumeId,
     )
     return shellInvocation(shell, cli, ideaMcpEnvironment(agentType, mcp.endpoint, mcp.guidance) + mcp.codeTools?.environment.orEmpty())
 }

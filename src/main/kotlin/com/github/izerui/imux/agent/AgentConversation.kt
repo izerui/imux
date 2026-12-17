@@ -43,15 +43,18 @@ internal interface AgentConversation {
 
 internal class ConversationClosedException : OneShotAgentException("The conversation was closed")
 
-/** 按 CLI 选择对话方式；[invocationFor] 的参数是 Codex 续接的会话 ID（首轮为 null，Claude/Pi 只用 null）。 */
+/**
+ * 按 CLI 选择对话方式：常驻进程（Claude、Pi）或每轮起进程续聊（Codex，见 [ResumingConversation]）。
+ * [invocationFor] 的参数是要续接的会话 ID（首轮为 null；常驻进程的家只用 null）。
+ */
 internal fun agentConversation(
     agentType: AgentType,
-    invocationFor: (codexResumeId: String?) -> OneShotAgentInvocation,
+    invocationFor: (resumeId: String?) -> OneShotAgentInvocation,
     cwd: Path,
     turnTimeoutSeconds: Long,
 ): AgentConversation =
     when (agentType) {
-        AgentType.CODEX -> CodexConversation(invocationFor, cwd, turnTimeoutSeconds)
+        AgentType.CODEX -> codexConversation(invocationFor, cwd, turnTimeoutSeconds)
         AgentType.CLAUDE -> LiveAgentConversation(agentType, LiveProtocol.CLAUDE_STREAM_JSON, invocationFor(null), cwd, turnTimeoutSeconds)
         AgentType.PI -> LiveAgentConversation(agentType, LiveProtocol.PI_RPC, invocationFor(null), cwd, turnTimeoutSeconds)
     }
@@ -289,20 +292,22 @@ internal class LiveAgentConversation(
 }
 
 /**
- * Codex 没有常驻对话模式：每轮一次 `codex exec`。首轮从 `thread.started` 取得会话 ID，之后以 `resume <id> -` 续接，
- * 消息都经 stdin 写入。会话文件落在 `<codex home>/sessions/` 下（来源 `exec`，imux 的会话列表本就不显示），
- * [close] 时只删除这个会话的 rollout 文件。
+ * 每轮起一个进程续聊：没有常驻对话模式的家用它。首轮新开会话，从输出里一拿到会话 ID 就记下（[sessionId]），
+ * 之后每轮带着它续接；[close] 时按 [cleanup] 删掉这段对话留下的会话（只删这一个），不让它出现在用户的会话列表里。
+ * 各家不同的只有三样，由调用方给：续接用的命令（[invocationFor]）、从哪个事件取会话 ID（按 [agentType] 解析输出）、怎么清理（[cleanup]）。
  */
-internal class CodexConversation(
-    private val invocationFor: (codexResumeId: String?) -> OneShotAgentInvocation,
+internal class ResumingConversation(
+    private val agentType: AgentType,
+    private val invocationFor: (resumeId: String?) -> OneShotAgentInvocation,
     private val cwd: Path,
     private val turnTimeoutSeconds: Long,
-    private val sessionsDir: () -> Path? = { runCatching { AgentHomes.current().codex.resolve("sessions") }.getOrNull() },
+    /** 删掉会话 ID 为参数的那段对话留下的会话；可能被调用多次，要能重复调用。 */
+    private val cleanup: (sessionId: String) -> Unit,
     private val start: ProcessStarter = ProcessStarter.DEFAULT,
     private val descendantPollMillis: Long = DESCENDANT_POLL_MILLIS,
     private val exitTimeoutNanos: Long = PROCESS_EXIT_TIMEOUT_NANOS,
 ) : AgentConversation {
-    @Volatile var threadId: String? = null
+    @Volatile var sessionId: String? = null
         private set
 
     @Volatile private var closed = false
@@ -310,11 +315,11 @@ internal class CodexConversation(
 
     override fun send(message: String, onProgress: (AgentProgressEvent) -> Unit): String {
         if (closed) throw ConversationClosedException()
-        val resumeId = threadId
+        val resumeId = sessionId
         try {
             return runTracked(running) { ref ->
                 runOneShotAgent(
-                    AgentType.CODEX,
+                    agentType,
                     invocationFor(resumeId),
                     cwd,
                     message,
@@ -324,10 +329,10 @@ internal class CodexConversation(
                     onStarted = { if (closed) it.destroyForcibly() },
                     onProgress = onProgress,
                     descendantPollMillis = descendantPollMillis,
-                    onCodexThread = { id ->
-                        if (threadId == null) threadId = id
-                        // 关闭之后才到的会话 ID：close 时还不知道它，文件此刻已经写下，立即删掉
-                        if (closed) deleteRollout()
+                    onSessionId = { id ->
+                        if (sessionId == null) sessionId = id
+                        // 关闭之后才到的会话 ID：close 时还不知道它，会话此刻已经写下，立即删掉
+                        if (closed) cleanupSession()
                     },
                     start = start,
                 )
@@ -337,22 +342,47 @@ internal class CodexConversation(
             throw e
         } finally {
             // 进程没在截止时间内退出的，引用还在 running 里，close 时再清；关闭发生在这一轮中途时，会话 ID 可能刚刚才拿到
-            if (closed) deleteRollout()
+            if (closed) cleanupSession()
         }
     }
 
     override fun close(): List<TrackedProcess> {
         closed = true
         val left = cleanupProcesses(running, exitTimeoutNanos)
-        deleteRollout()
+        cleanupSession()
         return left
     }
 
-    private fun deleteRollout() {
-        val id = threadId ?: return
-        sessionsDir()?.let { deleteCodexRollout(it, id) }
+    private fun cleanupSession() {
+        val id = sessionId ?: return
+        cleanup(id)
     }
 }
+
+/**
+ * Codex 的对话：没有常驻对话模式，每轮一次 `codex exec`。首轮从 `thread.started` 取得会话 ID，之后以 `resume <id> -` 续接，
+ * 消息都经 stdin 写入。会话文件落在 `<codex home>/sessions/` 下（来源 `exec`，imux 的会话列表本就不显示），
+ * 关闭时只删除这个会话的 rollout 文件。
+ */
+internal fun codexConversation(
+    invocationFor: (resumeId: String?) -> OneShotAgentInvocation,
+    cwd: Path,
+    turnTimeoutSeconds: Long,
+    sessionsDir: () -> Path? = { runCatching { AgentHomes.current().codex.resolve("sessions") }.getOrNull() },
+    start: ProcessStarter = ProcessStarter.DEFAULT,
+    descendantPollMillis: Long = DESCENDANT_POLL_MILLIS,
+    exitTimeoutNanos: Long = PROCESS_EXIT_TIMEOUT_NANOS,
+): ResumingConversation =
+    ResumingConversation(
+        AgentType.CODEX,
+        invocationFor,
+        cwd,
+        turnTimeoutSeconds,
+        cleanup = { id -> sessionsDir()?.let { deleteCodexRollout(it, id) } },
+        start = start,
+        descendantPollMillis = descendantPollMillis,
+        exitTimeoutNanos = exitTimeoutNanos,
+    )
 
 /** 删除 `<sessionsRoot>/YYYY/MM/DD/rollout-…-<threadId>.jsonl`；只删这一个会话的文件。threadId 必须是 UUID。 */
 internal fun deleteCodexRollout(sessionsRoot: Path, threadId: String): List<Path> {

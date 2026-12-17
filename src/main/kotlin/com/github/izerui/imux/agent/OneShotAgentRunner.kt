@@ -41,11 +41,11 @@ internal fun runOneShotAgent(
     claudeHome: () -> Path? = { runCatching { AgentHomes.current().claude }.getOrNull() },
     onProgress: (AgentProgressEvent) -> Unit = {},
     descendantPollMillis: Long = DESCENDANT_POLL_MILLIS,
-    onCodexThread: (String) -> Unit = {},
+    onSessionId: (String) -> Unit = {},
     start: ProcessStarter = ProcessStarter.DEFAULT,
 ): String {
     var tracked: TrackedProcess? = null
-    val parser = AgentJsonEventParser(agentType, onCodexThread = onCodexThread, onProgress = { event ->
+    val parser = AgentJsonEventParser(agentType, onSessionId = onSessionId, onProgress = { event ->
         // 工具开始/结束时 CLI 还活着，它启动的后台进程此刻一定能从父进程找到：立即记下，
         // 不必等定时扫描（CLI 若紧接着退出，下一次扫描就来不及了）
         if (event.kind == AgentProgressKind.TOOL_STARTED || event.kind == AgentProgressKind.TOOL_FINISHED) {

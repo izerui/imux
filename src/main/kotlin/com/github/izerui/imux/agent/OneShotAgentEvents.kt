@@ -31,8 +31,11 @@ internal class AgentJsonEventParser(
     private val agentType: AgentType,
     private val onProgress: (AgentProgressEvent) -> Unit,
     private val maxOutputChars: Int = MAX_AGENT_OUTPUT_CHARS,
-    /** Codex `thread.started` 的会话 ID 一到就交出：续接下一轮、清理会话文件都靠它，不能等这一轮结束。 */
-    private val onCodexThread: (String) -> Unit = {},
+    /**
+     * 这次调用的会话 ID 一到就交出（现在只有 Codex 的 `thread.started` 报）：每轮起进程续聊的对话（[ResumingConversation]）
+     * 续接下一轮、清理会话文件都靠它，不能等这一轮结束。
+     */
+    private val onSessionId: (String) -> Unit = {},
 ) {
     private val claudeTools = mutableMapOf<String, String>()
     private var latestFinalText: String? = null
@@ -82,7 +85,7 @@ internal class AgentJsonEventParser(
     private fun acceptCodex(root: JsonObject) {
         when (root.string("type") ?: return) {
             "thread.started" -> {
-                root.string("thread_id")?.let(onCodexThread)
+                root.string("thread_id")?.let(onSessionId)
                 emit(AgentProgressKind.STARTING)
             }
             "turn.started" -> {

@@ -19,13 +19,13 @@ internal interface BackgroundCommandFormat {
      */
     fun oneShot(dialect: ShellDialect, projectPath: String, mcpArgument: String?, extensions: List<Path>): String
 
-    /** 需求澄清的多轮对话命令；[codexResumeId] 只有 Codex 用（每轮一次调用，靠它续接）。 */
+    /** 需求澄清的多轮对话命令；[resumeId] 是每轮起进程续聊的家要续接的会话（现在只有 Codex 用），首轮为 null。 */
     fun conversation(
         dialect: ShellDialect,
         projectPath: String,
         mcpArgument: String?,
         extensions: List<Path>,
-        codexResumeId: String?,
+        resumeId: String?,
     ): String
 
     /** 跑完会在 CLI 主目录留下临时目录、要清理。 */
@@ -54,7 +54,7 @@ internal object ClaudeBackgroundCommands : BackgroundCommandFormat {
         projectPath: String,
         mcpArgument: String?,
         extensions: List<Path>,
-        codexResumeId: String?,
+        resumeId: String?,
     ): String =
         listOfNotNull(
             "claude -p --permission-mode bypassPermissions --tools default --no-session-persistence",
@@ -80,13 +80,13 @@ internal object CodexBackgroundCommands : BackgroundCommandFormat {
         projectPath: String,
         mcpArgument: String?,
         extensions: List<Path>,
-        codexResumeId: String?,
+        resumeId: String?,
     ): String =
         listOfNotNull(
             "codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --color never",
             mcpArgument,
             "--json -C ${quote(dialect, projectPath)}",
-            codexResumeId?.let { "resume ${quote(dialect, it)} -" },
+            resumeId?.let { "resume ${quote(dialect, it)} -" },
         ).joinToString(" ")
 
 
@@ -107,7 +107,7 @@ internal object PiBackgroundCommands : BackgroundCommandFormat {
         projectPath: String,
         mcpArgument: String?,
         extensions: List<Path>,
-        codexResumeId: String?,
+        resumeId: String?,
     ): String =
         buildString {
             append("pi --mode rpc --no-session")
