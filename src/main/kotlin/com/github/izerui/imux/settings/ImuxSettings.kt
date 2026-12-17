@@ -214,8 +214,23 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
     val rootCauseGuidance: String
         get() = if (language.isChinese()) DEFAULT_ROOT_CAUSE_GUIDANCE_ZH else DEFAULT_ROOT_CAUSE_GUIDANCE_EN
 
+    /** 当前平台。测试换成另一个平台，验证不支持的智能体被挡在可选范围之外。 */
+    internal var onWindows: Boolean = com.intellij.openapi.util.SystemInfo.isWindows
+
+    /** 哪家能在 Windows 上用；默认读名单，测试换成别的（现有三家都能，没有一家会被挡）。 */
+    internal var runsOnWindows: (AgentType) -> Boolean = { it.runsOnWindows }
+
+    /** 这家在当前平台上能不能用（[AgentType.runsOnWindows]）。不能用的不出现在可选的智能体里，设置页置灰。 */
+    fun availableHere(agentType: AgentType): Boolean = !onWindows || runsOnWindows(agentType)
+
+    /**
+     * 可选的智能体：设置里勾上、且当前平台能用的。新建、交接、结对、先聊再做都从这里取。
+     * 当前平台不能用的家，勾选状态原样保留（设置同步到别的机器时还在），只是这里不给。
+     */
     val enabledAgentTypes: List<AgentType>
-        get() = AgentType.entries.filter { enabledFlag(it).get() }
+        get() = AgentType.entries.filter { availableHere(it) && enabledFlag(it).get() }
+            // 勾上的全是当前平台不能用的家（例如设置从别的机器同步过来）：退回当前平台能用的，保证总有可选的
+            .ifEmpty { AgentType.entries.filter(::availableHere) }
 
     /**
      * 每家「启用」勾选存在哪个字段。读和写都经这里：新增智能体时这个 `when` 逼着给它配字段，
@@ -237,7 +252,8 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
     fun setEnabledAgentTypes(agentTypes: Set<AgentType>) {
         require(agentTypes.isNotEmpty()) { "At least one agent must be enabled" }
         if (enabledAgentTypes.toSet() == agentTypes) return
-        AgentType.entries.forEach { enabledFlag(it).set(it in agentTypes) }
+        // 只改当前平台能用的家；不能用的家在设置页里置灰、勾不了，它原来的勾选不动
+        AgentType.entries.filter(::availableHere).forEach { enabledFlag(it).set(it in agentTypes) }
         enabledAgentsListeners.multicaster.enabledAgentsChanged()
     }
 

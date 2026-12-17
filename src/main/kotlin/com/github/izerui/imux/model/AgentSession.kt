@@ -66,6 +66,18 @@ enum class AgentType(
      * 现在只有 Codex。
      */
     val watchesSessionFileDirectly: Boolean,
+    /**
+     * 有 `/compact` 命令：会话信息里的「压缩上下文」往终端发这条命令。没有的家按钮置灰并写明原因，
+     * 否则发过去只是一句普通的话。现在三家都有。
+     */
+    val hasCompactCommand: Boolean,
+    /** 能在 Windows 上用；不能的家在 Windows 上不出现在可选的智能体里（新建、交接、结对、先聊再做都从已启用里取），设置页置灰写明。现在三家都能。 */
+    val runsOnWindows: Boolean,
+    /**
+     * 只有在一轮进行中才认得出它的进程在跑哪个会话（例如靠一轮里才占着的锁文件认领）。为真时，无主会话第一次没认上，
+     * 之后它每有新动静就再探测一次，见 [com.github.izerui.imux.session.WorkingOnlyClaims]。现在三家都随时认得出。
+     */
+    val claimableOnlyWhileWorking: Boolean,
 ) {
     CLAUDE(
         "Claude Code",
@@ -82,6 +94,9 @@ enum class AgentType(
         detectsInputWaiting = false,
         acceptsSessionIdAtLaunch = true,
         watchesSessionFileDirectly = false,
+        hasCompactCommand = true,
+        runsOnWindows = true,
+        claimableOnlyWhileWorking = false,
     ),
     CODEX(
         "Codex",
@@ -98,6 +113,9 @@ enum class AgentType(
         detectsInputWaiting = true,
         acceptsSessionIdAtLaunch = false,
         watchesSessionFileDirectly = true,
+        hasCompactCommand = true,
+        runsOnWindows = true,
+        claimableOnlyWhileWorking = false,
     ),
     PI(
         "Pi",
@@ -115,6 +133,9 @@ enum class AgentType(
         detectsInputWaiting = false,
         acceptsSessionIdAtLaunch = true,
         watchesSessionFileDirectly = false,
+        hasCompactCommand = true,
+        runsOnWindows = true,
+        claimableOnlyWhileWorking = false,
     ),
 }
 

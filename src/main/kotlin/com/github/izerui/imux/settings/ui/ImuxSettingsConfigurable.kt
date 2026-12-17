@@ -122,6 +122,11 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                     row {
                         val cell = checkBox(agentType.displayName)
                         agentCheckBoxes[agentType] = cell.component
+                        // 当前平台不能用的家：置灰、不勾，旁边写明（只有 Windows 有这种情况）
+                        if (!settings.availableHere(agentType)) {
+                            cell.enabled(false)
+                            cell.comment(ImuxBundle.message("settings.agents.unavailable.windows"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                        }
                         // 「至少启用一个」的校验挂在第一个复选框上即可，不是 Claude 专属
                         if (agentType == AgentType.entries.first()) {
                             cell.validationOnApply {
@@ -177,7 +182,7 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .comment(ImuxBundle.message("settings.peer.max.rounds.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
                 row(ImuxBundle.message("settings.peer.default.partner")) {
-                    comboBox(listOf<AgentType?>(null) + AgentType.entries, textListCellRenderer(ImuxBundle.message("settings.peer.default.partner.auto")) { it.displayName })
+                    comboBox(listOf<AgentType?>(null) + AgentType.entries.filter(settings::availableHere), textListCellRenderer(ImuxBundle.message("settings.peer.default.partner.auto")) { it.displayName })
                         .bindItem(
                             { AgentType.entries.firstOrNull { it.cli == settings.state.peerDefaultPartner } },
                             { settings.state.peerDefaultPartner = it?.cli },

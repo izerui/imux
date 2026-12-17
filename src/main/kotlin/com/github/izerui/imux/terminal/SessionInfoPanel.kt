@@ -549,7 +549,10 @@ internal class ContextGauge(
         }
     }
 
-    private val tip = ImuxBundle.message("session.info.compact.tip", agentType.displayName)
+    // 没有 /compact 的家按钮一直置灰，提示写明原因，而不是「终端未在运行」
+    private val tip =
+        if (agentType.hasCompactCommand) ImuxBundle.message("session.info.compact.tip", agentType.displayName)
+        else ImuxBundle.message("session.info.compact.unsupported", agentType.displayName)
     private val compactIcon = IconUtil.colorize(AllIcons.General.CollapseComponent, AgentBrand.accent(agentType))
 
     /** 压缩上下文：只有图标的按钮，读屏念「压缩上下文」。 */

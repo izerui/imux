@@ -82,4 +82,25 @@ class AgentCapabilitiesTest {
             assertFalse(agent.name, agent.hasRuntimeStatusFile)
         }
     }
+
+    @Test
+    fun `三家都有压缩命令`() {
+        assertTrue(AgentType.CLAUDE.hasCompactCommand)
+        assertTrue(AgentType.CODEX.hasCompactCommand)
+        assertTrue(AgentType.PI.hasCompactCommand)
+    }
+
+    @Test
+    fun `三家都能在 Windows 上用`() {
+        assertTrue(AgentType.CLAUDE.runsOnWindows)
+        assertTrue(AgentType.CODEX.runsOnWindows)
+        assertTrue(AgentType.PI.runsOnWindows)
+    }
+
+    @Test
+    fun `三家都随时认得出在跑哪个会话`() {
+        assertFalse(AgentType.CLAUDE.claimableOnlyWhileWorking)
+        assertFalse(AgentType.CODEX.claimableOnlyWhileWorking)
+        assertFalse(AgentType.PI.claimableOnlyWhileWorking)
+    }
 }

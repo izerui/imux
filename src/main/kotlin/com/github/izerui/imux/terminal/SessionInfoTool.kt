@@ -94,7 +94,7 @@ internal class SessionInfoTool(
                 lastRequest = usage.last?.let(number::format),
                 window = usage.window?.let(number::format),
                 statuses = statuses,
-                compactable = terminalRunning(),
+                compactable = file.agentType.hasCompactCommand && terminalRunning(),
                 cache = usage.cache,
             )
             panel.display(header, sections)
@@ -111,12 +111,13 @@ internal class SessionInfoTool(
         }
 
         /**
-         * 「压缩上下文」：往会话终端发 `/compact`，三个 CLI（Claude Code、Codex、Pi）都用这条内置命令压缩上下文。
+         * 「压缩上下文」：往会话终端发 `/compact`（有这条命令的家才发，见 [com.github.izerui.imux.model.AgentType.hasCompactCommand]；
+         * Claude Code、Codex、Pi 都有）。
          * 与手机、先聊再做发消息走同一条路（括号粘贴后回车）；正在执行一轮时排队还是拒绝由 CLI 自己决定并在终端里提示。
          * 发出后关掉弹窗，让用户直接看到终端里的压缩过程；没发出去（终端已退出、括号粘贴未开启）返回 false，由面板在底栏说明。
          */
         fun compact(): Boolean {
-            if (popup.isDisposed || file.sessionKey != key || !terminalRunning()) return false
+            if (popup.isDisposed || file.sessionKey != key || !file.agentType.hasCompactCommand || !terminalRunning()) return false
             if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
             popup.cancel()
             return true

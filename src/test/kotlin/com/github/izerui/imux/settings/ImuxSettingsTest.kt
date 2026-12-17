@@ -268,4 +268,35 @@ class ImuxSettingsTest {
             assertEquals("${agent.name} 存档后", listOf(agent), restored.enabledAgentTypes)
         }
     }
+
+    /** 现有三家都能在 Windows 上用；这里把 Pi 当成不能用的，走「挡在可选范围之外」那条路。 */
+    private fun windowsWithoutPi() = ImuxSettings().apply {
+        onWindows = true
+        runsOnWindows = { it != AgentType.PI }
+    }
+
+    @Test
+    fun `Windows 上不能用的家不在可选的智能体里，别的平台照常`() {
+        assertEquals(listOf(AgentType.CLAUDE, AgentType.CODEX), windowsWithoutPi().enabledAgentTypes)
+        val mac = ImuxSettings().apply { onWindows = false; runsOnWindows = { it != AgentType.PI } }
+        assertEquals(AgentType.entries, mac.enabledAgentTypes)
+    }
+
+    @Test
+    fun `Windows 上保存设置不改不能用的家原来的勾选`() {
+        val settings = windowsWithoutPi()
+        settings.setEnabledAgentTypes(setOf(AgentType.CLAUDE))
+        assertEquals(listOf(AgentType.CLAUDE), settings.enabledAgentTypes)
+        assertTrue("Pi 的勾选原样保留", settings.state.piEnabled)
+    }
+
+    @Test
+    fun `勾上的全是当前平台不能用的家时，退回能用的，保证总有可选的`() {
+        val settings = ImuxSettings().apply {
+            onWindows = true
+            runsOnWindows = { it == AgentType.CLAUDE }
+            state.claudeEnabled = false
+        }
+        assertEquals(listOf(AgentType.CLAUDE), settings.enabledAgentTypes)
+    }
 }

@@ -82,14 +82,14 @@ class SessionInfoToolSourceTest {
     }
 
     @Test
-    fun `压缩上下文只在终端运行时往本会话终端发送 compact 命令，发出后关闭弹窗`() {
+    fun `压缩上下文只在有这条命令、终端运行时往本会话终端发送 compact 命令，发出后关闭弹窗`() {
         assertEquals("/compact", COMPACT_COMMAND)
         val compact = source.bodyAfter("fun compact(): Boolean", '{')
         source.assertSameCode(
-            "先确认弹窗、会话和终端都还在，再用括号粘贴发出命令，发出后才关弹窗",
+            "先确认弹窗、会话和终端都还在、这家有压缩命令，再用括号粘贴发出命令，发出后才关弹窗",
             """
             {
-                if (popup.isDisposed || file.sessionKey != key || !terminalRunning()) return false
+                if (popup.isDisposed || file.sessionKey != key || !file.agentType.hasCompactCommand || !terminalRunning()) return false
                 if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
                 popup.cancel()
                 return true
@@ -97,7 +97,7 @@ class SessionInfoToolSourceTest {
             """.trimIndent(),
             compact,
         )
-        assertTrue(code.contains("compactable = terminalRunning()"))
+        assertTrue(code.contains("compactable = file.agentType.hasCompactCommand && terminalRunning()"))
         assertTrue(source.compact(source.bodyAfter("override fun perform(anchor: JComponent)", '{')).contains(
             "file.agentType,::reload,{popup.cancel()},::compact)"
         ))

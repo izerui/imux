@@ -48,6 +48,9 @@ internal class DriftCoordinator(
     /** 会话漂移探测还允许重试到什么时候，见 [requestDriftProbe]。 */
     private val driftProbeWindow = RetryWindow(DRIFT_PROBE_WINDOW_NANOS)
 
+    /** 只在一轮进行中才认得出的会话的补探，见 [WorkingOnlyClaims]。只在 [requestDriftProbe] 里读写（模型变化的回调，同一线程）。 */
+    private val workingOnlyClaims = com.github.izerui.imux.session.WorkingOnlyClaims()
+
     /** 每次出现新的无主会话都会递增，用于区分探测期间到达的新触发器。 */
     private val driftProbeGeneration = AtomicInteger(0)
 
@@ -104,7 +107,10 @@ internal class DriftCoordinator(
      * 且失败是静默的。所以登记的是**允许重试的次数**，由后续轮询推进。
      */
     fun requestDriftProbe() {
-        if (model.drainUnclaimedSessions().isEmpty()) return
+        val fresh = model.drainUnclaimedSessions()
+        // 只在一轮进行中才认得出的家：第一次没认上的无主会话，之后每有新动静再探一次（随时认得出的家这里恒为空）
+        val again = workingOnlyClaims.update(fresh, model::sessionOf) { terminalHost().openTabsByTabId().values.toSet() }
+        if (fresh.isEmpty() && again.isEmpty()) return
         driftProbeGeneration.incrementAndGet()
         driftProbeWindow.open()
         probeSessionDrift()
