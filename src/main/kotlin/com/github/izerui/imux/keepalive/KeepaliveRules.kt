@@ -213,9 +213,10 @@ internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now:
             }
         }
         is KeepaliveEvent.Ended -> when (event.reason) {
-            // 换模型后缓存档位可能跟着变：档位也清掉，下一轮结束重新读（保温服务看到没有档位就去读会话记录），
-            // 不拿旧模型的档位去算时长上限和该续的时刻。压缩不换模型，档位不变。
-            "model" -> off(event.reason).copy(last = null, lostStreak = 0, tier = null)
+            // 换模型：这个会话的保温从头来，和新会话一样——选过的时长、手动关过、档位都清掉，只留会话 id、这次启动的信息和停止原因。
+            // 新模型的缓存档位可能不同（1 小时档换成 5 分钟档），旧时长不再带过去；之后跟设置里的默认值走，或由用户重新选。
+            // 档位下一轮结束重新读（保温服务看到没有档位就去读会话记录）。压缩不换模型，时长与档位都留着。
+            "model" -> sessionReset().copy(sessionId = sessionId, stopReason = event.reason)
             "compact" -> off(event.reason).copy(last = null, lostStreak = 0)
             else -> sessionReset()
         }

@@ -246,12 +246,12 @@ class KeepaliveRulesTest {
         assertNull(tab.until)
     }
 
-    // ---- 档位中途变了（换模型）：时长按当下这一档的上限收
+    // ---- 档位中途变了（换模型会整个清掉，这里是没换模型档位也变了的情况）：时长按当下这一档的上限收
 
     private val hourEnv = env.copy(idleCompaction = false)
 
     @Test
-    fun `1 小时档选了 5 小时，换模型后成了 5 分钟档：每轮结束按 2 小时保温，按钮写 2 小时`() {
+    fun `1 小时档选了 5 小时，之后成了 5 分钟档：每轮结束按 2 小时保温，按钮写 2 小时`() {
         val chosen = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
         val tab = chosen.onEvent(KeepaliveEvent.Turn("s", at(60), five), hourEnv, at(61))
         assertEquals(at(61).plus(Duration.ofHours(2)), tab.until)
@@ -275,10 +275,33 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `换模型后档位清掉，下一轮结束重新读；压缩不换模型，档位留着`() {
-        val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
-        assertNull("换模型", on.onEvent(KeepaliveEvent.Ended("s", "model"), env, at(20)).tier)
-        assertEquals("压缩", five, on.onEvent(KeepaliveEvent.Ended("s", "compact"), env, at(20)).tier)
+    fun `换模型后保温从头来：选过的时长、手动关过、档位都清掉，会话 id 留着`() {
+        val chosen = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv, at(10))
+        val switched = chosen.onEvent(KeepaliveEvent.Ended("s", "model"), hourEnv, at(20))
+        assertNull("选过的时长", switched.chosen)
+        assertNull("档位", switched.tier)
+        assertEquals("会话 id", "s", switched.sessionId)
+        assertEquals("停止原因", "model", switched.stopReason)
+        val closed = ready.disabled().onEvent(KeepaliveEvent.Ended("s", "model"), env, at(20))
+        assertFalse("手动关过", closed.closedByUser)
+    }
+
+    @Test
+    fun `换模型后下一轮结束：没选过就按设置里的默认值，新档位重新读进来`() {
+        val chosen = ready.copy(tier = hour).enabled(Duration.ofHours(5), hourEnv.copy(auto = Duration.ofMinutes(30)), at(10))
+        val autoHour = hourEnv.copy(auto = Duration.ofMinutes(30))
+        val switched = chosen.onEvent(KeepaliveEvent.Ended("s", "model"), autoHour, at(20))
+        val next = switched.onEvent(KeepaliveEvent.Turn("s", at(60), five), autoHour, at(61))
+        assertEquals(five, next.tier)
+        assertEquals("按默认 30 分钟，不是原来的 5 小时", at(61).plus(Duration.ofMinutes(30)), next.until)
+    }
+
+    @Test
+    fun `压缩不换模型：选过的时长和档位都留着`() {
+        val chosen = ready.enabled(Duration.ofMinutes(30), env, at(10))
+        val compacted = chosen.onEvent(KeepaliveEvent.Ended("s", "compact"), env, at(20))
+        assertEquals(five, compacted.tier)
+        assertEquals(Duration.ofMinutes(30), compacted.chosen)
     }
 
     @Test
