@@ -31,7 +31,8 @@ internal class LspDiagnostics(
             )
 
         // 每家一份报告：新增智能体时这个 `when` 逼着给它配一份体检，不会接进来了体检页上却没有它。
-        fun report(agent: AgentType): CliReport = when (agent) {
+        // freehand 的代码智能（imux 管理的 pi-lens 常驻服务）还没接入，接入前体检页不显示这一组，免得给出不真实的状态
+        fun report(agent: AgentType): CliReport? = when (agent) {
             AgentType.CLAUDE ->
                 claudeReport(
                     configuredCommands =
@@ -56,9 +57,10 @@ internal class LspDiagnostics(
                     cliInstalled = isInstalled(located, AgentType.CODEX),
                     userHome = userHome,
                 )
+            AgentType.FREEHAND -> null
         }
 
-        return LspReport(AgentType.entries.sortedBy(::reportOrder).map(::report))
+        return LspReport(AgentType.entries.sortedBy(::reportOrder).mapNotNull(::report))
     }
 
     /**
@@ -100,4 +102,5 @@ private fun reportOrder(agent: AgentType): Int = when (agent) {
     AgentType.CLAUDE -> 0
     AgentType.PI -> 1
     AgentType.CODEX -> 2
+    AgentType.FREEHAND -> 3
 }

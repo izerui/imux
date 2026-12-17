@@ -33,7 +33,7 @@ class ReportPageTest {
     }
 
     @Test
-    fun `页面数据带上智能体的品牌色和图标，三个智能体各用自己的`() {
+    fun `页面数据带上智能体的品牌色和图标，每个智能体各用自己的`() {
         for (agent in com.github.izerui.imux.model.AgentType.entries) {
             val data = JsonParser.parseString(pageDataJson(report, "zh-CN", session.copy(agentType = agent))).asJsonObject
             val brand = data.getAsJsonObject("brand")
@@ -43,8 +43,10 @@ class ReportPageTest {
             assertEquals("$agent 暗色强调色", accent.darkHex(), brand.get("accentDark").asString)
             assertEquals("$agent 色条起点", from.lightHex(), brand.get("bandFrom").asString)
             assertEquals("$agent 色条终点（暗）", to.darkHex(), brand.get("bandToDark").asString)
-            assertTrue("$agent 图标内联成 data URI", brand.get("icon").asString.startsWith("data:image/png;base64,"))
-            assertTrue("$agent 暗色图标", brand.get("iconDark").asString.startsWith("data:image/png;base64,"))
+            // freehand 只有矢量图标（取自它随包的 favicon.svg），内联成 SVG；另外三家是 PNG
+            val type = if (agent == com.github.izerui.imux.model.AgentType.FREEHAND) "data:image/svg+xml;base64," else "data:image/png;base64,"
+            assertTrue("$agent 图标内联成 data URI", brand.get("icon").asString.startsWith(type))
+            assertTrue("$agent 暗色图标", brand.get("iconDark").asString.startsWith(type))
         }
         val unknown = JsonParser.parseString(pageDataJson(report, "zh-CN", session)).asJsonObject
         assertFalse("不知道是哪个智能体时不写 brand，页面用默认配色", unknown.has("brand"))

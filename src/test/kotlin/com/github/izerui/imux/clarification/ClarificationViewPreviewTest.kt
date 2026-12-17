@@ -946,7 +946,8 @@ class ClarificationViewPreviewTest {
     @Test
     fun `输入页正常左键与左右方向键选择后开始读取对应智能体`() {
         val view = ClarificationView(FakeCallbacks(), zh)
-        view.setAgentTypes(AgentType.entries, AgentType.CLAUDE)
+        // 测的是点选与方向键，与有几家无关：固定三段，点击坐标才落在第三段上
+        view.setAgentTypes(listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI), AgentType.CLAUDE)
         view.render(ClarificationState.Input, ClarificationRecord(""), "检查键盘操作")
         val segment = view.agentSegment!!
         segment.setSize(300, 34)

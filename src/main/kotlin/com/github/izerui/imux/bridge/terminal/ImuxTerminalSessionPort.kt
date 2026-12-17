@@ -218,6 +218,8 @@ internal fun stopKeys(
             AgentType.CLAUDE -> listOf(StopKey(KILL_AGENTS), StopKey(KILL_AGENTS, KEY_GAP_MS))
             AgentType.CODEX -> listOf(StopKey("/stop"), StopKey("\r", KEY_GAP_MS))
             AgentType.PI -> emptyList()
+            // freehand 的 Esc 立即停下这一轮并结束它起的后台命令（实测），不另发命令
+            AgentType.FREEHAND -> emptyList()
         }
     if (!turnRunning) return background
     return listOf(StopKey(ESCAPE)) + background.mapIndexed { index, key -> if (index == 0) key.copy(delayMs = AFTER_ESCAPE_MS) else key }

@@ -145,6 +145,7 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         var claudeEnabled: Boolean by property(true)
         var codexEnabled: Boolean by property(true)
         var piEnabled: Boolean by property(true)
+        var freehandEnabled: Boolean by property(true)
 
         /** 结对编程：副驾驶最大交互轮次。 */
         var peerMaxRounds: Int by property(50)
@@ -240,6 +241,7 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         AgentType.CLAUDE -> state::claudeEnabled
         AgentType.CODEX -> state::codexEnabled
         AgentType.PI -> state::piEnabled
+        AgentType.FREEHAND -> state::freehandEnabled
     }
 
     fun setLanguage(language: PluginLanguage) {

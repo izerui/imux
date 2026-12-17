@@ -49,11 +49,12 @@ interface TurnSource {
             AgentType.CLAUDE -> RecordTurnSource(record, ClaudeTurnSignals)
             AgentType.CODEX -> RecordTurnSource(record, CodexTurnSignals)
             AgentType.PI -> PiTurnSource(record)
+            AgentType.FREEHAND -> FreehandTurnSource(record)
         }
     }
 }
 
-/** 只盯会话记录一个文件、逐行认信号的来源（Claude、Codex；Pi 在它之上加收口）。 */
+/** 只盯会话记录一个文件、逐行认信号的来源（Claude、Codex；Pi 在它之上加收口；freehand 另盯状态文件，见 [FreehandTurnSource]）。 */
 internal class RecordTurnSource(record: Path, private val signals: TurnLineSignals) : TurnSource {
     override val files: List<TurnFile> = listOf(TurnFile(record))
 

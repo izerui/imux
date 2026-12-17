@@ -263,6 +263,7 @@ class PeerFeedbackLifecycleTest {
                     AgentType.CLAUDE -> "user"
                     AgentType.CODEX -> "response_item"
                     AgentType.PI -> "message"
+                    AgentType.FREEHAND -> error("本用例不覆盖 freehand")
                 })
                 addProperty("id", java.util.UUID.randomUUID().toString())
                 add(if (agent == AgentType.CODEX) "payload" else "message", message)

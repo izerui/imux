@@ -84,7 +84,8 @@ internal fun statusIconKind(status: LspStatus): StatusIconKind = when (status) {
  * 与 `kotlin-lsp`），所以不能合并成一个字段，也不能在这里取错边。
  */
 internal fun serverBinaryFor(language: LspLanguage, agentType: AgentType): String? = when (agentType) {
-    AgentType.PI, AgentType.CODEX -> language.piLensBinary
+    // freehand 接入代码智能后走的也是 pi-lens（imux 管理的那一份）
+    AgentType.PI, AgentType.CODEX, AgentType.FREEHAND -> language.piLensBinary
     AgentType.CLAUDE -> language.claudeBinary
 }
 

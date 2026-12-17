@@ -137,6 +137,32 @@ enum class AgentType(
         runsOnWindows = true,
         claimableOnlyWhileWorking = false,
     ),
+    /**
+     * Microsoft 的 freehand（Python 写的 CLI）。只支持 macOS、Linux；imux 不写它的全局配置，提示语、工具服务、显示模式都在启动时
+     * 经注入脚本带入，见 docs/superpowers/specs/2026-12-16-agent-adapter-and-freehand-design.md 第七节。
+     */
+    FREEHAND(
+        "Freehand",
+        "Freehand",
+        "freehand",
+        "Microsoft",
+        // 输入行在普通显示模式下也随输出重绘，先按要覆盖层处理（与 Codex、Pi 一样），imux 标签里的中文输入待实测
+        needsImeCompositionOverlay = true,
+        supportsCacheKeepalive = false,
+        hasReviewMenu = false,
+        answersPermissionsFromPhone = false,
+        hooksViaSettings = false,
+        mcpViaExtension = false,
+        hasSessionReportChannel = false,
+        detectsInputWaiting = false,
+        acceptsSessionIdAtLaunch = false,
+        // 续聊几天前的会话时，它的记录在旧日期开头的会话目录里，按「今天、昨天」盯的目录里看不到
+        watchesSessionFileDirectly = true,
+        hasCompactCommand = false,
+        runsOnWindows = false,
+        // 只在一轮进行中占着会话锁文件，空闲时认不出它在跑哪个会话
+        claimableOnlyWhileWorking = true,
+    ),
 }
 
 data class AgentSession(

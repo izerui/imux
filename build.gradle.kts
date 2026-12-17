@@ -174,6 +174,8 @@ tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> 
     from("src/main/js/pi-imux-idea-mcp.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-session-guidance.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-mcp.js") { into("${project.name}/scripts") }
+    // freehand 的启动注入（PYTHONPATH 指向这个目录，Python 启动时自动加载其中的 sitecustomize.py）
+    from("src/main/freehand") { into("${project.name}/freehand") }
     // Claude Code 会话保温 mod：启动 Claude 会话时用 `--plugin-dir` 加载。Claude Code 加载时会在 mod 目录里
     // 生成 `.claude-plugin/types/`，那是本机产物，不打进插件。
     from("src/main/claude-mods") { into("${project.name}/claude-mods"); exclude("**/.claude-plugin/types/**") }
@@ -235,7 +237,7 @@ tasks.test {
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Native process test prerequisites can change without source or PATH changes") { true }
     inputs.dir("src/main/cli-capabilities")
-    listOf("src/main/kotlin", "src/main/resources", "src/main/js", "src/main/claude-mods").forEach { dir ->
+    listOf("src/main/kotlin", "src/main/resources", "src/main/js", "src/main/claude-mods", "src/main/freehand").forEach { dir ->
         inputs
             .dir(dir)
             .withPropertyName("sourceReadAtRuntime-${dir.replace('/', '-')}")

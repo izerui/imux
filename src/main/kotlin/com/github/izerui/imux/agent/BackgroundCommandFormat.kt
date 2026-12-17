@@ -37,6 +37,7 @@ internal interface BackgroundCommandFormat {
                 AgentType.CLAUDE -> ClaudeBackgroundCommands
                 AgentType.CODEX -> CodexBackgroundCommands
                 AgentType.PI -> PiBackgroundCommands
+                AgentType.FREEHAND -> FreehandBackgroundCommands
             }
     }
 }
@@ -114,6 +115,32 @@ internal object PiBackgroundCommands : BackgroundCommandFormat {
             extensions.forEach { append(" -e ${quote(dialect, it.toString())}") }
         }
 
+
+    override val leavesScratchDirs = false
+}
+
+/**
+ * freehand：`--json -p -`，任务从标准输入读（与三家同一种喂法），输出每行一个 JSON 事件。工具服务与提示语跟交互启动一样经注入脚本
+ * 带入，[mcpArgument] 已是 `IMUX_FREEHAND_MCP=…` 这一段，和注入前缀一起放在命令前面；找不到注入目录时都不带。
+ * 它没有「不留会话」的选项：一次性调用会在它的会话库里留下一个后台会话（列表不显示）；多轮对话用完由对话自己删掉。
+ */
+internal object FreehandBackgroundCommands : BackgroundCommandFormat {
+    override fun oneShot(dialect: ShellDialect, projectPath: String, mcpArgument: String?, extensions: List<Path>): String =
+        command(dialect, mcpArgument, null)
+
+    override fun conversation(
+        dialect: ShellDialect,
+        projectPath: String,
+        mcpArgument: String?,
+        extensions: List<Path>,
+        resumeId: String?,
+    ): String = command(dialect, mcpArgument, resumeId)
+
+    private fun command(dialect: ShellDialect, mcpArgument: String?, resumeId: String?): String {
+        val injection = com.github.izerui.imux.launch.freehandInjectionPrefix(dialect)
+        val head = if (injection == null) emptyList() else listOfNotNull(injection, mcpArgument)
+        return (head + listOfNotNull("freehand --json", resumeId?.let { "--resume ${quote(dialect, it)}" }, "-p -")).joinToString(" ")
+    }
 
     override val leavesScratchDirs = false
 }

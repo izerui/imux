@@ -26,6 +26,7 @@ class SessionRepositoryTest {
                 codexSqlite = null,
                 piAgent = piHome.toPath().resolve("agent"),
                 piSessions = null,
+                freehand = tmp.root.toPath().resolve("freehand"),
             ),
         )
     }

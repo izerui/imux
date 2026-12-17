@@ -917,7 +917,8 @@ internal class ImuxLspConfigurable(
     private fun groupMessage(cliReport: CliReport): String =
         when (cliReport.agentType) {
             AgentType.CODEX -> ImuxBundle.message("settings.lsp.codex.mount")
-            AgentType.CLAUDE, AgentType.PI -> ImuxBundle.message("settings.lsp.pi.missing")
+            // freehand 眼下不出现在体检页（见 LspDiagnostics）；接入后它的前置同样是装 pi-lens
+            AgentType.CLAUDE, AgentType.PI, AgentType.FREEHAND -> ImuxBundle.message("settings.lsp.pi.missing")
         }
 
     /**

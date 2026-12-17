@@ -84,12 +84,17 @@ internal fun brandJson(agent: AgentType): JsonObject =
         agentIconDataUri(agent, dark = true)?.let { addProperty("iconDark", it) }
     }
 
-/** 智能体图标（2 倍图）转成 data URI；暗色没有单独的图就用亮色那张。资源缺失返回 null，页面就不画图标。 */
+/**
+ * 智能体图标（2 倍图）转成 data URI；暗色没有单独的图就用亮色那张。没有 PNG 的家（freehand 只有矢量图）用同名 SVG。
+ * 资源缺失返回 null，页面就不画图标。
+ */
 private fun agentIconDataUri(agent: AgentType, dark: Boolean): String? {
     val name = agent.name.lowercase()
     val candidates = if (dark) listOf("/icons/${name}@2x_dark.png", "/icons/${name}@2x.png") else listOf("/icons/${name}@2x.png")
-    val bytes = candidates.firstNotNullOfOrNull { path -> AgentBrand::class.java.getResourceAsStream(path)?.use { it.readBytes() } } ?: return null
-    return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes)
+    fun read(path: String) = AgentBrand::class.java.getResourceAsStream(path)?.use { it.readBytes() }
+    candidates.firstNotNullOfOrNull(::read)?.let { return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(it) }
+    val svg = read("/icons/$name.svg") ?: return null
+    return "data:image/svg+xml;base64," + java.util.Base64.getEncoder().encodeToString(svg)
 }
 
 /**

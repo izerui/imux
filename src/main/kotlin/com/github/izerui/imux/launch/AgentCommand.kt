@@ -89,11 +89,8 @@ internal fun launchCommand(
     val command =
         initialPrompt
             ?.takeIf { it.isNotBlank() }
-            ?.let {
-                // PowerShell consumes bare -- for npm's .ps1 shims; a quoted token reaches the CLI.
-                val separator = if (dialect == ShellDialect.POWERSHELL) "'--'" else "--"
-                "$script $separator ${quoteNativeArgument(dialect, it, agentType.cli)}"
-            }
+            // 各家怎么接第一句话见 [AgentLaunchFormat.firstMessage]（三家加 `--`，PowerShell 加引号）
+            ?.let { "$script ${format.firstMessage(dialect, it, agentType.cli)}" }
             ?: script
     // pid 自报只在 Windows 分支生成：POSIX 方言下 pidFileRecordCommand 恒为 null，
     // macOS 与 Linux 的启动命令因此一个字都不加。

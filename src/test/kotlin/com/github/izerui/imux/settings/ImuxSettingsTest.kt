@@ -277,7 +277,7 @@ class ImuxSettingsTest {
 
     @Test
     fun `Windows 上不能用的家不在可选的智能体里，别的平台照常`() {
-        assertEquals(listOf(AgentType.CLAUDE, AgentType.CODEX), windowsWithoutPi().enabledAgentTypes)
+        assertEquals(listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.FREEHAND), windowsWithoutPi().enabledAgentTypes)
         val mac = ImuxSettings().apply { onWindows = false; runsOnWindows = { it != AgentType.PI } }
         assertEquals(AgentType.entries, mac.enabledAgentTypes)
     }

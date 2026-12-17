@@ -243,7 +243,7 @@ class TokenUsageLedgerTest {
     @Test
     fun `三个 CLI 的目录各自跟随环境变量`() {
         val home = Path.of("/h")
-        val homes = AgentHomes(Path.of("/c"), Path.of("/x"), null, Path.of("/p/agent"), Path.of("/ps"))
+        val homes = AgentHomes(Path.of("/c"), Path.of("/x"), null, Path.of("/p/agent"), Path.of("/ps"), Path.of("/f"))
         assertEquals(listOf(Path.of("/c/projects")), tokenUsageRoots(homes, AgentType.CLAUDE))
         assertEquals(listOf(Path.of("/x/sessions"), Path.of("/x/archived_sessions")), tokenUsageRoots(homes, AgentType.CODEX))
         assertEquals(listOf(Path.of("/p/agent/sessions"), Path.of("/ps")), tokenUsageRoots(homes, AgentType.PI))

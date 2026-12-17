@@ -80,7 +80,7 @@ internal fun contextFraction(agent: AgentType, used: Long, window: Long): Double
 }
 
 /** 直接相除（Claude Code 界面的算法，也是别家的默认）。 */
-private fun plainContextFraction(used: Long, window: Long): Double = (used.toDouble() / window).coerceIn(0.0, 1.0)
+internal fun plainContextFraction(used: Long, window: Long): Double = (used.toDouble() / window).coerceIn(0.0, 1.0)
 
 /**
  * Codex 界面上显示的「还剩 X%」，逐步照 Codex 源码 `percent_of_context_window_remaining` 算：
@@ -207,6 +207,7 @@ internal interface UsageFormat {
                 AgentType.CLAUDE -> ClaudeUsageFormat
                 AgentType.CODEX -> CodexUsageFormat
                 AgentType.PI -> PiUsageFormat
+                AgentType.FREEHAND -> FreehandUsageFormat
             }
     }
 }

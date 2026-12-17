@@ -31,6 +31,15 @@ internal interface AgentLaunchFormat {
     /** 交互启动脚本（不含初始提示与 pid 前缀）。 */
     fun interactiveScript(launch: InteractiveLaunch): String
 
+    /**
+     * 启动时带的第一句话接在启动脚本后面的那一段。三家是位置参数前加 `--` 截断选项解析（理由见 [launchCommand]）；
+     * PowerShell 的 npm 包装脚本会吃掉裸的 `--`，要加引号。
+     */
+    fun firstMessage(dialect: ShellDialect, prompt: String, cli: String): String {
+        val separator = if (dialect == ShellDialect.POWERSHELL) "'--'" else "--"
+        return "$separator ${quoteNativeArgument(dialect, prompt, cli)}"
+    }
+
     /** 本家在 `IMUX_TAB` 之外要加的环境变量。 */
     fun environment(
         piReport: PiReportEndpoint?,
@@ -45,6 +54,7 @@ internal interface AgentLaunchFormat {
                 AgentType.CLAUDE -> ClaudeLaunchFormat
                 AgentType.CODEX -> CodexLaunchFormat
                 AgentType.PI -> PiLaunchFormat
+                AgentType.FREEHAND -> FreehandLaunchFormat
             }
     }
 }
@@ -232,3 +242,94 @@ internal object PiLaunchFormat : AgentLaunchFormat {
             sessionGuidance?.takeIf(String::isNotBlank)?.let { put(PI_SESSION_GUIDANCE_ENV, it) }
         }
 }
+
+/**
+ * freehand（只支持 macOS、Linux，命令行都是 POSIX 方言）：没有接 MCP、追加提示语的启动参数，也不写它的全局配置，
+ * 全部经注入脚本（随插件发布的 `freehand/sitecustomize.py`）在启动时带进去——启动脚本前面以 `变量=值` 的形式给这一条命令：
+ * `PYTHONPATH` 指向注入目录（原值另存在 `IMUX_FREEHAND_ORIGINAL_PYTHONPATH`，由注入脚本补回，不让空值把当前目录塞进 sys.path），
+ * `IMUX_FREEHAND_MCP` 是服务列表（JSON，通行证只写 `${变量名}`，值在终端环境里），`IMUX_FREEHAND_PROMPT` 是提示语。
+ * 找不到注入脚本时只是不带这些，freehand 照常启动，会话信息里注入状态显示为没有生效。
+ */
+internal object FreehandLaunchFormat : AgentLaunchFormat {
+    private const val CLI = "freehand"
+
+    /** 子命令名：第一句话正好是它们时会被当成子命令，前面补一个空格（freehand 的 `cli.first_message` 规则）。 */
+    private val SUBCOMMANDS = setOf(
+        "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "acp", "web", "stats", "doctor", "gc", "update", "check",
+    )
+
+    override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI
+
+    override fun mcpArgument(
+        dialect: ShellDialect,
+        ideaMcp: IdeaMcpEndpoint?,
+        ideaMcpGuidance: String?,
+        additionalServers: List<TerminalMcpServer>,
+    ): String {
+        val servers = com.google.gson.JsonObject()
+        ideaMcp?.let { idea ->
+            servers.add("idea", com.google.gson.JsonObject().apply {
+                addProperty("url", idea.url)
+                add("headers", com.google.gson.JsonObject().apply { addProperty(IDEA_MCP_PROJECT_HEADER, idea.projectPath) })
+            })
+        }
+        additionalServers.forEach { server ->
+            servers.add(server.name, com.google.gson.JsonObject().apply {
+                addProperty("url", server.url)
+                add("headers", com.google.gson.JsonObject().apply { addProperty("Authorization", "Bearer \${${server.tokenEnvironment}}") })
+            })
+        }
+        return "$MCP_ENV=${quoteNativeArgument(dialect, servers.toString(), CLI)}"
+    }
+
+    override fun guidanceArgument(dialect: ShellDialect, guidance: String): String =
+        "$PROMPT_ENV=${quoteNativeArgument(dialect, guidance, CLI)}"
+
+    override fun interactiveScript(launch: InteractiveLaunch): String {
+        val injection = freehandInjectionPrefix(launch.dialect)
+        // 注入目录不在时服务列表与提示语也就没人读了，不带
+        val head = if (injection == null) emptyList() else listOfNotNull(injection, launch.mcpArgument, launch.guidanceArgument)
+        val resume = launch.resumeId?.let { "--resume ${quoteNativeArgument(launch.dialect, it, CLI)}" }
+        return (head + listOfNotNull(launch.cli, resume)).joinToString(" ")
+    }
+
+    /** 位置参数、不加 `--`（它一见 `--` 就不认第一句话）；以 `-` 开头或正好是子命令名时前面补空格，免得被当成选项或子命令。 */
+    override fun firstMessage(dialect: ShellDialect, prompt: String, cli: String): String {
+        val text = if (prompt.startsWith("-") || prompt in SUBCOMMANDS) " $prompt" else prompt
+        return quoteNativeArgument(dialect, text, cli)
+    }
+
+    override fun environment(
+        piReport: PiReportEndpoint?,
+        ideaMcp: IdeaMcpEndpoint?,
+        ideaMcpGuidance: String?,
+        sessionGuidance: String?,
+    ): Map<String, String> = mapOf(FREEHAND_STATUS_DIR_ENV to freehandStatusDir().toString())
+
+    private const val MCP_ENV = "IMUX_FREEHAND_MCP"
+    private const val PROMPT_ENV = "IMUX_FREEHAND_PROMPT"
+}
+
+/**
+ * freehand 命令前面带上注入目录的那一段（交互启动与后台调用共用）：`PYTHONPATH` 指向注入目录，原值另存在
+ * `IMUX_FREEHAND_ORIGINAL_PYTHONPATH`、由注入脚本补回（直接拼成「目录:原值」时原值为空会多出一个空条目，Python 把它当成当前目录）。
+ * 找不到注入目录返回 null。
+ */
+internal fun freehandInjectionPrefix(dialect: ShellDialect, injectionDir: Path? = freehandInjectionDir()): String? =
+    injectionDir?.let { dir ->
+        "IMUX_FREEHAND_ORIGINAL_PYTHONPATH=\"\$PYTHONPATH\" PYTHONPATH=${quoteNativeArgument(dialect, dir.toString(), "freehand")}"
+    }
+
+internal const val FREEHAND_STATUS_DIR_ENV = "IMUX_FREEHAND_STATUS_DIR"
+
+/** 注入脚本写「每项是否生效」的目录（每个标签一个 `<IMUX_TAB>.json`），在 IDE 的临时目录里，不在 freehand 的目录里。 */
+internal fun freehandStatusDir(): Path =
+    Path.of(com.intellij.openapi.application.PathManager.getTempPath(), "imux-freehand-status")
+
+/** 随插件发布的注入目录（里面是 `sitecustomize.py`）；找不到返回 null。 */
+internal fun freehandInjectionDir(): Path? {
+    val (pluginPath, classPathEntry) = pluginScriptRoots()
+    return (pluginScriptIn(pluginPath, FREEHAND_INJECTION_SCRIPT) ?: pluginScriptNear(classPathEntry, FREEHAND_INJECTION_SCRIPT))?.parent
+}
+
+private const val FREEHAND_INJECTION_SCRIPT = "freehand/sitecustomize.py"

@@ -39,7 +39,7 @@ internal interface KeepaliveFormat {
         /** 这家的保温接法；不支持保温的返回 null。 */
         fun forAgent(agent: AgentType): KeepaliveFormat? = when (agent) {
             AgentType.CLAUDE -> ClaudeKeepalive
-            AgentType.CODEX, AgentType.PI -> null
+            AgentType.CODEX, AgentType.PI, AgentType.FREEHAND -> null
         }
     }
 }

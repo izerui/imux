@@ -51,6 +51,8 @@ internal object AgentIcons {
     private val claude = IconLoader.getIcon("/icons/claude.png", javaClass)
     private val codex = IconLoader.getIcon("/icons/codex.png", javaClass)
     private val pi = IconLoader.getIcon("/icons/pi.png", javaClass)
+    // 取自 freehand 随包的 favicon.svg（MIT，见 THIRD_PARTY_NOTICES.md），矢量图，明暗主题共用
+    private val freehand = IconLoader.getIcon("/icons/freehand.svg", javaClass)
 
     /** 会话连着手机。见 [forTab]。 */
     val phone: Icon = IconLoader.getIcon("/icons/phone.svg", javaClass)
@@ -122,6 +124,7 @@ internal object AgentIcons {
     private val claudeBusy by lazy { spinning(claude) }
     private val codexBusy by lazy { spinning(codex) }
     private val piBusy by lazy { spinning(pi) }
+    private val freehandBusy by lazy { spinning(freehand) }
 
     // 四种组合各缓存一份，理由同上：动画那一格必须是同一个实例。
     private val tabIcons = ConcurrentHashMap<TabIconKey, Icon>()
@@ -138,6 +141,7 @@ internal object AgentIcons {
             AgentType.CLAUDE -> claude
             AgentType.CODEX -> codex
             AgentType.PI -> pi
+            AgentType.FREEHAND -> freehand
         }
 
     /** 品牌图标原地转圈，表示这个会话正在跑。 */
@@ -146,6 +150,7 @@ internal object AgentIcons {
             AgentType.CLAUDE -> claudeBusy
             AgentType.CODEX -> codexBusy
             AgentType.PI -> piBusy
+            AgentType.FREEHAND -> freehandBusy
         }
 
     /**

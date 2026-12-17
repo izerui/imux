@@ -27,6 +27,7 @@ class AgentSessionStoreTest {
             codexSqlite = null,
             piAgent = root.resolve("pi").resolve("agent"),
             piSessions = null,
+            freehand = root.resolve("freehand"),
         )
     }
 

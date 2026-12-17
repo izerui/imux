@@ -131,6 +131,7 @@ internal interface TokenUsageFormat {
                 AgentType.CLAUDE -> ClaudeTokenUsageFormat
                 AgentType.CODEX -> CodexTokenUsageFormat
                 AgentType.PI -> PiTokenUsageFormat
+                AgentType.FREEHAND -> FreehandTokenUsageFormat
             }
     }
 }
@@ -146,7 +147,7 @@ private val USAGE_MARKER = "\"usage\"".toByteArray()
 private val TOKEN_COUNT_MARKER = "\"token_count\"".toByteArray()
 
 /** 无状态的逐行解析器（Claude、Pi）。 */
-private class StatelessTokenParser(private val parse: (String) -> TokenRecord?) : TokenUsageLineParser {
+internal class StatelessTokenParser(private val parse: (String) -> TokenRecord?) : TokenUsageLineParser {
     override fun parse(line: String): TokenRecord? = parse.invoke(line)
 
     override val lastTotal: Long? = null

@@ -16,7 +16,7 @@ import org.junit.Test
  */
 class CapabilityCallSitesSourceTest {
     private val namedComparison =
-        Regex("""(==|!=)\s*(com\.github\.izerui\.imux\.model\.)?AgentType\.(CLAUDE|CODEX|PI)\b""")
+        Regex("""(==|!=)\s*(com\.github\.izerui\.imux\.model\.)?AgentType\.(CLAUDE|CODEX|PI|FREEHAND)\b""")
 
     private fun remaining(path: String): Int =
         namedComparison.findAll(SourceCode("src/main/kotlin/com/github/izerui/imux/$path").normalized).count()

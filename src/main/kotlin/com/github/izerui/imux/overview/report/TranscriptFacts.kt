@@ -27,7 +27,7 @@ internal fun transcriptFacts(agentType: AgentType, file: Path, limitBytes: Long,
     val format = ReportFactsFormat.forAgent(agentType)
     forEachCompleteLine(file, limitBytes) { line ->
         val root = runCatching { JsonParser.parseString(line) }.getOrNull() as? JsonObject ?: return@forEachCompleteLine
-        root.string("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { time ->
+        format.timeOf(root)?.let { time ->
             if (first == null) first = time
             last = time
         }
@@ -47,12 +47,16 @@ internal interface ReportFactsFormat {
     /** 这一行里失败了的调用 id。 */
     fun failures(root: JsonObject): Collection<String>
 
+    /** 这一行的时刻（算这段对话用了多久）。Claude、Codex、Pi 的行都带 ISO 格式的 `timestamp`。 */
+    fun timeOf(root: JsonObject): Instant? = root.string("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
     companion object {
         fun forAgent(agent: AgentType): ReportFactsFormat =
             when (agent) {
                 AgentType.CLAUDE -> ClaudeReportFactsFormat
                 AgentType.CODEX -> CodexReportFactsFormat
                 AgentType.PI -> PiReportFactsFormat
+                AgentType.FREEHAND -> FreehandReportFactsFormat
             }
     }
 }
@@ -74,6 +78,18 @@ internal object PiReportFactsFormat : ReportFactsFormat {
     override fun edits(root: JsonObject) = piEdits(root)
 
     override fun failures(root: JsonObject): Collection<String> = listOfNotNull(piFailure(root))
+}
+
+/**
+ * freehand 只有 bash 一个工具，改文件也是执行命令（写入、打补丁、sed……），从命令文字里认不准改了哪些文件，
+ * 汇总报告的「改了哪些文件」对它为空，不去猜。时刻取记录的 `ts`（秒）。
+ */
+internal object FreehandReportFactsFormat : ReportFactsFormat {
+    override fun edits(root: JsonObject): List<Pair<String?, String>> = emptyList()
+
+    override fun failures(root: JsonObject): Collection<String> = emptyList()
+
+    override fun timeOf(root: JsonObject): Instant? = com.github.izerui.imux.session.freehandTimestamp(root)
 }
 
 private val CLAUDE_EDIT_TOOLS = setOf("Edit", "MultiEdit", "Write")

@@ -19,6 +19,7 @@ import java.nio.file.Paths
  *   `PI_CODING_AGENT_SESSION_DIR` 直接指定会话目录，此时会话**平铺**在该目录下，
  *   不再按 cwd 分子目录（pi 的 `SessionManager.create(cwd, sessionDir)`）。
  *   设置里的 `sessionDir` 与项目有关，不在这里解析，见 `PiSessionReader.sessionDir`
+ * - freehand：`FREEHAND_HOME`，默认 `~/.freehand`（它的 `auth.home()`）
  *
  * 只认绝对路径（允许 `~` 开头）。CLI 会把相对路径解析到自己启动时的 cwd，
  * imux 无从得知那个 cwd，与其猜错目录不如退回默认值。
@@ -35,6 +36,8 @@ data class AgentHomes(
     val piAgent: Path,
     /** `PI_CODING_AGENT_SESSION_DIR`；null 表示用默认的 `<piAgent>/sessions/<cwd 编码>`。 */
     val piSessions: Path?,
+    /** freehand 的主目录，默认 `~/.freehand`；会话在它下面的 `sessions/<编号>/`。 */
+    val freehand: Path,
 ) {
     companion object {
         /** 不看环境变量的默认布局。 */
@@ -45,6 +48,7 @@ data class AgentHomes(
                 codexSqlite = null,
                 piAgent = userHome.resolve(".pi").resolve("agent"),
                 piSessions = null,
+                freehand = userHome.resolve(".freehand"),
             )
 
         fun resolve(
@@ -59,6 +63,7 @@ data class AgentHomes(
                 codexSqlite = dir("CODEX_SQLITE_HOME"),
                 piAgent = dir("PI_CODING_AGENT_DIR") ?: defaults.piAgent,
                 piSessions = dir("PI_CODING_AGENT_SESSION_DIR"),
+                freehand = dir("FREEHAND_HOME") ?: defaults.freehand,
             )
         }
 

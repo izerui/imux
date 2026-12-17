@@ -26,7 +26,8 @@ class WindowsLaunchTransportTest(private val launcher: String, private val agent
         @JvmStatic
         @Parameterized.Parameters(name = "{0}-{1}")
         fun cases(): List<Array<Any>> = listOf("native", "npm-ps1", "npm-cmd").flatMap { kind ->
-            AgentType.entries.map { arrayOf<Any>(kind, it) }
+            // freehand 不支持 Windows（名单上 runsOnWindows 为否），不在这里测
+            AgentType.entries.filter { it.runsOnWindows }.map { arrayOf<Any>(kind, it) }
         }
     }
 
@@ -98,6 +99,7 @@ class WindowsLaunchTransportTest(private val launcher: String, private val agent
                 "-c", "developer_instructions=${tomlBasicString(guidance)}",
             ) + if (newSession) emptyList() else listOf("resume", id)
             AgentType.PI -> listOf("--tui-mode", "regular", "--session-id", id, "-e", extension.toString())
+            AgentType.FREEHAND -> error("freehand 不支持 Windows，用例不含它")
         } + listOf("--", prompt)
         File(report, "expected.json").writeText(com.google.gson.Gson().toJson(expected))
         assertEquals("Arguments changed between JVM, $shell and $launcher; see $report", expected, received)

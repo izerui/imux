@@ -41,6 +41,7 @@ internal interface ConversationRecordFormat {
                 AgentType.CLAUDE -> ClaudeConversationFormat
                 AgentType.CODEX -> CodexConversationFormat
                 AgentType.PI -> PiConversationFormat
+                AgentType.FREEHAND -> FreehandConversationFormat
             }
     }
 }

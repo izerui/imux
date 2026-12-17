@@ -16,8 +16,8 @@ import java.nio.file.Path
  */
 class AgentTypeComparisonSourceTest {
     private val comparisons = listOf(
-        Regex("""(==|!=)\s*(com\.github\.izerui\.imux\.model\.)?AgentType\.(CLAUDE|CODEX|PI)\b"""),
-        Regex("""\bAgentType\.(CLAUDE|CODEX|PI)\s*(==|!=)"""),
+        Regex("""(==|!=)\s*(com\.github\.izerui\.imux\.model\.)?AgentType\.(CLAUDE|CODEX|PI|FREEHAND)\b"""),
+        Regex("""\bAgentType\.(CLAUDE|CODEX|PI|FREEHAND)\s*(==|!=)"""),
     )
 
     @Test

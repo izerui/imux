@@ -25,6 +25,7 @@ object TranscriptDecoders {
             AgentType.CLAUDE -> ClaudeTranscriptDecoder
             AgentType.CODEX -> CodexTranscriptDecoder
             AgentType.PI -> PiTranscriptDecoder
+            AgentType.FREEHAND -> FreehandTranscriptDecoder
         }
 }
 
@@ -316,6 +317,28 @@ object PiTranscriptDecoder : TranscriptDecoder {
                     else -> events
                 }
             }
+            else -> emptyList()
+        }
+    }
+}
+
+/**
+ * freehand 的对话记录（`log/journal.jsonl`，按 `kind` 分记录）：`user` 是用户说的话（第一条前面附带的 `<context>…</context>` 去掉），
+ * `assistant` 是回复，`tool_call` 是工具开始，`interrupt` 是被打断，`turn_end` 只在出错时写（带原因，转给手机）。
+ * 交互模式下正常结束**不写**记录，这一轮由 IDE 的完成信号结算（freehand 的轮次来源看它的状态文件）。
+ */
+object FreehandTranscriptDecoder : TranscriptDecoder {
+    override fun decode(line: String): List<SessionEvent> {
+        val root = parseObject(line) ?: return emptyList()
+        return when (root.string("kind")) {
+            "user" -> listOfNotNull(
+                root.string("text")?.let { com.github.izerui.imux.session.stripFreehandContext(it) }?.trim()?.takeIf(String::isNotEmpty)
+                    ?.let(SessionEvent::UserText),
+            )
+            "assistant" -> listOfNotNull(root.string("text")?.let(::assistantText))
+            "tool_call" -> listOf(SessionEvent.ToolStarted)
+            "interrupt" -> listOf(SessionEvent.TurnInterrupted)
+            "turn_end" -> if (root.string("status") == "error") listOfNotNull(root.string("summary")?.let(::assistantText)) + SessionEvent.TurnEnded else emptyList()
             else -> emptyList()
         }
     }

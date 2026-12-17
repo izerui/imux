@@ -32,7 +32,7 @@ internal class AgentJsonEventParser(
     private val onProgress: (AgentProgressEvent) -> Unit,
     private val maxOutputChars: Int = MAX_AGENT_OUTPUT_CHARS,
     /**
-     * 这次调用的会话 ID 一到就交出（现在只有 Codex 的 `thread.started` 报）：每轮起进程续聊的对话（[ResumingConversation]）
+     * 这次调用的会话 ID 一到就交出（Codex 的 `thread.started`、freehand 的首行 `session` 报）：每轮起进程续聊的对话（[ResumingConversation]）
      * 续接下一轮、清理会话文件都靠它，不能等这一轮结束。
      */
     private val onSessionId: (String) -> Unit = {},
@@ -49,6 +49,12 @@ internal class AgentJsonEventParser(
     private var piLastStopReason: String? = null
     private var piLastErrorMessage: String? = null
     private var piSawAssistant = false
+
+    /** freehand 收到的 `result` 的状态；没收到为 null。 */
+    private var freehandResultStatus: String? = null
+
+    /** freehand 这次模型调用已经报过「正在回复」（增量很多，只报一次）。 */
+    private var freehandResponding = false
 
     /** Codex 当前这一轮是否已收到 turn.completed；没完成前的 agent_message 只是中途输出。 */
     private var codexTurnCompleted = false
@@ -70,6 +76,7 @@ internal class AgentJsonEventParser(
             AgentType.CODEX -> acceptCodex(root)
             AgentType.CLAUDE -> acceptClaude(root)
             AgentType.PI -> acceptPi(root)
+            AgentType.FREEHAND -> acceptFreehand(root)
         }
         return true
     }
@@ -80,7 +87,7 @@ internal class AgentJsonEventParser(
      * 失败详情；null 表示正常完成。
      * Pi 即使没有输出 agent_end 也按最后一条助手消息的停止原因判断，不依赖事件是否完整。
      */
-    fun failureDetail(): String? = lastFailureDetail ?: piTerminalFailure() ?: codexIncomplete()
+    fun failureDetail(): String? = lastFailureDetail ?: piTerminalFailure() ?: codexIncomplete() ?: freehandIncomplete()
 
     private fun acceptCodex(root: JsonObject) {
         when (root.string("type") ?: return) {
@@ -242,7 +249,7 @@ internal class AgentJsonEventParser(
     private fun piTerminalFailure(): String? {
         when (agentType) {
             AgentType.PI -> Unit
-            AgentType.CLAUDE, AgentType.CODEX -> return null
+            AgentType.CLAUDE, AgentType.CODEX, AgentType.FREEHAND -> return null
         }
         if (!piSawAssistant) return null
         val reason = piLastStopReason ?: return null
@@ -254,8 +261,50 @@ internal class AgentJsonEventParser(
     private fun codexIncomplete(): String? =
         when (agentType) {
             AgentType.CODEX -> if (!codexTurnCompleted) "Codex turn did not complete (no turn.completed event)" else null
-            AgentType.CLAUDE, AgentType.PI -> null
+            AgentType.CLAUDE, AgentType.PI, AgentType.FREEHAND -> null
         }
+
+    /** freehand 以最后一行 `result` 收尾；事件流在它之前断掉时，已收到的回答不能用。 */
+    private fun freehandIncomplete(): String? =
+        when (agentType) {
+            AgentType.FREEHAND -> if (freehandResultStatus == null) "freehand did not finish (no result event)" else null
+            AgentType.CLAUDE, AgentType.CODEX, AgentType.PI -> null
+        }
+
+    /**
+     * freehand `--json -p` 的事件（0.1.5 的 `ui.JsonRenderer`）：首行 `session`（含 `id`），每次模型调用 `model_call`，
+     * 回复增量 `text`，工具 `tool_start` / `tool_end`，末行 `result`（`status`、`summary`）。`status` 为 done 或 replied 是正常结束，
+     * `summary` 就是最终回答；其余（error、stopped_refusal……）是失败。
+     */
+    private fun acceptFreehand(root: JsonObject) {
+        when (root.string("type")) {
+            "session" -> {
+                root.string("id")?.let(onSessionId)
+                emit(AgentProgressKind.STARTING)
+            }
+            "model_call" -> {
+                freehandResponding = false
+                emit(AgentProgressKind.THINKING)
+            }
+            "text" -> if (!freehandResponding) {
+                freehandResponding = true
+                emit(AgentProgressKind.RESPONDING)
+            }
+            "tool_start" -> emit(AgentProgressKind.TOOL_STARTED, toolSubject(root.string("name").orEmpty(), root.objectValue("args")))
+            "tool_end" -> emit(AgentProgressKind.TOOL_FINISHED, toolSubject(root.string("name").orEmpty(), null))
+            "result" -> {
+                val status = root.string("status").orEmpty()
+                freehandResultStatus = status
+                val summary = root.string("summary").orEmpty()
+                if (status == "done" || status == "replied") {
+                    rememberFinalText(summary)
+                    emit(AgentProgressKind.COMPLETED)
+                } else {
+                    fail("freehand stopped with status=$status" + summary.takeIf(String::isNotBlank)?.let { ": $it" }.orEmpty())
+                }
+            }
+        }
+    }
 
     private fun emit(kind: AgentProgressKind, subject: String = "") {
         onProgress(AgentProgressEvent(kind, subject.take(MAX_PROGRESS_SUBJECT_CHARS)))

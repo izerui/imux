@@ -159,7 +159,8 @@ internal fun phoneHelpPanel(
             when (agent) {
                 AgentType.CLAUDE -> ImuxBundle.message(language, "bridge.help.confirm.scope", agent.displayName)
                 AgentType.CODEX -> msg("bridge.help.confirm.codex.scope")
-                AgentType.PI -> msg("bridge.help.confirm.unsupported")
+                // freehand 本来就不问权限、不弹确认框，与 Pi 同样写「不支持」
+                AgentType.PI, AgentType.FREEHAND -> msg("bridge.help.confirm.unsupported")
             }
         section(AllIcons.Actions.Help, "bridge.help.section.confirm", scope) {
             if (confirmSupported) {

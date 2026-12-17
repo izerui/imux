@@ -34,7 +34,8 @@ class PowerShellLaunchArgumentsTest(
         @Parameterized.Parameters(name = "{0}-{1}-new={2}-{3}")
         fun cases(): List<Array<Any>> =
             listOf("Legacy", "Standard", "Windows").flatMap { mode ->
-                AgentType.entries.flatMap { agent ->
+                // freehand 不支持 Windows（名单上 runsOnWindows 为否），不在这里测
+                AgentType.entries.filter { it.runsOnWindows }.flatMap { agent ->
                     listOf(true, false).flatMap { fresh ->
                         val launchers = if (System.getProperty("os.name").startsWith("Windows")) {
                             listOf("ps1")
@@ -132,6 +133,7 @@ class PowerShellLaunchArgumentsTest(
                     "-c", "developer_instructions=${tomlBasicString(guidance)}",
                 ) + if (newSession) emptyList() else listOf("resume", id)
                 AgentType.PI -> listOf("--tui-mode", "regular", "--session-id", id, "-e", extension.toString())
+                AgentType.FREEHAND -> error("freehand 不支持 Windows，用例不含它")
             } + listOf("--", prompt)
             assertEquals("Native argv changed in $mode mode", expected, received)
             if (agent == AgentType.CLAUDE) {

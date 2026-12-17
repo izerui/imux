@@ -49,6 +49,7 @@ internal class PeerJsonEventParser(
             AgentType.CODEX -> acceptCodex(root)
             AgentType.CLAUDE -> acceptClaude(root)
             AgentType.PI -> acceptPi(root)
+            AgentType.FREEHAND -> acceptFreehand(root)
         }
         return true
     }
@@ -185,6 +186,30 @@ internal class PeerJsonEventParser(
             }
 
             "agent_end" -> emit(PeerProgressKind.COMPLETED)
+        }
+    }
+
+    /**
+     * freehand `--json -p` 的事件：首行 `session`，每次模型调用 `model_call`，工具 `tool_start` / `tool_end`，
+     * 末行 `result`（`status` 为 done 或 replied 是正常结束，`summary` 是最终回答）。
+     */
+    private fun acceptFreehand(root: JsonObject) {
+        when (root.string("type")) {
+            "session" -> emit(PeerProgressKind.STARTING)
+            "model_call" -> emit(PeerProgressKind.THINKING)
+            "tool_start" -> emit(PeerProgressKind.TOOL_STARTED, toolSubject(root.string("name").orEmpty(), root.objectValue("args")))
+            "tool_end" -> emit(PeerProgressKind.TOOL_FINISHED, toolSubject(root.string("name").orEmpty(), null))
+            "result" -> {
+                val status = root.string("status").orEmpty()
+                val summary = root.string("summary").orEmpty()
+                if (status == "done" || status == "replied") {
+                    rememberFinalText(summary)
+                    emit(PeerProgressKind.RESPONDING)
+                    emit(PeerProgressKind.COMPLETED)
+                } else {
+                    emit(PeerProgressKind.FAILED, "freehand stopped with status=$status" + summary.takeIf(String::isNotBlank)?.let { ": $it" }.orEmpty())
+                }
+            }
         }
     }
 

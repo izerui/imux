@@ -28,6 +28,9 @@ internal fun recordFormatZh(agentType: AgentType): String =
         AgentType.PI ->
             "格式：Pi 会话记录，JSONL，每行一个 JSON，按时间顺序。对话在 `message` 字段，" +
                 "`message.role` 为 `user`/`assistant`/`toolResult`，正文在 `message.content`。"
+        AgentType.FREEHAND ->
+            "格式：freehand 会话记录，JSONL，每行一个 JSON，按时间顺序。`kind` 区分记录：`user`/`assistant` 是对话（正文在 `text`，" +
+                "第一条 `user` 前面的 `<context>…</context>` 是附带的环境信息），`tool_call`（`tool`、`args`）与 `tool_result`（`output`）是工具调用和输出。"
     }
 
 internal fun recordFormatEn(agentType: AgentType): String =
@@ -42,4 +45,8 @@ internal fun recordFormatEn(agentType: AgentType): String =
         AgentType.PI ->
             "Format: Pi session record, JSONL, one JSON object per line in chronological order. The conversation is in the " +
                 "`message` field, `message.role` is `user`/`assistant`/`toolResult`, content is in `message.content`."
+        AgentType.FREEHAND ->
+            "Format: freehand session record, JSONL, one JSON object per line in chronological order. `kind` tells the records apart: " +
+                "`user`/`assistant` are the conversation (text in `text`; the `<context>…</context>` before the first `user` text is " +
+                "attached environment information), `tool_call` (`tool`, `args`) and `tool_result` (`output`) are tool calls and outputs."
     }

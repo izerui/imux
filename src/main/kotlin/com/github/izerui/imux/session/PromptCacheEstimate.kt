@@ -175,10 +175,10 @@ internal class CacheLedger(private val agent: AgentType) {
 
     fun accept(line: String) {
         // 先按字面筛掉大段工具输出，再解析 JSON。
-        if (LINE_MARKERS.none { it in line }) return
+        if (format.lineMarkers.none { it in line }) return
         val row = runCatching { JsonParser.parseString(line) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return
         if (state.consume(row)) return
-        val time = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return
+        val time = format.timeOf(row) ?: return
         val request = format.requestOf(row, time) ?: return
         if (request.source != runSource) {
             runSource = request.source
@@ -221,12 +221,19 @@ private interface CacheRecordFormat {
     /** 已解析出时间的一行是不是一次请求；不是返回 null。 */
     fun requestOf(row: JsonObject, time: Instant): CacheRequest?
 
+    /** 可能有用的行的字面特征，先按它筛掉其余的行再解析。Claude、Codex、Pi 共用 [LINE_MARKERS]。 */
+    val lineMarkers: List<String> get() = LINE_MARKERS
+
+    /** 这一行的时刻。Claude、Codex、Pi 的行都带 ISO 格式的 `timestamp`。 */
+    fun timeOf(row: JsonObject): Instant? = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
     companion object {
         fun forAgent(agent: AgentType): CacheRecordFormat =
             when (agent) {
                 AgentType.CLAUDE -> ClaudeCacheRecordFormat
                 AgentType.CODEX -> CodexCacheRecordFormat
                 AgentType.PI -> PiCacheRecordFormat
+                AgentType.FREEHAND -> FreehandCacheRecordFormat
             }
     }
 }
@@ -478,6 +485,59 @@ private object PiCacheRecordFormat : CacheRecordFormat {
             else -> CacheRequest(started, CacheVendor.OTHER, null, PromptCacheEstimate.OTHER, id = row.str("id"),
                 source = provider.ifEmpty { api } + "/" + message.str("model").orEmpty())
         }
+    }
+}
+
+/**
+ * freehand：每条 `model_call` 是一次请求，时刻是记录的 `ts`（秒）。行里不写厂商，按模型名定：`claude-*` 走 Anthropic
+ * （freehand 打的是不带档位的 `ephemeral` 缓存标记，即 5 分钟，它自己在第 240 秒续），`gpt-*` 按 OpenAI 的模型估，其余按 5 分钟。
+ * 它自己在长命令期间续缓存（`cache_keepalive`）的行不写模型，这里不算请求：长命令期间倒计时可能比实际先到期（偏保守）。
+ * 上下文占比：最后一次请求的输入（已含缓存部分）÷ 会话配置里的窗口。
+ */
+private object FreehandCacheRecordFormat : CacheRecordFormat {
+    override fun newState(): CacheFormatState = FreehandCacheState()
+
+    override val lineMarkers: List<String> = listOf("\"model_call\"")
+
+    override fun timeOf(row: JsonObject): Instant? = freehandTimestamp(row)
+
+    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+        if (row.str("kind") != "model_call") return null
+        if (row.sum("input_tokens", "output_tokens") <= 0) return null
+        val model = row.str("model").orEmpty()
+        val id = "${row.get("ts")}:${row.get("request")}"
+        return when {
+            model.startsWith("claude") -> {
+                val written = row.long("cache_write_tokens") ?: 0
+                CacheRequest(time, CacheVendor.ANTHROPIC, PromptCacheEstimate.CLAUDE_DEFAULT.takeIf { written > 0 },
+                    PromptCacheEstimate.CLAUDE_DEFAULT, id = id, source = "anthropic/$model")
+            }
+            model.startsWith("gpt") ->
+                CacheRequest(time, CacheVendor.OPENAI, null, openAiCacheTtl(model), id = id, source = "openai/$model")
+            else -> CacheRequest(time, CacheVendor.OTHER, null, PromptCacheEstimate.OTHER, id = id, source = "other/$model")
+        }
+    }
+}
+
+private class FreehandCacheState(private var contextTokens: Long? = null) : CacheFormatState {
+    override fun copy() = FreehandCacheState(contextTokens)
+
+    override fun consume(row: JsonObject): Boolean = false
+
+    override fun onNewRequest() = Unit
+
+    override fun updateContext(row: JsonObject) {
+        row.long("input_tokens")?.takeIf { it > 0 }?.let { contextTokens = it }
+    }
+
+    override fun ttlOverride(): Duration? = null
+
+    override fun sourceOverride(): String? = null
+
+    override fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double? {
+        val used = contextTokens ?: return null
+        val window = freehandContextWindow(transcript) ?: return null
+        return fraction(used, window)
     }
 }
 

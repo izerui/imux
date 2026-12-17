@@ -29,6 +29,7 @@ internal interface SessionTitleFormat {
                 AgentType.CLAUDE -> ClaudeSessionTitleFormat
                 AgentType.CODEX -> CodexSessionTitleFormat
                 AgentType.PI -> PiSessionTitleFormat
+                AgentType.FREEHAND -> FreehandSessionTitleFormat
             }
     }
 }

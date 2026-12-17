@@ -27,6 +27,7 @@ interface AgentSessionStore {
             AgentType.CLAUDE -> ClaudeSessionReader(homes.claude)
             AgentType.CODEX -> CodexSessionReader(homes.codex, isWindows = SystemInfo.isWindows, sqliteHome = homes.codexSqlite)
             AgentType.PI -> PiSessionReader(homes.piAgent, homes.piSessions)
+            AgentType.FREEHAND -> FreehandSessionReader(homes.freehand)
         }
 
         /** 每家一份，顺序同 [AgentType.entries]。 */

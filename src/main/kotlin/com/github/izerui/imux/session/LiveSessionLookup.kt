@@ -25,6 +25,7 @@ interface LiveSessionLookup {
             AgentType.CLAUDE -> ClaudeLiveSessionLookup.load(ClaudeRuntimeIndex(homes.claude), projectPath)
             AgentType.CODEX -> CodexLiveSessionLookup()
             AgentType.PI -> null
+            AgentType.FREEHAND -> FreehandLiveSessionLookup()
         }
     }
 }
@@ -82,3 +83,34 @@ internal class CodexLiveSessionLookup(
             .maxByOrNull { fileNameOf(it, isWindows) }
             ?.let { threadIdOfRollout(it, isWindows) }
 }
+
+/**
+ * freehand：进程表里是 Python 解释器，按启动参数里的 `freehand` 脚本找（见 [scriptPids]）；它在一轮进行中占着
+ * `sessions/<编号>/.state/session.lock`，看进程打开着哪个会话的锁文件就知道在跑哪个会话（见 [readHeldFiles]）。
+ * 空闲时它不占任何会话文件，认不出——所以名单上 [AgentType.claimableOnlyWhileWorking] 为真，由 [WorkingOnlyClaims] 补探。
+ * 同一参数也会找到它自己起的工具子进程、网页服务进程：它们要么没有 imux 的标签标记、要么不占会话锁，按「认不出就跳过」略过。
+ */
+internal class FreehandLiveSessionLookup(
+    private val pidsOf: () -> List<Long> = { scriptPids(FREEHAND_SCRIPT) },
+    /** 该进程打开着的、[accept] 认的文件。 */
+    private val heldFiles: (pid: Long, accept: (String) -> Boolean) -> List<String> = { pid, accept -> readHeldFiles(pid, accept) },
+) : LiveSessionLookup {
+    override fun pids(): List<Long> = pidsOf()
+
+    override fun sessionOf(pid: Long): String? =
+        heldFiles(pid, ::isSessionLock).map { freehandSessionOfLock(it) }.distinct().singleOrNull()
+
+    private companion object {
+        const val FREEHAND_SCRIPT = "freehand"
+    }
+}
+
+/** 是不是某个 freehand 会话的锁文件：`…/sessions/<编号>/.state/session.lock`。 */
+internal fun isSessionLock(path: String): Boolean {
+    val parts = path.split('/')
+    return parts.size >= 5 && parts[parts.size - 1] == "session.lock" && parts[parts.size - 2] == ".state" &&
+        parts[parts.size - 4] == "sessions" && parts[parts.size - 3].isNotEmpty()
+}
+
+/** 锁文件所在的会话编号（锁文件在 `<编号>/.state/` 下）。 */
+internal fun freehandSessionOfLock(path: String): String = path.split('/').let { it[it.size - 3] }

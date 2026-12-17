@@ -26,6 +26,8 @@ object AgentBrand {
             AgentType.CLAUDE -> Shade(0xC96442, 0xD97757)
             AgentType.CODEX -> Shade(0x0E8A6C, 0x10A37F)
             AgentType.PI -> Shade(0x5B606B, 0xC9CCD6)
+            // freehand 的 logo 以橙色为主（favicon.svg 的 #FF8A2A），浅色主题压深一点保证对比
+            AgentType.FREEHAND -> Shade(0xD9631E, 0xFF8A2A)
         }
 
     fun accent(agent: AgentType): Color = accentShade(agent).color()
@@ -36,6 +38,8 @@ object AgentBrand {
             AgentType.CLAUDE -> Shade(0xE8916F, 0xE8916F) to Shade(0xA9503A, 0x9C4A35)
             AgentType.CODEX -> Shade(0x5BC7A6, 0x5BC7A6) to Shade(0x0B6B53, 0x0B5E4B)
             AgentType.PI -> Shade(0x9AA0AB, 0xE9EBF0) to Shade(0x3C404A, 0x6F7480)
+            // logo 的暖色段：黄（#FFC42E）到玫红（#FF4D8D）
+            AgentType.FREEHAND -> Shade(0xFFC42E, 0xFFC42E) to Shade(0xD93A75, 0xC7346A)
         }
 
     fun gradient(agent: AgentType): Pair<Color, Color> = gradientShades(agent).let { (from, to) -> from.color() to to.color() }
@@ -45,11 +49,12 @@ object AgentBrand {
             AgentType.CLAUDE -> JBColor(0xA9503A, 0xA9503A)
             AgentType.CODEX -> JBColor(0x0B7A5F, 0x0B7A5F)
             AgentType.PI -> JBColor(0x4A4F5A, 0xC9CCD6)
+            AgentType.FREEHAND -> JBColor(0xC2551A, 0xC2551A)
         }
 
     fun buttonForeground(agent: AgentType): Color =
         when (agent) {
-            AgentType.CLAUDE, AgentType.CODEX -> JBColor(0xFFFFFF, 0xFFFFFF)
+            AgentType.CLAUDE, AgentType.CODEX, AgentType.FREEHAND -> JBColor(0xFFFFFF, 0xFFFFFF)
             // 暗色主题下 Pi 的按钮底是浅灰，字要反过来用深色
             AgentType.PI -> JBColor(0xFFFFFF, 0x1E1F22)
         }

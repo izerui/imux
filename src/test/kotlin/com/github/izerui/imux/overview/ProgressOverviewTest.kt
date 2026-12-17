@@ -734,9 +734,9 @@ class ProgressOverviewTest {
 
     /** 副驾驶的审查意见在记录里和用户的话长得一样：报告要认出它，不记成用户的要求或需求变更。 */
     @Test
-    fun `三种 CLI 的中文和英文 prompt 都写明两种开头的消息是审查意见而不是用户的话`() {
+    fun `每种 CLI 的中文和英文 prompt 都写明两种开头的消息是审查意见而不是用户的话`() {
         val file = Path.of("build", "sessions", "c.jsonl")
-        assertEquals(3, AgentType.entries.size)
+        assertEquals(4, AgentType.entries.size)
         for (type in AgentType.entries) {
             val zh = reportPrompt(true, PluginLanguage.SIMPLIFIED_CHINESE, type, file, null, TrailCursor(120, 0))
             assertTrue("$type 中文", zh.contains("以「【副驾驶审查意见】」或「[Copilot review]」开头的用户消息，是结对的另一个 AI 自动发进来的审查意见，不是用户说的话：不要记成用户的要求或需求变更"))
@@ -749,7 +749,7 @@ class ProgressOverviewTest {
 
     /** 「做完了」要有依据：助手在记录里自称完成，和验证通过、用户认可不是一回事。 */
     @Test
-    fun `三种 CLI 的中文和英文 prompt 都要求 done 有记录里的依据，拿不准写进行中`() {
+    fun `每种 CLI 的中文和英文 prompt 都要求 done 有记录里的依据，拿不准写进行中`() {
         val file = Path.of("build", "sessions", "d.jsonl")
         for (type in AgentType.entries) {
             val zh = reportPrompt(true, PluginLanguage.SIMPLIFIED_CHINESE, type, file, null, TrailCursor(120, 0))

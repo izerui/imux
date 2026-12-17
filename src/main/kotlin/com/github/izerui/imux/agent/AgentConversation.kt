@@ -44,7 +44,7 @@ internal interface AgentConversation {
 internal class ConversationClosedException : OneShotAgentException("The conversation was closed")
 
 /**
- * 按 CLI 选择对话方式：常驻进程（Claude、Pi）或每轮起进程续聊（Codex，见 [ResumingConversation]）。
+ * 按 CLI 选择对话方式：常驻进程（Claude、Pi）或每轮起进程续聊（Codex、freehand，见 [ResumingConversation]）。
  * [invocationFor] 的参数是要续接的会话 ID（首轮为 null；常驻进程的家只用 null）。
  */
 internal fun agentConversation(
@@ -57,6 +57,7 @@ internal fun agentConversation(
         AgentType.CODEX -> codexConversation(invocationFor, cwd, turnTimeoutSeconds)
         AgentType.CLAUDE -> LiveAgentConversation(agentType, LiveProtocol.CLAUDE_STREAM_JSON, invocationFor(null), cwd, turnTimeoutSeconds)
         AgentType.PI -> LiveAgentConversation(agentType, LiveProtocol.PI_RPC, invocationFor(null), cwd, turnTimeoutSeconds)
+        AgentType.FREEHAND -> freehandConversation(invocationFor, cwd, turnTimeoutSeconds)
     }
 
 /** 常驻进程的收发协议：Claude 的 stream-json（stdin 逐行写 user 消息，每轮读到 `result`），Pi 的 RPC（写 `prompt` 命令，每轮读到 `agent_settled`）。 */
@@ -383,6 +384,42 @@ internal fun codexConversation(
         descendantPollMillis = descendantPollMillis,
         exitTimeoutNanos = exitTimeoutNanos,
     )
+
+/**
+ * freehand 的对话：每轮一次 `freehand --json [--resume <id>] -p -`，首轮从第一行 `session` 事件取得会话 ID。
+ * 关闭时删掉这段对话的会话：删法与它自己的 `freehand sessions rm` 一致（会话目录与它的调用记录目录），
+ * 直接删而不调它的命令——IDE 进程的 PATH 里不一定找得到 `freehand`。
+ */
+internal fun freehandConversation(
+    invocationFor: (resumeId: String?) -> OneShotAgentInvocation,
+    cwd: Path,
+    turnTimeoutSeconds: Long,
+    home: () -> Path? = { runCatching { AgentHomes.current().freehand }.getOrNull() },
+    start: ProcessStarter = ProcessStarter.DEFAULT,
+): ResumingConversation =
+    ResumingConversation(
+        AgentType.FREEHAND,
+        invocationFor,
+        cwd,
+        turnTimeoutSeconds,
+        cleanup = { id -> home()?.let { deleteFreehandSession(it, id) } },
+        start = start,
+    )
+
+/** 删除 freehand 的一个会话（`sessions/<id>` 与 `trace/<id>`）。编号必须是它的格式（日期-时刻-随机串），不认的不删。 */
+internal fun deleteFreehandSession(home: Path, sessionId: String): Boolean {
+    if (!FREEHAND_SESSION_ID.matches(sessionId)) return false
+    var removed = false
+    listOf(home.resolve("sessions").resolve(sessionId), home.resolve("trace").resolve(sessionId)).forEach { dir ->
+        if (!Files.isDirectory(dir)) return@forEach
+        runCatching { dir.toFile().deleteRecursively() }
+            .onSuccess { if (it) removed = true }
+            .onFailure { LOG.warn("需求澄清：删除 freehand 会话失败 $dir", it) }
+    }
+    return removed
+}
+
+private val FREEHAND_SESSION_ID = Regex("""\d{8}-\d{6}-[0-9a-f]+""")
 
 /** 删除 `<sessionsRoot>/YYYY/MM/DD/rollout-…-<threadId>.jsonl`；只删这一个会话的文件。threadId 必须是 UUID。 */
 internal fun deleteCodexRollout(sessionsRoot: Path, threadId: String): List<Path> {

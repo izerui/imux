@@ -54,6 +54,16 @@ internal fun rolloutPathsFromLsof(output: String): List<String> =
         .filter { threadIdOfRollout(it) != null }
         .toList()
 
+/** 从 `lsof -p` 的输出里挑出进程打开着的、[accept] 认的文件路径（不限 Codex 的 rollout）。解码规则同 [rolloutPathsFromLsof]。 */
+internal fun heldPathsFromLsof(output: String, accept: (String) -> Boolean): List<String> =
+    output
+        .lineSequence()
+        .mapNotNull { line ->
+            line.trim().split(WHITESPACE, limit = LSOF_NAME_COLUMN).getOrNull(LSOF_NAME_COLUMN - 1)
+        }.map(::decodeLsofPath)
+        .filter(accept)
+        .toList()
+
 /**
  * lsof 即使使用 -F0 也会转义路径：C locale 下中文按 UTF-8 字节写成 \xNN，
  * 反斜杠和空白则写成 \\、\t 等。只解码一遍，避免把文件名里的字面 \xNN 再解释。
@@ -282,3 +292,39 @@ private val WHITESPACE = Regex("""\s+""")
 /** lsof 的 NAME 是第 9 列，前 8 列是 COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE。 */
 private const val LSOF_NAME_COLUMN = 9
 private const val COMMAND_TIMEOUT_MS = 3_000
+
+/**
+ * 进程 [pid] 此刻打开着的、[accept] 认的文件（例如 freehand 一轮进行中占着的会话锁文件）。
+ * macOS 用 `lsof -p`（-n -P 理由同 [readHeldRollouts]），Linux 读 `/proc/<pid>/fd`；Windows 读不到别的进程打开的文件，返回空。
+ * 与 [readHeldRollouts] 分开写：那一条是 Codex 正在用的，不动它。
+ */
+internal fun readHeldFiles(
+    pid: Long,
+    accept: (String) -> Boolean,
+    isLinux: Boolean = SystemInfo.isLinux,
+    isWindows: Boolean = SystemInfo.isWindows,
+    procRoot: Path = PROC_ROOT,
+    runCommand: (List<String>) -> String? = ::runCommandForOutput,
+): List<String> =
+    when {
+        isWindows -> emptyList()
+        isLinux -> readHeldFilesFromProc(pid, procRoot, accept)
+        else -> heldPathsFromLsof(runCommand(listOf("lsof", "-n", "-P", "-p", pid.toString())) ?: return emptyList(), accept)
+    }
+
+/**
+ * 启动参数里第一个是 [script] 这支脚本的进程：用解释器跑的 CLI（freehand 在进程表里是 Python，脚本路径在参数里）按可执行文件名认不出来。
+ * 只认第一个参数的文件名，不认整条命令行包含——理由同 [executableMatches]。读不到参数的进程（别的用户的）略过。
+ */
+internal fun scriptPids(
+    script: String,
+    processes: () -> List<Pair<Long, List<String>>> = {
+        ProcessHandle.allProcesses().toList().map { it.pid() to it.info().arguments().map { args -> args.toList() }.orElse(emptyList()) }
+    },
+): List<Long> =
+    runCatching {
+        processes().filter { (_, args) -> args.firstOrNull()?.substringAfterLast('/') == script }.map { it.first }
+    }.getOrElse {
+        LOG.warn("扫描 $script 进程失败", it)
+        emptyList()
+    }

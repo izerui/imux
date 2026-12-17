@@ -81,3 +81,19 @@ internal fun readHeldRolloutsFromProc(
         LOG.debug("读取 /proc/$pid/fd 失败，本轮不认领该进程", it)
         emptyList()
     }
+
+/** `/proc/<pid>/fd` 里 [accept] 认的文件路径；读不了按没有处理。见 [readHeldFiles]。 */
+internal fun readHeldFilesFromProc(
+    pid: Long,
+    procRoot: Path,
+    accept: (String) -> Boolean,
+): List<String> =
+    runCatching {
+        Files.list(procRoot.resolve("$pid/fd")).use { entries ->
+            entries
+                .map { runCatching { Files.readSymbolicLink(it).toString() }.getOrNull() }
+                .toList()
+                .filterNotNull()
+                .filter(accept)
+        }
+    }.getOrElse { emptyList() }
