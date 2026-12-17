@@ -40,6 +40,9 @@ internal interface AgentLaunchFormat {
         return "$separator ${quoteNativeArgument(dialect, prompt, cli)}"
     }
 
+    /** 启动注入各项是否生效（会话信息里显示）；没有启动注入这回事的家返回 null。Claude、Codex、Pi 都没有。 */
+    fun injectionStatus(tabId: String): InjectionStatus? = null
+
     /** 本家在 `IMUX_TAB` 之外要加的环境变量。 */
     fun environment(
         piReport: PiReportEndpoint?,
@@ -57,6 +60,14 @@ internal interface AgentLaunchFormat {
                 AgentType.FREEHAND -> FreehandLaunchFormat
             }
     }
+}
+
+/**
+ * 启动注入的结果。[loaded] 为假：没读到注入脚本写下的结果（找不到注入脚本、它还没起来，或这个会话是在 imux 更新前启动的）；
+ * [failed] 是加载了、但没生效的那几项的名字（与注入脚本里的一致：prompt、plain、mcp、env）。
+ */
+internal data class InjectionStatus(val loaded: Boolean, val failed: List<String> = emptyList()) {
+    val ok: Boolean get() = loaded && failed.isEmpty()
 }
 
 /** 拼交互启动脚本要用到的全部输入；MCP 与引导参数已按本家拼好。 */
@@ -312,6 +323,9 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
         sessionGuidance: String?,
     ): Map<String, String> = mapOf(FREEHAND_STATUS_DIR_ENV to freehandStatusDir().toString())
 
+    /** 注入脚本启动时把每项是否生效写进 `<状态目录>/<标签>.json`（见 `sitecustomize.py`）。 */
+    override fun injectionStatus(tabId: String): InjectionStatus = freehandInjectionStatus(freehandStatusDir().resolve("$tabId.json"))
+
     private const val MCP_ENV = "IMUX_FREEHAND_MCP"
     private const val PROMPT_ENV = "IMUX_FREEHAND_PROMPT"
 }
@@ -327,6 +341,14 @@ internal fun freehandInjectionPrefix(dialect: ShellDialect, injectionDir: Path? 
     }
 
 internal const val FREEHAND_STATUS_DIR_ENV = "IMUX_FREEHAND_STATUS_DIR"
+
+/** 读注入脚本写下的结果；文件不在或读不了就是没读到。 */
+internal fun freehandInjectionStatus(file: Path): InjectionStatus {
+    val written = runCatching { com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file)).asJsonObject }.getOrNull()
+        ?: return InjectionStatus(loaded = false)
+    val failed = written.entrySet().filter { (_, value) -> !(value.isJsonPrimitive && value.asJsonPrimitive.isBoolean && value.asBoolean) }.map { it.key }
+    return InjectionStatus(loaded = true, failed = failed)
+}
 
 /** 注入脚本写「每项是否生效」的目录（每个标签一个 `<IMUX_TAB>.json`），在 IDE 的临时目录里，不在 freehand 的目录里。 */
 internal fun freehandStatusDir(): Path =

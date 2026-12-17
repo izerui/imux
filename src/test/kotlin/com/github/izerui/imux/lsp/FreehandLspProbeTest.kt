@@ -37,13 +37,16 @@ class FreehandLspProbeTest {
         val report = freehandReport(binaries, cliInstalled = true, userHome = tmp.root.toPath()) { asked = it; true }
         assertNull(report.groupRemedy)
         assertTrue(report.findings.isNotEmpty())
+        assertEquals("装了能撤：删掉 imux 装的那份", listOf("rm -rf '${tmp.root.toPath().resolve(".imux/mcp/pi-lens")}'"), report.removal?.commands)
         assertEquals(listOf("/usr/bin/node", freehandPiLensServerScript(tmp.root.toPath()).toString()), asked)
     }
 
     @Test
     fun `装了却起不来时仍给安装命令`() {
         install()
-        assertTrue(freehandReport(binaries, cliInstalled = true, userHome = tmp.root.toPath()) { false }.groupRemedy != null)
+        val broken = freehandReport(binaries, cliInstalled = true, userHome = tmp.root.toPath()) { false }
+        assertTrue(broken.groupRemedy != null)
+        assertNull("没就绪时不给移除，先给安装", broken.removal)
     }
 
     @Test

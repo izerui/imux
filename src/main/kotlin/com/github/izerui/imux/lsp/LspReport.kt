@@ -93,6 +93,8 @@ internal data class CliReport(
     val installed: Boolean,
     val findings: List<LanguageFinding>,
     val groupRemedy: Remedy? = null,
+    /** 已就绪时撤掉它的命令（imux 替这一家装的东西才有，现在是 freehand 的 pi-lens）；其余为 null。 */
+    val removal: Remedy? = null,
 ) {
     val ready: List<LanguageFinding> get() = findings.filter { it.status == LspStatus.READY }
 

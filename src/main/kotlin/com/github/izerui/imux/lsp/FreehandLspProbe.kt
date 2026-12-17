@@ -24,7 +24,13 @@ internal fun freehandReport(
     val script = freehandPiLensServerScript(userHome)
     val node = binaries[NODE_BIN] ?: NODE_BIN
     val ready = Files.isRegularFile(script) && handshake(listOf(node, script.toString()))
-    if (ready) return CliReport(AgentType.FREEHAND, installed = true, findings = piLensFindings(binaries))
+    // 装好了也要能撤：删掉 imux 装的那份即可，freehand 自己什么都没被改过
+    if (ready) {
+        return CliReport(
+            AgentType.FREEHAND, installed = true, findings = piLensFindings(binaries),
+            removal = Remedy(listOf("rm -rf ${singleQuote(freehandPiLensHome(userHome).toString())}"), null),
+        )
+    }
     listOf(NPM_BIN, NODE_BIN)
         .firstNotNullOfOrNull { name ->
             LspCatalog.tool(name)?.takeIf { binaryAvailability(binaries, name) == BinaryAvailability.MISSING }

@@ -242,4 +242,21 @@ class FreehandAdapterTest {
         assertEquals(listOf(SessionEvent.TurnInterrupted), decoder.decode("""{"kind": "interrupt"}"""))
         assertEquals(listOf(SessionEvent.AssistantText("HTTP 503"), SessionEvent.TurnEnded), decoder.decode("""{"kind": "turn_end", "status": "error", "summary": "HTTP 503"}"""))
     }
+
+    // ---- 会话信息里的启动注入状态
+
+    @Test
+    fun `启动注入状态：三家没有这一栏，freehand 分生效、部分失效、没读到三种`() {
+        assertNull(com.github.izerui.imux.terminal.injectionStatusRow(AgentType.CLAUDE, "t"))
+        assertNull(com.github.izerui.imux.terminal.injectionStatusRow(AgentType.CODEX, "t"))
+        assertNull(com.github.izerui.imux.terminal.injectionStatusRow(AgentType.PI, "t"))
+        val dir = tmp.newFolder("status").toPath()
+        fun status(json: String?) = com.github.izerui.imux.launch.freehandInjectionStatus(dir.resolve("t.json").also { f ->
+            Files.deleteIfExists(f); json?.let { Files.writeString(f, it) }
+        })
+        assertTrue(status("""{"prompt": true, "plain": true, "mcp": true, "env": true}""").ok)
+        assertEquals(listOf("mcp"), status("""{"prompt": true, "plain": true, "mcp": false, "env": true}""").failed)
+        assertFalse(status(null).loaded)
+        assertTrue("freehand 有这一栏", com.github.izerui.imux.terminal.injectionStatusRow(AgentType.FREEHAND, "imux-no-such-tab") != null)
+    }
 }

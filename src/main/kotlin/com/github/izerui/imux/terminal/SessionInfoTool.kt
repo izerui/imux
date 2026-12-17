@@ -58,10 +58,11 @@ internal class SessionInfoTool(
             val pairTarget = coordinator.status(key)?.targetAgentType?.displayName
             val reviewer = coordinator.scheduledReview(key)?.displayName
             val phone = SessionDecorations.phoneConnected(project, file.tabId)
-            val statuses = listOf(
+            val statuses = listOfNotNull(
                 InfoStatus(AgentIcons.pair, msg("action.peer.group.text"), pairTarget ?: msg("session.info.pairOff"), pairTarget != null),
                 InfoStatus(AgentIcons.review, msg("action.peer.once.hint"), reviewer ?: msg("session.info.unscheduled"), reviewer != null),
                 InfoStatus(AgentIcons.phone, msg("bridge.tool.title"), msg(if (phone) "session.info.bound" else "session.info.unbound"), phone),
+                injectionStatusRow(file.agentType, file.tabId),
             )
             val services = host.configuredServerNames(file.tabId).map { name ->
                 val description = host.serverLabelKey(file.tabId, name)?.let(::msg)
@@ -193,3 +194,17 @@ internal class SessionInfoTool(
 /** 三个 CLI 共用的上下文压缩命令。 */
 internal const val COMPACT_COMMAND = "/compact"
 
+/**
+ * 启动注入的状态（只有靠注入接进来的家有，现在是 freehand）：四项都生效时亮起；有没生效的写出是哪几项；没读到结果时说明可能的原因。
+ * 注入失效只少那一项、会话照常运行，所以这里是提示而不是报错。
+ */
+internal fun injectionStatusRow(agent: com.github.izerui.imux.model.AgentType, tabId: String): InfoStatus? {
+    val status = com.github.izerui.imux.launch.AgentLaunchFormat.forAgent(agent).injectionStatus(tabId) ?: return null
+    fun msg(key: String, vararg args: Any) = ImuxBundle.message(key, *args)
+    val value = when {
+        !status.loaded -> msg("session.info.injection.missing")
+        status.failed.isEmpty() -> msg("session.info.injection.ok")
+        else -> msg("session.info.injection.partial", status.failed.joinToString("、") { step -> msg("session.info.injection.step.$step") })
+    }
+    return InfoStatus(com.intellij.icons.AllIcons.Nodes.Plugin, msg("session.info.injection"), value, status.ok)
+}

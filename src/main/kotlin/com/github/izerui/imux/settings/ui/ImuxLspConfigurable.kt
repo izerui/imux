@@ -417,6 +417,24 @@ internal class ImuxLspConfigurable(
         row {
             cell(findingsPanel(cliReport.findings, cliReport.agentType)).align(AlignX.FILL)
         }
+        // imux 替这一家装的东西（freehand 的 pi-lens）：装了能撤，在终端里跑删除命令，看得到删了什么
+        cliReport.removal?.let { removal ->
+            row {
+                comment(ImuxBundle.message("settings.lsp.freehand.remove.note"))
+            }
+            row {
+                removeButton(cliReport.agentType.name + REMOVE_ROW, removal)
+            }
+        }
+    }
+
+    /** 撤掉 imux 装的东西：与组级修复同一条路（在终端里跑），只是按钮写「移除」。没有项目窗口时不放按钮（同 [runRemedyButton]）。 */
+    private fun Row.removeButton(key: String, removal: Remedy) {
+        if (!hasProjectWindow()) return
+        val command = removal.chainFor(remedyShell()) ?: return
+        button(ImuxBundle.message("settings.lsp.remove")) { event -> runInTerminal(key, command, event) }
+            .enabled(!running.containsKey(key))
+            .applyToComponent { toolTipText = command }
     }
 
     /**
@@ -1027,6 +1045,9 @@ internal class ImuxLspConfigurable(
          * 某门语言会跟着假装自己在跑。
          */
         const val GROUP_ROW = "/group remedy"
+
+        /** 撤掉 imux 替这一家装的东西那一行的键，见 [removeButton]。 */
+        const val REMOVE_ROW = "/removal"
 
         /**
          * 合并「跑完了要重新探测」请求的时间窗，毫秒。

@@ -134,15 +134,19 @@ class ImuxLspUiSourceTest {
             """,
             bodyAfter("override fun createPanel(): DialogPanel", '{'),
         )
-        // 「没有项目窗口」在源码里只该有这两处否定用法：这句说明，以及 runRemedyButton
-        // 那道闸门。另写一句「有没有项目」（哪怕逻辑看着一样）就是第三处判据。
+        // 「没有项目窗口」在源码里只该有这三处否定用法：这句说明、runRemedyButton 那道闸门，
+        // 以及移除按钮（imux 替 freehand 装的 pi-lens，按钮写「移除」所以不走 runRemedyButton）。
+        // 三处调的是同一个 hasProjectWindow()；另写一句「有没有项目」（哪怕逻辑看着一样）就是另一处判据。
         assertEquals(
-            "「有没有项目窗口」只能有一处判据。这句说明与 runRemedyButton 那道闸门必须是" +
-                "同一个 hasProjectWindow()，否则两处漂移之后，用户会看到「说明说没按钮、" +
+            "「有没有项目窗口」只能有一处判据。这句说明、runRemedyButton 那道闸门与移除按钮必须是" +
+                "同一个 hasProjectWindow()，否则漂移之后，用户会看到「说明说没按钮、" +
                 "按钮却在」这种自相矛盾的组合",
-            2,
+            3,
             Regex("""!hasProjectWindow\(\)""").findAll(compactArgs(normalized)).count(),
         )
+        val remove = compactArgs(bodyAfter("private fun Row.removeButton(key: String, removal: Remedy)", '{'))
+        assertTrue("移除按钮与执行按钮同一道闸门", remove.contains("if(!hasProjectWindow())return"))
+        assertTrue("移除也在终端里跑，看得到删了什么", remove.contains("runInTerminal(key,command,event)"))
     }
 
     /**
@@ -740,7 +744,7 @@ class ImuxLspUiSourceTest {
             "showChecking", "showFailed", "showReport", "replaceContent",
             "tabIcon", "Panel.renderCli", "summaryText", "findingsPanel",
             "Row.rowAction", "Row.groupAction", "Row.fallbackCell",
-            "Row.runRemedyButton", "hasProjectWindow", "remedyShell",
+            "Row.runRemedyButton", "Row.removeButton", "hasProjectWindow", "remedyShell",
             "runInTerminal", "refreshRow", "refreshWhenFinished",
             "targetProject", "groupMessage", "statusText", "rowIcon", "statusIcon",
         )
