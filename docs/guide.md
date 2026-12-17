@@ -75,8 +75,8 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 | 智能体 | 注入方式 | 注入的配置 |
 | --- | --- | --- |
 | Claude Code | `--mcp-config` 传入 | MCP 服务器连接信息，并写 `alwaysLoad: true` |
-| Codex | `-c mcp_servers.idea.url=...` | MCP 服务器 URL 和请求头，并写 `omit_tools_from = ["deferred"]` |
-| Pi | 加载 `pi-imux-idea-mcp.js` | 通过原生 `registerMcpServer` 注册 `idea`，工具整组直接交给模型；旧版不支持时跳过 |
+| Codex | `-c mcp_servers.idea.url=...` | MCP 服务器 URL 和请求头；`idea` 只开放常用的 10 个并写 `omit_tools_from = ["deferred"]`，同一服务再登记一份 `idea_more` 开放其余的 |
+| Pi | 加载 `pi-imux-idea-mcp.js` | 通过原生 `registerMcpServer` 注册 `idea`：整组放在工具搜索后面，常用的 10 个单独设为直接给；旧版不支持时跳过 |
 
 注入是会话级的，**不修改 `~/.claude.json`、`~/.codex/config.toml` 或 pi 的全局设置**。
 
@@ -84,7 +84,15 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 
 注入 ≠ 可用。imux 只负责向 CLI 提供 MCP 连接配置——即使端口暂时不可达，配置仍会注入，工具能否实际调用取决于 MCP 服务器在会话期间是否可达。端口不可达时会弹出提示，但该提示按项目级探测状态去重：同一端口连续不可达只提示一次；恢复后再次不可达、或切换到其他端口再切回时，都会重新提示。项目已关闭时不提示。Pi 通过插件自带的扩展脚本（`pi-imux-idea-mcp.js`）注册原生 MCP 服务；如果脚本缺失或 Pi 不支持 `registerMcpServer`，直接跳过 IDEA MCP 及其引导词注入，不使用自定义桥接回退。支持时可在 Pi 的 `/mcp` 中查看服务。关闭"注入 IDEA MCP"设置后，会话不再注入 IDEA MCP 的配置和对应引导；imux 自带的服务（如下文的 `imux_code`）有各自的开关，不受影响。
 
-**工具一开始就交给模型。** Claude Code、Codex、Pi 默认把外接的 MCP 工具藏在「工具搜索」后面，模型要先搜到才能用，实际使用中常常不去搜：进度上报被跳过、改完不做检查、直接用文字搜索。imux 因此把 IDEA MCP（`idea`）和自带的 `imux_code`、`imux_session`、`imux_mobile` 都设成一开始就交给模型：Claude Code 写 `alwaysLoad: true`，Codex 写 `omit_tools_from = ["deferred"]`，Pi 注册为 `direct`。代价是 IDEA MCP 五十多个工具的说明每轮都要带上（约 1.5 万 token），并且 CLI 启动时会等这些服务连上（Claude Code 的等待有上限，Pi 首轮最多等 10 秒）。不认这些设置的旧版 CLI 仍要先搜索才能用，引导词会提示它按名字搜索。设置在启动时生效，更新插件后要新开会话。
+**工具一开始就交给模型。** Claude Code、Codex、Pi 默认把外接的 MCP 工具藏在「工具搜索」后面，模型要先搜到才能用，实际使用中常常不去搜：进度上报被跳过、改完不做检查、直接用文字搜索。imux 因此把自带的 `imux_code`、`imux_session`、`imux_mobile` 都设成一开始就交给模型：Claude Code 写 `alwaysLoad: true`，Codex 写 `omit_tools_from = ["deferred"]`，Pi 注册为 `direct`。IDEA MCP（`idea`）有 58 个工具，全部带上每轮约 2 万 token，一半是调试，所以按各家能做到的分开处理：
+
+- **常用的 10 个一开始就给**：找定义（`search_symbol`）、看符号信息、改名、检查（`lint_files`）、编译、看和跑运行配置、读依赖源码、看模块和依赖。
+- **其余的用到再找**：调试、数据库、与自带工具重复的读写搜文件和终端等。Codex、Pi 用它们自带的工具搜索按名字找出来再调（Codex 里这些工具名是 `mcp__idea_more__…`）；Freehand 在 bash 里用命令调（见下文 Freehand 一节）。
+- **Claude Code 仍整组一开始就给**：它只认 MCP 服务自己在工具清单里逐个标的设置，`idea` 是 JetBrains 的服务改不了；而且经非官方地址（如自建中转站）时它本身就关掉工具搜索、全部直接给。
+
+「常用的直接给、其余用到再找」要 CLI 较新的版本才认：Codex 0.172 起、Pi 1.0.1 起。imux 启动前在后台查一次本机 CLI 的版本（`codex --version`、`pi --version`，10 分钟内不重查），够新才这样给；太旧、没查到或查失败，照原来整组一开始就给。Pi 扩展注册时这份设置被拒，也退回整组直接给。
+
+引导词按各家的情况（包括上面按版本退回的情况）说清楚列表里没有的工具去哪里找。CLI 启动时会等这些服务连上（Claude Code 的等待有上限，Pi 首轮最多等 10 秒）。不认这些设置的旧版 CLI 仍要先搜索才能用，引导词会提示它按名字搜索。设置在启动时生效，更新插件后要新开会话。
 
 结对编程的副驾驶遵循同样的规则：设置开启时注入，关闭时不注入；端口不可达时配置仍注入但工具可能不可用；Pi 副驾驶在扩展脚本缺失或不支持原生 MCP 注册时跳过注入。副驾驶进程是一次性的——CLI 非零退出时，imux 通常会弹出错误通知，但项目已关闭时会跳过。取消和解绑在 CLI 返回前生效时会跳过后续处理，但由于检查和通知分别在 IO 线程和 EDT 上执行，极端时序下取消或解绑后仍可能弹出错误通知（该通知与正常错误通知相同，不会被代码自动清除）。CLI 正常退出但未产生有效反馈时静默跳过，不通知。imux 不保证降级条件下 CLI 进程一定能正常完成。
 
@@ -628,6 +636,7 @@ imux 会启动一次与当前会话同类的智能体（Claude Code 会话用 Cl
 - 接上 imux 的提示语（引导词、回复风格等，和另外三家同一份）；
 - 用普通显示模式（不切全屏、不抢鼠标），在 IDE 终端里能正常滚动和输入中文；
 - 把 IDE 工具、会话工具、手机工具、查引用工具（以及装好的 pi-lens）加进它的服务列表，模型调用时用的是 imux 给的命令；Freehand 设置里如果限制了命令能看到的环境变量，imux 自己的那几个照样放行；
+- 把常用的工具直接放进模型的工具列表（名字形如 `mcp__imux_code__file_outline`），和另外三家一样直接调用：会话工具、手机工具、查引用工具全部，IDE 工具只放常用的 10 个（与 Codex、Pi 直接给的是同一份）。调试、数据库这些偶尔才用的和与 bash 重复的不放，仍在 bash 里用命令调（Freehand 没有工具搜索）。调用照样在 Freehand 的命令行里显示，能中途停止。哪个服务启动时没连上，它的工具就不放，模型照旧用命令调；
 
 每一项是否生效，会话信息里看得到；Freehand 升级改了内部写法导致某一项失效时，只少这一项，会话照常运行。
 
@@ -638,7 +647,7 @@ imux 会启动一次与当前会话同类的智能体（Claude Code 会话用 Cl
 - **保温**：不做（它自己会在长命令期间续缓存）。
 - **代码智能**：Freehand 自身没有 LSP。到设置的代码智能体检页，在 Freehand 一组点安装，imux 会在 `~/.imux/mcp/pi-lens` 单独装一份 pi-lens，之后启动 Freehand 时自动作为常驻服务带上；不想用时删掉这个目录即可。
 - **汇总报告**：Freehand 只有一个 bash 工具，改文件也是执行命令，认不准改了哪些文件，所以报告里「改了哪些文件」为空。
-- **MCP 调用次数**：Freehand 调工具是在 bash 里跑一条 `… mcp call <服务> <工具>` 命令，imux 从命令里认出服务和工具，照样按服务统计；只列出工具的命令仍算一次 bash。
+- **MCP 调用次数**：Freehand 调工具是在 bash 里跑一条 `… mcp call <服务> <工具>` 命令（直接放进工具列表的那些，imux 也是换成这样一条命令执行），imux 从命令里认出服务和工具，照样按服务统计；只列出工具的命令仍算一次 bash。
 - **后台任务的痕迹**：起标题、结对审查等一次性任务会在 Freehand 的会话库里留下一个后台会话（它自己的列表不显示）；先聊再做用完会删掉。
 - **缓存倒计时**：它在长命令期间自己续缓存的那几次没有算进来，倒计时可能比实际先到期。
 

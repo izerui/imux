@@ -38,4 +38,16 @@ class TurnProgressGuidanceTest {
         assertEquals(en, settings.agentGuidance(ideaMcp = false, capabilities = capabilities, role = GuidanceRole.WORKER))
         assertNull(settings.agentGuidance(ideaMcp = false, capabilities = capabilities, role = GuidanceRole.INVESTIGATOR))
     }
+
+    @Test fun `Freehand 中英两套都不说已在列表里，在列表就直接调、不在就用命令调`() {
+        val zh = turnProgressGuidance(chinese = true, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND)
+        val en = turnProgressGuidance(chinese = false, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND)
+        assertFalse(zh, zh.contains("它已在你的工具列表里"))
+        assertTrue(zh, zh.contains("工具列表里有 `mcp__imux_session__report_progress` 就直接调用，没有就在 bash 里用命令调用"))
+        assertFalse(en, en.contains("It is already in your tool list"))
+        assertTrue(en, en.contains("otherwise call it from bash with the command"))
+        for (listing in listOf(com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH)) {
+            assertTrue("$listing 一开始就加载，照原来的说法", turnProgressGuidance(chinese = true, listing).contains("它已在你的工具列表里，直接调用"))
+        }
+    }
 }

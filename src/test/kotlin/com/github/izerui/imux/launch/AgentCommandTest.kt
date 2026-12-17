@@ -32,24 +32,24 @@ class AgentCommandTest {
         // 直接 exec 拿不到用户的 PATH：IDE 从 Dock 启动时 PATH 只有系统那几个目录，
         // /opt/homebrew/bin 之类根本不在里面。-l 读 profile 拿 PATH，
         // -i 读 rc 才能让 `claude` 这种 alias 生效。
-        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = null)
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null)
 
         assertEquals(listOf("/bin/zsh", "-l", "-i", "-c", "claude"), command)
     }
 
     @Test
     fun `resume 带上会话 id`() {
-        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123")
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123")
 
         assertEquals("claude --resume 'abc-123'", command.last())
     }
 
     @Test
     fun `codex 的 resume 子命令与 claude 不同`() {
-        assertEquals("$CODEX_POSIX", launchCommand("/bin/zsh", AgentType.CODEX, null).last())
+        assertEquals("$CODEX_POSIX", launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null).last())
         assertEquals(
             "$CODEX_POSIX resume 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.CODEX, "abc-123").last(),
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123").last(),
         )
     }
 
@@ -61,28 +61,35 @@ class AgentCommandTest {
 
         assertEquals(
             "claude --mcp-config '$config'",
-            launchCommand("/bin/zsh", AgentType.CLAUDE, null, ideaMcp = IDEA_MCP).last(),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP).last(),
         )
         assertEquals(
             "claude --mcp-config '$config' --resume 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.CLAUDE, "abc-123", ideaMcp = IDEA_MCP).last(),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123", ideaMcp = IDEA_MCP).last(),
         )
     }
 
     @Test
     fun `Codex 新建与续聊都临时注入 IDEA MCP`() {
+        val direct = IDEA_DIRECT_TOOLS.joinToString(",", "[", "]") { "\"$it\"" }
+        // 同一个 IDEA MCP 登记两份：idea 只开放常用的、提前给；idea_more 开放其余的、留在工具搜索后面
         val args =
             """-c 'mcp_servers.idea.url="${IDEA_MCP.url}"' """ +
                 """-c 'mcp_servers.idea.http_headers.IJ_MCP_SERVER_PROJECT_PATH="/workspace"' """ +
-                """-c 'mcp_servers.idea.omit_tools_from=["deferred"]'"""
+                """-c 'mcp_servers.idea.enabled_tools=$direct' """ +
+                """-c 'mcp_servers.idea.omit_tools_from=["deferred"]' """ +
+                """-c 'mcp_servers.idea_more.url="${IDEA_MCP.url}"' """ +
+                """-c 'mcp_servers.idea_more.http_headers.IJ_MCP_SERVER_PROJECT_PATH="/workspace"' """ +
+                """-c 'mcp_servers.idea_more.disabled_tools=$direct'"""
 
+        // 本机 Codex 够新、这次定为分两份时（太旧时照原来只登记一份，见 CliToolListingTest）
         assertEquals(
             "$CODEX_EMBEDDED_POSIX $args",
-            launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IDEA_MCP).last(),
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, null, ideaMcp = IDEA_MCP).last(),
         )
         assertEquals(
             "$CODEX_EMBEDDED_POSIX $args resume 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.CODEX, "abc-123", ideaMcp = IDEA_MCP).last(),
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, "abc-123", ideaMcp = IDEA_MCP).last(),
         )
     }
 
@@ -91,7 +98,7 @@ class AgentCommandTest {
         val command =
             launchCommand(
                 "/bin/zsh",
-                AgentType.CLAUDE,
+                AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 null,
                 ideaMcp = IDEA_MCP,
                 ideaMcpGuidance = "Prefer IDEA MCP",
@@ -105,7 +112,7 @@ class AgentCommandTest {
         val command =
             launchCommand(
                 "powershell.exe",
-                AgentType.CLAUDE,
+                AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 null,
                 ideaMcp = IDEA_MCP,
                 ideaMcpGuidance = """Prefer "IDEA" MCP""",
@@ -120,7 +127,7 @@ class AgentCommandTest {
         val command =
             launchCommand(
                 "/bin/zsh",
-                AgentType.CODEX,
+                AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 null,
                 ideaMcp = IDEA_MCP,
                 ideaMcpGuidance = "Prefer IDEA MCP",
@@ -170,8 +177,8 @@ class AgentCommandTest {
      */
     @Test
     fun `Claude 与 Codex 都带上项目定向请求头`() {
-        val claude = launchCommand("/bin/zsh", AgentType.CLAUDE, null, ideaMcp = IDEA_MCP).last()
-        val codex = launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IDEA_MCP).last()
+        val claude = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP).last()
+        val codex = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP).last()
 
         assertTrue(
             "Claude 少了项目定向头，多项目窗口下工具调用会被服务端拒绝：$claude",
@@ -198,8 +205,8 @@ class AgentCommandTest {
      */
     @Test
     fun `PowerShell 上 Claude 与 Codex 的注入参数都不含裸双引号`() {
-        val claude = launchCommand("powershell.exe", AgentType.CLAUDE, null, ideaMcp = IDEA_MCP).last()
-        val codex = launchCommand("powershell.exe", AgentType.CODEX, null, ideaMcp = IDEA_MCP).last()
+        val claude = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP).last()
+        val codex = launchCommand("powershell.exe", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP).last()
 
         assertFalse("Claude 的注入参数含裸双引号，Windows 上会被吃掉：$claude", claude.contains('"'))
         assertFalse("Codex 的注入参数含裸双引号，Windows 上会被吃掉：$codex", codex.contains('"'))
@@ -221,7 +228,7 @@ class AgentCommandTest {
         val script =
             launchCommand(
                 "/bin/zsh",
-                AgentType.PI,
+                AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 "abc-123",
                 piExtensions = listOf(reporter, idea),
                 ideaMcp = IDEA_MCP,
@@ -241,7 +248,7 @@ class AgentCommandTest {
     fun `pi 新建与续聊都用 session-id 预绑定`() {
         assertEquals(
             "$PI_POSIX --session-id 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.PI, "abc-123").last(),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123").last(),
         )
     }
 
@@ -249,7 +256,7 @@ class AgentCommandTest {
     fun `pi 缺少会话 id 时仍以普通终端启动`() {
         // 正常路径不会走到这里（新建也会给 id），但缺了 id 也得能起得来，
         // 让 pi 自己生成 id，总好过拼出 `pi --session-id` 这种残命令。
-        assertEquals("$PI_POSIX", launchCommand("/bin/zsh", AgentType.PI, null).last())
+        assertEquals("$PI_POSIX", launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null).last())
     }
 
     @Test
@@ -265,9 +272,9 @@ class AgentCommandTest {
         // --session-id 遇到已存在的 id 会报错退出，所以续聊绝不能走它
         assertEquals(
             "claude --session-id 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", newSession = true).last(),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", newSession = true).last(),
         )
-        assertEquals("claude --resume 'abc-123'", launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123").last())
+        assertEquals("claude --resume 'abc-123'", launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123").last())
     }
 
     @Test
@@ -275,7 +282,7 @@ class AgentCommandTest {
         val command =
             launchCommand(
                 "/bin/zsh",
-                AgentType.CLAUDE,
+                AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 resumeId = "abc-123",
                 ideaMcp = IDEA_MCP,
                 initialPrompt = "说 hi",
@@ -290,19 +297,19 @@ class AgentCommandTest {
     @Test
     fun `newSession 不改变 pi 与 codex 的命令`() {
         assertEquals(
-            launchCommand("/bin/zsh", AgentType.PI, resumeId = "abc-123").last(),
-            launchCommand("/bin/zsh", AgentType.PI, resumeId = "abc-123", newSession = true).last(),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123").last(),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", newSession = true).last(),
         )
-        assertEquals("$CODEX_POSIX", launchCommand("/bin/zsh", AgentType.CODEX, resumeId = null, newSession = true).last())
+        assertEquals("$CODEX_POSIX", launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, newSession = true).last())
     }
 
     @Test
     fun `插件目录拼成 plugin-dir 参数，POSIX 与 PowerShell 引号各自正确`() {
         // 路径里有空格、中文和单引号：两种方言的转义写法不同，期望值手写，不用被测函数自己算。
         val mod = Path.of("/tmp/it's 插件 目录/imux-cache-keepalive")
-        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
+        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last()
         assertTrue(posix, posix.contains("""--plugin-dir '/tmp/it'\''s 插件 目录/imux-cache-keepalive'"""))
-        val powershell = launchCommand("powershell.exe", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
+        val powershell = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last()
         assertTrue(powershell, powershell.contains("""--plugin-dir '/tmp/it''s 插件 目录/imux-cache-keepalive'"""))
     }
 
@@ -310,9 +317,9 @@ class AgentCommandTest {
     fun `新建、续聊、指定会话 id 三种启动都带 plugin-dir`() {
         val mod = Path.of("/tmp/imux-cache-keepalive")
         val expected = "--plugin-dir '$mod'"
-        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(mod)).last()
-        val resumed = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", claudePluginDirs = listOf(mod)).last()
-        val created = launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", newSession = true, claudePluginDirs = listOf(mod)).last()
+        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last()
+        val resumed = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", claudePluginDirs = listOf(mod)).last()
+        val created = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", newSession = true, claudePluginDirs = listOf(mod)).last()
         assertTrue("新建：$fresh", fresh.contains(expected))
         assertTrue("续聊：$resumed", resumed.contains(expected) && resumed.indexOf(expected) < resumed.indexOf("--resume"))
         assertTrue("指定会话 id：$created", created.contains(expected) && created.indexOf(expected) < created.indexOf("--session-id"))
@@ -321,19 +328,19 @@ class AgentCommandTest {
     @Test
     fun `plugin-dir 只给 Claude，Pi 与 Codex 一个字不加`() {
         val mod = Path.of("/tmp/imux-cache-keepalive")
-        assertFalse(launchCommand("/bin/zsh", AgentType.PI, "abc-123", claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
-        assertFalse(launchCommand("/bin/zsh", AgentType.CODEX, null, claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
+        assertFalse(launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123", claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
+        assertFalse(launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last().contains("--plugin-dir"))
     }
 
     @Test
     fun `启动命令里没有档位和空闲压缩设置`() {
-        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudePluginDirs = listOf(Path.of("/tmp/m"))).last()
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(Path.of("/tmp/m"))).last()
         listOf("promptCacheTtl", "PROMPT_CACHE_TTL", "idleCompaction").forEach { assertFalse(it, command.contains(it)) }
     }
 
     @Test
     fun `Claude 标签强制使用普通终端`() {
-        assertEquals("1", launchEnvironment(AgentType.CLAUDE, "tab-1")["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"])
+        assertEquals("1", launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"])
     }
 
     @Test
@@ -342,7 +349,7 @@ class AgentCommandTest {
         org.junit.Assume.assumeTrue(java.io.File(shell).canExecute())
         fun received(agent: AgentType, help: String): List<String> {
             val fakeCli = "${agent.cli}() { if [ \"\$1\" = --help ]; then printf '%s\\n' ${quote(ShellDialect.POSIX, help)}; else printf '%s\\n' \"\$@\"; fi; }"
-            val command = launchCommand(shell, agent, "id", initialPrompt = "say hi").last()
+            val command = launchCommand(shell, agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "id", initialPrompt = "say hi").last()
             val process = ProcessBuilder(shell, "-c", "$fakeCli\n$command").redirectErrorStream(true).start()
             val lines = process.inputStream.bufferedReader().use { it.readLines() }
             assertEquals(lines.toString(), 0, process.waitFor())
@@ -360,9 +367,9 @@ class AgentCommandTest {
     fun `claude 使用原生终端光标供输入法定位`() {
         assertEquals(
             "1",
-            launchEnvironment(AgentType.CLAUDE, "tab-1")["CLAUDE_CODE_NATIVE_CURSOR"],
+            launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["CLAUDE_CODE_NATIVE_CURSOR"],
         )
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1")["CLAUDE_CODE_NATIVE_CURSOR"])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["CLAUDE_CODE_NATIVE_CURSOR"])
     }
 
     /**
@@ -371,9 +378,9 @@ class AgentCommandTest {
      */
     @Test
     fun `pi 显示硬件光标供输入法定位`() {
-        assertEquals("1", launchEnvironment(AgentType.PI, "tab-1")["PI_HARDWARE_CURSOR"])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1")["PI_HARDWARE_CURSOR"])
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1")["PI_HARDWARE_CURSOR"])
+        assertEquals("1", launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["PI_HARDWARE_CURSOR"])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["PI_HARDWARE_CURSOR"])
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)["PI_HARDWARE_CURSOR"])
     }
 
     @Test
@@ -384,7 +391,7 @@ class AgentCommandTest {
             assertEquals(
                 "$type 的终端必须带 IMUX_TAB",
                 "tab-7",
-                launchEnvironment(type, "tab-7")[IMUX_TAB_ENV],
+                launchEnvironment(type, "tab-7", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)[IMUX_TAB_ENV],
             )
         }
     }
@@ -393,7 +400,7 @@ class AgentCommandTest {
     fun `会话 id 里的单引号被转义`() {
         // id 正常是 UUID，但它来自文件名，不该假定内容安全——
         // 拼进 shell 命令行的东西一律当作不可信
-        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, "a'b")
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "a'b")
 
         assertTrue(
             "单引号必须被转义，否则会截断引号并把后面的内容当命令执行：${command.last()}",
@@ -419,8 +426,8 @@ class AgentCommandTest {
      */
     @Test
     fun `初始 prompt 前有分隔符，不会被 variadic 选项吞掉`() {
-        val withMcp = launchCommand("/bin/zsh", AgentType.CLAUDE, null, ideaMcp = IDEA_MCP, initialPrompt = "说 hi").last()
-        val withoutMcp = launchCommand("/bin/zsh", AgentType.CLAUDE, null, initialPrompt = "说 hi").last()
+        val withMcp = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP, initialPrompt = "说 hi").last()
+        val withoutMcp = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, initialPrompt = "说 hi").last()
 
         assertTrue(
             "prompt 紧跟在 --mcp-config 后面会被当成配置文件路径，标签启动即失败：$withMcp",
@@ -435,7 +442,7 @@ class AgentCommandTest {
             "$CODEX_POSIX -- 'Read session '\\''abc'",
             launchCommand(
                 "/bin/zsh",
-                AgentType.CODEX,
+                AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 resumeId = null,
                 initialPrompt = "Read session 'abc",
             ).last(),
@@ -444,7 +451,7 @@ class AgentCommandTest {
             "$PI_POSIX --session-id 'new-id' -e '${java.nio.file.Paths.get("/tmp/reporter.js")}' -- 'Continue the work'",
             launchCommand(
                 "/bin/zsh",
-                AgentType.PI,
+                AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 resumeId = "new-id",
                 piExtensions =
                     listOf(
@@ -557,27 +564,27 @@ class AgentCommandTest {
     fun `macOS 形态的启动命令逐字节不变`() {
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "claude"),
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = null),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "claude --resume 'abc-123'"),
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123"),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123"),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "$CODEX_POSIX resume 'abc-123'"),
-            launchCommand("/bin/zsh", AgentType.CODEX, resumeId = "abc-123"),
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123"),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "$PI_POSIX --session-id 'abc-123'"),
-            launchCommand("/bin/zsh", AgentType.PI, resumeId = "abc-123"),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123"),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "$PI_POSIX --session-id 'abc-123' -e '${Path.of("/tmp/r.js")}'"),
-            launchCommand("/bin/zsh", AgentType.PI, resumeId = "abc-123", piExtensions = listOf(Path.of("/tmp/r.js"))),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", piExtensions = listOf(Path.of("/tmp/r.js"))),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "claude --resume 'abc-123' -- 'say hi'"),
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = "abc-123", initialPrompt = "say hi"),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", initialPrompt = "say hi"),
         )
     }
 
@@ -588,7 +595,7 @@ class AgentCommandTest {
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 "claude --resume 'abc-123' #",
             ),
-            launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = "abc-123"),
+            launchCommand("pwsh.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123"),
         )
     }
 
@@ -597,14 +604,14 @@ class AgentCommandTest {
         // prompt 是用户自由输入，是整条命令行里最不可信的一段
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "claude -- 'it'\\''s'"),
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = null, initialPrompt = "it's"),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, initialPrompt = "it's"),
         )
         assertEquals(
             listOf(
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 "claude '--' 'it''s' #",
             ),
-            launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, initialPrompt = "it's"),
+            launchCommand("pwsh.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, initialPrompt = "it's"),
         )
     }
 
@@ -616,7 +623,7 @@ class AgentCommandTest {
 
         assertEquals(
             "$PI_POSIX --session-id 'abc-123' -e '$script'",
-            launchCommand("/bin/zsh", AgentType.PI, "abc-123", listOf(script)).last(),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123", listOf(script)).last(),
         )
     }
 
@@ -628,7 +635,7 @@ class AgentCommandTest {
     fun `扩展脚本缺失时不加 -e`() {
         assertEquals(
             "$PI_POSIX --session-id 'abc-123'",
-            launchCommand("/bin/zsh", AgentType.PI, "abc-123", emptyList()).last(),
+            launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "abc-123", emptyList()).last(),
         )
     }
 
@@ -638,8 +645,8 @@ class AgentCommandTest {
             java.nio.file.Paths
                 .get("/plugins/imux/scripts/pi-imux-reporter.js")
 
-        assertEquals("claude --resume 'x'", launchCommand("/bin/zsh", AgentType.CLAUDE, "x", listOf(script)).last())
-        assertEquals("$CODEX_POSIX resume 'x'", launchCommand("/bin/zsh", AgentType.CODEX, "x", listOf(script)).last())
+        assertEquals("claude --resume 'x'", launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "x", listOf(script)).last())
+        assertEquals("$CODEX_POSIX resume 'x'", launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "x", listOf(script)).last())
     }
 
     @Test
@@ -647,11 +654,11 @@ class AgentCommandTest {
         // macOS 与 Linux 靠环境变量认领，命令行必须与改动前逐字节相同
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "claude"),
-            launchCommand("/bin/zsh", AgentType.CLAUDE, resumeId = null, pidFile = "/tmp/x.pid"),
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, pidFile = "/tmp/x.pid"),
         )
         assertEquals(
             listOf("/bin/zsh", "-l", "-i", "-c", "$CODEX_POSIX resume 'abc-123'"),
-            launchCommand("/bin/zsh", AgentType.CODEX, resumeId = "abc-123", pidFile = "/tmp/x.pid"),
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", pidFile = "/tmp/x.pid"),
         )
     }
 
@@ -667,7 +674,7 @@ class AgentCommandTest {
                 "-Command",
                 "\$PID | Set-Content -LiteralPath 'C:\\t\\x.pid' -Encoding ascii; claude #",
             ),
-            launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, pidFile = "C:\\t\\x.pid"),
+            launchCommand("pwsh.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, pidFile = "C:\\t\\x.pid"),
         )
     }
 
@@ -680,7 +687,7 @@ class AgentCommandTest {
      */
     @Test
     fun `pid 自报与 CLI 之间用分号而不是与号`() {
-        val script = launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, pidFile = "C:\\t\\x.pid").last()
+        val script = launchCommand("pwsh.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, pidFile = "C:\\t\\x.pid").last()
 
         assertTrue(
             "pid 自报写失败不能短路掉 CLI，两条命令之间必须是分号：$script",
@@ -699,7 +706,7 @@ class AgentCommandTest {
                 "pwsh.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 "claude #",
             ),
-            launchCommand("pwsh.exe", AgentType.CLAUDE, resumeId = null, pidFile = null),
+            launchCommand("pwsh.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = null, pidFile = null),
         )
     }
 
@@ -718,7 +725,7 @@ class AgentCommandTest {
             ),
             launchCommand(
                 "pwsh.exe",
-                AgentType.CLAUDE,
+                AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 resumeId = "abc-123",
                 initialPrompt = "say hi",
                 pidFile = "C:\\t\\x.pid",
@@ -729,7 +736,7 @@ class AgentCommandTest {
     @Test
     fun `pi 拿到上报地址与令牌`() {
         val endpoint = PiReportEndpoint("http://127.0.0.1:63342/imux/pi-session", "tok-1")
-        val env = launchEnvironment(AgentType.PI, "tab-1", endpoint)
+        val env = launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint)
 
         assertEquals("http://127.0.0.1:63342/imux/pi-session", env["IMUX_REPORT_URL"])
         assertEquals("tok-1", env["IMUX_TOKEN"])
@@ -739,10 +746,15 @@ class AgentCommandTest {
     fun `只有 pi 拿到 IDEA MCP 桥接环境`() {
         val endpoint = IdeaMcpEndpoint(64342, "/workspace")
 
-        assertEquals("http://127.0.0.1:64342/stream", launchEnvironment(AgentType.PI, "tab-1", ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
-        assertEquals("/workspace", launchEnvironment(AgentType.PI, "tab-1", ideaMcp = endpoint)["IMUX_IDEA_MCP_PROJECT"])
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
+        assertEquals("http://127.0.0.1:64342/stream", launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
+        assertEquals("/workspace", launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_PROJECT"])
+        assertEquals(
+            "Pi 够新时拿到直接给模型的那几个（太旧时不给，见 CliToolListingTest）",
+            IDEA_DIRECT_TOOLS,
+            JsonParser.parseString(launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, ideaMcp = endpoint)["IMUX_IDEA_MCP_DIRECT_TOOLS"]).asJsonArray.map { it.asString },
+        )
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
     }
 
     @Test
@@ -751,30 +763,30 @@ class AgentCommandTest {
         val env =
             launchEnvironment(
                 AgentType.PI,
-                "tab-1",
+                "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 ideaMcp = endpoint,
                 ideaMcpGuidance = "Prefer IDEA MCP",
             )
 
         assertEquals("Prefer IDEA MCP", env["IMUX_IDEA_MCP_GUIDANCE"])
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", ideaMcp = endpoint, ideaMcpGuidance = "x")["IMUX_IDEA_MCP_GUIDANCE"])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", ideaMcp = endpoint, ideaMcpGuidance = "x")["IMUX_IDEA_MCP_GUIDANCE"])
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint, ideaMcpGuidance = "x")["IMUX_IDEA_MCP_GUIDANCE"])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint, ideaMcpGuidance = "x")["IMUX_IDEA_MCP_GUIDANCE"])
     }
 
     /** 两个扩展各自读到后写进同一段、哪个缺失都不丢，由 PiPluginMcpBehaviorTest 与 PiIdeaMcpBehaviorTest 分别验证扩展本身。 */
     @Test
     fun `pi 的引导词总放进插件内置 MCP 扩展的变量，开着 IDEA MCP 时也放进 IDEA MCP 扩展的变量`() {
-        val off = launchEnvironment(AgentType.PI, "tab-1", ideaMcp = null, ideaMcpGuidance = "map the chain")
+        val off = launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = null, ideaMcpGuidance = "map the chain")
         assertEquals("map the chain", off[PI_PLUGIN_GUIDANCE_ENV])
         assertNull(off["IMUX_IDEA_MCP_GUIDANCE"])
 
-        val on = launchEnvironment(AgentType.PI, "tab-1", ideaMcp = IdeaMcpEndpoint(64342, "/workspace"), ideaMcpGuidance = "map the chain")
+        val on = launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = IdeaMcpEndpoint(64342, "/workspace"), ideaMcpGuidance = "map the chain")
         assertEquals("map the chain", on["IMUX_IDEA_MCP_GUIDANCE"])
         assertEquals("map the chain", on[PI_PLUGIN_GUIDANCE_ENV])
 
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", ideaMcpGuidance = "x")[PI_PLUGIN_GUIDANCE_ENV])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", ideaMcpGuidance = "x")[PI_PLUGIN_GUIDANCE_ENV])
-        assertNull(launchEnvironment(AgentType.PI, "tab-1", ideaMcpGuidance = " ")[PI_PLUGIN_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcpGuidance = "x")[PI_PLUGIN_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcpGuidance = "x")[PI_PLUGIN_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcpGuidance = " ")[PI_PLUGIN_GUIDANCE_ENV])
     }
 
     /** 令牌是这个接口唯一的门禁：平台在 HttpRequestHandler 这层不做任何校验。 */
@@ -782,13 +794,13 @@ class AgentCommandTest {
     fun `令牌不发给 pi 以外的 agent`() {
         val endpoint = PiReportEndpoint("http://127.0.0.1:63342/imux/pi-session", "tok-1")
 
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", endpoint)["IMUX_TOKEN"])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", endpoint)["IMUX_TOKEN"])
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint)["IMUX_TOKEN"])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint)["IMUX_TOKEN"])
     }
 
     @Test
     fun `内置服务不可用时 pi 照常启动`() {
-        val env = launchEnvironment(AgentType.PI, "tab-1", null)
+        val env = launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null)
 
         assertNull(env["IMUX_REPORT_URL"])
         assertNull(env["IMUX_TOKEN"])
@@ -822,12 +834,12 @@ class AgentCommandTest {
         assertEquals(
             "带着 pi 的端点调用也不能漏给 codex：令牌是上报接口唯一的门禁",
             mapOf(IMUX_TAB_ENV to "tab-1"),
-            launchEnvironment(AgentType.CODEX, "tab-1", endpoint),
+            launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint),
         )
         assertEquals(
             "不传端点时同样只有 IMUX_TAB",
             mapOf(IMUX_TAB_ENV to "tab-1"),
-            launchEnvironment(AgentType.CODEX, "tab-1"),
+            launchEnvironment(AgentType.CODEX, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL),
         )
 
         // 上面两条只覆盖「传不传 endpoint」这一个轴。「任何平台」这句话由下面这条兑现：
@@ -841,6 +853,7 @@ class AgentCommandTest {
             (
                 agentType: AgentType,
                 tabId: String,
+                toolListing: com.github.izerui.imux.model.McpToolListing,
                 piReport: PiReportEndpoint? = null,
                 ideaMcp: IdeaMcpEndpoint? = null,
                 ideaMcpGuidance: String? = null,
@@ -866,7 +879,7 @@ class AgentCommandTest {
                 "$CODEX_WINDOWS resume 'abc-123' '--' 'say hi' #",
             launchCommand(
                 "pwsh.exe",
-                AgentType.CODEX,
+                AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 resumeId = "abc-123",
                 initialPrompt = "say hi",
                 pidFile = "C:\\t\\x.pid",
@@ -885,7 +898,7 @@ class PowerShellTerminalInjectionGuardTest {
     @Test
     fun `三个 CLI 与启用语言服务的 PowerShell 脚本都以行尾注释结束`() {
         AgentType.entries.forEach { agent ->
-            val script = launchCommand("powershell.exe", agent, resumeId = "abc-123", initialPrompt = "say hi").last()
+            val script = launchCommand("powershell.exe", agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", initialPrompt = "say hi").last()
             assertTrue("$agent 的脚本末尾没有屏蔽 IDE 追加的参数：$script", script.endsWith(" #"))
         }
         val remedy = com.github.izerui.imux.lsp.runCommandLine("powershell.exe", "npm install -g pyright").last()
@@ -895,7 +908,7 @@ class PowerShellTerminalInjectionGuardTest {
     @Test
     fun `POSIX 三个 CLI 与启用语言服务的脚本都不加注释`() {
         AgentType.entries.forEach { agent ->
-            val script = launchCommand("/bin/zsh", agent, resumeId = "abc-123", initialPrompt = "say hi").last()
+            val script = launchCommand("/bin/zsh", agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId = "abc-123", initialPrompt = "say hi").last()
             assertFalse("$agent 的 POSIX 脚本被改动：$script", script.endsWith("#"))
         }
         assertEquals(

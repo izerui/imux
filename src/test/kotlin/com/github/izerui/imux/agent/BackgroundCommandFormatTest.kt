@@ -18,7 +18,7 @@ class BackgroundCommandFormatTest {
     private val script = Path.of("/plugin/scripts/pi-idea-mcp.js")
 
     private fun peer(agent: AgentType) =
-        peerCliCommand(shell, agent, "/workspace", endpoint, "用 IDE 工具", script).last().substringAfter("; ")
+        peerCliCommand(shell, agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/workspace", endpoint, "用 IDE 工具", script).last().substringAfter("; ")
 
     private fun oneShot(agent: AgentType) =
         oneShotAgentInvocation(shell, agent, "/workspace", AgentMcpConfig(endpoint, "用 IDE 工具", script)).command.last().substringAfter("; ")

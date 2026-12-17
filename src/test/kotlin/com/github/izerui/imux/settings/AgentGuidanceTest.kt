@@ -1,5 +1,7 @@
 package com.github.izerui.imux.settings
 
+import com.github.izerui.imux.model.McpToolListing
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -312,6 +314,32 @@ class AgentGuidanceTest {
         )
         settings.setLanguage(PluginLanguage.ENGLISH)
         assertEquals(enIdeaOnly, settings.agentGuidance(ideaMcp = true, capabilities = emptySet()))
+    }
+
+    @Test
+    fun `工具没全部直接给时，中英文各按工具搜索与命令两种说法改写`() {
+        val search = agentGuidance(chinese = true, ideaMcp = true, codeTools = true, listing = McpToolListing.COMMON_THEN_SEARCH)!!
+        assertTrue(search, search.contains("列表里没有的（`idea` 不常用的工具可能不在列表里），先用工具搜索按名字找出来再调用"))
+        val command = agentGuidance(chinese = true, ideaMcp = true, codeTools = true, listing = McpToolListing.COMMON_THEN_COMMAND)!!
+        assertTrue(command, command.contains("列表里有的（名为 `mcp__服务名__工具名`）直接调用；列表里没有的（`idea` 不常用的工具，以及没能放进列表的），在 bash 里"))
+        val searchEn = agentGuidance(chinese = false, ideaMcp = true, codeTools = true, listing = McpToolListing.COMMON_THEN_SEARCH)!!
+        assertTrue(searchEn, searchEn.contains("find it by name with tool search, then call it"))
+        val commandEn = agentGuidance(chinese = false, ideaMcp = true, codeTools = true, listing = McpToolListing.COMMON_THEN_COMMAND)!!
+        assertTrue(commandEn, commandEn.contains("are called from bash with the command in the MCP note"))
+        listOf(search, command).forEach { assertFalse(it, it.contains("只看得到文字。工具已在你的列表里")) }
+        listOf(searchEn, commandEn).forEach { assertFalse(it, it.contains("The tools are already in your list")) }
+        // 设置这一层把它原样传下去；不传时是全部直接给
+        val settings = ImuxSettings()
+        settings.setLanguage(PluginLanguage.SIMPLIFIED_CHINESE)
+        assertEquals(search, settings.agentGuidance(ideaMcp = true, capabilities = setOf(GuidanceCapability.CODE_TOOLS), listing = McpToolListing.COMMON_THEN_SEARCH))
+        assertTrue(settings.agentGuidance(ideaMcp = true, capabilities = setOf(GuidanceCapability.CODE_TOOLS))!!.contains("只看得到文字。工具已在你的列表里"))
+    }
+
+    @Test
+    fun `没挂 idea 时两种只给常用的说法都退回全部在列表里`() {
+        val all = agentGuidance(chinese = true, ideaMcp = false, codeTools = true)
+        assertEquals(all, agentGuidance(chinese = true, ideaMcp = false, codeTools = true, listing = McpToolListing.COMMON_THEN_SEARCH))
+        assertEquals(all, agentGuidance(chinese = true, ideaMcp = false, codeTools = true, listing = McpToolListing.COMMON_THEN_COMMAND))
     }
 
     // endregion

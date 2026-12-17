@@ -64,7 +64,9 @@ internal fun configuredAgentGuidance(
     ideaMcp: Boolean,
     capabilities: Set<GuidanceCapability>,
     role: GuidanceRole = GuidanceRole.WORKER,
-): String? = ImuxSettings.getInstance().agentGuidance(ideaMcp, capabilities, role)
+    /** 这家怎样把挂上的工具交给模型（[com.github.izerui.imux.model.AgentType.mcpToolListing]）；故意不给默认值，新入口必须表态。 */
+    listing: com.github.izerui.imux.model.McpToolListing,
+): String? = ImuxSettings.getInstance().agentGuidance(ideaMcp, capabilities, role, listing)
 
 /**
  * 这次启动 IDEA 工具是否真的挂得上：关了注入（[endpoint] 为 null）就没有；Pi 还要插件里的扩展脚本在，
@@ -243,3 +245,14 @@ internal class IdeaMcpReadiness(
         fun getInstance(project: Project): IdeaMcpReadiness = project.service()
     }
 }
+
+/**
+ * IDEA MCP 里一开始就直接交给模型的那几个（[com.github.izerui.imux.model.McpToolListing] 不是全部直接给的家用）：bash 做不到、
+ * 引导词又让它常用的（找定义、看符号、改名、检查、编译、运行配置、读依赖源码、模块与依赖）。全部 58 个约 2 万 token、每轮都带，
+ * 一半是调试；与 bash 重复的（读写搜文件、终端、git）、与 `imux_code` 重复的（`analyze_calls`、`get_file_problems`）和偶尔才用的
+ * （调试、数据库、Python、自定义检查）不在其中，用到时 Codex、Pi 用工具搜索找、Freehand 在 bash 里用命令调。
+ */
+internal val IDEA_DIRECT_TOOLS = listOf(
+    "search_symbol", "get_symbol_info", "rename_refactoring", "lint_files", "build_project",
+    "get_run_configurations", "execute_run_configuration", "read_file", "get_project_modules", "get_project_dependencies",
+)

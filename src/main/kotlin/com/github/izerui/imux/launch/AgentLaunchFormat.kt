@@ -1,6 +1,8 @@
 package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.model.IDEA_MORE_SERVER
+import com.github.izerui.imux.model.McpToolListing
 import com.github.izerui.imux.session.PiReportEndpoint
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes
@@ -17,13 +19,23 @@ internal interface AgentLaunchFormat {
     /** 交互启动的 CLI 本体（含本家固定选项）；[injecting] 为真表示后面还带 MCP 或引导参数。 */
     fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String
 
-    /** MCP 服务与随之的工具引导；调用方已保证至少有一个服务。本家不走启动参数时返回 null。 */
+    /**
+     * MCP 服务与随之的工具引导；调用方已保证至少有一个服务。本家不走启动参数时返回 null。
+     * [toolListing] 是这次实际怎样把 IDEA 工具交给模型（[effectiveToolListing]，已按本机 CLI 版本定好），引导词按同一个值写。
+     */
     fun mcpArgument(
         dialect: ShellDialect,
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         additionalServers: List<TerminalMcpServer>,
+        toolListing: McpToolListing,
     ): String?
+
+    /**
+     * 「IDEA 常用工具直接给、其余藏到搜索后面」要这家 CLI 从哪个版本起才认（`主.次.修订`）；更旧、或查不出版本时
+     * 照原来整组直接给（[effectiveToolListing]）。不靠版本的家为 null：Claude 本来就整组直接给，Freehand 由注入脚本自己判断、接不上就退回命令。
+     */
+    val commonToolsSince: String?
 
     /** 追加到系统提示的参数；[guidance] 已保证非空白。本家没有对应参数时返回 null。 */
     fun guidanceArgument(dialect: ShellDialect, guidance: String): String?
@@ -43,12 +55,13 @@ internal interface AgentLaunchFormat {
     /** 启动注入各项是否生效（会话信息里显示）；没有启动注入这回事的家返回 null。Claude、Codex、Pi 都没有。 */
     fun injectionStatus(tabId: String): InjectionStatus? = null
 
-    /** 本家在 `IMUX_TAB` 之外要加的环境变量。 */
+    /** 本家在 `IMUX_TAB` 之外要加的环境变量；[toolListing] 同 [mcpArgument]。 */
     fun environment(
         piReport: PiReportEndpoint?,
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         sessionGuidance: String?,
+        toolListing: McpToolListing,
     ): Map<String, String>
 
     companion object {
@@ -86,6 +99,9 @@ internal data class InteractiveLaunch(
 internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
+    /** 整组直接给（[claudeIdeaMcpConfig]），不靠版本。 */
+    override val commonToolsSince: String? = null
+
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI
 
     override fun mcpArgument(
@@ -93,6 +109,7 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         additionalServers: List<TerminalMcpServer>,
+        toolListing: McpToolListing,
     ): String {
         val config = claudeIdeaMcpConfig(ideaMcp, additionalServers)
         return buildString {
@@ -126,6 +143,7 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         sessionGuidance: String?,
+        toolListing: McpToolListing,
     ): Map<String, String> =
         mapOf(
             "CLAUDE_CODE_NATIVE_CURSOR" to "1",
@@ -135,6 +153,9 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
 
 internal object CodexLaunchFormat : AgentLaunchFormat {
     private const val CLI = "codex"
+
+    /** `omit_tools_from` 实测从 0.172 起认（更旧的把外接工具一律放进工具搜索，常用的也会被藏起来）。 */
+    override val commonToolsSince: String = "0.172.0"
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String =
         cliWithSupportedOptions(
@@ -152,17 +173,29 @@ internal object CodexLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         additionalServers: List<TerminalMcpServer>,
+        toolListing: McpToolListing,
     ): String =
         buildString {
             // `omit_tools_from = ["deferred"]`：Codex（实测 0.172）把外接 MCP 工具一律放在工具搜索后面，这一项让该服务的
             // 工具不进「先搜索」那一层、一开始就交给模型（理由见 [claudeIdeaMcpConfig]）。实测加上后模型不经搜索直接调用；
-            // 不认这一项的旧版 Codex 读配置时忽略未知字段，不会报错。IDEA MCP 与 imux 自带的几组一样整组提前。
+            // 不认这一项的旧版 Codex 读配置时忽略未知字段，不会报错。imux 自带的几组整组提前。
+            // IDEA MCP 全部 58 个约 2 万 token，只提前常用的 [IDEA_DIRECT_TOOLS]（[AgentType.mcpToolListing]）：Codex 只能按服务
+            // 设提前与否，所以同一个服务登记两份——`idea` 只开放这几个并提前，`idea_more` 开放其余的、留在工具搜索后面。
+            // 本机 Codex 太旧或查不出版本时（[toolListing] 为整组直接给），照原来只登记一份、整组提前。
             val deferred = tomlStringArray(listOf("deferred"))
+            val direct = tomlStringArray(IDEA_DIRECT_TOOLS)
+            val split = toolListing == McpToolListing.COMMON_THEN_SEARCH
             val arguments = buildList {
                 if (ideaMcp != null) {
                     add("mcp_servers.idea.url=${tomlBasicString(ideaMcp.url)}")
                     add("mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(ideaMcp.projectPath)}")
+                    if (split) add("mcp_servers.idea.enabled_tools=$direct")
                     add("mcp_servers.idea.omit_tools_from=$deferred")
+                    if (split) {
+                        add("mcp_servers.$IDEA_MORE_SERVER.url=${tomlBasicString(ideaMcp.url)}")
+                        add("mcp_servers.$IDEA_MORE_SERVER.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(ideaMcp.projectPath)}")
+                        add("mcp_servers.$IDEA_MORE_SERVER.disabled_tools=$direct")
+                    }
                 }
             }
             arguments.forEach { argument ->
@@ -202,11 +235,15 @@ internal object CodexLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         sessionGuidance: String?,
+        toolListing: McpToolListing,
     ): Map<String, String> = emptyMap()
 }
 
 internal object PiLaunchFormat : AgentLaunchFormat {
     private const val CLI = "pi"
+
+    /** 注册服务时逐个工具设置（`toolExposure`）在它的更新记录里最早见于 1.0.1；更旧的可能不认，常用的也会被藏到搜索后面。 */
+    override val commonToolsSince: String = "1.0.1"
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String =
         cliWithSupportedOptions(dialect, CLI, listOf(listOf("--tui-mode", "regular")))
@@ -217,6 +254,7 @@ internal object PiLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         additionalServers: List<TerminalMcpServer>,
+        toolListing: McpToolListing,
     ): String? = null
 
     /** pi 没有对应参数，改由扩展在 `before_agent_start` 里加一段，见 [environment]。 */
@@ -240,6 +278,7 @@ internal object PiLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         sessionGuidance: String?,
+        toolListing: McpToolListing,
     ): Map<String, String> =
         buildMap {
             put("PI_HARDWARE_CURSOR", "1")
@@ -248,7 +287,7 @@ internal object PiLaunchFormat : AgentLaunchFormat {
                 put("IMUX_REPORT_URL", it.url)
                 put("IMUX_TOKEN", it.token)
             }
-            putAll(piMcpEnvironment(ideaMcp, ideaMcpGuidance))
+            putAll(piMcpEnvironment(ideaMcp, ideaMcpGuidance, toolListing))
             // 会话引导由 pi-imux-session-guidance.js 读取并立即删除，不留给 bash 子进程
             sessionGuidance?.takeIf(String::isNotBlank)?.let { put(PI_SESSION_GUIDANCE_ENV, it) }
         }
@@ -259,10 +298,15 @@ internal object PiLaunchFormat : AgentLaunchFormat {
  * 全部经注入脚本（随插件发布的 `freehand/sitecustomize.py`）在启动时带进去——启动脚本前面以 `变量=值` 的形式给这一条命令：
  * `PYTHONPATH` 指向注入目录（原值另存在 `IMUX_FREEHAND_ORIGINAL_PYTHONPATH`，由注入脚本补回，不让空值把当前目录塞进 sys.path），
  * `IMUX_FREEHAND_MCP` 是服务列表（JSON，通行证只写 `${变量名}`，值在终端环境里），`IMUX_FREEHAND_PROMPT` 是提示语。
+ * 服务上的 `imux_direct` 是注入脚本要直接补进模型工具列表的工具：imux 自己的服务 `"*"`（全部），IDEA MCP 只列
+ * [IDEA_DIRECT_TOOLS]，其余仍在 bash 里用它的 `mcp call` 命令调用（[AgentType.mcpToolListing]）。
  * 找不到注入脚本时只是不带这些，freehand 照常启动，会话信息里注入状态显示为没有生效。
  */
 internal object FreehandLaunchFormat : AgentLaunchFormat {
     private const val CLI = "freehand"
+
+    /** 注入脚本自己判断接不接得上（接不上就不列、照旧用命令调），不靠版本。 */
+    override val commonToolsSince: String? = null
 
     /** 子命令名：第一句话正好是它们时会被当成子命令，前面补一个空格（freehand 的 `cli.first_message` 规则）。 */
     private val SUBCOMMANDS = setOf(
@@ -276,23 +320,28 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         additionalServers: List<TerminalMcpServer>,
+        toolListing: McpToolListing,
     ): String {
         val servers = com.google.gson.JsonObject()
         ideaMcp?.let { idea ->
             servers.add("idea", com.google.gson.JsonObject().apply {
                 addProperty("url", idea.url)
                 add("headers", com.google.gson.JsonObject().apply { addProperty(IDEA_MCP_PROJECT_HEADER, idea.projectPath) })
+                add(DIRECT_KEY, com.google.gson.JsonArray().apply { IDEA_DIRECT_TOOLS.forEach(::add) })
             })
         }
         additionalServers.forEach { server ->
             servers.add(server.name, com.google.gson.JsonObject().apply {
                 addProperty("url", server.url)
                 add("headers", com.google.gson.JsonObject().apply { addProperty("Authorization", "Bearer \${${server.tokenEnvironment}}") })
+                addProperty(DIRECT_KEY, "*")
             })
         }
         // imux 给它装了 pi-lens 时一并带上（常驻），见 [freehandPiLensServer]
         freehandPiLensServer()?.let { (name, spec) -> servers.add(name, spec) }
-        return "$MCP_ENV=${quoteNativeArgument(dialect, servers.toString(), CLI)}"
+        // 后台调用（结对审查、需求澄清）把工具引导交给这里，和 Claude 一样随服务一起带上；交互启动传 null，引导词走 [guidanceArgument]
+        val guidance = ideaMcpGuidance?.takeIf(String::isNotBlank)?.let { " ${guidanceArgument(dialect, it)}" }.orEmpty()
+        return "$MCP_ENV=${quoteNativeArgument(dialect, servers.toString(), CLI)}$guidance"
     }
 
     override fun guidanceArgument(dialect: ShellDialect, guidance: String): String =
@@ -321,6 +370,7 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
         ideaMcp: IdeaMcpEndpoint?,
         ideaMcpGuidance: String?,
         sessionGuidance: String?,
+        toolListing: McpToolListing,
     ): Map<String, String> = mapOf(FREEHAND_STATUS_DIR_ENV to freehandStatusDir().toString())
 
     /** 注入脚本启动时把每项是否生效写进 `<状态目录>/<标签>.json`（见 `sitecustomize.py`）。 */
@@ -328,7 +378,9 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
 
     private const val MCP_ENV = "IMUX_FREEHAND_MCP"
     private const val PROMPT_ENV = "IMUX_FREEHAND_PROMPT"
+    private const val DIRECT_KEY = "imux_direct"
 }
+
 
 /**
  * freehand 命令前面带上注入目录的那一段（交互启动与后台调用共用）：`PYTHONPATH` 指向注入目录，原值另存在

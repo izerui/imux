@@ -30,8 +30,8 @@ class SessionGuidanceLaunchTest {
 
     @Test
     fun `未注入 IDEA MCP 时 Claude 新建与续聊仍追加会话引导`() {
-        val created = launchCommand("/bin/zsh", AgentType.CLAUDE, "id-1", sessionGuidance = GUIDANCE, newSession = true).last()
-        val resumed = launchCommand("/bin/zsh", AgentType.CLAUDE, "id-1", sessionGuidance = GUIDANCE).last()
+        val created = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "id-1", sessionGuidance = GUIDANCE, newSession = true).last()
+        val resumed = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "id-1", sessionGuidance = GUIDANCE).last()
 
         assertEquals("claude --append-system-prompt 'Explain plainly' --session-id 'id-1'", created)
         assertEquals("claude --append-system-prompt 'Explain plainly' --resume 'id-1'", resumed)
@@ -39,8 +39,8 @@ class SessionGuidanceLaunchTest {
 
     @Test
     fun `未注入 IDEA MCP 时 Codex 新建与续聊仍设置会话引导`() {
-        val created = launchCommand("/bin/zsh", AgentType.CODEX, null, sessionGuidance = GUIDANCE).last()
-        val resumed = launchCommand("/bin/zsh", AgentType.CODEX, "id-1", sessionGuidance = GUIDANCE).last()
+        val created = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = GUIDANCE).last()
+        val resumed = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "id-1", sessionGuidance = GUIDANCE).last()
 
         assertTrue(created, created.endsWith(""" -c 'developer_instructions="Explain plainly"'"""))
         assertTrue(resumed, resumed.endsWith(""" -c 'developer_instructions="Explain plainly"' resume 'id-1'"""))
@@ -50,9 +50,9 @@ class SessionGuidanceLaunchTest {
     @Test
     fun `Claude 与 Codex 都把 MCP 引导和会话引导合并成同一个参数`() {
         val claude =
-            launchCommand("/bin/zsh", AgentType.CLAUDE, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = "Prefer IDEA", sessionGuidance = GUIDANCE).last()
+            launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = "Prefer IDEA", sessionGuidance = GUIDANCE).last()
         val codex =
-            launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = "Prefer IDEA", sessionGuidance = GUIDANCE).last()
+            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = "Prefer IDEA", sessionGuidance = GUIDANCE).last()
 
         assertEquals(1, Regex("--append-system-prompt").findAll(claude).count())
         assertTrue(claude, claude.contains("--append-system-prompt 'Explain plainly\n\nPrefer IDEA'"))
@@ -65,7 +65,7 @@ class SessionGuidanceLaunchTest {
     fun `Claude 与 Codex 都把会话引导放在 MCP 引导的第一个小节标题之前`() {
         val sectioned = "Intro\n\n## Progress\n\nReport progress"
         for (agent in listOf(AgentType.CLAUDE, AgentType.CODEX)) {
-            val command = launchCommand("/bin/zsh", agent, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = sectioned, sessionGuidance = GUIDANCE).last()
+            val command = launchCommand("/bin/zsh", agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = IDEA_MCP, ideaMcpGuidance = sectioned, sessionGuidance = GUIDANCE).last()
             val reply = command.indexOf("Explain plainly")
             val header = command.indexOf("## Progress")
             assertTrue("$agent: $command", reply >= 0 && header > reply)
@@ -74,15 +74,15 @@ class SessionGuidanceLaunchTest {
 
     @Test
     fun `关闭会话引导时 Claude 与 Codex 的命令与从前一致`() {
-        assertEquals("claude", launchCommand("/bin/zsh", AgentType.CLAUDE, null, sessionGuidance = null).last())
-        assertEquals("claude", launchCommand("/bin/zsh", AgentType.CLAUDE, null, sessionGuidance = "  ").last())
-        assertFalse(launchCommand("/bin/zsh", AgentType.CODEX, null, sessionGuidance = null).last().contains("developer_instructions"))
+        assertEquals("claude", launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = null).last())
+        assertEquals("claude", launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = "  ").last())
+        assertFalse(launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = null).last().contains("developer_instructions"))
     }
 
     @Test
     fun `PowerShell 上会话引导里的双引号不裸露`() {
-        val claude = launchCommand("powershell.exe", AgentType.CLAUDE, null, sessionGuidance = """say "done" first""").last()
-        val codex = launchCommand("powershell.exe", AgentType.CODEX, null, sessionGuidance = """say "done" first""").last()
+        val claude = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = """say "done" first""").last()
+        val codex = launchCommand("powershell.exe", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, sessionGuidance = """say "done" first""").last()
 
         assertFalse(claude, claude.substringAfter("--append-system-prompt").contains('"'))
         assertTrue(claude, claude.contains("[char]34"))
@@ -91,13 +91,13 @@ class SessionGuidanceLaunchTest {
 
     @Test
     fun `pi 的会话引导走环境变量而不进命令行`() {
-        val command = launchCommand("/bin/zsh", AgentType.PI, "id-1", sessionGuidance = GUIDANCE).last()
+        val command = launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "id-1", sessionGuidance = GUIDANCE).last()
         assertFalse(command, command.contains(GUIDANCE))
 
-        assertEquals(GUIDANCE, launchEnvironment(AgentType.PI, "tab", sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
-        assertNull(launchEnvironment(AgentType.PI, "tab", sessionGuidance = null)[PI_SESSION_GUIDANCE_ENV])
-        assertNull(launchEnvironment(AgentType.CLAUDE, "tab", sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
-        assertNull(launchEnvironment(AgentType.CODEX, "tab", sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
+        assertEquals(GUIDANCE, launchEnvironment(AgentType.PI, "tab", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.PI, "tab", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, sessionGuidance = null)[PI_SESSION_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.CLAUDE, "tab", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
+        assertNull(launchEnvironment(AgentType.CODEX, "tab", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, sessionGuidance = GUIDANCE)[PI_SESSION_GUIDANCE_ENV])
     }
 
     @Test

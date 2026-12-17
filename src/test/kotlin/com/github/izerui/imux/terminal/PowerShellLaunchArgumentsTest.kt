@@ -99,7 +99,7 @@ class PowerShellLaunchArgumentsTest(
             val extension = directory.resolve("扩展 with space.js")
             val id = "b7848d12-c684-4caf-bbc0-7197392c702d"
             val command = launchCommand(
-                shell, agent, id.takeUnless { newSession && agent == AgentType.CODEX },
+                shell, agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, id.takeUnless { newSession && agent == AgentType.CODEX },
                 piExtensions = listOf(extension), ideaMcp = endpoint, ideaMcpGuidance = guidance,
                 initialPrompt = prompt, additionalMcpServers = listOf(server),
                 claudeSettings = settings, newSession = newSession,

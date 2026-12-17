@@ -78,6 +78,12 @@ enum class AgentType(
      * 之后它每有新动静就再探测一次，见 [com.github.izerui.imux.session.WorkingOnlyClaims]。现在三家都随时认得出。
      */
     val claimableOnlyWhileWorking: Boolean,
+    /**
+     * imux 挂上的 MCP 工具怎样交给模型（见 [McpToolListing]）：引导词据此说列表里没有的工具去哪里找。
+     * Claude 全部直接给；Codex、Pi 的 IDEA MCP 只直接给常用的几个、其余用自带的工具搜索；Freehand 只有 bash，
+     * 常用的由注入脚本补进列表、其余在 bash 里用它的 `mcp call` 命令。
+     */
+    val mcpToolListing: McpToolListing,
 ) {
     CLAUDE(
         "Claude Code",
@@ -97,6 +103,8 @@ enum class AgentType(
         hasCompactCommand = true,
         runsOnWindows = true,
         claimableOnlyWhileWorking = false,
+        // 只能由服务在自己的工具清单里逐个标「总是加载」，IDEA MCP 是 JetBrains 的，改不了，所以整组直接给
+        mcpToolListing = McpToolListing.EVERY_TOOL,
     ),
     CODEX(
         "Codex",
@@ -116,6 +124,8 @@ enum class AgentType(
         hasCompactCommand = true,
         runsOnWindows = true,
         claimableOnlyWhileWorking = false,
+        // IDEA MCP 登记两次：常用的那份直接给，其余那份放在工具搜索后面（见 CodexLaunchFormat）
+        mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
     ),
     PI(
         "Pi",
@@ -136,6 +146,8 @@ enum class AgentType(
         hasCompactCommand = true,
         runsOnWindows = true,
         claimableOnlyWhileWorking = false,
+        // 整组放在工具搜索后面，常用的几个单独设成直接给（pi 的 toolExposure，见 pi-imux-idea-mcp.js）
+        mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
     ),
     /**
      * Microsoft 的 freehand（Python 写的 CLI）。只支持 macOS、Linux；imux 不写它的全局配置，提示语、工具服务、显示模式都在启动时
@@ -162,8 +174,31 @@ enum class AgentType(
         runsOnWindows = false,
         // 只在一轮进行中占着会话锁文件，空闲时认不出它在跑哪个会话
         claimableOnlyWhileWorking = true,
+        // 只给模型 bash 一个工具；imux 的服务与 IDEA 的常用工具由注入脚本补进列表，见 src/main/freehand/sitecustomize.py
+        mcpToolListing = McpToolListing.COMMON_THEN_COMMAND,
     ),
 }
+
+/**
+ * imux 挂上的 MCP 工具怎样交给模型。IDEA MCP 全部 58 个约 2 万 token、每轮都要带，一半是调试；能逐个工具控制的家只直接给常用的
+ * 那几个（[com.github.izerui.imux.launch.IDEA_DIRECT_TOOLS]），其余放到用到再找。imux 自己的几组服务一律全部直接给。
+ */
+enum class McpToolListing {
+    /** 全部直接在模型的工具列表里。 */
+    EVERY_TOOL,
+
+    /** IDEA MCP 只直接给常用的几个，其余用 CLI 自带的工具搜索按名字找出来再调用。 */
+    COMMON_THEN_SEARCH,
+
+    /** IDEA MCP 只直接给常用的几个，其余在 bash 里用 CLI 的 MCP 命令调用（CLI 没有工具搜索，只有 bash）。 */
+    COMMON_THEN_COMMAND,
+}
+
+/**
+ * Codex 里 IDEA MCP 不提前的那一份（CodexLaunchFormat.mcpArgument 把同一个服务登记两份）：工具名是 `mcp__idea_more__…`。
+ * 统计调用时归回 `idea`（SessionUsage 的 canonicalServer）。放在这一层，启动与会话统计都能引用。
+ */
+const val IDEA_MORE_SERVER = "idea_more"
 
 data class AgentSession(
     val id: String,

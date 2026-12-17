@@ -60,7 +60,7 @@ class WindowsLaunchTransportTest(private val launcher: String, private val agent
         val id = "b7848d12-c684-4caf-bbc0-7197392c702d"
         val extension = File(report, "扩展 with space.js").toPath()
         val command = launchCommand(
-            shell, agent, id.takeUnless { newSession && agent == AgentType.CODEX },
+            shell, agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, id.takeUnless { newSession && agent == AgentType.CODEX },
             piExtensions = listOf(extension), ideaMcp = endpoint, ideaMcpGuidance = guidance,
             initialPrompt = prompt, pidFile = pidFile.path, additionalMcpServers = listOf(server),
             claudeSettings = settings, newSession = newSession,

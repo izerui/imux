@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 注入脚本依赖 freehand 的内部写法（被包装的几个函数），freehand 升级可能让它失效。本机装了 freehand（uv 的默认位置）时，
- * 用它自己的 Python 实际加载一遍：四项都要生效、服务列表补进来、命令过滤放行 imux 的变量、只给注入用的变量被拿掉。
+ * 用它自己的 Python 实际加载一遍：五项都要生效、服务列表补进来、命令过滤放行 imux 的变量、只给注入用的变量被拿掉。
  * 没装就跳过——这条测的是「和本机这份 freehand 对不对得上」。不启动 freehand、不调模型。
  */
 class FreehandInjectionScriptTest {
@@ -24,7 +24,7 @@ class FreehandInjectionScriptTest {
         Path.of(System.getProperty("user.home"), ".local/share/uv/tools/freehand-ai/bin/python3")
 
     @Test
-    fun `本机的 freehand 加载注入脚本后四项都生效`() {
+    fun `本机的 freehand 加载注入脚本后五项都生效`() {
         assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
         val status = tmp.newFolder("status").toPath()
         val probe = """
@@ -36,6 +36,7 @@ class FreehandInjectionScriptTest {
                 "own": session.own_command(),
                 "kept": sorted(k for k in shellenv.filter_env(dict(os.environ), {"inherit": "core"}) if k.startswith("IMUX_TEST")),
                 "promptLeft": "IMUX_FREEHAND_PROMPT" in os.environ,
+                "statusDirLeft": "IMUX_FREEHAND_STATUS_DIR" in os.environ,
             }))
         """.trimIndent()
         val process = ProcessBuilder(python.toString(), "-c", probe).apply {
@@ -55,13 +56,197 @@ class FreehandInjectionScriptTest {
         val result = JsonParser.parseString(output.trim().lines().last()).asJsonObject
 
         val written = JsonParser.parseString(Files.readString(status.resolve("imux-test.json"))).asJsonObject
-        listOf("prompt", "plain", "mcp", "env").forEach { step ->
+        listOf("prompt", "plain", "mcp", "env", "tools").forEach { step ->
             assertTrue("$step 生效", written.get(step)?.asBoolean == true)
         }
         assertEquals(listOf("imux_session", "mine"), result.getAsJsonArray("servers").map { it.asString })
         assertTrue("调工具的命令带着注入目录", result.get("own").asString.startsWith("env PYTHONPATH="))
         assertEquals("用户设成只留基本变量时 imux 的变量照样放行", listOf("IMUX_TEST_TOKEN"), result.getAsJsonArray("kept").map { it.asString })
         assertTrue("提示语读完就从环境里拿掉", !result.get("promptLeft").asBoolean)
+        assertTrue("状态目录读完就拿掉，子进程写不了", !result.get("statusDirLeft").asBoolean)
         assertTrue("不碰它的上下文压缩", !written.has("compaction"))
+    }
+
+    /**
+     * 第五项：标了 imux_direct 的工具补进模型的工具列表，调用时换成 bash 命令执行。用一个假的 stdio MCP 服务（Python 脚本），
+     * 不连 IDE、不调模型。三家接口（Responses、Chat Completions、Anthropic）的解析各喂一条假回复，换出来的命令真的执行一遍。
+     */
+    @Test
+    fun `列出的工具补进模型的工具列表，三家接口里的调用都换成 bash 命令且真能执行`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val server = tmp.newFile("fake_mcp.py").toPath()
+        Files.writeString(server, FAKE_SERVER)
+        val spec = { direct: String? -> """{"command": "$python", "args": ["$server"]${direct?.let { ", \"imux_direct\": $it" }.orEmpty()}}""" }
+        val servers = """{"some": ${spec("[\"echo\"]")}, "every": ${spec("\"*\"")}, "unlisted": ${spec(null)}}"""
+        val result = probe(servers, LISTED_PROBE)
+
+        assertEquals(
+            "some 只列名单里的 echo，every 全列，没标的 unlisted 一个不列",
+            listOf("bash", "mcp__some__echo", "mcp__every__echo", "mcp__every__hidden"),
+            result.getAsJsonArray("names").map { it.asString },
+        )
+        assertTrue("参数格式去掉了 \$schema", !result.get("schemaKept").asBoolean)
+        listOf("Responses", "Chat", "Anthropic").forEach { provider ->
+            val call = result.getAsJsonObject("digest").getAsJsonObject(provider)
+            assertEquals("$provider 的调用换成 bash", "bash", call.get("name").asString)
+            assertEquals("$provider 会话记录里仍是原工具名", "mcp__some__echo", call.get("recorded").asString)
+            assertEquals("$provider 换出的命令执行后拿到服务的回答", "echo:hi", call.get("output").asString.trim())
+        }
+        assertEquals("没列出的工具调用原样不动", "mcp__unlisted__echo", result.get("untouched").asString)
+        assertEquals(
+            "换出的命令 imux 统计工具调用时认得出服务与工具",
+            listOf("some" to "echo"),
+            com.github.izerui.imux.session.freehandMcpCalls(result.get("bashArgs").asString),
+        )
+        assertTrue("服务都取到了，这一项生效", result.getAsJsonObject("status").get("tools").asBoolean)
+    }
+
+    @Test
+    fun `服务连不上时不补它的工具，这一项显示没生效，bash 照常在`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val result = probe("""{"down": {"url": "http://127.0.0.1:1/mcp", "imux_direct": "*"}}""", LISTED_PROBE_SHORT)
+        assertEquals(listOf("bash"), result.getAsJsonArray("names").map { it.asString })
+        assertTrue("连不上记为没生效", !result.getAsJsonObject("status").get("tools").asBoolean)
+    }
+
+    /** freehand 升级改了写法、接管不了调用时：先查后改，一个工具都不列，免得模型调了只收到「unknown tool」。用假的 freehand 模块。 */
+    @Test
+    fun `接管不了调用时一个工具都不列，回复的样子变了时标为没生效`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val result = probe(fakeServers(), FAKE_FREEHAND_PROBE)
+        assertTrue("没有 digest 可接管时抛出", result.get("raised").asBoolean)
+        assertEquals("工具列表原样只有 bash", listOf("bash"), result.getAsJsonArray("namesAfterFailure").map { it.asString })
+        assertTrue("参数检查也没被换掉", result.get("checkUntouched").asBoolean)
+        assertEquals("回复的样子变了时原样返回", "[\"odd\"]", result.get("oddResult").asString)
+        assertTrue("回复的样子变了记为没生效", !result.getAsJsonObject("status").get("tools").asBoolean)
+    }
+
+    @Test
+    fun `列出的工具调用没被换成 bash 时，兜底给出一条能执行的命令并标为没生效`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val result = probe(fakeServers(), FALLBACK_PROBE)
+        assertEquals("bash 的参数检查照旧", "None", result.get("bash").asString)
+        val message = result.get("listed").asString
+        assertTrue(message, message.contains("nothing was run") && message.contains("mcp call some echo"))
+        assertEquals("给出的命令真能执行", "echo:hi", result.get("output").asString.trim())
+        assertTrue("走到兜底记为没生效", !result.getAsJsonObject("status").get("tools").asBoolean)
+    }
+
+    private fun fakeServers(): String {
+        val server = tmp.newFile().toPath()
+        Files.writeString(server, FAKE_SERVER)
+        return """{"some": {"command": "$python", "args": ["$server"], "imux_direct": ["echo"]}}"""
+    }
+
+    private fun probe(servers: String, code: String): com.google.gson.JsonObject {
+        val status = tmp.newFolder().toPath()
+        val process = ProcessBuilder(python.toString(), "-c", code).apply {
+            environment().apply {
+                put("PYTHONPATH", Path.of("src/main/freehand").toAbsolutePath().toString())
+                put("IMUX_TAB", "imux-test")
+                put("IMUX_FREEHAND_STATUS_DIR", status.toString())
+                put("IMUX_FREEHAND_MCP", servers)
+                remove("FREEHAND_SESSION")
+            }
+            redirectErrorStream(true)
+        }.start()
+        assertTrue(process.waitFor(90, TimeUnit.SECONDS))
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, process.exitValue())
+        return JsonParser.parseString(output.trim().lines().last()).asJsonObject.apply {
+            add("status", JsonParser.parseString(Files.readString(status.resolve("imux-test.json"))))
+        }
+    }
+
+    private companion object {
+        val FAKE_SERVER = """
+            import json, sys
+            for line in sys.stdin:
+                m = json.loads(line)
+                if "id" not in m:
+                    continue
+                method = m.get("method")
+                if method == "initialize":
+                    r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "1"}}
+                elif method == "tools/list":
+                    r = {"tools": [
+                        {"name": "echo", "description": "Echo back", "inputSchema": {"${'$'}schema": "x", "type": "object", "properties": {"text": {"type": "string"}}}},
+                        {"name": "hidden", "description": "Other", "inputSchema": {"type": "object"}}]}
+                elif method == "tools/call":
+                    r = {"content": [{"type": "text", "text": "echo:" + m["params"]["arguments"].get("text", "")}]}
+                else:
+                    r = {}
+                print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+        """.trimIndent()
+
+        val FAKE_FREEHAND_PROBE = """
+            import json, types
+            import sitecustomize as sc
+
+            class Agent:
+                tools = property(lambda self: [{"name": "bash"}])
+
+            check = lambda name, args: None
+            fake_agent = types.SimpleNamespace(Agent=Agent, invalid_arguments=check)
+            try:
+                sc._wrap_listed_tools(fake_agent, types.SimpleNamespace(PROVIDERS={}))
+                raised = False
+            except TypeError:
+                raised = True
+            names = [t["name"] for t in Agent().tools]
+
+            class Odd:
+                def digest(self, resp, keep=True):
+                    return ["odd"]
+
+            sc._wrap_listed_tools(types.SimpleNamespace(Agent=Agent, invalid_arguments=check), types.SimpleNamespace(PROVIDERS={"x": Odd}))
+            odd = Odd().digest({})
+            print(json.dumps({"raised": raised, "namesAfterFailure": names, "checkUntouched": fake_agent.invalid_arguments is check,
+                              "oddResult": json.dumps(odd)}))
+        """.trimIndent()
+
+        val FALLBACK_PROBE = """
+            import json, os, subprocess, types
+            from freehand.runtime import agent, shellenv
+            agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            listed = agent.invalid_arguments("mcp__some__echo", {"text": "hi"})
+            command = listed.split("Run it from bash instead: ", 1)[1]
+            env = shellenv.filter_env(dict(os.environ), {"inherit": "core"})
+            run = subprocess.run(["bash", "-lc", command], env=env, capture_output=True, text=True)
+            print(json.dumps({"bash": str(agent.invalid_arguments("bash", {"command": "ls"})), "listed": listed,
+                              "output": run.stdout + run.stderr}))
+        """.trimIndent()
+
+        val LISTED_PROBE_SHORT = """
+            import json, types
+            from freehand.runtime import agent
+            tools = agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            print(json.dumps({"names": [t["name"] for t in tools]}))
+        """.trimIndent()
+
+        val LISTED_PROBE = """
+            import json, os, subprocess, types
+            from freehand.runtime import agent, providers, shellenv
+            tools = agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            echo = next(t for t in tools if t["name"] == "mcp__some__echo")
+            args = json.dumps({"text": "hi"})
+            replies = {
+                "Responses": {"output": [{"type": "function_call", "call_id": "c1", "name": "mcp__some__echo", "arguments": args}]},
+                "Chat": {"output": {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "mcp__some__echo", "arguments": args}}]}},
+                "Anthropic": {"output": [{"type": "tool_use", "id": "toolu_1", "name": "mcp__some__echo", "input": {"text": "hi"}}]},
+            }
+            env = shellenv.filter_env(dict(os.environ), {"inherit": "core"})
+            digest = {}
+            for name, reply in replies.items():
+                items, calls, _ = getattr(providers, name)().digest(reply)
+                command = json.loads(calls[0]["arguments"])["command"]
+                run = subprocess.run(["bash", "-lc", command], env=env, capture_output=True, text=True)
+                digest[name] = {"name": calls[0]["name"], "recorded": json.dumps(items).count("mcp__some__echo") and "mcp__some__echo",
+                                "output": run.stdout + run.stderr}
+            _, listed, _ = providers.Responses().digest(replies["Responses"])
+            _, calls, _ = providers.Responses().digest({"output": [{"type": "function_call", "call_id": "c2", "name": "mcp__unlisted__echo", "arguments": args}]})
+            print(json.dumps({"names": [t["name"] for t in tools], "schemaKept": "${'$'}schema" in echo["parameters"],
+                              "digest": digest, "untouched": calls[0]["name"], "bashArgs": listed[0]["arguments"]}))
+        """.trimIndent()
     }
 }

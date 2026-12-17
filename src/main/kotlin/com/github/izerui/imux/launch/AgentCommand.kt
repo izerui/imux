@@ -45,6 +45,8 @@ import com.google.gson.JsonObject
 internal fun launchCommand(
     shell: String,
     agentType: AgentType,
+    /** 这次怎样把 IDEA 工具交给模型（[effectiveToolListing]），调用方每次启动只定一次、与引导词用同一个值；故意不给默认值。 */
+    toolListing: com.github.izerui.imux.model.McpToolListing,
     resumeId: String?,
     piExtensions: List<java.nio.file.Path> = emptyList(),
     ideaMcp: IdeaMcpEndpoint? = null,
@@ -64,7 +66,7 @@ internal fun launchCommand(
     //
     // 两种 agent 都要带 IDEA_MCP_PROJECT_HEADER：不带它，多项目窗口下任何没写
     // projectPath 实参的工具调用都会被服务端拒绝，模型只能反过来问用户选哪个项目。
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, ideaMcp, null, additionalMcpServers)
+    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers)
     // MCP 引导只在真的注入了 MCP 时才有意义；会话引导与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
     // 会话引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
@@ -142,12 +144,14 @@ internal fun cliHelpCommand(dialect: ShellDialect, cli: String, script: java.nio
 internal fun ideaMcpCliArgument(
     dialect: ShellDialect,
     agentType: AgentType,
+    toolListing: com.github.izerui.imux.model.McpToolListing,
     ideaMcp: IdeaMcpEndpoint?,
     ideaMcpGuidance: String?,
     additionalServers: List<TerminalMcpServer> = emptyList(),
 ): String? {
     if (ideaMcp == null && additionalServers.isEmpty()) return null
-    return AgentLaunchFormat.forAgent(agentType).mcpArgument(dialect, ideaMcp, ideaMcpGuidance, additionalServers)
+    return AgentLaunchFormat.forAgent(agentType)
+        .mcpArgument(dialect, ideaMcp, ideaMcpGuidance, additionalServers, toolListing)
 }
 
 /**
@@ -211,10 +215,12 @@ internal fun claudeHookSettings(url: String, tokenEnvironment: String): String {
  * 用 Gson 生成配置，避免 Windows 反斜杠、引号和控制字符破坏 JSON。
  *
  * 所有服务（IDEA MCP 的 `idea`，以及 imux 自带的 `imux_code`、`imux_session`、`imux_mobile`）都写
- * `alwaysLoad: true`（Codex 对应的是 `omit_tools_from`，见 [ideaMcpCliArgument]；Pi 是注册时的 `exposure: "direct"`）：
+ * `alwaysLoad: true`（Codex 对应的是 `omit_tools_from`，见 [ideaMcpCliArgument]；Pi 是注册时的 `exposure`）：
  * Claude Code 默认把外接工具藏在工具搜索后面，模型得先搜到才能用。会话记录里，进度上报每次都要先搜一次、常被
  * 跳过，用户就看不到进度；查代码、查错、编译工具藏起来时，模型直接用文字搜索、不做检查。
- * 用户定的：IDEA MCP 也整组提前（Claude 不能只提前其中一部分），代价是五十多个工具的说明每轮多带约一万五千 token。
+ * 用户定的：IDEA MCP 也整组提前（Claude 只认服务在自己的工具清单里逐个标的提前与否，JetBrains 的 IDEA MCP 改不了），
+ * 代价是五十多个工具的说明每轮多带约两万 token。另外 Claude 经非官方地址（中转站）时自己就关掉工具搜索、全部提前。
+ * Codex、Pi 能逐个工具设置，IDEA MCP 只提前常用的 [IDEA_DIRECT_TOOLS]，其余用工具搜索（[com.github.izerui.imux.model.McpToolListing]）。
  * 副作用是 Claude 启动时会等这些服务连上（有上限）；它们都在本机 IDE 里，几乎不耽误。
  */
 internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: List<TerminalMcpServer> = emptyList()): String {
@@ -298,6 +304,8 @@ internal fun tomlBasicString(value: String): String =
 internal fun launchEnvironment(
     agentType: AgentType,
     tabId: String,
+    /** 同 [launchCommand] 的 toolListing，两处必须是同一个值。 */
+    toolListing: com.github.izerui.imux.model.McpToolListing,
     piReport: PiReportEndpoint? = null,
     ideaMcp: IdeaMcpEndpoint? = null,
     ideaMcpGuidance: String? = null,
@@ -305,7 +313,10 @@ internal fun launchEnvironment(
 ): Map<String, String> =
     buildMap {
         put(IMUX_TAB_ENV, tabId)
-        putAll(AgentLaunchFormat.forAgent(agentType).environment(piReport, ideaMcp, ideaMcpGuidance, sessionGuidance))
+        putAll(
+            AgentLaunchFormat.forAgent(agentType)
+                .environment(piReport, ideaMcp, ideaMcpGuidance, sessionGuidance, toolListing),
+        )
     }
 
 internal const val PI_SESSION_GUIDANCE_ENV = "IMUX_SESSION_GUIDANCE"
@@ -319,17 +330,22 @@ internal const val PI_PLUGIN_GUIDANCE_ENV = "IMUX_MCP_GUIDANCE"
 
 internal fun ideaMcpEnvironment(
     agentType: AgentType,
+    toolListing: com.github.izerui.imux.model.McpToolListing,
     ideaMcp: IdeaMcpEndpoint?,
     ideaMcpGuidance: String?,
 ): Map<String, String> {
     if (!agentType.mcpViaExtension) return emptyMap()
-    return piMcpEnvironment(ideaMcp, ideaMcpGuidance)
+    return piMcpEnvironment(ideaMcp, ideaMcpGuidance, toolListing)
 }
 
-/** 交给 pi 扩展的 IDEA MCP 地址与引导词（扩展读这些变量登记服务、写系统提示）。 */
+/**
+ * 交给 pi 扩展的 IDEA MCP 地址与引导词（扩展读这些变量登记服务、写系统提示）。
+ * [toolListing] 为整组直接给时（本机 pi 太旧或查不出版本）不给直接给名单，扩展照原来整组直接给。
+ */
 internal fun piMcpEnvironment(
     ideaMcp: IdeaMcpEndpoint?,
     ideaMcpGuidance: String?,
+    toolListing: com.github.izerui.imux.model.McpToolListing,
 ): Map<String, String> {
     val guidance = ideaMcpGuidance?.takeIf(String::isNotBlank)
     return buildMap {
@@ -337,6 +353,10 @@ internal fun piMcpEnvironment(
         if (ideaMcp != null) {
             put("IMUX_IDEA_MCP_URL", ideaMcp.url)
             put("IMUX_IDEA_MCP_PROJECT", ideaMcp.projectPath)
+            // 一开始就直接给模型的几个，其余放在 pi 的工具搜索后面（见 pi-imux-idea-mcp.js、[IDEA_DIRECT_TOOLS]）
+            if (toolListing == com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH) {
+                put("IMUX_IDEA_MCP_DIRECT_TOOLS", com.google.gson.JsonArray().apply { IDEA_DIRECT_TOOLS.forEach(::add) }.toString())
+            }
             guidance?.let { put("IMUX_IDEA_MCP_GUIDANCE", it) }
         }
     }

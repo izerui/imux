@@ -202,10 +202,11 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         ideaMcp: Boolean,
         capabilities: Set<GuidanceCapability>,
         role: GuidanceRole = GuidanceRole.WORKER,
+        listing: com.github.izerui.imux.model.McpToolListing = com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
     ): String? = listOfNotNull(
-        agentGuidanceForLanguage(language, ideaMcp, codeTools = GuidanceCapability.CODE_TOOLS in capabilities, role),
+        agentGuidanceForLanguage(language, ideaMcp, codeTools = GuidanceCapability.CODE_TOOLS in capabilities, role, listing),
         if (GuidanceCapability.TURN_PROGRESS in capabilities && role == GuidanceRole.WORKER) {
-            turnProgressGuidance(language.isChinese())
+            turnProgressGuidance(language.isChinese(), listing)
         } else null,
     ).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
 
@@ -314,14 +315,27 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
  * Pi `exposure: "direct"`）。旧版写了「工具尚未加载时先搜索加载」，实测 Claude 读成「得先搜一次」，工具明明在列表里
  * 还是多走一轮工具搜索。只在列表里确实没有（用户配置改掉了提前加载）时才搜。
  */
-internal fun turnProgressGuidance(chinese: Boolean): String =
-    if (chinese) {
+internal fun turnProgressGuidance(
+    chinese: Boolean,
+    /**
+     * Freehand（[com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND]）的 `imux_session` 由注入脚本在启动后补进列表，补不上时只能在 bash 里用命令调，
+     * 所以不说「已在列表里」，两种情况都给出路。另外三家都是一开始就加载，照原来的说法。
+     */
+    listing: com.github.izerui.imux.model.McpToolListing = com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
+): String {
+    val command = listing == com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND
+    return if (chinese) {
         "## 进度\n\n用 imux_session 的 report_progress 让用户在 IDE 里看到你做到哪里：开始任务时报一次，有实质进展、开始耗时操作或收到子任务结果时更新，完成时报 100。" +
-            "可以简短，但别一直不报；如实估计，没有变化不重复报。它已在你的工具列表里，直接调用；调用失败就继续工作。"
+            "可以简短，但别一直不报；如实估计，没有变化不重复报。" +
+            (if (command) "工具列表里有 `mcp__imux_session__report_progress` 就直接调用，没有就在 bash 里用命令调用；调用失败就继续工作。"
+            else "它已在你的工具列表里，直接调用；调用失败就继续工作。")
     } else {
         "## Progress\n\nUse report_progress from imux_session so the user can see in the IDE how far you have got: report once when you start a task, update on meaningful progress, a long operation, or subtask results, and report 100 when done. " +
-            "Brief is fine; silent is not. Estimate honestly and skip it when nothing has changed. It is already in your tool list, so call it directly; if a call fails, keep working."
+            "Brief is fine; silent is not. Estimate honestly and skip it when nothing has changed. " +
+            (if (command) "If `mcp__imux_session__report_progress` is in your tool list, call it directly; otherwise call it from bash with the command; if a call fails, keep working."
+            else "It is already in your tool list, so call it directly; if a call fails, keep working.")
     }
+}
 
 internal fun defaultPlainReplyGuidanceForLanguage(language: PluginLanguage): String =
     if (language in setOf(PluginLanguage.SIMPLIFIED_CHINESE, PluginLanguage.TRADITIONAL_CHINESE)) {

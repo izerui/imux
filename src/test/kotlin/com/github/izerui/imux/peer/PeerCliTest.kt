@@ -15,7 +15,7 @@ class PeerCliTest {
 
     @Test
     fun `Claude 副驾驶启用全部工具并跳过权限检查`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.CLAUDE, "/tmp/project").last()
+        val script = peerCliCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project").last()
 
         assertFalse(script.contains("--safe-mode"))
         assertTrue(script.contains("--permission-mode bypassPermissions"))
@@ -28,7 +28,7 @@ class PeerCliTest {
 
     @Test
     fun `Codex 副驾驶不限制工具执行并且不保留会话`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.CODEX, "/tmp/project").last()
+        val script = peerCliCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project").last()
 
         assertTrue(script.contains("--dangerously-bypass-approvals-and-sandbox"))
         assertFalse(script.contains("--sandbox read-only"))
@@ -40,7 +40,7 @@ class PeerCliTest {
 
     @Test
     fun `Pi 副驾驶不设置工具白名单并且不保留会话`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.PI, "/tmp/project").last()
+        val script = peerCliCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project").last()
 
         assertFalse(script.contains("--tools"))
         assertFalse(script.contains("--no-tools"))
@@ -51,7 +51,7 @@ class PeerCliTest {
 
     @Test
     fun `PowerShell 命令使用对应方言参数`() {
-        val command = peerCliCommand("powershell.exe", AgentType.CODEX, "C:\\work dir")
+        val command = peerCliCommand("powershell.exe", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "C:\\work dir")
 
         assertTrue(command.contains("-ExecutionPolicy"))
         assertTrue(command.last().contains("Write-Output '$PEER_OUTPUT_MARKER'"))
@@ -63,7 +63,7 @@ class PeerCliTest {
         val script =
             peerCliCommand(
                 "/bin/zsh",
-                AgentType.CLAUDE,
+                AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 "/tmp/project",
                 ideaMcp,
                 "Prefer IDEA MCP",
@@ -81,7 +81,7 @@ class PeerCliTest {
         val script =
             peerCliCommand(
                 "/bin/zsh",
-                AgentType.CODEX,
+                AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 "/tmp/project",
                 ideaMcp,
                 "Prefer IDEA MCP",
@@ -99,7 +99,7 @@ class PeerCliTest {
         val script =
             peerCliCommand(
                 "/bin/zsh",
-                AgentType.PI,
+                AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
                 "/tmp/project",
                 ideaMcp,
                 "Prefer IDEA MCP",
@@ -143,7 +143,7 @@ class PeerCliTest {
 
     @Test
     fun `peerCliCommand 传入 null endpoint 时 Claude 命令不含 MCP 参数`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.CLAUDE, "/tmp/project", null, null).last()
+        val script = peerCliCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project", null, null).last()
 
         assertFalse(script.contains("--mcp-config"))
         assertFalse(script.contains("IJ_MCP_SERVER"))
@@ -152,7 +152,7 @@ class PeerCliTest {
 
     @Test
     fun `peerCliCommand 传入 null endpoint 时 Codex 命令不含 MCP 参数`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.CODEX, "/tmp/project", null, null).last()
+        val script = peerCliCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project", null, null).last()
 
         assertFalse(script.contains("mcp_servers.idea"))
         assertTrue(script.contains("--ephemeral"))
@@ -160,7 +160,7 @@ class PeerCliTest {
 
     @Test
     fun `peerCliCommand 传入 null piExtensionScript 时 Pi 命令不含 idea_mcp 工具`() {
-        val script = peerCliCommand("/bin/zsh", AgentType.PI, "/tmp/project", ideaMcp, "Prefer IDEA MCP", null).last()
+        val script = peerCliCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project", ideaMcp, "Prefer IDEA MCP", null).last()
 
         assertFalse(script.contains("idea_mcp"))
         assertFalse(script.contains("-e "))
@@ -171,9 +171,9 @@ class PeerCliTest {
     fun `peerCliCommand 传入非 null endpoint 时命令包含对应端口的 MCP 参数`() {
         val customEndpoint = IdeaMcpEndpoint(59999, "/workspace")
         val claudeScript =
-            peerCliCommand("/bin/zsh", AgentType.CLAUDE, "/tmp/project", customEndpoint, "Guide").last()
+            peerCliCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project", customEndpoint, "Guide").last()
         val codexScript =
-            peerCliCommand("/bin/zsh", AgentType.CODEX, "/tmp/project", customEndpoint, "Guide").last()
+            peerCliCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "/tmp/project", customEndpoint, "Guide").last()
 
         assertTrue(claudeScript.contains("--mcp-config"))
         assertTrue(claudeScript.contains(customEndpoint.url))

@@ -41,10 +41,22 @@ internal data class SessionUsage(
  * Claude、Pi 的工具名是 `mcp__服务__工具`；Codex 把 `mcp__服务` 单独放在 namespace 里，工具名不带前缀。
  */
 internal fun mcpServerOf(name: String?, namespace: String? = null): String? {
-    namespace?.takeIf { it.startsWith(MCP_PREFIX) }?.let { return it.removePrefix(MCP_PREFIX).takeIf(String::isNotEmpty) }
+    namespace?.takeIf { it.startsWith(MCP_PREFIX) }?.let { return it.removePrefix(MCP_PREFIX).takeIf(String::isNotEmpty)?.let(::canonicalServer) }
     val rest = name?.takeIf { it.startsWith(MCP_PREFIX) }?.removePrefix(MCP_PREFIX) ?: return null
-    return rest.substringBefore("__").takeIf { it.isNotEmpty() && it != rest }
+    return rest.substringBefore("__").takeIf { it.isNotEmpty() && it != rest }?.let(::canonicalServer)
 }
+
+/**
+ * Codex 把 IDEA MCP 登记成两份（常用的 `idea`、其余的 `idea_more`，见 [com.github.izerui.imux.model.IDEA_MORE_SERVER]），
+ * 对用户都是同一个 IDE 服务：调用次数、工具名都记在 `idea` 名下，会话信息里那一行才算得全、对得上 IDE 的工具清单。
+ */
+private fun canonicalServer(server: String): String =
+    if (server == com.github.izerui.imux.model.IDEA_MORE_SERVER) "idea" else server
+
+private fun canonicalToolName(name: String): String =
+    "$MCP_PREFIX${com.github.izerui.imux.model.IDEA_MORE_SERVER}__".let { more ->
+        if (name.startsWith(more)) "${MCP_PREFIX}idea__" + name.removePrefix(more) else name
+    }
 
 private const val MCP_PREFIX = "mcp__"
 
@@ -244,7 +256,7 @@ internal class UsageAccumulator(private val previousIds: MutableSet<String>, pri
         if (!id.isNullOrBlank() && (id in previousIds || !seenCalls.add(id))) return
         val child = childFile || sidechain
         val namespace = call.text("namespace")?.takeIf { mcpNamespace && it.startsWith(MCP_PREFIX) }
-        val fullName = if (namespace != null && !name.startsWith(MCP_PREFIX)) "${namespace}__$name" else name
+        val fullName = canonicalToolName(if (namespace != null && !name.startsWith(MCP_PREFIX)) "${namespace}__$name" else name)
         (if (child) childTools else tools).merge(fullName, 1, Int::plus)
         mcpServerOf(name, namespace)?.let { server ->
             (if (child) subagentCalls else mcpCalls).merge(server, 1, Int::plus)

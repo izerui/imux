@@ -202,6 +202,17 @@ class SessionUsageTest {
         } finally { root.toFile().deleteRecursively() }
     }
 
+    @Test fun `Codex 里 IDEA MCP 的两份（idea 与 idea_more）调用次数和工具名都记在 idea 名下`() {
+        val codex = listOf(
+            """{"type":"response_item","payload":{"type":"function_call","name":"search_symbol","namespace":"mcp__idea","call_id":"c1"}}""",
+            """{"type":"response_item","payload":{"type":"function_call","name":"xdebug_get_debugger_status","namespace":"mcp__idea_more","call_id":"c2"}}""",
+        )
+        val usage = sessionUsage(AgentType.CODEX, codex.asSequence())
+        assertEquals(mapOf("idea" to 2), usage.mcpCalls)
+        assertEquals(mapOf("mcp__idea__search_symbol" to 1, "mcp__idea__xdebug_get_debugger_status" to 1), usage.toolCalls)
+        assertEquals("idea", mcpServerOf("mcp__idea_more__xdebug_get_debugger_status"))
+    }
+
     @Test fun `工具名认不出服务名时不计数`() {
         assertEquals(null, mcpServerOf("mcp__idea"))
         assertEquals(null, mcpServerOf("Bash"))

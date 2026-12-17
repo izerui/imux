@@ -9,7 +9,9 @@ import com.github.izerui.imux.bridge.transcript.TranscriptDecoders
 import com.github.izerui.imux.launch.AgentLaunchFormat
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.IDEA_DIRECT_TOOLS
 import com.github.izerui.imux.launch.freehandInjectionPrefix
+import com.github.izerui.imux.launch.ideaMcpCliArgument
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.FreehandLiveSessionLookup
 import com.github.izerui.imux.session.LiveSessionLookup
@@ -165,12 +167,43 @@ class FreehandAdapterTest {
             IdeaMcpEndpoint(64342, "/p"),
             null,
             listOf(TerminalMcpServer("imux_session", "http://127.0.0.1:9/mcp", "IMUX_SESSION_TOKEN")),
+            com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND,
         )!!
         assertTrue(argument.startsWith("IMUX_FREEHAND_MCP='"))
         val json = JsonParser.parseString(argument.removePrefix("IMUX_FREEHAND_MCP='").removeSuffix("'")).asJsonObject
         assertEquals("http://127.0.0.1:64342/stream", json.getAsJsonObject("idea").get("url").asString)
         assertEquals("Bearer \${IMUX_SESSION_TOKEN}", json.getAsJsonObject("imux_session").getAsJsonObject("headers").get("Authorization").asString)
         assertEquals("IMUX_FREEHAND_PROMPT='说人话'", format.guidanceArgument(ShellDialect.POSIX, "说人话"))
+    }
+
+    @Test
+    fun `工具服务标明直接列给模型的工具：imux 自己的服务列全部，idea 只列常用的几个`() {
+        val argument = format.mcpArgument(
+            ShellDialect.POSIX,
+            IdeaMcpEndpoint(64342, "/p"),
+            null,
+            listOf(TerminalMcpServer("imux_session", "http://127.0.0.1:9/mcp", "IMUX_SESSION_TOKEN")),
+            com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND,
+        )!!
+        val json = JsonParser.parseString(argument.removePrefix("IMUX_FREEHAND_MCP='").removeSuffix("'")).asJsonObject
+        assertEquals("*", json.getAsJsonObject("imux_session").get("imux_direct").asString)
+        assertEquals(
+            IDEA_DIRECT_TOOLS,
+            json.getAsJsonObject("idea").getAsJsonArray("imux_direct").map { it.asString },
+        )
+        assertTrue("调试、数据库不在列", "xdebug_set_breakpoint" !in IDEA_DIRECT_TOOLS && "execute_sql_query" !in IDEA_DIRECT_TOOLS)
+        assertEquals(com.github.izerui.imux.model.McpToolListing.COMMON_THEN_COMMAND, AgentType.FREEHAND.mcpToolListing)
+    }
+
+    @Test
+    fun `后台调用随工具服务带上工具引导，交互启动的那一段不带`() {
+        val endpoint = IdeaMcpEndpoint(64342, "/p")
+        // 结对审查与一次性调用都经 ideaMcpCliArgument 把引导词交给这一段
+        val background = ideaMcpCliArgument(ShellDialect.POSIX, AgentType.FREEHAND, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint, "看工具", emptyList())!!
+        assertTrue(background, background.endsWith(" IMUX_FREEHAND_PROMPT='看工具'"))
+        // 交互启动传 null，引导词另由 guidanceArgument 带，这里不能再带一次
+        val interactive = ideaMcpCliArgument(ShellDialect.POSIX, AgentType.FREEHAND, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, endpoint, null, emptyList())!!
+        assertFalse(interactive, interactive.contains("IMUX_FREEHAND_PROMPT"))
     }
 
     @Test

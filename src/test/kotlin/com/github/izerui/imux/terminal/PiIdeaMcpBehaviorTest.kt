@@ -32,11 +32,53 @@ class PiIdeaMcpBehaviorTest {
         val config = registration.getAsJsonObject("config")
         assertEquals("http://127.0.0.1:64342/stream", config["url"].asString)
         assertEquals("/workspace", config.getAsJsonObject("headers")["IJ_MCP_SERVER_PROJECT_PATH"].asString)
-        assertEquals("整组一开始就交给模型，不藏在工具搜索后面", "direct", config["exposure"].asString)
-        assertEquals("不再按工具单独设置", false, config.has("toolExposure"))
+        assertEquals("整组放在工具搜索后面", "deferred", config["exposure"].asString)
+        assertEquals(
+            "插件给的常用几个单独直接给",
+            com.github.izerui.imux.launch.IDEA_DIRECT_TOOLS.associateWith { "direct" },
+            config.getAsJsonObject("toolExposure").entrySet().associate { it.key to it.value.asString },
+        )
         assertEquals(600, config["timeout"].asInt)
         assertEquals(0, result["customTools"].asInt)
         assertEquals(0, result["requests"].asInt)
+    }
+
+    @Test
+    fun `没拿到常用名单时整组直接给，不把常用的也藏到搜索后面`() {
+        val output =
+            runHarness(
+                """
+                delete process.env.IMUX_IDEA_MCP_DIRECT_TOOLS;
+                await load();
+                report({ registrations, directLeft: process.env.IMUX_IDEA_MCP_DIRECT_TOOLS ?? null });
+                """.trimIndent(),
+            )
+        val config = JsonParser.parseString(output).asJsonObject.getAsJsonArray("registrations")[0].asJsonObject.getAsJsonObject("config")
+        assertEquals("direct", config["exposure"].asString)
+        assertEquals("与原来的写法一样，不带逐个工具的设置", false, config.has("toolExposure"))
+    }
+
+    @Test
+    fun `这版 Pi 不认分开的设置时退回整组直接给，IDEA 工具照样挂上`() {
+        val output =
+            runHarness(
+                """
+                await load({
+                  ...api,
+                  registerMcpServer(name, config) {
+                    if (config.exposure === "deferred") throw new Error("exposure must be one of direct");
+                    registrations.push({ name, config });
+                  },
+                });
+                report({ registrations });
+                """.trimIndent(),
+            )
+        val registrations = JsonParser.parseString(output).asJsonObject.getAsJsonArray("registrations")
+        assertEquals(1, registrations.size())
+        val config = registrations[0].asJsonObject.getAsJsonObject("config")
+        assertEquals("direct", config["exposure"].asString)
+        assertEquals(false, config.has("toolExposure"))
+        assertEquals("http://127.0.0.1:64342/stream", config["url"].asString)
     }
 
     @Test
@@ -179,8 +221,16 @@ class PiIdeaMcpBehaviorTest {
                 """.trimIndent(),
             )
 
-        assertEquals("""{"attempts":1,"continued":true,"hooks":0,"customTools":0}""", output)
+        // 分开的设置被拒后再按整组直接给试一次，两次都失败才放弃
+        assertEquals("""{"attempts":2,"continued":true,"hooks":0,"customTools":0}""", output)
     }
+
+    /** 插件启动 Pi 时实际给的名单（同一份环境变量，本机 Pi 够新、定为分开给时才有），扩展按它设置。 */
+    private val directTools: String =
+        com.github.izerui.imux.launch.launchEnvironment(
+            com.github.izerui.imux.model.AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH,
+            ideaMcp = com.github.izerui.imux.launch.IdeaMcpEndpoint(64342, "/workspace"),
+        ).getValue("IMUX_IDEA_MCP_DIRECT_TOOLS")
 
     private fun runHarness(body: String): String {
         val module =
@@ -193,6 +243,7 @@ class PiIdeaMcpBehaviorTest {
                     """
                     process.env.IMUX_IDEA_MCP_URL = "http://127.0.0.1:64342/stream";
                     process.env.IMUX_IDEA_MCP_PROJECT = "/workspace";
+                    process.env.IMUX_IDEA_MCP_DIRECT_TOOLS = ${jsString(directTools)};
                     delete process.env.IMUX_IDEA_MCP_GUIDANCE;
 
                     const registrations = [];

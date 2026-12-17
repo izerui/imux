@@ -41,8 +41,8 @@ class MobileMcpLaunchTest {
     }
 
     @Test fun `Claude 新建与恢复都带 --settings 且在 --resume 之前`() {
-        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudeSettings = hookSettings, additionalMcpServers = listOf(mobile)).last()
-        val restored = launchCommand("/bin/zsh", AgentType.CLAUDE, "session", claudeSettings = hookSettings, additionalMcpServers = listOf(mobile)).last()
+        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudeSettings = hookSettings, additionalMcpServers = listOf(mobile)).last()
+        val restored = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "session", claudeSettings = hookSettings, additionalMcpServers = listOf(mobile)).last()
         assertTrue("新建含 --settings", fresh.contains("--settings '"))
         assertTrue("恢复含 --settings", restored.contains("--settings "))
         val settingsIdx = restored.indexOf("--settings ")
@@ -51,22 +51,22 @@ class MobileMcpLaunchTest {
     }
 
     @Test fun `POSIX 与 PowerShell 都保留 hook 的变量占位符`() {
-        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudeSettings = hookSettings).last()
-        val windows = launchCommand("powershell.exe", AgentType.CLAUDE, null, claudeSettings = hookSettings).last()
+        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudeSettings = hookSettings).last()
+        val windows = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudeSettings = hookSettings).last()
         assertTrue("POSIX 保留占位符", posix.contains("\$IMUX_MOBILE_TOKEN"))
         assertTrue("PowerShell 保留占位符", windows.contains("\$IMUX_MOBILE_TOKEN"))
         assertTrue("PowerShell 用 [char]34", windows.contains("[char]34"))
     }
 
     @Test fun `Codex 与 Pi 各自不带 --settings`() {
-        val codex = launchCommand("/bin/zsh", AgentType.CODEX, null, claudeSettings = hookSettings).last()
-        val pi = launchCommand("/bin/zsh", AgentType.PI, "session-id", claudeSettings = hookSettings).last()
+        val codex = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudeSettings = hookSettings).last()
+        val pi = launchCommand("/bin/zsh", AgentType.PI, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "session-id", claudeSettings = hookSettings).last()
         assertFalse("Codex 不带 --settings", codex.contains("--settings"))
         assertFalse("Pi 不带 --settings", pi.contains("--settings"))
     }
 
     @Test fun `带初始 prompt 时 --settings 在分隔符之前`() {
-        val cmd = launchCommand("/bin/zsh", AgentType.CLAUDE, null, claudeSettings = hookSettings, initialPrompt = "说 hi").last()
+        val cmd = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudeSettings = hookSettings, initialPrompt = "说 hi").last()
         val settingsIdx = cmd.indexOf("--settings ")
         val separatorIdx = cmd.indexOf(" -- ")
         assertTrue("含 --settings", settingsIdx >= 0)
@@ -109,16 +109,16 @@ class MobileMcpLaunchTest {
     }
 
     @Test fun `关闭 IDEA 注入后 Claude 新建与恢复仍带手机工具`() {
-        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, null, additionalMcpServers = listOf(mobile)).last()
-        val restored = launchCommand("/bin/zsh", AgentType.CLAUDE, "session", additionalMcpServers = listOf(mobile)).last()
+        val fresh = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, additionalMcpServers = listOf(mobile)).last()
+        val restored = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "session", additionalMcpServers = listOf(mobile)).last()
         assertTrue(fresh, fresh.contains("--mcp-config") && fresh.contains("imux_mobile"))
         assertTrue(restored, restored.contains("imux_mobile") && restored.endsWith("--resume 'session'"))
         assertFalse(fresh.contains("--append-system-prompt"))
     }
 
     @Test fun `Codex 新建与恢复独立设置秒级工具超时`() {
-        val fresh = launchCommand("/bin/zsh", AgentType.CODEX, null, additionalMcpServers = listOf(mobile)).last()
-        val restored = launchCommand("/bin/zsh", AgentType.CODEX, "session", additionalMcpServers = listOf(mobile)).last()
+        val fresh = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, additionalMcpServers = listOf(mobile)).last()
+        val restored = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "session", additionalMcpServers = listOf(mobile)).last()
         assertTrue(fresh, fresh.contains("mcp_servers.imux_mobile.tool_timeout_sec=180"))
         assertTrue(restored, restored.contains("mcp_servers.imux_mobile.tool_timeout_sec=180") && restored.endsWith("resume 'session'"))
         assertTrue(fresh.contains("bearer_token_env_var=\"IMUX_MOBILE_TOKEN\""))
@@ -135,8 +135,8 @@ class MobileMcpLaunchTest {
             mobile,
         )
         val endpoint = IdeaMcpEndpoint(64342, "/project")
-        val fresh = launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = endpoint, additionalMcpServers = servers).last()
-        val restored = launchCommand("/bin/zsh", AgentType.CODEX, "session", ideaMcp = endpoint, additionalMcpServers = servers).last()
+        val fresh = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, ideaMcp = endpoint, additionalMcpServers = servers).last()
+        val restored = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, "session", ideaMcp = endpoint, additionalMcpServers = servers).last()
         for (name in listOf("idea", "imux_code", "imux_session", "imux_mobile")) {
             assertTrue("新建 $name", fresh.contains("mcp_servers.$name.omit_tools_from=[\"deferred\"]"))
             assertTrue("恢复 $name", restored.contains("mcp_servers.$name.omit_tools_from=[\"deferred\"]"))
@@ -144,22 +144,25 @@ class MobileMcpLaunchTest {
         assertTrue(restored, restored.endsWith("resume 'session'"))
     }
 
-    /** IDEA MCP 整组注册一份，不再拆成两份、也不按工具过滤。 */
-    @Test fun `Codex 里 IDEA MCP 只注册一份且不过滤工具`() {
-        val command = launchCommand("/bin/zsh", AgentType.CODEX, null, ideaMcp = IdeaMcpEndpoint(64342, "/project")).last()
-        assertFalse(command, command.contains("idea_more"))
-        assertFalse(command, command.contains("enabled_tools"))
-        assertFalse(command, command.contains("disabled_tools"))
+    /**
+     * IDEA MCP 登记两份：常用的提前给，其余的留在工具搜索后面。11 月曾整组藏在搜索后面，模型常常不去搜、改用文字搜索，
+     * 于是改成整组提前（每轮多带约 2 万 token）；现在常用的仍提前，只把调试、数据库这类偶尔才用的放回搜索后面。
+     */
+    @Test fun `Codex 里 IDEA MCP 常用的提前给，其余的留在工具搜索后面`() {
+        val command = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, null, ideaMcp = IdeaMcpEndpoint(64342, "/project")).last()
+        assertTrue("常用那份只开放名单里的并提前", command.contains("mcp_servers.idea.enabled_tools=[\"search_symbol\"") && command.contains("mcp_servers.idea.omit_tools_from=[\"deferred\"]"))
+        assertTrue("其余那份屏蔽名单里的", command.contains("mcp_servers.idea_more.disabled_tools=[\"search_symbol\""))
+        assertFalse("其余那份不提前", command.contains("mcp_servers.idea_more.omit_tools_from"))
     }
 
     @Test fun `Codex 关闭 IDEA 注入时不写任何 idea 的配置`() {
-        val command = launchCommand("/bin/zsh", AgentType.CODEX, null, additionalMcpServers = listOf(mobile)).last()
+        val command = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, additionalMcpServers = listOf(mobile)).last()
         assertFalse(command, command.contains("mcp_servers.idea."))
     }
 
     @Test fun `POSIX 与 PowerShell 都保留 Claude 的变量占位符`() {
-        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, null, additionalMcpServers = listOf(mobile)).last()
-        val windows = launchCommand("powershell.exe", AgentType.CLAUDE, null, additionalMcpServers = listOf(mobile)).last()
+        val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, additionalMcpServers = listOf(mobile)).last()
+        val windows = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, additionalMcpServers = listOf(mobile)).last()
         assertTrue(posix, posix.contains("\${IMUX_MOBILE_TOKEN}"))
         assertTrue(windows, windows.contains("\${IMUX_MOBILE_TOKEN}"))
         assertTrue(posix, posix.contains("--mcp-config '"))

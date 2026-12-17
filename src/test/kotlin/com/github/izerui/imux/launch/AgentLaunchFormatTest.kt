@@ -15,7 +15,7 @@ class AgentLaunchFormatTest {
 
     private fun script(agent: AgentType, resumeId: String? = "id", piExtensions: List<Path> = emptyList()) =
         launchCommand(
-            shell, agent, resumeId,
+            shell, agent, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId,
             piExtensions = piExtensions,
             claudeSettings = "{}",
             claudePluginDirs = listOf(Path.of("/mods/x")),

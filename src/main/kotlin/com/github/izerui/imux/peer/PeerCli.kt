@@ -18,6 +18,8 @@ import java.nio.file.Path
 internal fun peerCliCommand(
     shell: String,
     agentType: AgentType,
+    /** 这轮怎样把 IDEA 工具交给模型，与引导词同一个值（[PeerMcpConfig.toolListing]）。 */
+    toolListing: com.github.izerui.imux.model.McpToolListing,
     projectPath: String,
     ideaMcp: IdeaMcpEndpoint? = null,
     ideaMcpGuidance: String? = null,
@@ -26,7 +28,7 @@ internal fun peerCliCommand(
     piPluginMcpExtension: Path? = null,
 ): List<String> {
     val dialect = dialectOf(shell)
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, ideaMcp, ideaMcpGuidance, additionalMcpServers)
+    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, toolListing, ideaMcp, ideaMcpGuidance, additionalMcpServers)
     // 与一次性任务（oneShotAgentInvocation）同一条命令，见 BackgroundCommandFormat.oneShot
     val cli = BackgroundCommandFormat.forAgent(agentType)
         .oneShot(dialect, projectPath, ideaMcpArgument, listOfNotNull(piIdeaMcpExtension, piPluginMcpExtension))
@@ -54,11 +56,11 @@ internal fun buildPeerCliInvocation(
     mcpConfig: PeerMcpConfig,
 ): PeerCliInvocation = PeerCliInvocation(
     command = peerCliCommand(
-        shell, agentType, projectPath, mcpConfig.endpoint, mcpConfig.guidance, mcpConfig.piExtensionScript,
+        shell, agentType, mcpConfig.toolListing, projectPath, mcpConfig.endpoint, mcpConfig.guidance, mcpConfig.piExtensionScript,
         additionalMcpServers = listOfNotNull(mcpConfig.codeTools?.server),
         piPluginMcpExtension = mcpConfig.codeTools?.piExtension,
     ),
-    environment = ideaMcpEnvironment(agentType, mcpConfig.endpoint, mcpConfig.guidance) + mcpConfig.codeTools?.environment.orEmpty(),
+    environment = ideaMcpEnvironment(agentType, mcpConfig.toolListing, mcpConfig.endpoint, mcpConfig.guidance) + mcpConfig.codeTools?.environment.orEmpty(),
 )
 
 internal fun runPeerCli(

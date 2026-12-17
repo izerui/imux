@@ -1,5 +1,7 @@
 package com.github.izerui.imux.settings
 
+import com.github.izerui.imux.model.McpToolListing
+
 /** imux 自带的查用法、查调用链 MCP 服务名；提示词按名字提到它，服务端注册时也用它。 */
 internal const val CODE_TOOLS_SERVER = "imux_code"
 
@@ -29,7 +31,9 @@ enum class GuidanceRole {
  * 注入给智能体的引导词，按这次实际挂上了哪几组工具、[role] 是来干什么的拼装。
  *
  * - [ideaMcp]：挂了 IDEA MCP（重命名、编译检查、调试、数据库……）；
- * - [codeTools]：挂了 [CODE_TOOLS_SERVER]（文件大纲、查用法、查调用链、查继承）。
+ * - [codeTools]：挂了 [CODE_TOOLS_SERVER]（文件大纲、查用法、查调用链、查继承）；
+ * - [listing]：挂上的工具怎样交给模型（[com.github.izerui.imux.model.AgentType.mcpToolListing]）。不是全部直接给时，
+ *   不说「都在你的列表里」，改说列表里没有的去哪里找（工具搜索或 bash 里的命令）——说错了模型会去列表里找、找不到再换路。
  *
  * 写法参照 Claude Code（Opus 5.5 精简版）、Codex、Pi、FreeHand 的官方系统提示词（见 docs/提示词）：
  * - 精简：每条一两句，只写模型自己判断不了的事——哪个时刻用哪个工具、为什么比文字搜索可靠、结果的边界；
@@ -48,12 +52,13 @@ internal fun agentGuidance(
     ideaMcp: Boolean,
     codeTools: Boolean,
     role: GuidanceRole = GuidanceRole.WORKER,
+    listing: McpToolListing = McpToolListing.EVERY_TOOL,
 ): String? {
     if (!ideaMcp && !codeTools) return null
     val t = if (chinese) ZH else EN
     val worker = role == GuidanceRole.WORKER
     return buildList {
-        add(t.intro(ideaMcp, codeTools, worker))
+        add(t.intro(ideaMcp, codeTools, worker, listing))
         add(t.priorities(ideaMcp, codeTools, worker))
         if (codeTools) add(t.chain(worker))
         if (ideaMcp && worker) add(t.verify(codeTools))
@@ -66,14 +71,15 @@ internal fun agentGuidanceForLanguage(
     ideaMcp: Boolean,
     codeTools: Boolean,
     role: GuidanceRole = GuidanceRole.WORKER,
-): String? = agentGuidance(language.isChinese(), ideaMcp, codeTools, role)
+    listing: McpToolListing = McpToolListing.EVERY_TOOL,
+): String? = agentGuidance(language.isChinese(), ideaMcp, codeTools, role, listing)
 
 /** 提示词只有中文、英文两套：简体、繁体用中文，其余语言用英文。 */
 internal fun PluginLanguage.isChinese(): Boolean =
     this == PluginLanguage.SIMPLIFIED_CHINESE || this == PluginLanguage.TRADITIONAL_CHINESE
 
 private interface GuidanceText {
-    fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String
+    fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean, listing: McpToolListing): String
 
     /** 做什么事先用哪个工具：只列挂上了的；干活的讲改前、改名、改完，只查不改的讲判断影响、认定错误、按规矩检查。 */
     fun priorities(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String
@@ -89,7 +95,7 @@ private interface GuidanceText {
 }
 
 private object ZH : GuidanceText {
-    override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
+    override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean, listing: McpToolListing): String = buildString {
         append("你在 JetBrains IDE 里工作，这个会话接入了 IDE 的 MCP 工具：")
         if (ideaMcp) {
             append(
@@ -98,7 +104,19 @@ private object ZH : GuidanceText {
             )
         }
         if (codeTools) append("\n- `$CODE_TOOLS_SERVER`：文件大纲、查用法、调用链、继承关系。")
-        append("\n\n它们用 IDE 解析好的索引，知道每个名字指向哪处声明、在哪里被用到；自带搜索只看得到文字。工具已在你的列表里，直接调用。")
+        append("\n\n它们用 IDE 解析好的索引，知道每个名字指向哪处声明、在哪里被用到；自带搜索只看得到文字。")
+        append(
+            // 只有 IDEA MCP 是只给常用的几个；没挂它时挂上的工具全都在列表里
+            when (if (ideaMcp) listing else McpToolListing.EVERY_TOOL) {
+                McpToolListing.EVERY_TOOL -> "工具已在你的列表里，直接调用。"
+                // 两种说法只断言「列表里有的直接调、没有的去哪里找」：CLI 那头退回时（Pi 不认分开的设置就整组给，
+                // Freehand 补不进列表就全用命令）只会比说的多给或改走命令，这句话照样对，不用两头再对一次实际结果
+                McpToolListing.COMMON_THEN_SEARCH ->
+                    "常用的工具已在你的列表里，直接调用；列表里没有的（`idea` 不常用的工具可能不在列表里），先用工具搜索按名字找出来再调用。"
+                McpToolListing.COMMON_THEN_COMMAND ->
+                    "列表里有的（名为 `mcp__服务名__工具名`）直接调用；列表里没有的（`idea` 不常用的工具，以及没能放进列表的），在 bash 里用首条消息 MCP 说明给出的命令调用。"
+            },
+        )
         if (!worker) append("\n\n你这次只查不改。改不改、怎么改由用户和负责干活的智能体决定；你在只读范围内把事实查实，证据不足的地方要说明。")
     }
 
@@ -157,7 +175,7 @@ private object ZH : GuidanceText {
 }
 
 private object EN : GuidanceText {
-    override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean): String = buildString {
+    override fun intro(ideaMcp: Boolean, codeTools: Boolean, worker: Boolean, listing: McpToolListing): String = buildString {
         append("You are working inside a JetBrains IDE, and this session has the IDE's MCP tools:")
         if (ideaMcp) {
             append(
@@ -166,7 +184,17 @@ private object EN : GuidanceText {
             )
         }
         if (codeTools) append("\n- `$CODE_TOOLS_SERVER`: file outlines, references, call chains, inheritance.")
-        append("\n\nThey use the IDE's index, so they know which declaration each name refers to and where it is used; your own search sees only text. The tools are already in your list; call them directly.")
+        append("\n\nThey use the IDE's index, so they know which declaration each name refers to and where it is used; your own search sees only text.")
+        append(
+            // 只有 IDEA MCP 是只给常用的几个；没挂它时挂上的工具全都在列表里
+            when (if (ideaMcp) listing else McpToolListing.EVERY_TOOL) {
+                McpToolListing.EVERY_TOOL -> " The tools are already in your list; call them directly."
+                McpToolListing.COMMON_THEN_SEARCH ->
+                    " The common tools are already in your list; call them directly. For one not in your list (the less common `idea` tools may not be), find it by name with tool search, then call it."
+                McpToolListing.COMMON_THEN_COMMAND ->
+                    " Those in your tool list (named `mcp__<server>__<tool>`) you call directly. Those not in your list (the less common `idea` tools, and any that could not be listed) are called from bash with the command in the MCP note of the first message."
+            },
+        )
         if (!worker) append("\n\nThis time you only investigate. The user and the agent doing the work decide what to change and how; you establish the facts within your read-only scope and explain where the evidence is insufficient.")
     }
 
