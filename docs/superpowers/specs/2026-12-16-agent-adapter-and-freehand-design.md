@@ -182,7 +182,7 @@ freehand 是 Python 程序，启动时会加载 `PYTHONPATH` 指向目录里的 
 
 - **认领**（同 Codex）：freehand 在一轮进行中会占着 `~/.freehand/sessions/<id>/.state/session.lock`；用 macOS 的 `lsof`、Linux 的 `/proc/<pid>/fd` 查进程打开的这个文件，得到会话编号。空闲时不占锁，所以要等用户发第一句话后才认得出。（macOS 实测；Linux 未测）
 - **一轮开始**：`log/journal.jsonl` 追加一条 `kind: "user"`。
-- **一轮结束**：交互模式下 journal **不写**正常结束；状态文件 `.state/meta.json` 在一轮结束时被改写，`status` 为 `idle` 或 `error`。判断规则：出现 `user` 条目即开始；之后 `meta.json` 被改写即结束，看 `status` 区分成功与出错。出错时 journal 另有 `kind: "turn_end", status: "error"` 并带原因。（实测）注意：一轮进行中 `meta.json` 仍写着 `idle`，不能单看它的值。
+- **一轮结束**：交互模式下 journal **不写**正常结束；状态文件 `.state/meta.json` 在一轮结束时被改写，`status` 为 `idle` 或 `error`。出错时 journal 另有 `kind: "turn_end", status: "error"` 并带原因。**更正（2026-12-17 实测）**：`meta.json` 在一轮**中途**也会被改写（工具结果之后写成 `status: "running"`），新会话第一轮跑到一半它才第一次出现；下一轮开始到第一次中途改写之间，它仍是上一轮的值。所以判断规则是：出现 `user` 条目即开始；之后 `meta.json` 改写成 `idle` 为正常结束、`error` 为出错，改写成 `running` 不算结束；journal 出现 `interrupt` 为打断（同时 `meta.json` 写 `idle`）。会话文件夹在 freehand 启动时就建好（早于第一句话），锁文件只在一轮进行中被占用、空闲时进程不持有任何会话文件；进程在进程表里是 Python 解释器，`freehand` 只出现在启动参数里（Java 的 `ProcessHandle` 能读到）。
 - **打断**：Esc 立即停下并结束后台命令，journal 写 `kind: "interrupt"`。（实测）
 - **出错**：用不存在的模型实测，`status` 为 `error`，journal 有原因。
 
