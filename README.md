@@ -2,7 +2,7 @@
 
 <img src="docs/images/promo-banner.png" width="760" alt="imux：把 JetBrains IDE 变成 AI 编程驾驶舱，支持 Claude Code、Codex、Pi；夜色小城的窗户一扇扇亮着">
 
-**把 JetBrains IDE 变成 AI 编程驾驶舱**：在编辑器标签页里运行 Claude Code、Codex 和 Pi 会话，让它们用上 IDE 的调试器、重构、检查和数据库连接，还能让另一个 AI 帮你审查，或者在手机上接着聊。
+**把 JetBrains IDE 变成 AI 编程驾驶舱**：在编辑器标签页里运行 Claude Code、Codex、Pi 和 Freehand 会话，让它们用上 IDE 的调试器、重构、检查和数据库连接，还能让另一个 AI 帮你审查，或者在手机上接着聊。
 
 - **AI 用上 IDE 的能力**：自动接入 JetBrains MCP，语义重命名、调试、inspections、运行配置都能用
 - **会话一目了然**：侧栏按智能体分组，运行中、未读、跑完提醒都看得到
@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/c6b6c55b-b073-4255-a722-fa830e134028
 
 ## 安装与上手
 
-需要 **JetBrains IDE 2026.2+**，并至少装好 `claude`、`codex`、`pi` 其中一个（在你的终端里能直接运行即可）。
+需要 **JetBrains IDE 2026.2+**，并至少装好 `claude`、`codex`、`pi`、`freehand` 其中一个（在你的终端里能直接运行即可；Freehand 只支持 macOS 和 Linux，见 [Freehand](docs/guide.md#freehand新增)）。
 
 1. **Settings → Plugins → Marketplace** 搜索 **imux**，安装后重启。
 2. 打开左侧的 **AI 智能体** 面板，点 **+** 选一个智能体（或在任何地方连按两下 **⌘** / Windows 上连按两下 **Ctrl** / Linux 上连按两下 **Alt**），会话就在编辑器标签页里跑起来。
@@ -67,11 +67,11 @@ AI 只要想知道一个方法被谁调用、又依赖什么、被谁重写或�
 1. **Settings → Tools → Imux → 通讯机器人** 添加机器人，用手机扫码。
 2. 在会话右上角点 **手机** 按钮，选这个机器人。
 
-连上后，手机发的话直接进终端，每轮的最终回复推回手机。Claude Code 的权限确认、提问和计划可以在手机上回答。Codex 的 `/review` 菜单可以回列表里的编号，回 `0` 取消或返回上一级。选了自定义审查后，直接发送审查要求，回 `0` 取消。Codex 的其他交互框和 Pi 的交互框仍需在 IDE 中处理。
+连上后，手机发的话直接进终端，每轮的最终回复推回手机。Claude Code 的权限确认、提问和计划可以在手机上回答。Codex 的 `/review` 菜单可以回列表里的编号，回 `0` 取消或返回上一级。选了自定义审查后，直接发送审查要求，回 `0` 取消。Codex 的其他交互框和 Pi 的交互框仍需在 IDE 中处理；Freehand 不弹确认框，没有需要在手机上作答的框。
 
 在 Codex 的分支或提交列表里，发 `prev` 看上一页，发 `next` 看下一页。发 `/关键词` 搜索，单独发 `/` 清除搜索。
 
-插件发到手机的每条消息末尾都注明是哪个工程、哪个智能体的哪个会话。说「把截图发我手机」，会话就会把图片、视频或文件发过来。想让会话停下，发「停止」「停」「stop」或「esc」：正在跑的一轮会被中断（等同按 Esc），后台任务一并停掉（Claude Code 停后台子代理，Codex 停后台终端），然后回到等待输入。
+插件发到手机的每条消息末尾都注明是哪个工程、哪个智能体的哪个会话。说「把截图发我手机」，会话就会把图片、视频或文件发过来。想让会话停下，发「停止」「停」「stop」或「esc」：正在跑的一轮会被中断（等同按 Esc），后台任务一并停掉（Claude Code 停后台子代理，Codex 停后台终端，Freehand 的 Esc 本身就会结束它起的后台命令），然后回到等待输入。
 
 <img src="docs/images/add-robot.png" width="420" alt="添加机器人：左侧选渠道，右侧扫码">
 
@@ -93,7 +93,7 @@ AI 只要想知道一个方法被谁调用、又依赖什么、被谁重写或�
 
 <img src="docs/marketplace/readme/07-session-handoff.png" width="760" alt="在会话里右键，选「会话转移」，再选 Codex 或 Pi 接手">
 
-在会话终端里右键 → **会话转移**，选 Codex 或 Pi：新开一个标签页，自动填入一段提示词，帮新会话接上之前的工作。Claude Code、Codex、Pi 之间都能互相转移。
+在会话终端里右键 → **会话转移**，选另一个智能体：新开一个标签页，自动填入一段提示词，帮新会话接上之前的工作。Claude Code、Codex、Pi、Freehand 之间都能互相转移。
 
 ## 直接对会话说
 

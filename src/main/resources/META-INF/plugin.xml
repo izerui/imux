@@ -13,7 +13,7 @@
          功能名用 ImuxBundle.properties 里的英文名（AI Agents、Talk First、Transfer Session……）。
     -->
     <description><![CDATA[
-      imux turns your JetBrains IDE into an AI coding cockpit: run Claude Code, Codex, and Pi sessions in editor tabs, and let them use your IDE through IDEA MCP.
+      imux turns your JetBrains IDE into an AI coding cockpit: run Claude Code, Codex, Pi, and Freehand sessions in editor tabs, and let them use your IDE through IDEA MCP.
 
       <p><b>Why imux instead of running AI agents in a plain terminal?</b><br>
       AI coding agents work like a programmer who only has a text editor and a terminal: they read and write files and run commands,
@@ -39,7 +39,7 @@
         <li>Double-click any past session to resume it</li>
         <li><b>Notifications</b> when a turn finishes or needs your input, with duration and session title</li>
         <li><b>Message navigation</b>: jump to any earlier prompt in a long session</li>
-        <li><b>Transfer Session</b>: continue a Claude Code session in Codex or Pi, with a prompt that carries over the context</li>
+        <li><b>Transfer Session</b>: continue a session in another agent (Claude Code, Codex, Pi, or Freehand), with a prompt that carries over the context</li>
         <li><b>Plain-language replies</b>: sessions report finished work in everyday words, with fewer class names and jargon, and still state what failed or is risky; can be turned off in Settings</li>
         <li><b>Context and cache meter</b>: a small two-row meter beside each session's floating buttons shows how full the context is and roughly how long the model's prompt cache will last (an estimate), so you can tell whether to keep going or start a new session</li>
         <li><b>Session keepalive (Claude Code)</b>: a session's prompt cache is kept warm for a set time after each turn (30 minutes by default; pick another duration per session at any time), counted again from every turn, and refreshed inside Claude Code shortly before it expires without adding anything to the conversation</li>
@@ -67,12 +67,12 @@
       <p><a href="https://github.com/izerui/imux">Source code</a> | <a href="https://github.com/izerui/imux/issues">Issue tracker</a> | <a href="https://github.com/izerui/imux/blob/main/docs/guide.md">User guide (Chinese)</a></p>
 
       <p><b>中文简介</b></p>
-      <p>把 JetBrains IDE 变成 AI 编程驾驶舱：在编辑器标签页里运行 Claude Code、Codex 和 Pi 会话，并通过 IDEA MCP 让它们用上 IDE 的能力。</p>
+      <p>把 JetBrains IDE 变成 AI 编程驾驶舱：在编辑器标签页里运行 Claude Code、Codex、Pi 和 Freehand 会话，并通过 IDEA MCP 让它们用上 IDE 的能力。</p>
       <ul>
         <li><b>IDEA MCP</b>：语义重命名、断点调试、IDE 级代码检查、运行配置、已保存的数据库连接、按项目代码风格格式化；只注入 imux 启动的会话，不改 CLI 的全局配置</li>
         <li><b>所有语言查引用和调用链</b>：AI 只要想知道谁调用了某个方法、它又依赖什么、谁重写或实现了它，不管手头在做什么，都用 IDE 自己的「查找用法」引擎查清，IDE 能解析的语言（Java、Kotlin、Go、Python、JS/TS……）都能用；文件大纲先给出文件的总览（声明和所在行），帮 AI 决定从哪下手，要改的代码照样完整读</li>
         <li><b>会话面板</b>：按智能体分组，运行中转圈、有新回复加粗；双击接着聊；跑完或需要输入时提醒；长会话内消息导航</li>
-        <li><b>会话转移</b>：把 Claude Code 的工作带着前情交给 Codex 或 Pi 接着干</li>
+        <li><b>会话转移</b>：把一个智能体的工作带着前情交给另一个（Claude Code、Codex、Pi、Freehand）接着干</li>
         <li><b>回复说人话</b>：做完事用大白话汇报，少用类名术语，失败和风险照实说；可在设置里关闭</li>
         <li><b>上下文与缓存表</b>：每个会话的浮动按钮旁一个上下两行的小表，显示上下文用了多少、模型的上下文缓存大约还能撑多久（估算），方便判断接着聊还是开新会话</li>
         <li><b>结对编程与审查一次</b>：另一个智能体当副驾驶，审查每一轮并把意见发回主会话</li>
