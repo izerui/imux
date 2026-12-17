@@ -104,6 +104,22 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `起步上下文默认 10 万，不在可选范围内按 10 万，0 为不限`() {
+        assertEquals(100_000L, keepaliveMinTokens(com.github.izerui.imux.settings.ImuxSettings.State().cacheKeepaliveMinTokens))
+        assertEquals(100_000L, keepaliveMinTokens(12_345))
+        assertEquals(0L, keepaliveMinTokens(0))
+        assertEquals(50_000L, keepaliveMinTokens(50_000))
+    }
+
+    @Test
+    fun `设置页有起步上下文下拉，绑定设置`() {
+        val page = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt")
+        val code = page.compact(page.normalized)
+        assertTrue("下拉只列可选的几档", code.contains(page.compact("comboBox(KEEPALIVE_MIN_TOKENS")))
+        assertTrue("读写设置", code.contains(page.compact("settings.state.cacheKeepaliveMinTokens = it ?: KEEPALIVE_DEFAULT_MIN_TOKENS")))
+    }
+
+    @Test
     fun `按工程目录和会话 id 直接找到 Claude 会话记录，不等会话列表`() {
         val home = tmp.newFolder("h7").toPath()
         val dir = home.resolve("projects/-work-my-app")

@@ -211,6 +211,19 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `重启后还没发消息：说明重启前的缓存几点过期、续不了，不写下一轮结束后开始`() {
+        val restarted = KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = Instant.parse("2026-12-16T10:04:00Z"))
+        assertEquals("keepalive.status.restarted(keepalive.duration.minutes(30),10:04)", keepaliveStatusLine(restarted, ZoneOffset.UTC, messages))
+    }
+
+    @Test
+    fun `上下文不到起步值时说明暂不保温，不写下一轮结束后开始；按钮仍可选时长`() {
+        val small = KeepaliveView.Off(null, false, Duration.ofMinutes(15), smallBelow = 100_000)
+        assertEquals("keepalive.status.small(keepalive.duration.minutes(15),100)", keepaliveStatusLine(small, ZoneOffset.UTC, messages))
+        assertTrue(keepaliveMenuItems(small, KeepaliveTier.FIVE_MINUTES).contains(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), checked = true)))
+    }
+
+    @Test
     fun `编辑器按标签 id 接上保温服务：按钮、点开点关`() {
         val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt")
         val code = editor.compact(editor.normalized)

@@ -21,10 +21,14 @@ import java.time.Instant
  * 和后台线程上 mod 的报告不会交错。状态变了就在 [changes] 里发出标签 id，按钮据此刷新。
  */
 @Service(Service.Level.PROJECT)
-internal class CacheKeepaliveService(private val autoDuration: () -> Duration?) {
-    /** 平台创建服务时用这个：自动保温时长取自设置。 */
+internal class CacheKeepaliveService(
+    /** 设置里的起步上下文（见 [KeepaliveEnv.minTokens]）；放在前面，测试里 `CacheKeepaliveService { null }` 的尾随 lambda 仍是自动时长。 */
+    private val minTokens: () -> Long = { 0 },
+    private val autoDuration: () -> Duration?,
+) {
+    /** 平台创建服务时用这个：自动保温时长、起步上下文取自设置。 */
     @Suppress("unused")
-    constructor() : this({ keepaliveAutoDuration() })
+    constructor() : this({ keepaliveMinTokens() }, { keepaliveAutoDuration() })
 
     private val tabs = HashMap<String, KeepaliveTab>()
 
@@ -37,7 +41,7 @@ internal class CacheKeepaliveService(private val autoDuration: () -> Duration?) 
     val changes: SharedFlow<String> = changed
 
     private fun env(tabId: String, running: Boolean) =
-        KeepaliveEnv(running, agents[tabId]?.let { idleCompaction[it] } ?: true, autoDuration())
+        KeepaliveEnv(running, agents[tabId]?.let { idleCompaction[it] } ?: true, autoDuration(), minTokens())
 
     /** 只改启动时登记过的标签：关标签之后的刷新和迟到的报告不会把状态重建出来。没登记过的返回 null。 */
     private fun update(tabId: String, running: Boolean, now: Instant, change: (KeepaliveTab, KeepaliveEnv) -> KeepaliveTab): KeepaliveTab? {
@@ -119,16 +123,20 @@ internal class CacheKeepaliveService(private val autoDuration: () -> Duration?) 
 
 /**
  * mod 的报告（正文 `imux_keepalive` 的值，见方案第 4.6 节）。认不出的返回 null。[tier] 是 imux 为这个会话读到的档位。
+ * 一轮结束和来问带的 `promptTokens` 是这次请求的整个上下文，用来判断够不够起步值（见 [KeepaliveBlock.Small]）。
  */
 internal fun parseKeepaliveEvent(json: JsonObject, tier: KeepaliveTier?): KeepaliveEvent? {
     fun text(key: String) = json.get(key)?.takeIf { it.isJsonPrimitive }?.asString
     fun time(key: String) = json.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.let(Instant::ofEpochMilli)
+    val prompt = json.get("promptTokens")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.takeIf { it > 0 }
     val sessionId = text("sessionId")?.takeIf(String::isNotBlank)
     return when (text("event")) {
         // warmable 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
         "hello" -> KeepaliveEvent.Hello(sessionId, warmable = json.get("warmable")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true)
-        "turn" -> time("at")?.let { KeepaliveEvent.Turn(sessionId, it, tier) }
-        "ask" -> KeepaliveEvent.Ask(sessionId, time("at"), tier, busy = json.get("busy")?.takeIf { it.isJsonPrimitive }?.asBoolean == true)
+        "turn" -> time("at")?.let { KeepaliveEvent.Turn(sessionId, it, tier, prompt) }
+        "ask" -> KeepaliveEvent.Ask(
+            sessionId, time("at"), tier, busy = json.get("busy")?.takeIf { it.isJsonPrimitive }?.asBoolean == true, prompt = prompt,
+        )
         "result" -> {
             val outcome = text("outcome")?.takeIf { it in setOf("warmed", "lost", "failed") } ?: return null
             KeepaliveEvent.Result(sessionId, outcome, time("at") ?: return null)

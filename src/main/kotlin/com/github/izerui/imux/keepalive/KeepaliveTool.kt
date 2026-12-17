@@ -90,6 +90,8 @@ private fun hintKey(block: KeepaliveBlock, texts: KeepaliveTexts): Pair<String, 
     KeepaliveBlock.Unsupported -> "keepalive.hint.unsupported" to emptyList()
     KeepaliveBlock.IdleCompaction -> "keepalive.hint.idleCompaction" to emptyList()
     KeepaliveBlock.NoCache -> "keepalive.hint.noCache" to emptyList()
+    // 暂时的原因按关着显示（见 keepaliveView），走不到这里；列全是为了 when 穷举。
+    KeepaliveBlock.Small -> "keepalive.hint.noCache" to emptyList()
 }
 
 private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -106,7 +108,13 @@ internal fun keepaliveStatusLine(view: KeepaliveView, zone: ZoneId, message: Pai
     is KeepaliveView.Off -> listOfNotNull(
         view.stopReason?.let { stoppedLine(it, message) },
         message("keepalive.status.closedByUser", emptyList()).takeIf { view.closedByUser },
-        view.resumeSpan?.let { message("keepalive.status.waiting", listOf(spanText(it, message))) },
+        // 上下文不够时不写「下一轮结束后开始」：那一轮结束时仍可能不够。
+        view.resumeSpan?.let {
+            // 重启后还没发消息：选了时长也续不了重启前的缓存，写明它几点过期、要先发一条消息。
+            if (view.carriedUntil != null) message("keepalive.status.restarted", listOf(spanText(it, message), LocalTime.ofInstant(view.carriedUntil, zone).format(CLOCK)))
+            else if (view.smallBelow != null) message("keepalive.status.small", listOf(spanText(it, message), view.smallBelow / 1000))
+            else message("keepalive.status.waiting", listOf(spanText(it, message)))
+        },
     ).joinToString("\n").ifEmpty { null }
     is KeepaliveView.Blocked -> view.stopReason?.let { stoppedLine(it, message) }
 }

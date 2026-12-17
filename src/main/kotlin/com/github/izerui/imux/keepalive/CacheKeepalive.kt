@@ -91,6 +91,22 @@ internal fun otherWarmer(home: Path, cwd: String?): String? {
     }
 }
 
+/** 起步上下文可选的值（Token）：上下文少于它不保温；0 为不限。 */
+internal val KEEPALIVE_MIN_TOKENS = listOf(0, 30_000, 50_000, 100_000, 200_000)
+
+/** 起步上下文的默认值：10 万 Token。 */
+internal const val KEEPALIVE_DEFAULT_MIN_TOKENS = 100_000
+
+/** 设置里的起步上下文；设置值不在可选范围内时按默认的 10 万。 */
+internal fun keepaliveMinTokens(
+    tokens: Int = com.github.izerui.imux.settings.ImuxSettings.getInstance().state.cacheKeepaliveMinTokens,
+): Long = (tokens.takeIf { it in KEEPALIVE_MIN_TOKENS } ?: KEEPALIVE_DEFAULT_MIN_TOKENS).toLong()
+
+/** 设置里起步上下文的写法：0 是「不限」，其余按千写（10 万 → 100K）。 */
+internal fun keepaliveMinTokensText(tokens: Int): String =
+    if (tokens <= 0) com.github.izerui.imux.ImuxBundle.message("settings.keepalive.minTokens.none")
+    else com.github.izerui.imux.ImuxBundle.message("settings.keepalive.minTokens.value", tokens / 1000)
+
 /** 自动保温可选的时长（分钟）。 */
 internal val KEEPALIVE_AUTO_MINUTES = listOf(15, 30, 60)
 

@@ -23,6 +23,86 @@ class KeepaliveRulesTest {
     private val ready = KeepaliveTab(modLoaded = true, sessionId = "s", tier = five, last = t0)
     private fun at(seconds: Long): Instant = t0.plusSeconds(seconds)
 
+    @Test
+    fun `重启前的缓存只认同一会话：读到的记录不是 mod 报来的会话时不提`() {
+        val restored = KeepaliveTab(modLoaded = true, sessionId = "s", launchedAt = at(0))
+        assertNull(restored.withTier(five, at(-60), transcriptSession = "other").carried)
+        assertEquals(at(-60), restored.withTier(five, at(-60), transcriptSession = "s").carried)
+        assertNull("启动后的请求不算重启前", restored.withTier(five, at(30), transcriptSession = "s").carried)
+    }
+
+    @Test
+    fun `重启后发了消息、一轮结束：不再提重启前的缓存，照常保温`() {
+        val restored = KeepaliveTab(modLoaded = true, sessionId = "s", launchedAt = at(0)).withTier(five, at(-60), transcriptSession = "s")
+        val turn = restored.onEvent(KeepaliveEvent.Turn("s", at(100), five), autoEnv, at(101))
+        assertEquals(KeepaliveView.On(at(101).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(turn, autoEnv, at(101)))
+    }
+
+    // ---- 上下文不到起步值不续
+
+    private val minEnv = autoEnv.copy(minTokens = 100_000)
+
+    @Test
+    fun `上下文不到设置里的起步值：一轮结束不开始保温，按钮写明还不够，mod 照常来问但不续`() {
+        val tab = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five, prompt = 40_000), minEnv, at(61))
+        assertNull("不开始倒计时", tab.until)
+        assertEquals(KeepaliveView.Off(null, false, Duration.ofMinutes(30), smallBelow = 100_000), keepaliveView(tab, minEnv, at(61)))
+        assertEquals("缓存没过期就隔 30 秒来问，不续", KeepaliveReply(at(91), false), keepaliveReply(tab, minEnv, at(61), asking = false))
+        val warmAt = at(60).plus(five.warmDelay())
+        assertFalse("到了该续的时刻来问也不续", keepaliveReply(tab, minEnv, warmAt, asking = true).warm)
+    }
+
+    @Test
+    fun `上下文不够时手动选时长只记下，达到起步值的那一轮结束按它开始`() {
+        val small = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five, prompt = 40_000), minEnv.copy(auto = null), at(61))
+        val chosen = small.enabled(Duration.ofMinutes(15), minEnv.copy(auto = null), at(62))
+        assertNull("选了也不倒计时", chosen.until)
+        assertEquals(KeepaliveView.Off(null, false, Duration.ofMinutes(15), smallBelow = 100_000), keepaliveView(chosen, minEnv.copy(auto = null), at(62)))
+        val grown = chosen.onEvent(KeepaliveEvent.Turn("s", at(200), five, prompt = 120_000), minEnv.copy(auto = null), at(201))
+        assertEquals(at(201).plus(Duration.ofMinutes(15)), grown.until)
+    }
+
+    @Test
+    fun `起步值为不限、或续问器没报上下文大小：照常保温`() {
+        val unlimited = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five, prompt = 1_000), autoEnv, at(61))
+        assertEquals("不限", at(61).plus(Duration.ofMinutes(30)), unlimited.until)
+        val unknown = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five), minEnv, at(61))
+        assertEquals("没报上下文大小", at(61).plus(Duration.ofMinutes(30)), unknown.until)
+    }
+
+    @Test
+    fun `保温中把起步值调高到超过当前上下文：立即停，按钮写明还不够`() {
+        val on = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five, prompt = 60_000), autoEnv.copy(minTokens = 50_000), at(61))
+        assertTrue(on.until != null)
+        val settled = keepaliveSettle(on, minEnv, at(70))
+        assertNull(settled.until)
+        assertEquals(100_000L, (keepaliveView(settled, minEnv, at(70)) as KeepaliveView.Off).smallBelow)
+    }
+
+    @Test
+    fun `上下文不够时调低起步值、再在按钮上选时长：mod 下次来问就续`() {
+        val small = ready.onEvent(KeepaliveEvent.Turn("s", at(60), five, prompt = 40_000), minEnv, at(61))
+        val lowered = autoEnv.copy(minTokens = 30_000)
+        val chosen = small.enabled(Duration.ofMinutes(30), lowered, at(100))
+        assertEquals("立即倒计时", at(100).plus(Duration.ofMinutes(30)), chosen.until)
+        val warmAt = at(60).plus(five.warmDelay())
+        assertEquals("到点来问就续", KeepaliveReply(null, warm = true), keepaliveReply(chosen.onEvent(KeepaliveEvent.Ask("s", at(60), five), lowered, warmAt), lowered, warmAt, asking = true))
+    }
+
+    @Test
+    fun `重启前的缓存在一轮结束或压缩后不再提`() {
+        val restored = KeepaliveTab(modLoaded = true, sessionId = "s", launchedAt = at(0)).withTier(five, at(-60), transcriptSession = "s")
+        assertNull("一轮结束", restored.onEvent(KeepaliveEvent.Turn("s", at(30), five), env, at(31)).carried)
+        assertNull("压缩", restored.onEvent(KeepaliveEvent.Ended("s", "compact"), env, at(31)).carried)
+    }
+
+    @Test
+    fun `换了会话：上下文大小清掉，不拿旧会话的算`() {
+        val old = ready.copy(prompt = 25_000)
+        assertNull(old.onEvent(KeepaliveEvent.Ended("s", "clear"), env, at(10)).prompt)
+        assertNull("报来别的会话 id", old.onEvent(KeepaliveEvent.Turn("t", at(20), five), env, at(21)).prompt)
+    }
+
     // ---- 一轮跑得久时，靠会话记录里最新的请求判断缓存还活着
 
     @Test
@@ -57,7 +137,8 @@ class KeepaliveRulesTest {
         val read = restored.withTier(five, at(-60), transcriptSession = "s")
         assertNull(read.last)
         val view = keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, now)
-        assertEquals(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), view)
+        assertEquals("如实说重启前的缓存约几点过期、续不了", KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = at(240)), view)
+        assertNull("过期之后不再提", keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, at(240)).let { (it as KeepaliveView.Off).carriedUntil })
     }
 
     @Test

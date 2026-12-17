@@ -128,6 +128,18 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
+    fun `一轮结束和来问带上报来的上下文大小`() {
+        assertEquals(
+            KeepaliveEvent.Turn("s", Instant.ofEpochMilli(5), null, prompt = 30_000),
+            parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":5,"promptTokens":30000}"""), null),
+        )
+        assertEquals(
+            KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null, prompt = 30_000),
+            parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5,"promptTokens":30000}"""), null),
+        )
+    }
+
+    @Test
     fun `会话换了或还没读到档位时要读一次`() {
         val service = CacheKeepaliveService { null }
         service.launched("a", AgentType.CLAUDE, null, t0)
@@ -135,6 +147,16 @@ class CacheKeepaliveServiceTest {
         service.onMod("a", turn("s"), at(1))
         assertFalse("同一会话、已有档位", service.needsTier("a", "s"))
         assertTrue("换了会话", service.needsTier("a", "t"))
+    }
+
+    @Test
+    fun `起步值取自设置：上下文不够时这个标签不倒计时`() {
+        val service = CacheKeepaliveService({ 100_000L }) { Duration.ofMinutes(30) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        service.onMod("a", event("""{"event":"turn","sessionId":"s","at":${at(0).toEpochMilli()},"promptTokens":40000}"""), at(1))
+        assertEquals(100_000L, (service.view("a", running = true, at(2)) as KeepaliveView.Off).smallBelow)
+        service.onMod("a", event("""{"event":"turn","sessionId":"s","at":${at(10).toEpochMilli()},"promptTokens":120000}"""), at(11))
+        assertTrue(service.view("a", running = true, at(12)) is KeepaliveView.On)
     }
 
     @Test

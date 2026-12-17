@@ -4,6 +4,9 @@ import com.github.izerui.imux.NEW_AGENT_SESSION_ACTION_ID
 import com.github.izerui.imux.activeShortcutText
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.keepalive.KEEPALIVE_AUTO_MINUTES
+import com.github.izerui.imux.keepalive.KEEPALIVE_DEFAULT_MIN_TOKENS
+import com.github.izerui.imux.keepalive.KEEPALIVE_MIN_TOKENS
+import com.github.izerui.imux.keepalive.keepaliveMinTokensText
 import com.github.izerui.imux.keepalive.durationText
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
@@ -173,6 +176,12 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .bindItem({ settings.state.cacheKeepaliveAutoMinutes }, { settings.state.cacheKeepaliveAutoMinutes = it ?: 30 })
                         .enabledIf(auto.selected)
                         .comment(ImuxBundle.message("settings.keepalive.auto.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                // 上下文小于起步值不保温：自动的和按钮上选的都按它判断，没达到时按钮悬停写明。
+                row(ImuxBundle.message("settings.keepalive.minTokens")) {
+                    comboBox(KEEPALIVE_MIN_TOKENS, textListCellRenderer("") { keepaliveMinTokensText(it) })
+                        .bindItem({ settings.state.cacheKeepaliveMinTokens }, { settings.state.cacheKeepaliveMinTokens = it ?: KEEPALIVE_DEFAULT_MIN_TOKENS })
+                        .comment(ImuxBundle.message("settings.keepalive.minTokens.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
             }
             group(ImuxBundle.message("settings.group.peer.programming")) {
