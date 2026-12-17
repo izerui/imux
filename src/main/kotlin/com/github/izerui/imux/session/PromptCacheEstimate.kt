@@ -48,8 +48,37 @@ internal data class PromptCacheEstimate(
     }
 }
 
-/** 读一次账本的结果：缓存倒计时（没有请求时为 null）和上下文占比（0～1；拿不到时为 null）。 */
-internal class CacheSnapshot(val estimate: PromptCacheEstimate?, val context: Double?)
+/**
+ * 一段时间里用掉的 Token 按缓存拆开：[read] 是输入里从缓存读到的（按缓存价计，Claude 约原价一成），
+ * [fresh] 是输入里新算的（没命中的输入加写缓存，按全价或更高），[output] 是输出（最贵，Claude 约输入的 5 倍）。
+ * 命中率只看输入：[read] ÷（[read] + [fresh]）。
+ */
+internal data class CacheHit(val read: Long, val fresh: Long, val output: Long = 0) {
+    /** 命中比例（0～1）；输入两样都是 0 时为 null。 */
+    val ratio: Double? get() = (read + fresh).takeIf { it > 0 }?.let { read.toDouble() / it }
+
+    operator fun plus(other: CacheHit) = CacheHit(read + other.read, fresh + other.fresh, output + other.output)
+    operator fun minus(other: CacheHit) = CacheHit(
+        (read - other.read).coerceAtLeast(0), (fresh - other.fresh).coerceAtLeast(0), (output - other.output).coerceAtLeast(0),
+    )
+
+    companion object {
+        val ZERO = CacheHit(0, 0)
+
+        /** 账本口径的一次用量：缓存读取算命中，没命中的输入和写缓存算新算，输出单列。 */
+        fun of(counts: TokenCounts) = CacheHit(counts.cacheRead, counts.input + counts.cacheWrite, counts.output)
+    }
+}
+
+/**
+ * 读一次账本的结果：缓存倒计时（没有请求时为 null）、上下文占比（0～1；拿不到时为 null），
+ * 整个会话（主对话加子代理）累计的命中拆分 [sessionHit]（一次请求都没有时为 null）。
+ */
+internal class CacheSnapshot(
+    val estimate: PromptCacheEstimate?,
+    val context: Double?,
+    val sessionHit: CacheHit? = null,
+)
 
 /** 这个会话的缓存估算；读不了文件、没有请求时返回 null。终端图标组的小表和会话信息弹窗都从这里取，结果一致。 */
 internal fun readPromptCacheEstimate(agent: AgentType, transcript: Path): PromptCacheEstimate? = CacheLedgers.read(agent, transcript)?.estimate
@@ -72,15 +101,15 @@ internal fun promptCacheEstimate(agent: AgentType, lines: List<String>): PromptC
  * 账本按「智能体 + 文件」缓存在内存里，最多留最近 [MAX_LEDGERS] 个；同一本账同一时刻只有一处在读（小表和弹窗不会重复读同一段）。
  */
 internal object CacheLedgers {
-    private class Entry(agent: AgentType) {
-        var ledger = CacheLedger(agent)
+    private class Entry(agent: AgentType, val child: Boolean) {
+        var ledger = CacheLedger(agent, child)
         var scannedTo = 0L
         /** 读到的位置之前最后几个字节：下次读之前比一下，对不上说明文件被改写过（不只是追加），从头重记。 */
         var mark = ByteArray(0)
     }
 
-    private val entries = object : LinkedHashMap<Pair<AgentType, Path>, Entry>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<AgentType, Path>, Entry>?) = size > MAX_LEDGERS
+    private val entries = object : LinkedHashMap<Triple<AgentType, Path, Boolean>, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<AgentType, Path, Boolean>, Entry>?) = size > MAX_LEDGERS
     }
 
     /**
@@ -92,12 +121,36 @@ internal object CacheLedgers {
         transcript: Path,
         readLines: (Path, Long, Long, (String) -> Unit) -> Long = ::forEachCompleteLine,
     ): CacheSnapshot? {
-        val key = agent to transcript.toAbsolutePath().normalize()
-        val entry = synchronized(entries) { entries.getOrPut(key) { Entry(agent) } }
+        val (main, children) = readOne(agent, transcript, false, readLines) ?: return null
+        // 累计命中率连子代理一起算（主对话的锁已放开，再读子代理的账）：子代理还能再派子代理，逐层往下，visited 防止打转。
+        // 某个子代理读不了时跳过它，不影响主对话的读数。
+        val format = CacheRecordFormat.forAgent(agent)
+        val visited = mutableSetOf(transcript.toAbsolutePath().normalize())
+        var pending = format.subagentFiles(transcript, children)
+        var total = main.sessionHit
+        while (pending.isNotEmpty()) {
+            pending = pending.filter { visited.add(it.toAbsolutePath().normalize()) }.flatMap { file ->
+                val (child, grandchildren) = readOne(agent, file, true, readLines) ?: return@flatMap emptyList()
+                child.sessionHit?.let { total = (total ?: CacheHit.ZERO) + it }
+                format.subagentFiles(file, grandchildren)
+            }
+        }
+        return CacheSnapshot(main.estimate, main.context, total)
+    }
+
+    /** 读一本账（主对话或某个子代理），返回结果和它派生出去的子代理标识（Codex 的子线程 id）。 */
+    private fun readOne(
+        agent: AgentType,
+        transcript: Path,
+        child: Boolean,
+        readLines: (Path, Long, Long, (String) -> Unit) -> Long,
+    ): Pair<CacheSnapshot, Set<String>>? {
+        val key = Triple(agent, transcript.toAbsolutePath().normalize(), child)
+        val entry = synchronized(entries) { entries.getOrPut(key) { Entry(agent, child) } }
         synchronized(entry) {
             val size = runCatching { Files.size(transcript) }.getOrNull() ?: return null
             if (size < entry.scannedTo || !markOf(transcript, entry.scannedTo).contentEquals(entry.mark)) {
-                entry.ledger = CacheLedger(agent)
+                entry.ledger = CacheLedger(agent, entry.child)
                 entry.scannedTo = 0L
                 entry.mark = ByteArray(0)
             }
@@ -110,7 +163,7 @@ internal object CacheLedgers {
             }
             val view = if (entry.scannedTo < size) trailingLine(transcript, entry.scannedTo, size)
                 ?.let { line -> entry.ledger.copy().apply { accept(line) } } ?: entry.ledger else entry.ledger
-            return CacheSnapshot(view.estimate(), view.context(transcript))
+            return CacheSnapshot(view.estimate(), view.context(transcript), view.sessionHit()) to view.children()
         }
     }
 
@@ -135,7 +188,8 @@ internal object CacheLedgers {
         return text.takeIf { runCatching { JsonParser.parseString(it).isJsonObject }.getOrDefault(false) }
     }
 
-    private const val MAX_LEDGERS = 64
+    /** 主对话加子代理各占一本；一个会话可能派出几十个子代理，留得比会话数多。 */
+    private const val MAX_LEDGERS = 256
     private const val MARK_BYTES = 64L
     private const val MAX_TRAILING_BYTES = 1L shl 20
 }
@@ -152,12 +206,14 @@ internal object CacheLedgers {
  * 4. 档位：Claude 写了就用写的；没写就沿用最近一段连续同一家、同一个模型的请求里最近写入的档位（换了家或模型就清空），
  *    都没有就按这家的默认值。Codex 和 Pi 的 OpenAI 按模型定时长。
  * 5. 上下文占比（Claude、Codex）：最后一次有效请求的用量与模型；Claude 之后做过压缩（/compact）就按压缩后的大小，下一次请求再覆盖。
+ * 6. 缓存命中：这份记录里所有对话请求累计的「命中 / 新算 / 输出」（同一次请求的重复行只算一次，按最后一行）。
+ *    Pi 的保温请求不算（只读缓存，会把命中率虚抬）。子代理的记录由 [CacheLedgers.read] 另读、加在一起。
  *
  * 计时起点尽量贴近请求发出的时刻，而不是回复写完的时刻（长回复能差好几分钟）：
  * Pi 用消息自带的 timestamp（请求开始时记下）；Claude Code 取同一消息 id 最早那行；
  * Codex 只有回复结束后的用量记录，本机统计与发出请求的时刻差距几乎都在 1 分钟内，直接用它。
  */
-internal class CacheLedger(private val agent: AgentType) {
+internal class CacheLedger(private val agent: AgentType, private val child: Boolean = false) {
     private val format = CacheRecordFormat.forAgent(agent)
     /** 只有某一家用的状态（Codex 的模型与窗口、Claude 的上下文与压缩后大小），见各家的 [CacheFormatState]。 */
     private var state = format.newState()
@@ -165,12 +221,19 @@ internal class CacheLedger(private val agent: AgentType) {
     /** 最近一段连续同一家（[CacheRequest.source]）的请求，以及这段里最近一次写入的档位。 */
     private var runSource: String? = null
     private var runTier: Duration? = null
+    /** 最后一次带用量的对话请求和它的用量（换成重复行时要先减掉），以及这份记录的累计。 */
+    private var counted: CacheRequest? = null
+    private var lastHit: CacheHit? = null
+    private var totalHit: CacheHit = CacheHit.ZERO
 
-    fun copy(): CacheLedger = CacheLedger(agent).also {
+    fun copy(): CacheLedger = CacheLedger(agent, child).also {
         it.state = state.copy()
         it.last = last
         it.runSource = runSource
         it.runTier = runTier
+        it.counted = counted
+        it.lastHit = lastHit
+        it.totalHit = totalHit
     }
 
     fun accept(line: String) {
@@ -179,7 +242,7 @@ internal class CacheLedger(private val agent: AgentType) {
         val row = runCatching { JsonParser.parseString(line) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return
         if (state.consume(row)) return
         val time = format.timeOf(row) ?: return
-        val request = format.requestOf(row, time) ?: return
+        val request = format.requestOf(row, time, child) ?: return
         if (request.source != runSource) {
             runSource = request.source
             runTier = null
@@ -191,7 +254,21 @@ internal class CacheLedger(private val agent: AgentType) {
             state.onNewRequest()
         }
         state.updateContext(row)
+        format.countsOf(row)?.let(CacheHit::of)?.let { hit ->
+            // 同一次请求分几行写（Claude）、重复上报（Codex）时，换成最后一行的量，不重复累计。
+            val prior = counted
+            if (prior != null && request.sameRequestAs(prior)) lastHit?.let { totalHit -= it }
+            totalHit += hit
+            lastHit = hit
+            counted = request
+        }
     }
+
+    /** 这本账（主对话或一个子代理）累计的命中拆分；一次都没有时为 null。 */
+    fun sessionHit(): CacheHit? = totalHit.takeIf { it.ratio != null }
+
+    /** 这份记录派生出去的子代理标识（Codex 的子线程 id）；别家为空。 */
+    fun children(): Set<String> = state.children()
 
     fun estimate(): PromptCacheEstimate? {
         val request = last ?: return null
@@ -218,11 +295,23 @@ internal class CacheLedger(private val agent: AgentType) {
 private interface CacheRecordFormat {
     fun newState(): CacheFormatState
 
-    /** 已解析出时间的一行是不是一次请求；不是返回 null。 */
-    fun requestOf(row: JsonObject, time: Instant): CacheRequest?
+    /**
+     * 已解析出时间的一行是不是一次请求；不是返回 null。
+     * [child] 表示读的是子代理自己的记录：Claude 子代理文件里每行都标着 isSidechain，这时不能按「子代理」排除。
+     */
+    fun requestOf(row: JsonObject, time: Instant, child: Boolean): CacheRequest?
+
+    /**
+     * 这份记录的子代理记录文件（累计命中率连子代理一起算）。Claude 在会话目录下的 `subagents/`；
+     * Codex 是按派生记录里的子线程 id（[children]）找到的另一份会话文件；Pi 没有内置子代理，freehand 的调用都在同一份日志里，两家为空。
+     */
+    fun subagentFiles(transcript: Path, children: Set<String>): List<Path> = emptyList()
 
     /** 可能有用的行的字面特征，先按它筛掉其余的行再解析。Claude、Codex、Pi 共用 [LINE_MARKERS]。 */
     val lineMarkers: List<String> get() = LINE_MARKERS
+
+    /** 已认作请求的一行里这次的用量（账本口径）；不算对话请求（Pi 的保温请求）或没有用量时返回 null。 */
+    fun countsOf(row: JsonObject): TokenCounts?
 
     /** 这一行的时刻。Claude、Codex、Pi 的行都带 ISO 格式的 `timestamp`。 */
     fun timeOf(row: JsonObject): Instant? = row.str("timestamp")?.let { runCatching { Instant.parse(it) }.getOrNull() }
@@ -258,6 +347,9 @@ private interface CacheFormatState {
 
     /** [fraction] 由账本传入（按这一家界面的算法算占比），本家只负责取用量与窗口。 */
     fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double?
+
+    /** 读到的派生子代理标识（Codex 的子线程 id）；别家为空。 */
+    fun children(): Set<String> = emptySet()
 }
 
 private class ClaudeCacheState : CacheFormatState {
@@ -309,15 +401,28 @@ private class CodexCacheState : CacheFormatState {
     private var turnModel: String? = null
     private var contextTokens: Long? = null
     private var codexWindow: Long? = null
+    private var spawned: Set<String> = emptySet()
 
     override fun copy() = CodexCacheState().also {
         it.lastModel = lastModel
         it.turnModel = turnModel
         it.contextTokens = contextTokens
         it.codexWindow = codexWindow
+        it.spawned = spawned
     }
 
+    override fun children(): Set<String> = spawned
+
     override fun consume(row: JsonObject): Boolean {
+        // 派生子线程的记录（0.173 起写成 CollabAgentToolCall，同 CodexUsageFormat）：记下子线程 id，累计命中率要读它们的会话文件。
+        val item = row.obj("payload")?.takeIf { it.str("type") == "item_completed" }?.obj("item")
+        if (item != null) {
+            if (item.str("type") == "CollabAgentToolCall" && item.str("tool") == "spawn_agent") {
+                item.get("receiver_thread_ids")?.takeIf { it.isJsonArray }?.asJsonArray
+                    ?.filter { it.isJsonPrimitive }?.forEach { spawned = spawned + it.asString }
+            }
+            return true
+        }
         if (row.str("type") != "turn_context") return false
         row.obj("payload")?.str("model")?.let { turnModel = it }
         return true
@@ -361,6 +466,36 @@ private object PiCacheState : CacheFormatState {
     override fun sourceOverride(): String? = null
 
     override fun context(transcript: Path, fraction: (used: Long, window: Long) -> Double?): Double? = null
+}
+
+/**
+ * Codex 子线程 id → 会话文件。找文件要遍历会话目录（[codexSessionFilesFrom]），小表每次读账都会问：
+ * 已找到的记住；还有没找到的 id（子线程的文件可能稍晚才建）时，同一个主会话最多每 10 秒重新遍历一次。
+ */
+internal object CodexThreadFiles {
+    private class Known(val files: MutableMap<String, Path> = mutableMapOf(), var walkedAt: Instant = Instant.EPOCH)
+
+    private val known = object : LinkedHashMap<Path, Known>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Path, Known>?) = size > 64
+    }
+    private val RETRY: Duration = Duration.ofSeconds(10)
+
+    fun resolve(
+        transcript: Path,
+        ids: Set<String>,
+        now: Instant = Instant.now(),
+        walk: (Path) -> Map<String, Path> = ::codexSessionFilesFrom,
+    ): List<Path> {
+        if (ids.isEmpty()) return emptyList()
+        val entry = synchronized(known) { known.getOrPut(transcript.toAbsolutePath().normalize()) { Known() } }
+        synchronized(entry) {
+            if (ids.any { it !in entry.files } && Duration.between(entry.walkedAt, now) >= RETRY) {
+                entry.walkedAt = now
+                entry.files.putAll(walk(transcript))
+            }
+            return ids.mapNotNull(entry.files::get)
+        }
+    }
 }
 
 /** 可能有用的行（请求、Codex 每轮开头的模型、Claude 的压缩记录）的字面特征，先按它筛掉其余的行再解析。 */
@@ -410,7 +545,19 @@ private class CacheRequest(
 private object CodexCacheRecordFormat : CacheRecordFormat {
     override fun newState(): CacheFormatState = CodexCacheState()
 
-    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+    override val lineMarkers: List<String> = LINE_MARKERS + "\"spawn_agent\""
+
+    override fun subagentFiles(transcript: Path, children: Set<String>): List<Path> = CodexThreadFiles.resolve(transcript, children)
+
+    /** Codex 的 `input_tokens` 已含缓存读取与写入，减掉才是没命中的部分（同 [CodexTokenParser]）。 */
+    override fun countsOf(row: JsonObject): TokenCounts? {
+        val last = row.obj("payload")?.obj("info")?.obj("last_token_usage") ?: return null
+        val cached = last.long("cached_input_tokens") ?: 0
+        val written = last.long("cache_write_input_tokens") ?: 0
+        return TokenCounts(((last.long("input_tokens") ?: 0) - cached - written).coerceAtLeast(0), last.long("output_tokens") ?: 0, written, cached)
+    }
+
+    override fun requestOf(row: JsonObject, time: Instant, child: Boolean): CacheRequest? {
         val payload = row.obj("payload") ?: return null
         if (row.str("type") != "event_msg" || payload.str("type") != "token_count") return null
         val info = payload.obj("info") ?: return null
@@ -424,8 +571,18 @@ private object CodexCacheRecordFormat : CacheRecordFormat {
 private object ClaudeCacheRecordFormat : CacheRecordFormat {
     override fun newState(): CacheFormatState = ClaudeCacheState()
 
-    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
-        if (row.str("type") != "assistant" || row.get("isSidechain")?.toString() == "true") return null
+    override fun subagentFiles(transcript: Path, children: Set<String>): List<Path> = claudeSubagentTranscripts(transcript)
+
+    override fun countsOf(row: JsonObject): TokenCounts? {
+        val usage = row.obj("message")?.obj("usage") ?: return null
+        return TokenCounts(
+            usage.long("input_tokens") ?: 0, usage.long("output_tokens") ?: 0,
+            usage.long("cache_creation_input_tokens") ?: 0, usage.long("cache_read_input_tokens") ?: 0,
+        )
+    }
+
+    override fun requestOf(row: JsonObject, time: Instant, child: Boolean): CacheRequest? {
+        if (row.str("type") != "assistant" || (!child && row.get("isSidechain")?.toString() == "true")) return null
         val message = row.obj("message") ?: return null
         if (message.str("model") == "<synthetic>") return null
         val usage = message.obj("usage") ?: return null
@@ -445,7 +602,13 @@ private object ClaudeCacheRecordFormat : CacheRecordFormat {
 private object PiCacheRecordFormat : CacheRecordFormat {
     override fun newState(): CacheFormatState = PiCacheState
 
-    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+    override fun countsOf(row: JsonObject): TokenCounts? {
+        if (row.str("type") != "message") return null
+        val usage = row.obj("message")?.obj("usage") ?: return null
+        return TokenCounts(usage.long("input") ?: 0, usage.long("output") ?: 0, usage.long("cacheWrite") ?: 0, usage.long("cacheRead") ?: 0)
+    }
+
+    override fun requestOf(row: JsonObject, time: Instant, child: Boolean): CacheRequest? {
         // 两种行算请求：对话里的模型回复，以及 Pi 空闲时自动发的保温请求（`type:usage, kind:cache_warm`，
         // 重放原对话、只读缓存，会把缓存续上；Pi 默认开着，Claude 缓存最多续到原请求后 30 分钟）。
         // 压缩、分支摘要等其他 usage 用的是另一份内容，不续主对话的缓存，不算。
@@ -497,11 +660,18 @@ private object PiCacheRecordFormat : CacheRecordFormat {
 private object FreehandCacheRecordFormat : CacheRecordFormat {
     override fun newState(): CacheFormatState = FreehandCacheState()
 
+    /** freehand 的 `input_tokens` 已含缓存读取与写入，减掉才是没命中的部分（同 [freehandTokenRecord]）。 */
+    override fun countsOf(row: JsonObject): TokenCounts? {
+        val cached = row.long("cached_tokens") ?: 0
+        val written = row.long("cache_write_tokens") ?: 0
+        return TokenCounts(((row.long("input_tokens") ?: 0) - cached - written).coerceAtLeast(0), row.long("output_tokens") ?: 0, written, cached)
+    }
+
     override val lineMarkers: List<String> = listOf("\"model_call\"")
 
     override fun timeOf(row: JsonObject): Instant? = freehandTimestamp(row)
 
-    override fun requestOf(row: JsonObject, time: Instant): CacheRequest? {
+    override fun requestOf(row: JsonObject, time: Instant, child: Boolean): CacheRequest? {
         if (row.str("kind") != "model_call") return null
         if (row.sum("input_tokens", "output_tokens") <= 0) return null
         val model = row.str("model").orEmpty()

@@ -47,6 +47,7 @@ import java.time.format.DateTimeFormatter
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
 import javax.swing.AbstractAction
+import javax.swing.Box
 import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -513,7 +514,18 @@ internal class ContextGauge(
     private var cache: com.github.izerui.imux.session.PromptCacheEstimate? = null
     private var contextValue = ""
     private var contextTip: String? = null
+    /** 整个会话（含子代理）累计的命中拆分：有就把上下文轨分成「命中 / 新算」两段。 */
+    private var sessionHit: com.github.izerui.imux.session.CacheHit? = null
     private val meter = MeterBox()
+
+    /**
+     * 框下面一行图例（设计稿 .design/context-cache-hit v3）：整个会话（含子代理）累计的命中缓存、新算、输出（K / M 简写）
+     * 和命中率；完整数字在悬停说明里。还没有用量记录、没有上下文占比时不显示。
+     */
+    internal val hitLegend = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+        isOpaque = false
+        isVisible = false
+    }
     internal val cacheLine = JBLabel().apply {
         font = JBUI.Fonts.smallFont()
         foreground = UIUtil.getContextHelpForeground()
@@ -590,17 +602,44 @@ internal class ContextGauge(
             }, BorderLayout.EAST)
         })
         add(meter)
+        add(hitLegend)
         add(cacheLine)
+    }
+
+    private fun showLegend(fraction: Double?, sessionHit: com.github.izerui.imux.session.CacheHit?) {
+        hitLegend.removeAll()
+        fun item(name: String, value: String, swatch: Icon? = null) {
+            if (hitLegend.componentCount > 0) hitLegend.add(Box.createHorizontalStrut(JBUI.scale(12)))
+            hitLegend.add(JBLabel(name).apply {
+                font = JBUI.Fonts.smallFont()
+                foreground = UIUtil.getContextHelpForeground()
+                swatch?.let { icon = it; iconTextGap = 0 }
+            })
+            hitLegend.add(JBLabel(" $value").apply { font = JBUI.Fonts.smallFont().asBold() })
+        }
+        val ratio = sessionHit?.ratio
+        if (fraction != null && sessionHit != null && ratio != null) {
+            val (hitColor, freshColor) = contextHitColors(agentType, fraction)
+            item(ImuxBundle.message("session.info.hit.read"), shortTokens(sessionHit.read), LegendSwatch(hitColor))
+            item(ImuxBundle.message("session.info.hit.fresh"), shortTokens(sessionHit.fresh), LegendSwatch(freshColor))
+            // 输出不占当前上下文，不画进轨道：空心小方块表示「不在条子上」。
+            item(ImuxBundle.message("session.info.hit.output"), shortTokens(sessionHit.output), LegendSwatch(UIUtil.getContextHelpForeground(), hollow = true))
+            item(ImuxBundle.message("session.info.hit.rate"), hitPercentText(ratio))
+        }
+        hitLegend.isVisible = hitLegend.componentCount > 0
+        hitLegend.toolTipText = sessionHitLine(sessionHit)
     }
 
     fun display(header: InfoHeader) {
         cache = header.cache
         updateCacheLine()
         fraction = header.contextFraction?.coerceIn(0.0, 1.0)
+        sessionHit = header.sessionHit
+        showLegend(fraction, header.sessionHit)
         percent.text = header.context
         val near = (fraction ?: 0.0) >= COMPACT_NEAR_LIMIT
-        // 过了建议压缩的门槛，大字和轨道读数一起变橙。
-        percent.foreground = if (near) cacheLevelColor(CacheLevel.SOON) else UIUtil.getLabelForeground()
+        // 过半变橙、过了建议压缩的门槛变红，大字和轨道读数跟轨道同色。
+        percent.foreground = levelForeground(fraction)
         contextValue = if (fraction != null) header.context else "—"
         // 没有占比时是一句「未上报占比」，用正文字号，不放大成读数。
         percent.font = if (fraction != null) JBUI.Fonts.label(22f).asBold() else UIUtil.getLabelFont()
@@ -614,12 +653,16 @@ internal class ContextGauge(
         tokens.text = header.tokens
         tokens.toolTipText = header.tokens
         compactable = header.compactable
-        contextTip = usage.toolTipText ?: usage.text
+        contextTip = listOfNotNull(usage.toolTipText ?: usage.text, sessionHitLine(header.sessionHit)).joinToString("\n")
         compactButton.emphasized = compactable && near
         compactButton.isEnabled = compactable
         revalidate()
         repaint()
     }
+
+    /** 读数颜色：不到一半用正文色，过半与轨道同色（橙、红）。 */
+    private fun levelForeground(f: Double?): Color =
+        if (f != null && f >= CONTEXT_HALF) contextLevelColor(agentType, f) else UIUtil.getLabelForeground()
 
     /** 双轨表本体：整块自己画，名字、轨道、读数、分割线按同一套坐标对齐。悬停哪一行就说明哪一行。 */
     private inner class MeterBox : JComponent() {
@@ -660,6 +703,7 @@ internal class ContextGauge(
 
         fun summary(): String = listOfNotNull(
             ImuxBundle.message("session.info.meter.context") + " " + contextValue,
+            sessionHit?.ratio?.let { ImuxBundle.message("session.info.hit.rate") + " " + hitPercentText(it) },
             cacheBar?.let { ImuxBundle.message("session.info.cache") + " " + it.text },
         ).joinToString(", ")
 
@@ -709,24 +753,18 @@ internal class ContextGauge(
                 val c0 = rowCenter(0)
                 text(names[0], pad, c0, UIUtil.getContextHelpForeground())
                 val thick = JBUI.scale(8)
-                g2.color = METER_TRACK
+                g2.color = CONTEXT_TRACK
                 g2.fillRoundRect(railX, c0 - thick / 2, railW, thick, thick, thick)
                 val f = fraction
-                val near = (f ?: 0.0) >= COMPACT_NEAR_LIMIT
-                if (f != null && f > 0) {
-                    val w = (railW * f).toInt().coerceAtLeast(thick)
-                    g2.paint = if (near) cacheLevelColor(CacheLevel.SOON)
-                    else AgentBrand.gradient(agentType).let { (from, to) -> GradientPaint(railX.toFloat(), 0f, from, (railX + railW).toFloat(), 0f, to) }
-                    g2.fillRoundRect(railX, c0 - thick / 2, w, thick, thick, thick)
-                }
-                text(contextValue, valueRight - fm.stringWidth(contextValue), c0, if (near) cacheLevelColor(CacheLevel.SOON) else UIUtil.getLabelForeground())
+                if (f != null) paintContextFill(g2, agentType, f, sessionHit, railX, c0 - thick / 2, railW, thick)
+                text(contextValue, valueRight - fm.stringWidth(contextValue), c0, levelForeground(f))
 
                 // 缓存：细轨，从满格往左缩；到期后只剩轨道，读数变灰「已到期」
                 if (bar != null) {
                     val c1 = rowCenter(1)
                     text(names[1], pad, c1, UIUtil.getContextHelpForeground())
                     val thin = JBUI.scale(3)
-                    g2.color = METER_TRACK
+                    g2.color = CONTEXT_TRACK
                     g2.fillRoundRect(railX, c1 - thin / 2, railW, thin, thin, thin)
                     if (bar.level != CacheLevel.EXPIRED) paintCacheCountdown(g2, bar, railX, c1 - thin / 2, railW, thin)
                     val color = cacheLevelColor(bar.level)
@@ -766,7 +804,30 @@ internal class ContextGauge(
         /** 双轨表的框底、框线、空轨道：比弹窗底色深一档（浅色主题浅一档），框线与 IDE 组件边框同色。 */
         val METER_FILL = JBColor(0xF5F6F8, 0x1E1F22)
         val METER_BORDER = JBColor.namedColor("Component.borderColor", JBColor(0xD3D5DB, 0x43454A))
-        val METER_TRACK = JBColor.namedColor("ProgressBar.trackColor", JBColor(0xE4E6EB, 0x393B40))
+    }
+}
+
+/**
+ * 图例前的小色块（10×8 圆角），和上下文轨上那一段同色；[hollow] 时只描边（输出：不在轨道上）。
+ * 平台的 ColorIcon 是带边框的方块，对不上轨道的样子。
+ */
+private class LegendSwatch(private val color: Color, private val hollow: Boolean = false) : Icon {
+    override fun getIconWidth() = JBUI.scale(15)
+    override fun getIconHeight() = JBUI.scale(8)
+    override fun paintIcon(c: java.awt.Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g2.color = color
+            if (hollow) {
+                g2.stroke = BasicStroke(JBUIScale.scale(1.2f))
+                g2.drawRoundRect(x + 1, y + 1, JBUI.scale(10) - 2, iconHeight - 2, JBUI.scale(3), JBUI.scale(3))
+            } else {
+                g2.fillRoundRect(x, y, JBUI.scale(10), iconHeight, JBUI.scale(3), JBUI.scale(3))
+            }
+        } finally {
+            g2.dispose()
+        }
     }
 }
 

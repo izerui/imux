@@ -63,7 +63,9 @@ class SessionInfoCapabilitiesPreviewTest {
             panel.display(InfoHeader("~/github/imux", "main", "Opus 5.5", "312,408", "43%", 0.43, "86,412", "200,000",
                 listOf(InfoStatus(com.github.izerui.imux.icons.AgentIcons.pair,"Pair","Off",false),
                     InfoStatus(com.github.izerui.imux.icons.AgentIcons.review,"Review","Off",false),
-                    InfoStatus(com.github.izerui.imux.icons.AgentIcons.phone,"Mobile","Off",false))), pages)
+                    InfoStatus(com.github.izerui.imux.icons.AgentIcons.phone,"Mobile","Off",false)),
+                cache = com.github.izerui.imux.session.PromptCacheEstimate(java.time.Instant.now().minusSeconds(15), java.time.Duration.ofMinutes(5)),
+                sessionHit = com.github.izerui.imux.session.CacheHit(12_840_330, 1_269_920, 312_408)), pages)
             panel.setSize(500,736)
             repeat(6) { layoutTree(panel) }
             val image = BufferedImage(500,736,BufferedImage.TYPE_INT_RGB)

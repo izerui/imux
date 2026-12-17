@@ -5,7 +5,7 @@ import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.SessionUsage
 import com.github.izerui.imux.session.contextFraction
-import com.github.izerui.imux.session.readPromptCacheEstimate
+import com.github.izerui.imux.session.CacheLedgers
 import com.github.izerui.imux.session.readSessionUsage
 import com.github.izerui.imux.session.projectGitBranch
 import com.intellij.icons.AllIcons
@@ -97,6 +97,7 @@ internal class SessionInfoTool(
                 statuses = statuses,
                 compactable = file.agentType.hasCompactCommand && terminalRunning(),
                 cache = usage.cache,
+                sessionHit = usage.sessionCacheHit,
             )
             panel.display(header, sections)
         }
@@ -138,8 +139,13 @@ internal class SessionInfoTool(
                 val branch = projectPath?.let(::projectGitBranch)
                 val usage = try {
                     if (transcript == null) SessionUsage()
-                    else readSessionUsage(file.agentType, transcript) { ensureActive() }
-                        .copy(cache = readPromptCacheEstimate(file.agentType, transcript)?.withKeepalive(keepaliveWarmedAt(project, file)))
+                    else {
+                        val ledger = CacheLedgers.read(file.agentType, transcript)
+                        readSessionUsage(file.agentType, transcript) { ensureActive() }.copy(
+                            cache = ledger?.estimate?.withKeepalive(keepaliveWarmedAt(project, file)),
+                            sessionCacheHit = ledger?.sessionHit,
+                        )
+                    }
                 } catch (_: java.io.IOException) {
                     null
                 }

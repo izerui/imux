@@ -85,11 +85,13 @@ class PromptCacheReminderTest {
     }
 
 
-    @Test fun `两行共用的分割线是 50% 和 80% 两条，80% 与压缩按钮变色的门槛是同一个数`() {
+    @Test fun `两行共用的分割线是 50% 和 80% 两条，颜色是过线后上下文的颜色，80% 与压缩按钮变色的门槛是同一个数`() {
         assertEquals(listOf(0.5, 0.8), SHARED_GRID)
         assertEquals(0.8, COMPACT_NEAR_LIMIT, 0.0)
-        assertEquals(cacheLevelColor(CacheLevel.SOON), sharedGridColor(0.8))
-        assertNotEquals(cacheLevelColor(CacheLevel.SOON), sharedGridColor(0.5))
+        assertEquals("50% 线橙", cacheLevelColor(CacheLevel.SOON), sharedGridColor(0.5))
+        assertEquals("80% 线红", cacheLevelColor(CacheLevel.EXPIRING), sharedGridColor(0.8))
+        assertEquals(contextLevelColor(com.github.izerui.imux.model.AgentType.CLAUDE, 0.5), sharedGridColor(0.5))
+        assertEquals(contextLevelColor(com.github.izerui.imux.model.AgentType.CLAUDE, 0.8), sharedGridColor(0.8))
     }
 
     // ---- 每秒一帧的决定（PromptCacheWatchState）----

@@ -34,6 +34,8 @@ internal data class SessionUsage(
     val requestCwd: String? = null,
     /** 估算的上下文缓存失效时刻；没读到请求记录时为 null。由 [readPromptCacheEstimate] 另读文件填入。 */
     val cache: PromptCacheEstimate? = null,
+    /** 整个会话（含子代理）累计的缓存命中拆分（与 [cache] 同一次读账本）；拿不到时为 null。 */
+    val sessionCacheHit: CacheHit? = null,
 )
 
 /**

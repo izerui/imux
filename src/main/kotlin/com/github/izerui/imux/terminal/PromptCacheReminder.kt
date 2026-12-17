@@ -83,13 +83,129 @@ internal data class CacheBar(
 /**
  * 图标组双轨小表（[StripMeter]）的一帧：[context] 是上下文占比（0～1，拿不到为 null），[cache] 是缓存倒计时（读不到为 null）。
  */
-internal data class SessionMeter(val context: Double?, val cache: CacheBar?)
+internal data class SessionMeter(
+    val context: Double?,
+    val cache: CacheBar?,
+    /** 整个会话（含子代理）累计的命中拆分：有就把上下文轨分成「命中 / 新算」两段，悬停写出累计数；没有就单色。 */
+    val sessionHit: com.github.izerui.imux.session.CacheHit? = null,
+)
 
 /** 图标组里上下文读数的文字和悬停说明。 */
 internal fun contextReadout(fraction: Double): Pair<String, String> {
     val percent = "${Math.round(fraction * 100)}%"
     val tip = ImuxBundle.message(if (fraction >= COMPACT_NEAR_LIMIT) "meter.context.tip.near" else "meter.context.tip", percent)
     return percent to tip
+}
+
+/**
+ * 命中率的读数。四舍五入后两头会和旁边的数字打架：99.8% 写成「100%」却还写着「新算 538」，0.3% 写成「0%」却有命中，
+ * 所以只要两部分都不为零，就限定在 1%～99%。弹窗图例、小表悬停、读屏都用这一个。
+ */
+internal fun hitPercentText(ratio: Double): String {
+    val percent = Math.round(ratio * 100).toInt()
+    val shown = when {
+        ratio > 0 && ratio < 1 -> percent.coerceIn(1, 99)
+        else -> percent
+    }
+    return "$shown%"
+}
+
+private fun ratioText(ratio: Double): String = hitPercentText(ratio)
+
+/**
+ * Token 数的简写：不到一千照写，之后按 K / M / B，保留三位有效数字（12.8M、1.27M、312K）。
+ * 会话累计动辄上亿，写全了一行放不下；各语言统一这一种写法，完整数字在悬停说明里。
+ */
+internal fun shortTokens(n: Long): String {
+    val (unit, suffix) = listOf(1_000_000_000L to "B", 1_000_000L to "M", 1_000L to "K").firstOrNull { n >= it.first } ?: return n.toString()
+    val x = n.toDouble() / unit
+    val text = when {
+        x >= 100 -> "%.0f".format(java.util.Locale.ROOT, x)
+        x >= 10 -> "%.1f".format(java.util.Locale.ROOT, x)
+        else -> "%.2f".format(java.util.Locale.ROOT, x)
+    }
+    return (if ('.' in text) text.trimEnd('0').trimEnd('.') else text) + suffix
+}
+
+/** 「整个会话（含子代理）：命中缓存 12,840,330（91%），新算 1,269,920，输出 312,408」；没有时为 null。 */
+internal fun sessionHitLine(sessionHit: com.github.izerui.imux.session.CacheHit?): String? {
+    val ratio = sessionHit?.ratio ?: return null
+    val number = java.text.NumberFormat.getIntegerInstance()
+    return ImuxBundle.message(
+        "meter.context.session.tip",
+        number.format(sessionHit.read), ratioText(ratio), number.format(sessionHit.fresh), number.format(sessionHit.output),
+    )
+}
+
+/** 上下文那一行的悬停说明：占比一句，后面接整个会话的累计（有才写）。 */
+internal fun contextTooltip(fraction: Double, sessionHit: com.github.izerui.imux.session.CacheHit?): String =
+    listOfNotNull(contextReadout(fraction).second, sessionHitLine(sessionHit)).joinToString("\n")
+
+/** 上下文轨的底色：会话信息弹窗和图标组小表共用，新算那段的浅色也按它调出来。 */
+internal val CONTEXT_TRACK: java.awt.Color =
+    com.intellij.ui.JBColor.namedColor("ProgressBar.trackColor", com.intellij.ui.JBColor(0xE4E6EB, 0x393B40))
+
+/**
+ * 上下文的颜色档，越满越重，和两条分割虚线对应：不到 50% 是智能体品牌色，50%～80% 橙，80%（建议压缩）起红。
+ * 轨道、读数、弹窗大字都按它。
+ */
+internal fun contextLevelColor(agentType: com.github.izerui.imux.model.AgentType?, fraction: Double): java.awt.Color = when {
+    fraction >= COMPACT_NEAR_LIMIT -> cacheLevelColor(CacheLevel.EXPIRING)
+    fraction >= CONTEXT_HALF -> cacheLevelColor(CacheLevel.SOON)
+    agentType != null -> com.github.izerui.imux.icons.AgentBrand.accent(agentType)
+    else -> com.intellij.util.ui.UIUtil.getContextHelpForeground()
+}
+
+/** 不到这里是品牌色，过了变橙。 */
+internal const val CONTEXT_HALF = 0.5
+
+/**
+ * 上下文轨两段的颜色：命中缓存是这一档的实色，新算是同色往轨道底色调淡的浅色。颜色档只看占比，
+ * 两段只差深浅，越满整条越红；弹窗图例的小色块用同一对颜色。
+ */
+internal fun contextHitColors(agentType: com.github.izerui.imux.model.AgentType?, fraction: Double): Pair<java.awt.Color, java.awt.Color> {
+    val level = contextLevelColor(agentType, fraction)
+    return level to com.intellij.ui.ColorUtil.mix(level, CONTEXT_TRACK, FRESH_FADE)
+}
+
+/** 新算那段往轨道底色调淡的比例：深色主题下再淡就和空轨道分不清，浅色主题下再浓就和命中段分不清。 */
+internal const val FRESH_FADE = 0.45
+
+/**
+ * 画上下文轨的填充部分（底轨由调用方先画好）。颜色按占比定档（[contextLevelColor]）；有命中拆分时分两段：
+ * 左边命中缓存是实色，右边新算是同色的浅色；没有拆分时整条实色。会话信息弹窗和图标组小表共用。
+ */
+internal fun paintContextFill(
+    g: java.awt.Graphics2D,
+    agentType: com.github.izerui.imux.model.AgentType?,
+    fraction: Double,
+    hit: com.github.izerui.imux.session.CacheHit?,
+    x: Int, y: Int, width: Int, height: Int,
+) {
+    val f = fraction.coerceIn(0.0, 1.0)
+    val w = (width * f).toInt()
+    if (w <= 0) return
+    val total = w.coerceAtLeast(height)
+    val ratio = hit?.ratio
+    val (hitColor, freshColor) = contextHitColors(agentType, f)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    if (ratio != null) {
+        // 两段都画整条圆角（带抗锯齿），再用矩形各切一半：按圆角形状裁剪不抗锯齿，两端圆头会出锯齿；
+        // 矩形裁剪落在整像素上，接缝是一条直边，两段互不叠色。
+        val read = (total * ratio).toInt()
+        val old = g.clip
+        listOf(hitColor to (x until x + read), freshColor to (x + read until x + total)).forEach { (color, span) ->
+            if (span.isEmpty()) return@forEach
+            g.clip = old
+            g.clipRect(span.first, y, span.last - span.first + 1, height)
+            g.color = color
+            g.fillRoundRect(x, y, total, height, height, height)
+        }
+        g.clip = old
+        return
+    }
+    g.color = hitColor
+    g.fillRoundRect(x, y, total, height, height, height)
 }
 
 /**
@@ -127,12 +243,11 @@ internal fun cacheLevelColor(level: CacheLevel): java.awt.Color = when (level) {
     CacheLevel.EXPIRED -> com.intellij.util.ui.UIUtil.getContextHelpForeground()
 }
 
-/** 两行共用的分割线位置：50% 是参考线（灰），80% 是建议压缩的门槛（橙）。 */
-internal val SHARED_GRID = listOf(0.5, COMPACT_NEAR_LIMIT)
+/** 两行共用的分割线位置：50%（上下文从这里变橙）和 80%（建议压缩，从这里变红）。 */
+internal val SHARED_GRID = listOf(CONTEXT_HALF, COMPACT_NEAR_LIMIT)
 
-/** 分割线的颜色：80% 门槛橙色，其余灰色。弹窗框顶的百分比小旗用同一颜色。 */
-internal fun sharedGridColor(at: Double): java.awt.Color =
-    if (at == COMPACT_NEAR_LIMIT) cacheLevelColor(CacheLevel.SOON) else com.intellij.util.ui.UIUtil.getContextHelpForeground()
+/** 分割线的颜色就是过了它之后上下文的颜色：50% 橙、80% 红。弹窗框顶的百分比小旗用同一颜色。 */
+internal fun sharedGridColor(at: Double): java.awt.Color = contextLevelColor(null, at)
 
 /**
  * 两行共用的分割线：50% 和 80% 各一条，从上一行画到下一行，两行用同一把尺子，
@@ -211,7 +326,7 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
         val lines = rows(m)
         val index = if (lines.size > 1 && event.y > height / 2) 1 else 0
         return when (lines.getOrNull(index)) {
-            0 -> m.context?.let { contextReadout(it).second }
+            0 -> m.context?.let { contextTooltip(it, m.sessionHit) }
             1 -> m.cache?.tooltip
             else -> null
         }
@@ -257,30 +372,18 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
                 when (kind) {
                     0 -> {
                         val f = m.context ?: return@forEachIndexed
-                        val near = f >= COMPACT_NEAR_LIMIT
-                        val color = when {
-                            near -> cacheLevelColor(CacheLevel.SOON)
-                            agentType != null -> com.github.izerui.imux.icons.AgentBrand.accent(agentType)
-                            else -> com.intellij.util.ui.UIUtil.getContextHelpForeground()
-                        }
+                        val color = contextLevelColor(agentType, f)
                         value(contextReadout(f).first, color)
                         val h = scale(4)
-                        g2.color = STRIP_METER_TRACK
+                        g2.color = CONTEXT_TRACK
                         g2.fillRoundRect(railX, c - h / 2, railW, h, h, h)
-                        val w = (railW * f.coerceIn(0.0, 1.0)).toInt()
-                        if (w > 0) {
-                            g2.paint = if (near || agentType == null) color
-                            else com.github.izerui.imux.icons.AgentBrand.gradient(agentType).let { (from, to) ->
-                                java.awt.GradientPaint(railX.toFloat(), 0f, from, (railX + railW).toFloat(), 0f, to)
-                            }
-                            g2.fillRoundRect(railX, c - h / 2, w.coerceAtLeast(h), h, h, h)
-                        }
+                        paintContextFill(g2, agentType, f, m.sessionHit, railX, c - h / 2, railW, h)
                     }
                     1 -> {
                         val bar = m.cache ?: return@forEachIndexed
                         value(bar.text, cacheLevelColor(bar.level))
                         val h = scale(2)
-                        g2.color = STRIP_METER_TRACK
+                        g2.color = CONTEXT_TRACK
                         g2.fillRoundRect(railX, c - h / 2, railW, h, h, h)
                         if (bar.level != CacheLevel.EXPIRED) paintCacheCountdown(g2, bar, railX, c - h / 2, railW, h)
                     }
@@ -297,7 +400,6 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
         const val RAIL = 48
         val STRIP_METER_FILL = com.intellij.ui.JBColor(0xF5F6F8, 0x1E1F22)
         val STRIP_METER_BORDER = com.intellij.ui.JBColor.namedColor("Component.borderColor", com.intellij.ui.JBColor(0xD3D5DB, 0x43454A))
-        val STRIP_METER_TRACK = com.intellij.ui.JBColor.namedColor("ProgressBar.trackColor", com.intellij.ui.JBColor(0xE4E6EB, 0x393B40))
     }
 }
 
@@ -348,8 +450,11 @@ internal class PromptCacheWatchState {
         now: Instant,
         enabled: Boolean,
         running: Boolean,
+        sessionHit: com.github.izerui.imux.session.CacheHit? = null,
     ): Frame {
-        val meter = if (enabled && (estimate != null || context != null)) SessionMeter(context, estimate?.let { promptCacheBar(it, now) }) else null
+        val meter = if (enabled && (estimate != null || context != null)) {
+            SessionMeter(context, estimate?.let { promptCacheBar(it, now) }, sessionHit.takeIf { context != null })
+        } else null
         val notice = update(if (enabled && !running && estimate != null) promptCacheNotice(key, estimate, now) else null)
         var flash: Notice? = null
         if (estimate != null && !estimate.remaining(now).isPositive && expiryHandled != estimate.lastRequest) {
@@ -416,6 +521,7 @@ internal fun CoroutineScope.watchPromptCache(
         var retryAt: Instant? = null
         var estimate: PromptCacheEstimate? = null
         var context: Double? = null
+        var sessionHit: com.github.izerui.imux.session.CacheHit? = null
         while (true) {
             var wait = 1000L
             try {
@@ -442,6 +548,7 @@ internal fun CoroutineScope.watchPromptCache(
                                 state.onEstimate(estimate, snapshot.estimate, Instant.now())
                                 estimate = snapshot.estimate
                                 context = snapshot.context
+                                sessionHit = snapshot.sessionHit
                                 // 保温按钮要用的档位在这里（后台读文件时）记下，按钮在界面线程上直接取。
                                 keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest, key)
                             }
@@ -451,7 +558,7 @@ internal fun CoroutineScope.watchPromptCache(
                     val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
                     val frameAt = Instant.now()
                     val current = estimate?.withKeepalive(keepaliveWarmedAt(project, file))
-                    val frame = state.frame(key, current, fraction, frameAt, enabled, running = key in monitor.runningFlow.value)
+                    val frame = state.frame(key, current, fraction, frameAt, enabled, running = key in monitor.runningFlow.value, sessionHit = sessionHit)
                     meter(frame.meter?.withKeepaliveStatus(keepalive?.let { keepaliveStatusLineOf(it, file.tabId, running(), frameAt) }))
                     apply(frame.notice)
                     frame.flash?.let(sink::flash)

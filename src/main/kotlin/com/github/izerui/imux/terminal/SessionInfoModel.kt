@@ -60,4 +60,6 @@ internal data class InfoHeader(
     val compactable: Boolean = false,
     /** 估算的上下文缓存失效时刻；null 时不显示这一行。 */
     val cache: com.github.izerui.imux.session.PromptCacheEstimate? = null,
+    /** 整个会话（含子代理）累计的缓存命中拆分；null 时上下文条单色、不显示图例。 */
+    val sessionHit: com.github.izerui.imux.session.CacheHit? = null,
 )

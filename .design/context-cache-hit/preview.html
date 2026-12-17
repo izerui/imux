@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>上下文条：整个会话的命中缓存 / 新算 / 输出 · 静态预览 v3</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;width:1180px;padding:28px;background:#141517;color:#DFE1E5}
+h1{font-size:18px;font-weight:600;margin-bottom:6px}
+h2.sec{font-size:15px;font-weight:600;margin:30px 0 6px}
+.lead{color:#9DA0A8;margin-bottom:18px;max-width:1060px;line-height:1.7}
+.lead b{color:#DFE1E5}
+.cols{display:flex;gap:28px}.col{flex:1;min-width:0}
+.col>h3{font-size:12px;color:#868A91;font-weight:500;margin-bottom:10px}
+.card{border-radius:10px;padding:16px 18px 14px;margin-bottom:14px;border:1px solid}
+.st{font-size:12px;margin-bottom:10px}
+.mono{font-family:"JetBrains Mono",Menlo,monospace}
+.sm{font-size:12px}
+.hd{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:12px}
+.big{font-size:24px;font-weight:700;margin-right:8px;letter-spacing:-.5px}
+.tot{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.tot b{font-size:14px}
+.mut{color:var(--mut)}
+.cbtn{display:inline-flex;width:24px;height:24px;border:1px solid var(--bd);border-radius:6px;align-items:center;justify-content:center;vertical-align:middle;margin-left:6px}
+.frame{position:relative;border:1px solid;border-radius:8px;padding:9px 10px 8px;margin-top:6px}
+.row{display:flex;align-items:center;gap:10px;height:16px}.row+.row{margin-top:5px}
+.k{width:42px;font-size:11px}.v{width:64px;text-align:right;font-size:12px;display:flex;justify-content:flex-end}
+.rail{flex:1;border-radius:4px;overflow:hidden;position:relative;display:flex}.rail.thick{height:8px}.rail.thin{height:3px}
+.rail i{display:block;height:100%}
+.rail .one{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+.gate{position:absolute;top:5px;bottom:5px;border-left:1px dashed;opacity:.9}
+.gate em{position:absolute;top:-11px;left:-12px;font-style:normal;font-size:10px;padding:0 3px;border-radius:3px}
+.cl{display:inline-flex;gap:5px;align-items:center;font-size:12px}.cl b{font-weight:600}
+.legend{display:flex;flex-wrap:nowrap;white-space:nowrap;gap:4px 12px;align-items:center;margin-top:8px;font-size:12px}
+.legend+.legend{margin-top:3px}
+.sw{display:inline-block;width:10px;height:8px;border-radius:2px;margin-right:5px;vertical-align:0}
+.sw.out{background:none;border:1.5px solid currentColor;opacity:.8}
+.cap{margin-top:4px;font-size:12px}
+.new{outline:1px dashed #6E8BD9;outline-offset:3px;border-radius:4px}
+.bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:8px;border:1px solid;margin-bottom:10px}
+.tab{font-size:12px;margin-right:auto;display:flex;gap:6px;align-items:center}
+.ico{width:16px;height:16px;border-radius:3px;opacity:.55}
+.strip{position:relative;height:24px;border:1px solid;border-radius:6px;display:flex;flex-direction:column;justify-content:center;gap:3px;padding:0 7px 0 6px}
+.srow{display:flex;align-items:center;gap:6px;height:9px}
+.sv{width:34px;text-align:right;font-size:10px;font-weight:600}
+.srail{width:48px;border-radius:2px;overflow:hidden;display:flex;position:relative}
+.srail.t{height:4px}.srail.n{height:2px}
+.srail i{display:block;height:100%}
+.tip{position:relative;margin:2px 0 14px auto;width:470px;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.65;border:1px solid}
+.tip b{font-weight:600}
+.agents{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.agent{border:1px solid;border-radius:8px;padding:10px}
+.agent .nm{font-size:12px;margin-bottom:8px}
+.agent .strip{margin-bottom:6px;width:max-content}
+.qa{color:#9DA0A8;line-height:1.75;max-width:1060px}
+.qa li{margin-left:18px}.qa b{color:#DFE1E5}
+.chg{display:inline-block;font-size:11px;color:#6E8BD9;border:1px solid #6E8BD9;border-radius:4px;padding:0 5px;margin-left:6px}
+</style></head>
+<body>
+<h1>上下文条：只看整个会话（v3）</h1>
+<p class="lead">
+相比 v2 的改动：<b>不再显示「本次（最近一轮请求）」的数字，只显示整个会话的累计（含子代理）</b>。<br>
+① 条子两段的比例也改成整个会话的命中率，和下面的数字是同一件事：实色 = 整个会话里命中缓存的输入，同色浅色 = 整个会话里新算的输入。<br>
+② 颜色仍然越满越重：不到 50% 品牌色，50%～80% 橙，80% 以上红。<br>
+③ 图例只剩一行：命中缓存、新算、输出三个累计数（简写成 K / M / B，各语言统一，完整数字和「整个会话，含子代理」写在悬停提示里），加一个命中率。<br>
+④ 压缩不影响累计数，所以「刚压缩完暂无数据」这种情况没有了。<br>
+代价：缓存过期后那一次全价请求，在条子上看不出来了（下面缓存那一行会显示「已到期」）。<br>
+<span style="color:#6E8BD9">蓝色虚线框</span> 是相对现有界面新加的部分。数字为示意。
+</p>
+
+<h2 class="sec">一、会话信息弹窗（大表）</h2>
+<div class="cols" id="big"></div>
+
+<h2 class="sec">二、终端标签右上角图标组（小表）</h2>
+<p class="lead">小表只分颜色不写字；悬停上下文那一行，提示里写整个会话的累计。</p>
+<div class="cols" id="small"></div>
+
+<h2 class="sec">三、四个智能体在三档下的样子（深色主题）</h2>
+<p class="lead">每家不到 50% 用自己的品牌色，过半一律橙、过 80% 一律红。Freehand 的品牌色本身就是橙色，所以它前两档颜色接近，靠虚线位置区分。</p>
+<div class="agents" id="agents"></div>
+
+<h2 class="sec">四、几种情况怎么显示</h2>
+<ul class="qa">
+<li><b>只看整个会话</b>：条子两段、图例、悬停都是整个会话累计（主对话 + 子代理），不再有「本次」。保温请求不算。</li>
+<li><b>输出</b>：不画进条子（输出不占当前上下文），只写在图例和悬停里，空心小方块表示「不在条子上」。四家都有单独的输出数。</li>
+<li><b>子代理</b>：Claude Code 读会话目录下的子代理记录，Codex 顺着派生记录找子线程；Pi 没有内置子代理，Freehand 的调用都在同一份日志里。</li>
+<li><b>压缩</b>：不影响累计数，压缩后照常两段显示。</li>
+</ul>
+
+<script>
+const THEMES = {
+  dark:{name:'深色主题（Darcula / New UI Dark）',card:'#2B2D30',bd:'#43454A',fg:'#DFE1E5',mut:'#868A91',st:'#6F737A',frame:'#1E1F22',track:'#393B40',
+        warn:'#D6AE58',ok:'#5FB86B',err:'#E55765',gray:'#6F737A',bar:'#2B2D30',tip:'#3C3F41',tipfg:'#DFE1E5'},
+  light:{name:'浅色主题（New UI Light）',card:'#FFFFFF',bd:'#D3D5DB',fg:'#1F2023',mut:'#6C707E',st:'#8C909A',frame:'#F2F3F5',track:'#E4E6EB',
+        warn:'#C27D04',ok:'#208A3C',err:'#DB3B4B',gray:'#A8ABB2',bar:'#F7F8FA',tip:'#FFFFFF',tipfg:'#1F2023'},
+};
+const BRAND = { Claude:{light:'#C96442',dark:'#D97757'}, Codex:{light:'#0E8A6C',dark:'#10A37F'}, Pi:{light:'#5B606B',dark:'#C9CCD6'}, Freehand:{light:'#D9631E',dark:'#FF8A2A'} };
+const FADE = .45;
+function hex2(c){return [1,3,5].map(i=>parseInt(c.slice(i,i+2),16))}
+function mix(a,b,t){const x=hex2(a),y=hex2(b);return '#'+x.map((v,i)=>Math.round(v*(1-t)+y[i]*t).toString(16).padStart(2,'0')).join('')}
+function level(t, brand, f){const th=THEMES[t]; return f>=.8?th.err:f>=.5?th.warn:BRAND[brand][t]}
+function pair(t, brand, f){const c=level(t,brand,f);return [c, mix(c, THEMES[t].track, FADE)]}
+const CLOCK = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6" stroke-linecap="round"/></svg>';
+const COMPACT = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#D97757" stroke-width="1.4"><path d="M4 2.5 8 6l4-3.5M4 13.5 8 10l4 3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fmt = n => n.toLocaleString('en-US');
+const short = n => { const u=[[1e9,'B'],[1e6,'M'],[1e3,'K']].find(([v])=>n>=v); if(!u) return String(n); const x=n/u[0]; return (x>=100?Math.round(x):x>=10?x.toFixed(1):x.toFixed(2)).toString().replace(/\.?0+$/,'')+u[1]; };
+const pct = r => { const p=Math.round(r*100); return (r>0&&r<1? Math.min(99,Math.max(1,p)) : p)+'%' };
+const WINDOW = 1000000;
+const SCENES = [
+  {st:'不到 50% · 品牌色', ctx:.09, cum:.91, read:12_840_330, fresh:1_269_920, out:312_408, cache:{w:.95,lv:'ok',t:'4:45'}, cap:'缓存估计 18:32 左右到期 · 最后一次请求 + 5 分钟'},
+  {st:'过半 · 整条变橙', ctx:.63, cum:.96, read:61_204_118, fresh:2_550_172, out:421_907, cache:{w:.6,lv:'ok',t:'3:00'}, cap:'缓存估计 18:35 左右到期 · 最后一次请求 + 5 分钟'},
+  {st:'过 80% · 整条变红（建议压缩）', ctx:.86, cum:.93, read:98_331_004, fresh:7_401_293, out:588_002, cache:{w:.14,lv:'err',t:'0:42'}, cap:'缓存估计 18:28 左右到期 · 最后一次请求 + 5 分钟'},
+  {st:'会话刚开始 · 还没有用量记录（和现在一样单色，不显示图例）', ctx:.04, cum:null, cache:{w:0,lv:'gray',t:'已到期'}, cap:'按估算 18:28 左右到期，缓存可能已失效'},
+];
+function ctxRail(t, brand, f, hit, cls){
+  const th=THEMES[t], [a,b]=pair(t,brand,f), w=(f*100).toFixed(1);
+  if (hit==null) return `<div class="${cls}" style="background:${th.track}"><i class="one" style="width:${w}%;background:${a}"></i></div>`;
+  return `<div class="${cls}" style="background:${th.track}"><i style="width:${(f*hit*100).toFixed(2)}%;background:${a}"></i><i style="width:${(f*(1-hit)*100).toFixed(2)}%;background:${b};border-radius:0 4px 4px 0"></i></div>`;
+}
+function bigCard(t, s, brand='Claude'){
+  const th=THEMES[t], used=Math.round(s.ctx*WINDOW), [a,b]=pair(t,brand,s.ctx);
+  const pc=Math.round(s.ctx*100)+'%', numColor = s.ctx>=.5 ? level(t,brand,s.ctx) : th.fg;
+  const cc={ok:th.ok,err:th.err,gray:th.gray}[s.cache.lv];
+  const B = v => `<b style="color:${th.fg}" class="mono">${v}</b>`;
+  const legend = s.cum==null ? '' : `<div class="legend mut new">
+        <span title="整个会话（含子代理）：命中缓存 ${fmt(s.read)}"><span class="sw" style="background:${a}"></span>命中缓存 ${B(short(s.read))}</span>
+        <span><span class="sw" style="background:${b}"></span>新算 ${B(short(s.fresh))}</span>
+        <span><span class="sw out"></span>输出 ${B(short(s.out))}</span>
+        <span>命中率 ${B(pct(s.cum))}</span></div>`;
+  return `<div class="card" style="--mut:${th.mut};--bd:${th.bd};background:${th.card};border-color:${th.bd};color:${th.fg}">
+  <div class="st" style="color:${th.st}">${s.st}</div>
+  <div class="hd"><div><span class="big" style="color:${numColor}">${pc}</span><span class="mut">上下文 · ${fmt(used)} / ${fmt(WINDOW)}</span><span class="cbtn">${COMPACT}</span></div>
+  <div class="tot"><span class="mut sm">累计 Token</span><b>4,910,591</b></div></div>
+  <div class="frame" style="border-color:${th.bd};background:${th.frame}">
+    <div class="row"><span class="k mut">上下文</span>${ctxRail(t,brand,s.ctx,s.cum,'rail thick')}<span class="v mono" style="color:${numColor}">${pc}</span></div>
+    <div class="row"><span class="k mut">缓存</span><div class="rail thin" style="background:${th.track}">${s.cache.w?`<i class="one" style="width:${s.cache.w*100}%;background:${cc}"></i>`:''}</div>
+      <span class="v"><span class="cl" style="color:${cc}">${CLOCK}<b class="${s.cache.lv==='gray'?'':'mono'}">${s.cache.t}</b></span></span></div>
+    <i class="gate" style="left:calc(52px + (100% - 52px - 74px) * .5);border-color:${th.warn}"><em style="background:${th.frame};color:${th.warn}">50%</em></i>
+    <i class="gate" style="left:calc(52px + (100% - 52px - 74px) * .8);border-color:${th.err}"><em style="background:${th.frame};color:${th.err}">80%</em></i>
+  </div>
+  ${legend}
+  <div class="cap mut">${s.cap}</div>
+</div>`;
+}
+function strip(t, s, brand){
+  const th=THEMES[t], [a,b]=pair(t,brand,s.ctx), cc={ok:th.ok,err:th.err,gray:th.gray}[s.cache.lv];
+  const fill = s.cum==null ? `<i style="width:${s.ctx*100}%;background:${a};border-radius:2px"></i>`
+    : `<i style="width:${s.ctx*s.cum*100}%;background:${a}"></i><i style="width:${s.ctx*(1-s.cum)*100}%;background:${b};border-radius:0 2px 2px 0"></i>`;
+  const gates = `<i style="position:absolute;left:24px;top:-3px;bottom:-14px;border-left:1px dashed ${th.warn}"></i><i style="position:absolute;left:38px;top:-3px;bottom:-14px;border-left:1px dashed ${th.err}"></i>`;
+  return `<div class="strip" style="background:${th.frame};border-color:${th.bd}">
+    <div class="srow"><span class="sv mono" style="color:${level(t,brand,s.ctx)}">${Math.round(s.ctx*100)}%</span><div class="srail t" style="background:${th.track};overflow:visible">${fill}${gates}</div></div>
+    <div class="srow"><span class="sv mono" style="color:${cc}">${s.cache.t}</span><div class="srail n" style="background:${th.track}"><i style="width:${s.cache.w*100}%;background:${cc}"></i></div></div>
+  </div>`;
+}
+function toolbar(t, s, brand='Claude', withTip=false){
+  const th=THEMES[t], used=Math.round(s.ctx*WINDOW);
+  const tip = !withTip ? '' : `<div class="tip" style="background:${th.tip};color:${th.tipfg};border-color:${th.bd}">
+    上下文占用 <b>${Math.round(s.ctx*100)}%</b>（与会话信息弹窗同一口径）<br>
+    <span class="new">整个会话（含子代理）：命中缓存 <b>${fmt(s.read)}</b>（${pct(s.cum)}），新算 <b>${fmt(s.fresh)}</b>，输出 <b>${fmt(s.out)}</b></span></div>`;
+  return `<div class="bar" style="background:${th.bar};border-color:${th.bd};color:${th.fg}">
+    <span class="tab"><span class="ico" style="background:${BRAND[brand][t]};opacity:1"></span>${brand} · imux</span>
+    ${strip(t,s,brand)}
+    <span class="ico" style="background:${th.mut}"></span><span class="ico" style="background:${th.mut}"></span><span class="ico" style="background:${th.mut}"></span>
+  </div>${tip}`;
+}
+document.getElementById('big').innerHTML = ['dark','light'].map(t =>
+  `<div class="col"><h3>${THEMES[t].name}</h3>${SCENES.map(s=>bigCard(t,s)).join('')}</div>`).join('');
+document.getElementById('small').innerHTML = ['dark','light'].map(t =>
+  `<div class="col"><h3>${THEMES[t].name}</h3>${toolbar(t,SCENES[0],'Claude',true)}${SCENES.slice(1).map(s=>toolbar(t,s)).join('')}</div>`).join('');
+document.getElementById('agents').innerHTML = Object.keys(BRAND).map(n => {
+  const th=THEMES.dark;
+  return `<div class="agent" style="background:${th.card};border-color:${th.bd}"><div class="nm">${n}</div>
+    ${[.3,.62,.88].map(f=>strip('dark',{...SCENES[0],ctx:f,cum:.8},n)).join('')}
+    ${[.3,.62,.88].map(f=>`<div class="frame" style="border-color:${th.bd};background:${th.frame};margin-top:6px;padding:6px 10px"><div class="row"><span class="k" style="color:${th.mut}">上下文</span>${ctxRail('dark',n,f,.8,'rail thick')}<span class="v mono" style="color:${f>=.5?level('dark',n,f):th.fg}">${Math.round(f*100)}%</span></div></div>`).join('')}
+  </div>`;
+}).join('');
+</script>
+</body></html>
