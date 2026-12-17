@@ -20,10 +20,12 @@ import java.time.ZoneOffset
 class KeepaliveToolTest {
     private val now: Instant = Instant.parse("2026-12-16T10:00:00Z")
     private val messages: PairMessages = { key, args -> if (args.isEmpty()) key else "$key(${args.joinToString(",")})" }
+    private val claude = KeepaliveFormat.forAgent(com.github.izerui.imux.model.AgentType.CLAUDE)!!.texts
+    private val freehand = KeepaliveFormat.forAgent(com.github.izerui.imux.model.AgentType.FREEHAND)!!.texts
 
     @Test
     fun `保温中：绿色，写剩余时间，悬停写每轮结束后保温多久和截止`() {
-        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(28).plusSeconds(10)), Duration.ofMinutes(30)), now, ZoneOffset.UTC, messages)
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(28).plusSeconds(10)), Duration.ofMinutes(30)), now, claude, ZoneOffset.UTC, messages)
         assertEquals("keepalive.tool.remaining(28:10)", state.label)
         assertTrue(state.selected)
         assertEquals(NoticeTone.SUCCESS, state.tone)
@@ -32,14 +34,14 @@ class KeepaliveToolTest {
 
     @Test
     fun `保温中：一小时以上写时分秒，时长按小时写`() {
-        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), Duration.ofHours(3)), now, ZoneOffset.UTC, messages)
+        val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), Duration.ofHours(3)), now, claude, ZoneOffset.UTC, messages)
         assertEquals("keepalive.tool.remaining(2:03:04)", state.label)
         assertEquals("keepalive.status.on(keepalive.duration.hours(3),12:03)", state.description)
     }
 
     @Test
     fun `关着：只有图标，悬停写说明`() {
-        val state = keepaliveToolState(KeepaliveView.Off(stopReason = null, closedByUser = false), now, ZoneOffset.UTC, messages)
+        val state = keepaliveToolState(KeepaliveView.Off(stopReason = null, closedByUser = false), now, claude, ZoneOffset.UTC, messages)
         assertNull(state.label)
         assertFalse(state.selected)
         assertTrue(state.enabled)
@@ -50,11 +52,11 @@ class KeepaliveToolTest {
     fun `关着：悬停写上次停止的原因，或手动关过`() {
         assertEquals(
             "keepalive.status.stopped(keepalive.reason.model)",
-            keepaliveToolState(KeepaliveView.Off("model", closedByUser = false), now, ZoneOffset.UTC, messages).description,
+            keepaliveToolState(KeepaliveView.Off("model", closedByUser = false), now, claude, ZoneOffset.UTC, messages).description,
         )
         assertEquals(
             "keepalive.status.closedByUser",
-            keepaliveToolState(KeepaliveView.Off(null, closedByUser = true), now, ZoneOffset.UTC, messages).description,
+            keepaliveToolState(KeepaliveView.Off(null, closedByUser = true), now, claude, ZoneOffset.UTC, messages).description,
         )
     }
 
@@ -62,11 +64,11 @@ class KeepaliveToolTest {
     fun `关着但有保温时长：悬停写下一轮结束后开始，有停止原因时另起一行`() {
         assertEquals(
             "keepalive.status.waiting(keepalive.duration.minutes(30))",
-            keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), now, ZoneOffset.UTC, messages).description,
+            keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), now, claude, ZoneOffset.UTC, messages).description,
         )
         assertEquals(
             "keepalive.status.stopped(keepalive.reason.expired)\nkeepalive.status.waiting(keepalive.duration.hours(2))",
-            keepaliveToolState(KeepaliveView.Off("expired", false, Duration.ofHours(2)), now, ZoneOffset.UTC, messages).description,
+            keepaliveToolState(KeepaliveView.Off("expired", false, Duration.ofHours(2)), now, claude, ZoneOffset.UTC, messages).description,
         )
     }
 
@@ -76,12 +78,12 @@ class KeepaliveToolTest {
             KeepaliveView.Off(null, false, Duration.ofMinutes(30)) to "keepalive.menu.start(keepalive.duration.minutes(30))",
             KeepaliveView.Off("expired", false, Duration.ofHours(2)) to "keepalive.menu.start(keepalive.duration.hours(2))",
         )) {
-            val state = keepaliveToolState(view, now, ZoneOffset.UTC, messages)
+            val state = keepaliveToolState(view, now, claude, ZoneOffset.UTC, messages)
             assertEquals("$view", text, state.label)
             assertNull("$view", state.tone)
             assertFalse("$view", state.selected)
         }
-        assertNull("没有时长（手动关了）只有图标", keepaliveToolState(KeepaliveView.Off(null, true, null), now, ZoneOffset.UTC, messages).label)
+        assertNull("没有时长（手动关了）只有图标", keepaliveToolState(KeepaliveView.Off(null, true, null), now, claude, ZoneOffset.UTC, messages).label)
     }
 
     @Test
@@ -90,19 +92,36 @@ class KeepaliveToolTest {
             KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
             KeepaliveBlock.OtherWarmer("cache-warmer") to "keepalive.hint.otherWarmer(cache-warmer)",
             KeepaliveBlock.NotLoaded to "keepalive.hint.notLoaded",
+            KeepaliveBlock.Unsupported to "keepalive.hint.unsupported",
             KeepaliveBlock.IdleCompaction to "keepalive.hint.idleCompaction",
         )) {
-            val state = keepaliveToolState(KeepaliveView.Blocked(block, null), now, ZoneOffset.UTC, messages)
+            val state = keepaliveToolState(KeepaliveView.Blocked(block, null), now, claude, ZoneOffset.UTC, messages)
             assertFalse("$block 置灰", state.enabled)
             assertEquals("$block 写原因", text, state.description)
         }
+    }
+
+    /** 用户看到的：Claude 标签上的说明与「没加载」原因一字不变；Freehand 标签上点名 Freehand，不会说成 Claude Code 的版本问题。 */
+    @Test
+    fun `点名这家的两句按家取：Claude 仍是原来的文案，Freehand 用自己的`() {
+        val off = KeepaliveView.Off(stopReason = null, closedByUser = false)
+        val notLoaded = KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null)
+        assertEquals("keepalive.description", keepaliveToolState(off, now, claude, ZoneOffset.UTC, messages).description)
+        assertEquals("keepalive.hint.notLoaded", keepaliveToolState(notLoaded, now, claude, ZoneOffset.UTC, messages).description)
+        assertEquals("keepalive.description.freehand", keepaliveToolState(off, now, freehand, ZoneOffset.UTC, messages).description)
+        assertEquals("keepalive.hint.notLoaded.freehand", keepaliveToolState(notLoaded, now, freehand, ZoneOffset.UTC, messages).description)
+        assertEquals(
+            "接口续不了的原因各家共用",
+            "keepalive.hint.unsupported",
+            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.Unsupported, null), now, freehand, ZoneOffset.UTC, messages).description,
+        )
     }
 
     @Test
     fun `不能开：刚停止的另起一行写停止原因`() {
         assertEquals(
             "keepalive.hint.notLoaded\nkeepalive.status.stopped(keepalive.reason.failed)",
-            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, "failed"), now, ZoneOffset.UTC, messages).description,
+            keepaliveToolState(KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, "failed"), now, claude, ZoneOffset.UTC, messages).description,
         )
     }
 

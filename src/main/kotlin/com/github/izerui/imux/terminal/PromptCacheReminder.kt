@@ -477,7 +477,7 @@ private val WATCH_LOG = com.intellij.openapi.diagnostic.logger<PromptCacheWatchS
 internal fun PromptCacheEstimate.withKeepalive(warmedAt: Instant?): PromptCacheEstimate =
     if (warmedAt != null && warmedAt.isAfter(lastRequest)) copy(lastRequest = warmedAt) else this
 
-/** 这个标签的缓存最后被用到的时刻（含保温请求）；只有 Claude 标签有保温。 */
+/** 这个标签的缓存最后被用到的时刻（含保温请求）；只有支持保温的智能体的标签有。 */
 internal fun keepaliveWarmedAt(project: Project, file: AgentTerminalVirtualFile): Instant? =
     if (project.isDisposed || !file.agentType.supportsCacheKeepalive) null
     else com.github.izerui.imux.keepalive.CacheKeepaliveService.getInstance(project).last(file.tabId)

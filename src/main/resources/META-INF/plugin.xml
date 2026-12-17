@@ -42,7 +42,7 @@
         <li><b>Transfer Session</b>: continue a session in another agent (Claude Code, Codex, Pi, or Freehand), with a prompt that carries over the context</li>
         <li><b>Plain-language replies</b>: sessions report finished work in everyday words, with fewer class names and jargon, and still state what failed or is risky; can be turned off in Settings</li>
         <li><b>Context and cache meter</b>: a small two-row meter beside each session's floating buttons shows how full the context is and roughly how long the model's prompt cache will last (an estimate), so you can tell whether to keep going or start a new session</li>
-        <li><b>Session keepalive (Claude Code)</b>: a session's prompt cache is kept warm for a set time after each turn (30 minutes by default; pick another duration per session at any time), counted again from every turn, and refreshed inside Claude Code shortly before it expires without adding anything to the conversation</li>
+        <li><b>Session keepalive (Claude Code, Freehand)</b>: a session's prompt cache is kept warm for a set time after each turn (30 minutes by default; pick another duration per session at any time), counted again from every turn, and refreshed inside the CLI shortly before it expires without adding anything to the conversation (Freehand: on the Anthropic API only)</li>
       </ul>
 
       <p><b>Review and planning</b></p>

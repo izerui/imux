@@ -10,10 +10,11 @@ import org.junit.Test
  */
 class AgentCapabilitiesTest {
     @Test
-    fun `三家的缓存保温开关只对 Claude 打开`() {
+    fun `缓存保温开关只对 Claude 与 Freehand 打开`() {
         assertTrue(AgentType.CLAUDE.supportsCacheKeepalive)
         assertFalse(AgentType.CODEX.supportsCacheKeepalive)
         assertFalse(AgentType.PI.supportsCacheKeepalive)
+        assertTrue(AgentType.FREEHAND.supportsCacheKeepalive)
     }
 
     @Test

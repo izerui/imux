@@ -2,6 +2,7 @@ package com.github.izerui.imux.keepalive
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.AgentHomes
+import com.github.izerui.imux.session.freehandJournalOf
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import java.nio.file.Path
 
@@ -9,11 +10,13 @@ import java.nio.file.Path
  * 一家智能体怎么接上 imux 的会话保温。
  *
  * 保温的规则各家共用，不在这里：什么时候续、续到几点、按钮、倒计时、截止时间按轮顺延，见 KeepaliveRules.kt 与 [CacheKeepaliveService]。
- * 这里只放各家不同的四件事：启动时怎么带上续问器、怎么认出用户自己装的别的保温插件、有没有会吃掉缓存的空闲压缩、去哪找会话记录。
+ * 这里只放各家不同的五件事：启动时怎么带上续问器、怎么认出用户自己装的别的保温插件、有没有会吃掉缓存的空闲压缩、去哪找会话记录、
+ * 按钮上点名这家的两句话（[texts]）。
  *
  * 续问器（Claude 是随 `--plugin-dir` 加载的 mod）各家要做的事一样，接入新智能体时照这个约定写它自己的那一份：
  * - 经 imux 会话入口报告（复用会话工具注入的 `IMUX_SESSION_URL`、`IMUX_SESSION_TOKEN`），报文格式见 [parseKeepaliveEvent]：
  *   启动报到 `hello`、每轮结束 `turn`、定时来问 `ask`（模型正在生成时带 `busy`）、续的结果 `result`、会话结束或换掉 `ended`；
+ *   当前接口续不了时 `hello` 带 `warmable: false`（freehand 走 anthropic 以外的接口），imux 置灰写明，接口换了再报一次 `hello`；
  * - 按回复的 `wakeAt` 定时再来问；回复 `warm` 为真时重放最后一次请求续上缓存，不进对话（回复格式见 `KeepaliveReply.toJson`）。
  *
  * 新增智能体时 [forAgent] 的 `when` 逼着表态；支持的那家同时把 [AgentType.supportsCacheKeepalive] 设为真
@@ -35,14 +38,24 @@ internal interface KeepaliveFormat {
     /** 按「工程目录 + 续问器报来的会话 id」直接算出的会话记录位置；还没写出来时为 null，调用方再查会话列表。 */
     fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path?
 
+    /** 按钮上点名这家的两句话；其余文案各家共用。 */
+    val texts: KeepaliveTexts
+
     companion object {
         /** 这家的保温接法；不支持保温的返回 null。 */
         fun forAgent(agent: AgentType): KeepaliveFormat? = when (agent) {
             AgentType.CLAUDE -> ClaudeKeepalive
-            AgentType.CODEX, AgentType.PI, AgentType.FREEHAND -> null
+            AgentType.FREEHAND -> FreehandKeepalive
+            AgentType.CODEX, AgentType.PI -> null
         }
     }
 }
+
+/**
+ * 按钮上要点名这家的两句话的文案键：[description] 是说明（在哪里续、进不进对话），[notLoaded] 是续问器没报到时的原因（版本、怎么恢复）。
+ * 其余文案（剩余时间、停止原因、不能开的其他原因）各家共用。
+ */
+internal data class KeepaliveTexts(val description: String, val notLoaded: String)
 
 /** Claude Code：续问器是 imux 打包的 mod，用 `--plugin-dir` 带上；别的保温插件、空闲压缩、会话记录都按 Claude 的配置目录读。 */
 private object ClaudeKeepalive : KeepaliveFormat {
@@ -55,4 +68,30 @@ private object ClaudeKeepalive : KeepaliveFormat {
 
     override fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path? =
         claudeTranscriptOf(homes.claude, projectPath, sessionId)
+
+    override val texts = KeepaliveTexts(description = "keepalive.description", notLoaded = "keepalive.hint.notLoaded")
+}
+
+/**
+ * Freehand：续问器是注入目录里的 `imux_keepalive.py`，注入脚本本来每次都带（见 FreehandLaunchFormat）；这里只给它一个变量，
+ * 让它知道这个标签要装（后台调用不经终端、不带这个变量，就不装）。只有 anthropic 接口续得了，续法与 Claude 的 mod 相同（重放最后一次请求、只让模型回一个词），别的接口它报 `warmable: false`。
+ * freehand 没有插件体系，没有别的保温插件可认；它也没有空闲压缩（只在上下文快满时压缩）。
+ * 它自带的长命令保温照常工作，续问器把它的结果报给 imux，两边不会各续一次。
+ */
+private object FreehandKeepalive : KeepaliveFormat {
+    /** 注入脚本读到它才装续问器（`imux_keepalive.ENABLE_ENV`），读完就从环境里拿掉。 */
+    private const val ENABLE_ENV = "IMUX_FREEHAND_KEEPALIVE"
+
+    override fun otherWarmer(homes: AgentHomes, projectPath: String?): String? = null
+
+    override fun warmerLaunch(otherWarmer: String?, release: () -> Unit): TerminalLaunchContribution =
+        TerminalLaunchContribution(environment = mapOf(ENABLE_ENV to "1"), release = release)
+
+    override fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean = false
+
+    /** 会话 id 是会话文件夹名，记录在 `<FREEHAND_HOME>/sessions/<id>/log/journal.jsonl`；还没写出来为 null。 */
+    override fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path? =
+        freehandJournalOf(homes.freehand.resolve("sessions").resolve(sessionId)).takeIf { java.nio.file.Files.isRegularFile(it) }
+
+    override val texts = KeepaliveTexts(description = "keepalive.description.freehand", notLoaded = "keepalive.hint.notLoaded.freehand")
 }

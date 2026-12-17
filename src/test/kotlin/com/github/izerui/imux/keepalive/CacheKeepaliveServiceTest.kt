@@ -113,6 +113,9 @@ class CacheKeepaliveServiceTest {
     @Test
     fun `mod 的报告逐种解析，认不出的不算`() {
         assertEquals(KeepaliveEvent.Hello("s"), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s"}"""), null))
+        assertEquals("报到说接口续不了", KeepaliveEvent.Hello("s", warmable = false), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":false}"""), null))
+        assertEquals("说续得了", KeepaliveEvent.Hello("s", warmable = true), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":true}"""), null))
+        assertEquals("不是布尔值按续得了算", KeepaliveEvent.Hello("s", warmable = true), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":"no"}"""), null))
         assertEquals(KeepaliveEvent.Turn("s", Instant.ofEpochMilli(5), null), parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":5}"""), null))
         assertEquals(KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null), parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5}"""), null))
         assertEquals("正在生成", KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null, busy = true), parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5,"busy":true}"""), null))
@@ -156,6 +159,20 @@ class CacheKeepaliveServiceTest {
         assertTrue("先按位置算", direct >= 0)
         assertTrue("会话列表只作后备", monitor > direct)
         assertTrue("会话列表里只认同一家的会话", code.contains(source.compact("?.takeIf { it.agentType == agentType }")))
+    }
+
+    /** 用户看到的：同一个工程里 Freehand 标签的接口续不了，旁边 Claude 标签的保温照常能开。 */
+    @Test
+    fun `Freehand 标签报接口续不了，只置灰它自己，Claude 标签不受影响`() {
+        val service = CacheKeepaliveService { null }
+        service.launched("claude", AgentType.CLAUDE, null, t0)
+        service.launched("freehand", AgentType.FREEHAND, null, t0)
+        service.onMod("claude", event("""{"event":"hello","sessionId":"c"}"""), at(1))
+        service.onMod("claude", event("""{"event":"turn","sessionId":"c","at":${at(1).toEpochMilli()}}"""), at(2))
+        service.onMod("freehand", event("""{"event":"hello","sessionId":"f","warmable":false}"""), at(1))
+        service.onMod("freehand", event("""{"event":"turn","sessionId":"f","at":${at(1).toEpochMilli()}}"""), at(2))
+        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.Unsupported, null), service.view("freehand", running = true, now = at(3)))
+        assertEquals(KeepaliveView.Off(null, closedByUser = false), service.view("claude", running = true, now = at(3)))
     }
 
     @Test

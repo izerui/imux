@@ -5,16 +5,22 @@ import java.time.Instant
 
 /*
  * 会话保温的全部规则（docs/superpowers/specs/2026-12-16-cache-keepalive-redesign.md 第四节），纯函数，不碰平台。
- * imux 是唯一做判断的地方：每个 Claude 标签一份 [KeepaliveTab]，所有变化都经这里的函数；mod 只报告发生的事、按回复来问、
+ * imux 是唯一做判断的地方：每个支持保温的标签（Claude、Freehand）一份 [KeepaliveTab]，所有变化都经这里的函数；续问器（Claude 的 mod、
+ * Freehand 的 imux_keepalive.py）只报告发生的事、按回复来问、
  * 回复说续才续。
  */
 
-/** 一个 Claude 标签的保温状态。跟着这个标签里的 Claude Code 进程走，不存档。 */
+/** 一个标签的保温状态。跟着这个标签里的智能体进程走，不存档。 */
 internal data class KeepaliveTab(
     /** 这次启动时检测到的别的保温插件（这时 imux 没带上 mod）。 */
     val warmer: String? = null,
     /** 这次启动的 mod 报到过。 */
     val modLoaded: Boolean = false,
+    /**
+     * 续问器报到时说这个会话现在的接口续不了（freehand 走 anthropic 以外的接口）。
+     * 跟着续问器最近一次报到走；Claude 的 mod 不报这一项，始终为 false。
+     */
+    val unwarmable: Boolean = false,
     /** 当前会话 id（mod 报来的）；`/clear`、`/resume` 后换新。 */
     val sessionId: String? = null,
     /** 缓存档位（从会话记录读）。 */
@@ -41,7 +47,7 @@ internal data class KeepaliveTab(
 internal data class KeepaliveEnv(
     /** 标签里的终端在运行。 */
     val running: Boolean,
-    /** Claude Code 的空闲自动压缩开着（按工程）。 */
+    /** 这家的空闲自动压缩开着（按工程；只有 Claude Code 有，见 [KeepaliveFormat.idleCompaction]）。 */
     val idleCompaction: Boolean,
     /** 设置里的默认保温时长（会话里没选过时用它）；设置里关着为 null。 */
     val auto: Duration?,
@@ -51,8 +57,10 @@ internal data class KeepaliveEnv(
 internal sealed interface KeepaliveBlock {
     data object NotRunning : KeepaliveBlock
     data class OtherWarmer(val name: String) : KeepaliveBlock
-    /** 这次启动的 mod 没报到，而会话已经发过消息：Claude Code 低于 2.1.287，或在升级 imux 前启动。 */
+    /** 这次启动的续问器没报到，而会话已经发过消息：Claude Code 低于 2.1.287、Freehand 的写法变了，或在升级 imux 前启动。 */
     data object NotLoaded : KeepaliveBlock
+    /** 续问器报到时说当前接口续不了（见 [KeepaliveTab.unwarmable]）。 */
+    data object Unsupported : KeepaliveBlock
     data object IdleCompaction : KeepaliveBlock
     /** 没有可续的缓存：还没发过消息、已过期、刚压缩或换了模型。 */
     data object NoCache : KeepaliveBlock
@@ -62,7 +70,8 @@ internal sealed interface KeepaliveBlock {
 internal sealed interface KeepaliveEvent {
     val sessionId: String?
 
-    data class Hello(override val sessionId: String?) : KeepaliveEvent
+    /** [warmable]：当前接口续得了；Claude 的 mod 不报这一项，按续得了算。 */
+    data class Hello(override val sessionId: String?, val warmable: Boolean = true) : KeepaliveEvent
     data class Turn(override val sessionId: String?, val at: Instant, val tier: KeepaliveTier?) : KeepaliveEvent
     /** [busy]：模型正在生成，mod 只是告诉进行中请求的发出时刻，不会续。 */
     data class Ask(override val sessionId: String?, val at: Instant?, val tier: KeepaliveTier?, val busy: Boolean = false) : KeepaliveEvent
@@ -109,7 +118,8 @@ internal fun keepaliveSpan(tab: KeepaliveTab, env: KeepaliveEnv): Duration? =
     if (tab.closedByUser) null else (tab.chosen ?: env.auto)?.let { keepaliveEffectiveSpan(it, tab.tier) }
 
 /** 换会话（`/clear`、`/resume`、退出）：只留这次启动的信息。 */
-private fun KeepaliveTab.sessionReset(): KeepaliveTab = KeepaliveTab(warmer = warmer, modLoaded = modLoaded, launchedAt = launchedAt, sawRequest = sawRequest)
+private fun KeepaliveTab.sessionReset(): KeepaliveTab =
+    KeepaliveTab(warmer = warmer, modLoaded = modLoaded, unwarmable = unwarmable, launchedAt = launchedAt, sawRequest = sawRequest)
 
 /** 报来的会话 id 和记着的不一样：先清掉旧会话的状态。 */
 private fun KeepaliveTab.forSession(id: String?): KeepaliveTab = when {
@@ -124,6 +134,7 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
     tab.warmer != null -> KeepaliveBlock.OtherWarmer(tab.warmer)
     // mod 还没报到：这次启动后发过消息才说没加载（恢复的标签刚启动、插件还没来得及报到时，只说先发消息）。
     !tab.modLoaded -> if (tab.sawRequest) KeepaliveBlock.NotLoaded else KeepaliveBlock.NoCache
+    tab.unwarmable -> KeepaliveBlock.Unsupported
     tab.tier == KeepaliveTier.ONE_HOUR && env.idleCompaction -> KeepaliveBlock.IdleCompaction
     tab.tier == null || tab.last == null || !now.isBefore(tab.expiresAt()) -> KeepaliveBlock.NoCache
     else -> null
@@ -131,7 +142,8 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
 
 /** 持久的原因：mod 不用再来问。 */
 private fun KeepaliveBlock.persistent(): Boolean =
-    this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.IdleCompaction
+    this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.Unsupported ||
+        this == KeepaliveBlock.IdleCompaction
 
 /**
  * 按时间和条件收尾：到截止（闲置太久，暂停到下一轮）、没有保温时长了（设置里关掉了默认值而会话没选过，或档位变得比时长还长）、
@@ -150,7 +162,7 @@ internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant)
     }
 }
 
-/** 启动 Claude Code：状态全部重置。 */
+/** 启动智能体：状态全部重置。 */
 internal fun keepaliveLaunched(warmer: String?, now: Instant): KeepaliveTab = KeepaliveTab(warmer = warmer, launchedAt = now)
 
 /**
@@ -187,7 +199,7 @@ internal fun KeepaliveTab.disabled(): KeepaliveTab = copy(until = null, chosen =
 /** mod 报来的事。 */
 internal fun KeepaliveTab.onEvent(event: KeepaliveEvent, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val tab = when (event) {
-        is KeepaliveEvent.Hello -> forSession(event.sessionId).copy(modLoaded = true)
+        is KeepaliveEvent.Hello -> forSession(event.sessionId).copy(modLoaded = true, unwarmable = !event.warmable)
         is KeepaliveEvent.Turn -> {
             var t = forSession(event.sessionId).copy(modLoaded = true).let { if (event.tier != null) it.copy(tier = event.tier) else it }
                 .touched(event.at).copy(stopReason = null)

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 注入脚本依赖 freehand 的内部写法（被包装的几个函数），freehand 升级可能让它失效。本机装了 freehand（uv 的默认位置）时，
- * 用它自己的 Python 实际加载一遍：五项都要生效、服务列表补进来、命令过滤放行 imux 的变量、只给注入用的变量被拿掉。
+ * 用它自己的 Python 实际加载一遍：六项都要生效、服务列表补进来、命令过滤放行 imux 的变量、只给注入用的变量被拿掉。
  * 没装就跳过——这条测的是「和本机这份 freehand 对不对得上」。不启动 freehand、不调模型。
  */
 class FreehandInjectionScriptTest {
@@ -24,7 +24,7 @@ class FreehandInjectionScriptTest {
         Path.of(System.getProperty("user.home"), ".local/share/uv/tools/freehand-ai/bin/python3")
 
     @Test
-    fun `本机的 freehand 加载注入脚本后五项都生效`() {
+    fun `本机的 freehand 加载注入脚本后六项都生效`() {
         assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
         val status = tmp.newFolder("status").toPath()
         val probe = """
@@ -56,7 +56,7 @@ class FreehandInjectionScriptTest {
         val result = JsonParser.parseString(output.trim().lines().last()).asJsonObject
 
         val written = JsonParser.parseString(Files.readString(status.resolve("imux-test.json"))).asJsonObject
-        listOf("prompt", "plain", "mcp", "env", "tools").forEach { step ->
+        listOf("prompt", "plain", "mcp", "env", "tools", "skills").forEach { step ->
             assertTrue("$step 生效", written.get(step)?.asBoolean == true)
         }
         assertEquals(listOf("imux_session", "mine"), result.getAsJsonArray("servers").map { it.asString })
@@ -65,6 +65,95 @@ class FreehandInjectionScriptTest {
         assertTrue("提示语读完就从环境里拿掉", !result.get("promptLeft").asBoolean)
         assertTrue("状态目录读完就拿掉，子进程写不了", !result.get("statusDirLeft").asBoolean)
         assertTrue("不碰它的上下文压缩", !written.has("compaction"))
+    }
+
+
+    /**
+     * 第七项：freehand 个人的技能只认自己目录下的 skills。用一个临时家目录放 `~/.agents/skills`，看模型拿到的技能清单（session.skills）
+     * 与 `freehand skills` 列出的位置（session.skill_dirs）都带上它；工程里的同名技能仍覆盖全局的，freehand 自己的位置照旧在。
+     */
+    /**
+     * freehand 升级改了 skill_dirs 的参数或返回值时：参数原样转交给原函数，返回值补不进去就原样退回，找技能本身不出错。
+     * 用假的 session 模块，不依赖本机 freehand 的版本。
+     */
+    @Test
+    fun `freehand 改了找技能函数的参数或返回值时，原样转交并退回原结果`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val probe = """
+            import json, types
+            import sitecustomize as s
+            changed = types.SimpleNamespace(skill_dirs=lambda cwd, project=True, *, extra=None: ["own", extra])
+            s._wrap_skill_dirs(changed)
+            odd = object()
+            weird = types.SimpleNamespace(skill_dirs=lambda cwd: odd)
+            s._wrap_skill_dirs(weird)
+            print(json.dumps({
+                "newKeyword": [str(d) for d in changed.skill_dirs("/x", extra="added")],
+                "oddKept": weird.skill_dirs("/x") is odd,
+            }))
+        """.trimIndent()
+        val process = ProcessBuilder(python.toString(), "-c", probe).apply {
+            environment()["PYTHONPATH"] = Path.of("src/main/freehand").toAbsolutePath().toString()
+            redirectErrorStream(true)
+        }.start()
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS))
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, process.exitValue())
+        val result = JsonParser.parseString(output.trim().lines().last()).asJsonObject
+        val dirs = result.getAsJsonArray("newKeyword").map { it.asString }
+        assertEquals("新加的参数照样传到原函数，全局技能仍补在最前", listOf("own", "added"), dirs.drop(1))
+        assertTrue("全局技能补在最前", dirs.first().endsWith(".agents/skills"))
+        assertTrue("返回值补不进去时原样退回", result.get("oddKept").asBoolean)
+    }
+
+    @Test
+    fun `家目录的 agents 技能进技能清单，工程里的同名技能照旧优先`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val home = tmp.newFolder("home").toPath()
+        val project = tmp.newFolder("project").toPath()
+        fun skill(root: Path, name: String, description: String) {
+            val dir = Files.createDirectories(root.resolve(name))
+            Files.writeString(dir.resolve("SKILL.md"), "---\nname: $name\ndescription: $description\n---\n")
+        }
+        skill(home.resolve(".agents/skills"), "global-only", "from home")
+        skill(home.resolve(".agents/skills"), "shared", "from home")
+        skill(project.resolve(".agents/skills"), "shared", "from project")
+        val status = tmp.newFolder("status").toPath()
+        val probe = """
+            import json
+            from pathlib import Path
+            from freehand import session
+            from freehand.runtime import auth
+            cwd = Path(${'"'}${project}${'"'})
+            print(json.dumps({
+                "skills": {s["name"]: s["description"] for s in session.skills(cwd, True)},
+                "dirs": [str(d) for d in session.skill_dirs(cwd, True)],
+                "own": str(auth.home() / "skills"),
+            }))
+        """.trimIndent()
+        val process = ProcessBuilder(python.toString(), "-c", probe).apply {
+            environment().apply {
+                put("PYTHONPATH", Path.of("src/main/freehand").toAbsolutePath().toString())
+                put("HOME", home.toString())
+                put("FREEHAND_HOME", home.resolve(".freehand").toString())
+                put("IMUX_TAB", "imux-test")
+                put("IMUX_FREEHAND_STATUS_DIR", status.toString())
+            }
+            redirectErrorStream(true)
+        }.start()
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS))
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, process.exitValue())
+        val result = JsonParser.parseString(output.trim().lines().last()).asJsonObject
+        val skills = result.getAsJsonObject("skills")
+        val dirs = result.getAsJsonArray("dirs").map { it.asString }
+
+        assertEquals("只在家目录的技能出现在清单里", "from home", skills.get("global-only")?.asString)
+        assertEquals("同名时工程里的覆盖家目录的", "from project", skills.get("shared")?.asString)
+        assertEquals("家目录的位置排在最前", home.resolve(".agents/skills").toString(), dirs.first())
+        assertTrue("freehand 自己的位置照旧在", result.get("own").asString in dirs)
+        val written = JsonParser.parseString(Files.readString(status.resolve("imux-test.json"))).asJsonObject
+        assertTrue("这一项记为生效", written.get("skills")?.asBoolean == true)
     }
 
     /**

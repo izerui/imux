@@ -26,6 +26,30 @@ class CacheKeepaliveLaunchContributorTest {
         assertTrue("不支持保温的智能体先返回", early >= 0 && early < prepare.indexOf("launched("))
     }
 
+    /** 用户看到的：Freehand 标签启动时续问器被要求装上；Claude 才有的插件目录不会被塞进 Freehand 的启动命令。 */
+    @Test
+    fun `Freehand 会话启动时只带一个让注入脚本装续问器的变量，不带 Claude 的插件目录`() {
+        val format = KeepaliveFormat.forAgent(AgentType.FREEHAND)!!
+        val launch = format.warmerLaunch(otherWarmer = null) {}
+        assertEquals(mapOf("IMUX_FREEHAND_KEEPALIVE" to "1"), launch.environment)
+        assertTrue(launch.claudePluginDirs.isEmpty())
+        val homes = com.github.izerui.imux.session.AgentHomes.defaults(java.nio.file.Files.createTempDirectory("home"))
+        assertNull("freehand 没有插件体系，没有别的保温插件", format.otherWarmer(homes, "/p"))
+        assertTrue("freehand 没有空闲压缩", !format.idleCompaction(homes, "/p"))
+    }
+
+    @Test
+    fun `Freehand 的会话记录按会话文件夹名直接算出，还没写出来为 null`() {
+        val home = java.nio.file.Files.createTempDirectory("freehand-home")
+        val homes = com.github.izerui.imux.session.AgentHomes.defaults(home).copy(freehand = home)
+        val format = KeepaliveFormat.forAgent(AgentType.FREEHAND)!!
+        assertNull(format.transcriptOf(homes, "/p", "20261217-1"))
+        val journal = home.resolve("sessions/20261217-1/log/journal.jsonl")
+        java.nio.file.Files.createDirectories(journal.parent)
+        java.nio.file.Files.writeString(journal, "")
+        assertEquals(journal, format.transcriptOf(homes, "/p", "20261217-1"))
+    }
+
     @Test
     fun `检测到别的保温插件时不加 mod`() {
         assertEquals(emptyList<Path>(), keepaliveModDirs(mod, otherWarmer = "cache-warmer"))

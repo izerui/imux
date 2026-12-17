@@ -139,6 +139,34 @@ class KeepaliveRulesTest {
         assertTrue(KeepaliveTab().onEvent(KeepaliveEvent.Hello("s"), env, t0).modLoaded)
     }
 
+    // ---- 续问器说当前接口续不了（Freehand 走 anthropic 以外的接口）
+
+    @Test
+    fun `报到时说接口续不了：不能开、写接口不支持，也不再来问；Claude 的 mod 不报这一项时照常能开`() {
+        val unwarmable = ready.onEvent(KeepaliveEvent.Hello("s", warmable = false), env, at(1))
+        assertEquals(KeepaliveBlock.Unsupported, keepaliveBlock(unwarmable, env, at(10)))
+        assertEquals("按钮置灰写原因", KeepaliveView.Blocked(KeepaliveBlock.Unsupported, null), keepaliveView(unwarmable, env, at(10)))
+        assertEquals("不再来问", KeepaliveReply(null, false), keepaliveReply(unwarmable, env, at(100), asking = true))
+        assertEquals("选时长不生效", unwarmable, unwarmable.enabled(Duration.ofMinutes(30), env, at(10)))
+        val claude = ready.onEvent(KeepaliveEvent.Hello("s"), env, at(1))
+        assertNull("不带这一项按续得了算", keepaliveBlock(claude, env, at(10)))
+    }
+
+    @Test
+    fun `换回续得了的接口再报到：又能开；清空、切换会话不丢这一项`() {
+        val unwarmable = ready.onEvent(KeepaliveEvent.Hello("s", warmable = false), env, at(1))
+        assertNull("再报到说续得了", keepaliveBlock(unwarmable.onEvent(KeepaliveEvent.Hello("s", warmable = true), env, at(2)), env, at(10)))
+        val switched = unwarmable.onEvent(KeepaliveEvent.Ended("s", "resume"), env, at(2))
+        assertTrue("会话换了，接口没换", switched.unwarmable)
+        assertTrue("换模型（同一接口）也不丢", unwarmable.onEvent(KeepaliveEvent.Ended("s", "model"), env, at(2)).unwarmable)
+    }
+
+    @Test
+    fun `保温中报到说接口续不了：立即关掉`() {
+        val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
+        assertNull(on.onEvent(KeepaliveEvent.Hello("s", warmable = false), env, at(20)).until)
+    }
+
     @Test
     fun `用户选时长：保温中，截止为现在加时长，成为这个会话的时长，清掉停止原因和手动关过`() {
         val tab = ready.copy(stopReason = "failed", closedByUser = true).enabled(Duration.ofMinutes(30), env, at(10))

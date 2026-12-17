@@ -1,7 +1,9 @@
 """imux 给 freehand 的启动注入（只对 imux 开的标签生效，不写 freehand 的任何配置文件）。
 
-imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改五处，每处单独 try，
-失败只少这一项、freehand 照常运行：
+imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改七处，每处单独 try，
+失败只少这一项、freehand 照常运行。包装 freehand 的函数一律经过同目录 imux_wrap.around：装的时候签名对不上就不装；
+用的时候参数原样交给原函数，imux 加的部分出错只跳过这部分、交回原结果，并把这一项改记为没生效（保温那项在 imux_keepalive.py，
+同样经过它）：
 1. 提示语：Agent.load_prompt 读完会话的系统提示后，接上 imux 的提示语（IMUX_FREEHAND_PROMPT）；
 2. 普通显示模式：Interactive 没传 console 时给它一个普通 Console，走它自带的非全屏分支（不切备用画面、不抢鼠标）；
 3. 工具服务：mcp.servers 在它从全局配置读出的结果上补进 imux 这个标签的服务（IMUX_FREEHAND_MCP）；告诉模型的调用命令
@@ -12,6 +14,10 @@ imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动�
    等价的 bash 命令（本目录的 freehand.sh 跑 `mcp call`），于是显示、取消、超时、输出记录都照 freehand 的 bash 走，会话记录里
    仍是原来的工具名；命令照 freehand 教模型的 `… mcp call <服务> <工具>` 写，imux 统计工具调用时认得出。
    工具清单在第一次要工具列表时取（每个服务最多等几秒），取不到的服务不补，模型照旧在 bash 里用命令调。
+6. 会话保温：imux 启动标签时带了 IMUX_FREEHAND_KEEPALIVE=1（保温接法给的）才装，挂上同目录 imux_keepalive.py 的续问器
+   （与 Claude 的 mod 同一套报文，只有 anthropic 接口续得了）。没要求的（后台调用、模型调工具的子进程）不装，也不记这一项。
+7. 全局技能：session.skill_dirs 在最前面补上 `~/.agents/skills`（freehand 个人的技能只认自己目录下的 skills），
+   freehand 自己的、工程里的同名技能照旧优先。
 
 不碰它的上下文压缩：它的开关默认关，但关着时上下文快满也会自动压缩（与 Pi 同一套，开关只在另设更早的阈值时才起作用），
 与另外三家一样交给它自己。
@@ -28,6 +34,10 @@ import sys
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 _STATUS = {}
+try:
+    import imux_wrap as _imux_wrap      # 同目录：所有包装都经过它（出了问题照 freehand 原样走）
+except Exception:
+    _imux_wrap = None                   # 取不到时每一项装的时候就失败，记为没生效，freehand 一处不动
 
 
 def _mark(name, ok):
@@ -54,6 +64,12 @@ _PROMPT = os.environ.pop("IMUX_FREEHAND_PROMPT", None)
 # MCP 服务——它们继承了带本目录的 PYTHONPATH，也会加载本文件）都看不到，不会把主进程记下的结果盖掉
 _STATUS_DIR = os.environ.pop("IMUX_FREEHAND_STATUS_DIR", None)
 _ORIGINAL_PYTHONPATH = os.environ.pop("IMUX_FREEHAND_ORIGINAL_PYTHONPATH", None)
+# 要不要装保温，读完就拿掉：模型执行的命令、调工具的子进程看不到，不会再装一次
+try:
+    import imux_keepalive as _keepalive
+    _KEEPALIVE = _keepalive.requested() and not _MCP_CHILD
+except Exception:
+    _keepalive, _KEEPALIVE = None, os.environ.pop("IMUX_FREEHAND_KEEPALIVE", None) == "1" and not _MCP_CHILD
 
 # 用户原来的 PYTHONPATH：启动命令只放了本目录，原来的条目补到 sys.path 末尾；子进程（模型执行的命令）还给它原来的值
 if _ORIGINAL_PYTHONPATH:
@@ -67,32 +83,43 @@ if not _MCP_CHILD:
         os.environ.pop("PYTHONPATH", None)
 
 
+def _lost(step):
+    """用的时候 imux 加的部分出错了（freehand 改了写法）：这一项改记为没生效，会话信息里显示出来（只写一次）。
+    给 imux_wrap.around 的 failed 用；freehand 自己照原样继续。"""
+    def failed(where=None, error=None):
+        if _STATUS.get(step) is not False:
+            _mark(step, False)
+            _write_status()
+    return failed
+
+
+def _around(original, step, **hooks):
+    """所有包装都走 imux_wrap.around：装不上当场抛出（这一项没生效、原函数不动），用的时候出错退回 freehand 原样。"""
+    return _imux_wrap.around(original, failed=_lost(step), **hooks)
+
+
 def _wrap_prompt():
     from freehand.runtime import agent
 
-    original = agent.Agent.load_prompt
-
-    def load_prompt(self, *args, **kwargs):
-        result = original(self, *args, **kwargs)
+    def after(result, args, ctx):
+        self = args["self"]
         if _PROMPT and isinstance(getattr(self, "prompt", None), str):
             self.prompt = self.prompt.rstrip("\n") + "\n\n" + _PROMPT + "\n"
         return result
 
-    agent.Agent.load_prompt = load_prompt
+    agent.Agent.load_prompt = _around(agent.Agent.load_prompt, "prompt", needs=("self",), after=after)
 
 
 def _wrap_plain_console():
     from freehand import ui
     from rich.console import Console
 
-    original = ui.Interactive.__init__
+    def before(args, ctx):
+        if args["console"] is None:
+            args["console"] = Console()
 
-    def __init__(self, *args, **kwargs):
-        if kwargs.get("console") is None:
-            kwargs["console"] = Console()
-        original(self, *args, **kwargs)
-
-    ui.Interactive.__init__ = __init__
+    # 它要是不再收 console 这个参数，装的时候就查出来、这一项不装，不会让界面起不来
+    ui.Interactive.__init__ = _around(ui.Interactive.__init__, "plain", needs=("console",), before=before)
 
 
 def _wrap_mcp():
@@ -101,34 +128,55 @@ def _wrap_mcp():
     extra = json.loads(os.environ.get("IMUX_FREEHAND_MCP") or "{}")
     if not isinstance(extra, dict):
         raise ValueError("IMUX_FREEHAND_MCP is not an object")
-    original = mcp.servers
 
-    def servers(settings):
-        found = dict(original(settings))
+    def servers(found, args, ctx):
+        found = dict(found)
         # imux 这个标签的服务以 imux 的为准（端口、通行证是这个标签的），用户自己配的同名服务这次不用；
         # imux_direct 只给本脚本看，不交给 freehand
         found.update({str(k): {kk: vv for kk, vv in v.items() if kk != _DIRECT_KEY}
                       for k, v in extra.items() if isinstance(v, dict)})
         return found
 
-    mcp.servers = servers
     command = "env PYTHONPATH={} {} -m freehand".format(shlex.quote(_DIR), shlex.quote(sys.executable))
-    session.own_command = lambda: command
+    # 两处都先查好再换，免得换了一半
+    wrapped_servers = _around(mcp.servers, "mcp", after=servers)
+    wrapped_command = _around(session.own_command, "mcp", after=lambda result, args, ctx: command)
+    mcp.servers = wrapped_servers
+    session.own_command = wrapped_command
 
 
 def _wrap_env_filter():
     from freehand.runtime import shellenv
 
-    original = shellenv.filter_env
-
-    def filter_env(env, env_policy=None):
-        out = original(env, env_policy)
-        for key, value in env.items():
+    def after(out, args, ctx):
+        out = dict(out)
+        for key, value in args["env"].items():
             if key.startswith("IMUX_"):
                 out[key] = value
         return out
 
-    shellenv.filter_env = filter_env
+    shellenv.filter_env = _around(shellenv.filter_env, "env", needs=("env",), after=after)
+
+
+def _wrap_skill_dirs(session=None):
+    """
+    全局技能：freehand 个人的技能只认 `<FREEHAND_HOME>/skills`，用户家目录下通用的 `~/.agents/skills`（Agent Skills 约定的位置，
+    Codex、Pi 也读）它不看，只在工程里看 `.agents/skills`。这里把 `~/.agents/skills` 排在最前面：freehand 同名技能后者覆盖前者，
+    于是 freehand 自己的、工程里的照旧优先。`freehand skills` 列出的位置、模型看到的技能清单都走 skill_dirs，一处改全都跟上。
+    *session* 是 freehand 的这个模块，测试换成假的。
+    """
+    from pathlib import Path
+    if session is None:
+        from freehand import session
+
+    def after(found, args, ctx):
+        dirs = list(found)
+        shared = Path.home() / ".agents" / "skills"
+        if shared not in dirs:
+            dirs.insert(0, shared)
+        return dirs
+
+    session.skill_dirs = _around(session.skill_dirs, "skills", after=after)
 
 
 def _imux_servers():
@@ -210,11 +258,7 @@ def _as_bash(call):
     return out
 
 
-def _not_in_effect():
-    """直接列出这一项这次没能生效：会话信息里显示出来（只写一次）。"""
-    if _STATUS.get("tools") is not False:
-        _mark("tools", False)
-        _write_status()
+_not_in_effect = _lost("tools")     # 直接列出这一项这次没能生效（服务没连上、接管不了调用）
 
 
 def _wrap_listed_tools(agent=None, providers=None):
@@ -242,52 +286,63 @@ def _wrap_listed_tools(agent=None, providers=None):
     if not digests:
         raise TypeError("no provider digest to wrap")
 
-    for cls in digests:
-        def digest(self, *args, _original=cls.__dict__["digest"], **kwargs):
-            result = _original(self, *args, **kwargs)
-            try:
-                items, calls, reply = result
-                return items, [_as_bash(c) for c in calls], reply
-            except Exception:
-                _not_in_effect()        # 返回的样子变了：换不了，调用走下面的兜底
-                return result
+    def digest(result, args, ctx):
+        # 返回的样子变了就换不了：around 交回原结果并记为没生效，调用走下面的兜底
+        items, calls, reply = result
+        return items, [_as_bash(c) for c in calls], reply
 
-        cls.digest = digest
-
-    def invalid_arguments(name, args, *rest, **kwargs):
+    def invalid_arguments(problem, args, ctx):
         """兜底：列出的工具调用没被换成 bash（freehand 改了写法）时，它会落到「unknown tool」。在那之前给模型一条能用的命令。"""
-        problem = original_check(name, args, *rest, **kwargs)
+        name = next(iter(args.values()), None)          # 第一个参数是工具名
         target = _TARGETS.get(name) if isinstance(name, str) else None
         if problem or target is None:
             return problem
         _not_in_effect()
+        given = list(args.values())[1] if len(args) > 1 else {}
         return ("{}: this tool could not be called directly this time; nothing was run. Run it from bash instead: "
                 "sh \"$IMUX_FREEHAND_CLI\" mcp call {} {} {}").format(
             name, shlex.quote(target[0]), shlex.quote(target[1]),
-            shlex.quote(json.dumps(args if isinstance(args, dict) else {}, ensure_ascii=False)))
+            shlex.quote(json.dumps(given if isinstance(given, dict) else {}, ensure_ascii=False)))
 
-    agent.invalid_arguments = invalid_arguments
+    def tools(base, args, ctx):
+        return list(base) + _listed_tools()
 
-    def tools(self):
-        base = original_tools.fget(self)
-        try:
-            return list(base) + _listed_tools()
-        except Exception:
-            _not_in_effect()
-            return base
-
+    # 全部先包好（签名查不过就在这里抛出、一处不换），再一起换上
+    wrapped_digests = {cls: _around(cls.__dict__["digest"], "tools", after=digest) for cls in digests}
+    wrapped_check = _around(original_check, "tools", after=invalid_arguments)
+    wrapped_tools = property(_around(original_tools.fget, "tools", after=tools))
+    for cls, wrapped in wrapped_digests.items():
+        cls.digest = wrapped
+    agent.invalid_arguments = wrapped_check
     os.environ["IMUX_FREEHAND_CLI"] = cli
     os.environ["IMUX_FREEHAND_PYTHON"] = sys.executable
-    agent.Agent.tools = property(tools)
+    agent.Agent.tools = wrapped_tools
 
 
 for _name, _step in (("prompt", _wrap_prompt), ("plain", _wrap_plain_console), ("mcp", _wrap_mcp),
-                     ("env", _wrap_env_filter), ("tools", _wrap_listed_tools)):
+                     ("env", _wrap_env_filter), ("tools", _wrap_listed_tools), ("skills", _wrap_skill_dirs)):
     try:
         _step()
         _mark(_name, True)
     except Exception:
         _mark(_name, False)
+
+
+def _install_keepalive():
+    if _keepalive is None:
+        raise ImportError("imux_keepalive")
+    from freehand import ui
+    from freehand.runtime import agent, providers
+
+    _keepalive.install(agent, providers, ui, failed=_lost("keepalive"))
+
+
+if _KEEPALIVE:
+    try:
+        _install_keepalive()
+        _mark("keepalive", True)
+    except Exception:
+        _mark("keepalive", False)
 
 
 def _write_status():

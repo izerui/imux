@@ -125,7 +125,8 @@ internal fun parseKeepaliveEvent(json: JsonObject, tier: KeepaliveTier?): Keepal
     fun time(key: String) = json.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.let(Instant::ofEpochMilli)
     val sessionId = text("sessionId")?.takeIf(String::isNotBlank)
     return when (text("event")) {
-        "hello" -> KeepaliveEvent.Hello(sessionId)
+        // warmable 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
+        "hello" -> KeepaliveEvent.Hello(sessionId, warmable = json.get("warmable")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true)
         "turn" -> time("at")?.let { KeepaliveEvent.Turn(sessionId, it, tier) }
         "ask" -> KeepaliveEvent.Ask(sessionId, time("at"), tier, busy = json.get("busy")?.takeIf { it.isJsonPrimitive }?.asBoolean == true)
         "result" -> {

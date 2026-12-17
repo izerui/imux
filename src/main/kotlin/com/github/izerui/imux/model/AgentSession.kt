@@ -41,7 +41,7 @@ enum class AgentType(
     val needsImeCompositionOverlay: Boolean = false,
     // 以下能力开关故意不给默认值：新增智能体时编译器逼着它对每一项表态，
     // 不会悄悄落进某一家的分支。上层代码看开关，不写「是不是某一家」。
-    /** imux 的会话保温（按钮、mod、倒计时续期）。现在只有 Claude。 */
+    /** imux 的会话保温（按钮、续问器、倒计时续期）。现在 Claude、Freehand（只在 anthropic 接口上续得了，别的接口按钮置灰写明）。 */
     val supportsCacheKeepalive: Boolean,
     /** 有能从手机作答的审查菜单（Codex 的 `/review`）。现在只有 Codex。 */
     val hasReviewMenu: Boolean,
@@ -160,7 +160,8 @@ enum class AgentType(
         "Microsoft",
         // 输入行在普通显示模式下也随输出重绘，与 Codex、Pi 一样画在覆盖层上（用户在 imux 标签里实测中文输入正常）
         needsImeCompositionOverlay = true,
-        supportsCacheKeepalive = false,
+        // 只有 anthropic 接口续得了（它给请求打缓存标记）；别的接口续问器报 warmable=false，按钮置灰写明
+        supportsCacheKeepalive = true,
         hasReviewMenu = false,
         answersPermissionsFromPhone = false,
         hooksViaSettings = false,

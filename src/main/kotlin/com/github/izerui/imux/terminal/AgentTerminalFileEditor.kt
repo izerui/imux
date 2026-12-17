@@ -5,6 +5,7 @@ import com.github.izerui.imux.clarification.ClarificationService
 import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.keepalive.CacheKeepaliveService
+import com.github.izerui.imux.keepalive.KeepaliveFormat
 import com.github.izerui.imux.keepalive.KeepaliveTool
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
@@ -131,6 +132,9 @@ class AgentTerminalFileEditor(
     // 底部语音听写条单独一层，行高与顶部提示条相同
     private val voiceNoticeOverlay = TerminalNoticeOverlay(this, onChanged = { onNoticesChanged() })
     private val pairNotices = noticeOverlay.sink(NoticeSource.PAIR)
+    // 启动注入有哪一项不能用了：顶部挂一条提示（没有启动注入的智能体什么也不挂）
+    @Suppress("unused")
+    private val injectionNotice = InjectionNotice(project, virtualFile, noticeOverlay.sink(NoticeSource.INJECTION), this)
 
     /** 点到轨迹卡片之外（终端正文、滚动条、叠加控件、提示条）就收起面板。 */
     private val trailOutsideClicks by lazy { TrailOutsideClicks { trailOverlay.collapse() } }
@@ -409,13 +413,15 @@ class AgentTerminalFileEditor(
             }
         }
         this.hoverShortcut = hoverShortcut
-        // 会话保温按钮：只有 Claude 标签有（Pi 用自带保温，Codex 不支持），功能按钮里的第一个，一直显示。
-        // 保温按标签记，跟着这个标签里的 Claude Code 进程走；规则见 keepalive/KeepaliveRules.kt。
+        // 会话保温按钮：支持保温的智能体的标签有（Claude、Freehand；Pi 用自带保温，Codex 不支持），功能按钮里的第一个，一直显示。
+        // 保温按标签记，跟着这个标签里的智能体进程走；规则见 keepalive/KeepaliveRules.kt，各家点名的文案见 KeepaliveFormat.texts。
         val keepalive = CacheKeepaliveService.getInstance(project)
         fun running() = virtualFile.terminalView.sessionState.value is com.intellij.terminal.frontend.view.TerminalViewSessionState.Running
+        val keepaliveTexts = KeepaliveFormat.forAgent(virtualFile.agentType)?.texts
         val keepaliveButton =
-            if (virtualFile.agentType.supportsCacheKeepalive) ToolPill(
+            if (virtualFile.agentType.supportsCacheKeepalive && keepaliveTexts != null) ToolPill(
                 KeepaliveTool(
+                    texts = keepaliveTexts,
                     view = { keepalive.view(virtualFile.tabId, running()) },
                     tier = { keepalive.tier(virtualFile.tabId) },
                     enable = { duration -> keepalive.enable(virtualFile.tabId, duration, running()) },

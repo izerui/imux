@@ -47,8 +47,17 @@ internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List
     return if (current != null) choices + KeepaliveMenuItem.Off else choices
 }
 
-/** 按钮此刻的样子（方案第 4.1 节）：保温中（缓存有效）绿色写剩余时间；选了时长而缓存暂时不能续时写时长、不着色；没有时长只有图标；不能开置灰写原因。 */
-internal fun keepaliveToolState(view: KeepaliveView, now: Instant, zone: ZoneId = ZoneId.systemDefault(), message: PairMessages = pluginMessages): ToolState {
+/**
+ * 按钮此刻的样子（方案第 4.1 节）：保温中（缓存有效）绿色写剩余时间；选了时长而缓存暂时不能续时写时长、不着色；没有时长只有图标；不能开置灰写原因。
+ * [texts] 是这家点名的两句（说明、续问器没报到），见 [KeepaliveFormat.texts]。
+ */
+internal fun keepaliveToolState(
+    view: KeepaliveView,
+    now: Instant,
+    texts: KeepaliveTexts,
+    zone: ZoneId = ZoneId.systemDefault(),
+    message: PairMessages = pluginMessages,
+): ToolState {
     val title = message("keepalive.tool.title", emptyList())
     return when (view) {
         is KeepaliveView.On -> ToolState(
@@ -60,7 +69,7 @@ internal fun keepaliveToolState(view: KeepaliveView, now: Instant, zone: ZoneId 
             selected = true,
         )
         is KeepaliveView.Blocked -> {
-            val (key, args) = hintKey(view.block)
+            val (key, args) = hintKey(view.block, texts)
             val stopped = view.stopReason?.let { stoppedLine(it, message) }
             ToolState(AllIcons.General.RefreshAuto, title, listOfNotNull(message(key, args), stopped).joinToString("\n"), enabled = false)
         }
@@ -68,16 +77,17 @@ internal fun keepaliveToolState(view: KeepaliveView, now: Instant, zone: ZoneId 
         is KeepaliveView.Off -> ToolState(
             AllIcons.General.RefreshAuto,
             title,
-            keepaliveStatusLine(view, zone, message) ?: message("keepalive.description", emptyList()),
+            keepaliveStatusLine(view, zone, message) ?: message(texts.description, emptyList()),
             label = view.resumeSpan?.let { message("keepalive.menu.start", listOf(spanText(it, message))) },
         )
     }
 }
 
-private fun hintKey(block: KeepaliveBlock): Pair<String, List<Any>> = when (block) {
+private fun hintKey(block: KeepaliveBlock, texts: KeepaliveTexts): Pair<String, List<Any>> = when (block) {
     KeepaliveBlock.NotRunning -> "keepalive.hint.notRunning" to emptyList()
     is KeepaliveBlock.OtherWarmer -> "keepalive.hint.otherWarmer" to listOf(block.name)
-    KeepaliveBlock.NotLoaded -> "keepalive.hint.notLoaded" to emptyList()
+    KeepaliveBlock.NotLoaded -> texts.notLoaded to emptyList()
+    KeepaliveBlock.Unsupported -> "keepalive.hint.unsupported" to emptyList()
     KeepaliveBlock.IdleCompaction -> "keepalive.hint.idleCompaction" to emptyList()
     KeepaliveBlock.NoCache -> "keepalive.hint.noCache" to emptyList()
 }
@@ -151,21 +161,23 @@ internal fun keepaliveMenuActions(items: List<KeepaliveMenuItem>, enable: (Durat
 }
 
 /**
- * 图标组里的保温按钮（只有 Claude 标签有）。[view]、[tier] 由编辑器每次刷新时现取（按标签 id）；选了时长调 [enable]，关闭调 [disable]。
+ * 图标组里的保温按钮（支持保温的智能体的标签有）。[view]、[tier] 由编辑器每次刷新时现取（按标签 id）；选了时长调 [enable]，关闭调 [disable]；
+ * [texts] 是这家点名的两句（见 [KeepaliveFormat.texts]）。
  */
 internal class KeepaliveTool(
+    private val texts: KeepaliveTexts,
     private val view: () -> KeepaliveView,
     private val tier: () -> KeepaliveTier?,
     private val enable: (Duration) -> Unit,
     private val disable: () -> Unit,
 ) : SessionTool {
-    override fun state(): ToolState = keepaliveToolState(view(), Instant.now())
+    override fun state(): ToolState = keepaliveToolState(view(), Instant.now(), texts)
 
     override fun perform(anchor: JComponent) {
         val items = keepaliveMenuItems(view(), tier())
         if (items.isEmpty()) return
         val group = DefaultActionGroup()
-        group.add(Separator.create(ImuxBundle.message("keepalive.description")))
+        group.add(Separator.create(ImuxBundle.message(texts.description)))
         group.addAll(keepaliveMenuActions(items, enable, disable))
         JBPopupFactory.getInstance()
             .createActionGroupPopup(null, group, DataManager.getInstance().getDataContext(anchor), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, false)
