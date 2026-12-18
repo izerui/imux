@@ -305,12 +305,13 @@ class AgentCommandTest {
 
     @Test
     fun `插件目录拼成 plugin-dir 参数，POSIX 与 PowerShell 引号各自正确`() {
-        // 路径里有空格、中文和单引号：两种方言的转义写法不同，期望值手写，不用被测函数自己算。
+        // 分隔符由宿主系统决定，单引号的转义由 shell 决定，分别手写两种转义。
         val mod = Path.of("/tmp/it's 插件 目录/imux-cache-keepalive")
+        val sep = mod.fileSystem.separator
         val posix = launchCommand("/bin/zsh", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last()
-        assertTrue(posix, posix.contains("""--plugin-dir '/tmp/it'\''s 插件 目录/imux-cache-keepalive'"""))
+        assertTrue(posix, posix.contains("""--plugin-dir '${sep}tmp${sep}it'\''s 插件 目录${sep}imux-cache-keepalive'"""))
         val powershell = launchCommand("powershell.exe", AgentType.CLAUDE, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, null, claudePluginDirs = listOf(mod)).last()
-        assertTrue(powershell, powershell.contains("""--plugin-dir '/tmp/it''s 插件 目录/imux-cache-keepalive'"""))
+        assertTrue(powershell, powershell.contains("""--plugin-dir '${sep}tmp${sep}it''s 插件 目录${sep}imux-cache-keepalive'"""))
     }
 
     @Test

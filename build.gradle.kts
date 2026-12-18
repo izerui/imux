@@ -65,7 +65,18 @@ dependencies {
         // 但 JetBrains OS Integration 会因 bundled daemon 缺失连续重试并报 SEVERE。
         // imux 必需的只有 Platform 与捆绑 Terminal；Java 只是可选依赖（见下），不需要数据库、Spring 等
         // Ultimate 专属插件。使用 Community 发行版可避免依赖报告展开整套 IU 插件及其可选缺失模块。
-        intellijIdea("262.10315.19")
+        // 优先复用 .verify 中相同构建号的完整 IDE；没有本地副本的环境（如 CI）仍下载安装包。
+        val platformBuild = "262.10315.19"
+        val localIde = layout.projectDirectory.dir(".verify/ides/IU-$platformBuild").asFile
+        if (localIde.isDirectory) {
+            val buildFile = listOf("Resources/build.txt", "build.txt").map(localIde::resolve).firstOrNull { it.isFile }
+            check(buildFile?.readText()?.trim() == "IU-$platformBuild") {
+                "$localIde 不是 IU-$platformBuild，请换成对应版本或移走该目录后重试。"
+            }
+            local(localIde)
+        } else {
+            intellijIdea(platformBuild)
+        }
         bundledPlugin("org.jetbrains.plugins.terminal")
         // 会话报告内嵌显示用 JCEF；2026.2 起它是可被禁用的内置插件，plugin.xml 里为可选依赖
         bundledPlugin("com.intellij.modules.jcef")
