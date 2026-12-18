@@ -667,7 +667,7 @@ private object FreehandCacheRecordFormat : CacheRecordFormat {
         return TokenCounts(((row.long("input_tokens") ?: 0) - cached - written).coerceAtLeast(0), row.long("output_tokens") ?: 0, written, cached)
     }
 
-    override val lineMarkers: List<String> = listOf("\"model_call\"")
+    override val lineMarkers: List<String> = listOf("\"model_call\"", "\"transcript_edit\"", "\"compaction\"")
 
     override fun timeOf(row: JsonObject): Instant? = freehandTimestamp(row)
 
@@ -692,12 +692,16 @@ private object FreehandCacheRecordFormat : CacheRecordFormat {
 private class FreehandCacheState(private var contextTokens: Long? = null) : CacheFormatState {
     override fun copy() = FreehandCacheState(contextTokens)
 
-    override fun consume(row: JsonObject): Boolean = false
+    override fun consume(row: JsonObject): Boolean {
+        if (row.str("kind") == "model_call") return false
+        updateContext(row)
+        return true
+    }
 
     override fun onNewRequest() = Unit
 
     override fun updateContext(row: JsonObject) {
-        row.long("input_tokens")?.takeIf { it > 0 }?.let { contextTokens = it }
+        freehandContextTokens(row)?.let { contextTokens = it }
     }
 
     override fun ttlOverride(): Duration? = null

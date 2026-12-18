@@ -20,12 +20,51 @@ import java.nio.file.StandardCopyOption
  * 写出来的 JSON 冒号后面带空格（`"kind": "user"`），按字面认行时要照这个写法。
  */
 
-/** 会话自己的 `config.json` 里的上下文窗口（freehand 按模型清单填好）；没有返回 null。 */
+/** 以会话窗口为准。Freehand 的模型表缺项时，只采用同一 Responses 服务明确配置的同名模型窗口。 */
 internal fun freehandContextWindow(journal: Path): Long? = runCatching {
     val config = freehandSessionDirOf(journal).resolve("config.json")
-    JsonParser.parseString(Files.readString(config)).asJsonObject.get("context_window")
-        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.takeIf { it > 0 }
+    val cfg = JsonParser.parseString(Files.readString(config)).asJsonObject
+    cfg.long("context_window").takeIf { it > 0 }
+        ?: cfg.getAsJsonObject("model_defaults")?.long("context_window")?.takeIf { it > 0 }
+        ?: sharedModelWindow(cfg, Path.of(System.getenv("CODEX_HOME") ?: Path.of(System.getProperty("user.home"), ".codex").toString()))
 }.getOrNull()
+
+// 只认简单的 TOML 字符串和表头；不解析插值、转义或多行值，无法确认来源就不推测。
+private val catalogSetting = Regex("""([a-z_]+)\s*=\s*"([^"\\]+)"\s*(?:#.*)?""")
+
+internal fun sharedModelWindow(cfg: JsonObject, codex: Path): Long? {
+    if (cfg.text("provider") != "openai-responses") return null
+    val endpoint = cfg.text("api_base")?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
+    val model = cfg.text("model") ?: return null
+    var section = ""
+    var provider: String? = null
+    var catalog: String? = null
+    var base: String? = null
+    for (raw in Files.readAllLines(codex.resolve("config.toml"))) {
+        val line = raw.trim()
+        if (line.startsWith('[')) section = line.substringBefore('#').trim()
+        val (key, value) = catalogSetting.matchEntire(line)?.destructured ?: continue
+        when {
+            section.isEmpty() && key == "model_provider" -> provider = value
+            section.isEmpty() && key == "model_catalog_json" -> catalog = value
+            provider != null && section == "[model_providers.$provider]" && key == "base_url" -> base = value
+        }
+    }
+    if (base?.trimEnd('/') != endpoint) return null
+    val path = Path.of(catalog ?: return null)
+    if (!path.isAbsolute || !Files.isRegularFile(path) || Files.size(path) > 4_000_000) return null
+    val models = JsonParser.parseString(Files.readString(path)).asJsonObject.getAsJsonArray("models") ?: return null
+    return models.singleOrNull { it.isJsonObject && it.asJsonObject.text("slug") == model }
+        ?.asJsonObject?.long("context_window")?.takeIf { it > 0 }
+}
+
+/** 摘要请求不代表主对话；压缩落盘后先用估值，下一条正常请求再换回实测值。 */
+internal fun freehandContextTokens(row: JsonObject): Long? = when (row.text("kind")) {
+    "transcript_edit" -> row.long("tokens_after_est")
+    "compaction" -> row.long("estimated_tokens_after")
+    "model_call" -> if (row.text("purpose") == "compaction") null else row.long("input_tokens")
+    else -> null
+}?.takeIf { it > 0 }
 
 private fun JsonObject.text(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
@@ -91,6 +130,7 @@ internal object FreehandUsageFormat : UsageFormat {
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) = Unit
 
     override fun accept(row: JsonObject, acc: UsageAccumulator) {
+        freehandContextTokens(row)?.let { acc.last = it }
         when (row.text("kind")) {
             "user" -> row.text("text")?.takeIf { it.startsWith("<context>") }?.let { acceptSkills(it, acc) }
             "tool_call" -> {
@@ -105,8 +145,7 @@ internal object FreehandUsageFormat : UsageFormat {
                 val input = row.long("input_tokens")
                 val count = (input + row.long("output_tokens")).takeIf { it > 0 } ?: return
                 acc.messages[row.callKey()] = count
-                acc.last = input
-                acc.model = row.text("model")
+                if (row.text("purpose") != "compaction") acc.model = row.text("model")
             }
         }
     }

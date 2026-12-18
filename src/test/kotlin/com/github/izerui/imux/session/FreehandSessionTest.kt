@@ -120,6 +120,51 @@ class FreehandSessionTest {
     }
 
     @Test
+    fun `同一模型压缩后弹窗和浮动条先显示估值再恢复实测`() {
+        val dir = session("20261217-102504-bbbbbb")
+        val journal = freehandJournalOf(dir)
+        Files.writeString(dir.resolve("config.json"), """{"context_window": 1000000}""")
+        val ledger = CacheLedger(AgentType.FREEHAND)
+        fun check(line: String, expected: Long) {
+            Files.writeString(journal, line + "\n", java.nio.file.StandardOpenOption.APPEND)
+            ledger.accept(line)
+            val popup = readSessionUsage(AgentType.FREEHAND, journal) {}
+            assertEquals(expected, popup.last)
+            assertEquals(1000000L, popup.window)
+            assertEquals(expected / 1000000.0, ledger.context(journal)!!, 0.000001)
+        }
+        check("""{"ts":1,"kind":"model_call","model":"gpt-test","input_tokens":238533}""", 238533)
+        check("""{"ts":2,"kind":"transcript_edit","tokens_after_est":15220}""", 15220)
+        assertEquals(Instant.ofEpochSecond(1), ledger.estimate()!!.lastRequest)
+        check("""{"ts":3,"kind":"model_call","model":"gpt-test","input_tokens":45322}""", 45322)
+        check("""{"ts":4,"kind":"model_call","purpose":"compaction","model":"gpt-test","input_tokens":40000}""", 45322)
+        check("""{"ts":5,"kind":"compaction","estimated_tokens_after":12000}""", 12000)
+        check("""{"ts":6,"kind":"transcript_edit","tokens_after_est":null}""", 12000)
+        check("""{"ts":7,"kind":"model_call","model":"gpt-test","input_tokens":129213}""", 129213)
+    }
+
+    @Test
+    fun `缺少窗口时只借用相同服务同名模型的配置`() {
+        val codex = tmp.newFolder("codex").toPath()
+        val catalog = codex.resolve("models.json")
+        Files.writeString(catalog, """{"models":[{"slug":"gpt-test","context_window":1050000}]}""")
+        Files.writeString(codex.resolve("config.toml"), """
+            model_provider = "custom"
+            model_catalog_json = "${catalog.toString().replace('\\', '/')}"
+            [model_providers.custom]
+              base_url = "https://example.org/v1/"
+        """.trimIndent())
+        fun window(endpoint: String, model: String) = sharedModelWindow(com.google.gson.JsonObject().apply {
+            addProperty("provider", "openai-responses")
+            addProperty("api_base", endpoint)
+            addProperty("model", model)
+        }, codex)
+        assertEquals(1050000L, window("https://example.org/v1", "gpt-test"))
+        assertNull(window("https://example.org/v2", "gpt-test"))
+        assertNull(window("https://example.org/v1", "gpt-other"))
+    }
+
+    @Test
     fun `账本：输入扣掉缓存读取与写入，续缓存的请求也算`() {
         val call = freehandTokenRecord(
             """{"ts": 1797474316.5, "turn": 1, "kind": "model_call", "request": 1, "input_tokens": 6000, "cached_tokens": 5273, "cache_write_tokens": 700, "output_tokens": 20}""",
