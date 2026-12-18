@@ -146,7 +146,7 @@ intellijPlatform {
             untilBuild = provider { null }
         }
 
-        // dev.sh 在打包前让只读 pi 根据最近一次发布以来的 Git 变化生成当前版本日志。
+        // dev.sh 在打包前用 Freehand 根据最近一次发布以来的 Git 变化生成当前版本日志。
         // 通过 Gradle Provider 接入，文件内容会成为 patchPluginXml 的任务输入；直接在脚本里
         // 改 build/tmp 下的 plugin.xml 会绕过增量构建，命中缓存时反而把旧日志装进 ZIP。
         changeNotes =

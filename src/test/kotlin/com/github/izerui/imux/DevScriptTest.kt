@@ -87,7 +87,7 @@ class DevScriptTest {
             script.contains("""CHANGE_NOTES_CONTEXT_MAX_BYTES:-120000"""),
         )
         assertTrue(
-            "应在调用 pi 前按字节数截断上下文",
+            "应在调用 Freehand 前按字节数截断上下文",
             script.contains("head -c \"\$keep_bytes\" \"\$context_file\""),
         )
         assertTrue(
@@ -101,22 +101,61 @@ class DevScriptTest {
     }
 
     @Test
-    fun `pi 以只读一次性模式生成修改日志`() {
-        val script = SourceCode("dev.sh").normalized
-
-        assertTrue(script.contains("--print"))
-        assertTrue(script.contains("--no-session"))
-        assertTrue("生成日志不需要 agent 操作仓库", script.contains("--no-tools"))
-        assertTrue("输出必须经过格式验证", script.contains("grep -qv '^- .\\+'"))
+    fun `Freehand 在临时目录读取变更并生成简短的打包日志`() {
+        val repo = ReleaseRepo()
+        try {
+            repo.write("c.txt", "new-content")
+            repo.dev(
+                """
+                root=${'$'}PWD
+                freehand() {
+                  printf '%s\n' "${'$'}*" "${'$'}PWD" > "${'$'}root/invocation"
+                  cat > "${'$'}root/prompt"
+                  echo '- 改进会话搜索。'
+                }
+                generate_change_notes
+                """.trimIndent(),
+            )
+            val (args, cwd) = repo.dir.resolve("invocation").readLines()
+            assertEquals("--effort low -p -", args)
+            assertFalse(File(cwd).canonicalFile == repo.dir.canonicalFile)
+            assertFalse(File(cwd).exists())
+            val prompt = repo.dir.resolve("prompt").readText()
+            assertTrue(prompt.contains("一条一句"))
+            assertTrue(prompt.contains("+new-content"))
+            assertEquals("- 改进会话搜索。", repo.dir.resolve("build/generated/change-notes.txt").readText().trim())
+            assertTrue(repo.dir.resolve("build/generated/change-notes.html").readText().contains("<li>改进会话搜索。</li>"))
+        } finally {
+            repo.dir.deleteRecursively()
+        }
     }
 
     @Test
-    fun `修改日志用 Claude Opus 生成且思考级别为低`() {
-        val script = SourceCode("dev.sh").normalized
-        assertTrue(script.contains("--provider anthropic"))
-        assertTrue(script.contains("--model claude-opus-5-5"))
-        assertTrue(script.contains("--thinking low"))
-        assertFalse(script.contains("--thinking off"))
+    fun `超过十条的更新日志完整保留在文本和打包用的 HTML 中`() {
+        val repo = ReleaseRepo()
+        try {
+            val items = (1..12).map { "改进第 $it 项。" }
+            val notes = items.joinToString("\n") { "- $it" }
+            repo.dev("freehand() { cat >/dev/null; echo '$notes'; }; generate_change_notes")
+            assertEquals(notes, repo.dir.resolve("build/generated/change-notes.txt").readText().trim())
+            val html = repo.dir.resolve("build/generated/change-notes.html").readText()
+            items.forEach { assertTrue(html.contains("<li>$it</li>")) }
+        } finally {
+            repo.dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `Freehand 失败或日志格式不符时停止打包`() {
+        val repo = ReleaseRepo()
+        try {
+            for (result in listOf("return 1", "echo 标题", "echo '- '", "echo '- 正常'; echo 标题")) {
+                repo.dev("freehand() { cat >/dev/null; $result; }; if generate_change_notes; then exit 1; fi")
+                assertFalse(repo.dir.resolve("build/generated/change-notes.html").exists())
+            }
+        } finally {
+            repo.dir.deleteRecursively()
+        }
     }
 
     @Test
