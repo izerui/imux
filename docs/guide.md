@@ -89,7 +89,9 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 - **常用的 10 个一开始就给**：找定义（`search_symbol`）、看符号信息、改名、检查（`lint_files`）、编译、看和跑运行配置、读依赖源码、看模块和依赖。
 - **其余的用到再找**。调试、数据库、读写搜文件和终端等工具在 Claude Code、Codex、Pi 中通过工具搜索按名字找。Claude Code 和 Codex 的这组工具名是 `mcp__idea_more__…`。Freehand 在 bash 里用命令调（见下文 Freehand 一节）。
 
-imux 从 Claude Code 2.1.352、Codex 0.172、Pi 1.0.1 起启用分组。启动前在后台查本机 CLI 版本，10 分钟内不重查。版本过旧或查不到、Claude Code 启动前读不到 IDEA 工具清单、Pi 扩展注册分组失败时，退回单服务整组加载。Claude Code 关闭工具搜索时，实际展示方式由 CLI 决定。
+Claude Code 按实际能力启用分组。开启 IDEA MCP 后，imux 在后台用临时配置向本机 Claude Code 查询工具加载状态，不发送对话消息。只有常用工具已加载、其余工具可按需搜索且清单完整时才启用分组。同一工程和清单的成功结果可复用 10 分钟。读不到清单、查询超时或分组未生效时，本次按单服务整组加载，下次启动再试。实际会话中的模型、网关和用户设置仍可能影响工具搜索。
+
+Codex 0.172 和 Pi 1.0.1 起启用分组。imux 在后台检查版本，10 分钟内不重查。版本过旧或查不到、Pi 扩展注册分组失败时，退回单服务整组加载。
 
 **Claude Code 自定义权限**。按服务名配置的规则不会自动覆盖另一个名字。若你给 `mcp__idea__…` 设置过允许、询问、拒绝规则或钩子，请同时检查 `mcp__idea_more__…`。会话信息仍合并显示在 IDEA 名下。
 

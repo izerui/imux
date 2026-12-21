@@ -37,8 +37,8 @@ internal interface AgentLaunchFormat {
      */
     val commonToolsSince: String?
 
-    /** 只有无法直接配置允许名单的 CLI 才需要预先查询全部工具名。 */
-    val requiresToolCatalog: Boolean get() = false
+    /** 需要完整工具清单才能分组的 CLI 在此验证实际加载结果。 */
+    val verifyToolGroups: ((IdeaMcpEndpoint, Set<String>) -> Boolean)? get() = null
 
     /** 追加到系统提示的参数；[guidance] 已保证非空白。本家没有对应参数时返回 null。 */
     fun guidanceArgument(dialect: ShellDialect, guidance: String): String?
@@ -102,10 +102,8 @@ internal data class InteractiveLaunch(
 internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
-    /** 本机验证过同地址双注册、按完整工具名排除和 ToolSearch 的版本。 */
-    override val commonToolsSince: String = "2.1.352"
-
-    override val requiresToolCatalog: Boolean = true
+    override val commonToolsSince: String? = null
+    override val verifyToolGroups = ClaudeToolSearchProbe()::supports
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI
 

@@ -22,8 +22,7 @@ internal fun <T> withCliVersion(agentType: AgentType, version: String?, body: ()
 }
 
 /**
- * 「IDEA 常用工具直接给、其余藏到搜索后面」只在本机 CLI 版本够新时用；太旧、查不出照原来整组直接给，
- * 启动参数与引导词按同一个结果。
+ * 启动参数与引导词按同一份能力检测结果生成。
  */
 class CliToolListingTest {
     private val idea = IdeaMcpEndpoint(64342, "/workspace")
@@ -54,9 +53,8 @@ class CliToolListingTest {
     }
 
     @Test
-    fun `Claude、Codex 与 Pi 版本够新才分常用与其余，太旧或查不出都照原来整组直接给`() {
+    fun `Codex 与 Pi 版本够新才分常用与其余，太旧或查不出都照原来整组直接给`() {
         for ((agent, newEnough, tooOld) in listOf(
-            Triple(AgentType.CLAUDE, "2.1.352 (Claude Code)", "2.1.351"),
             Triple(AgentType.CODEX, "codex-cli 0.172.0", "codex-cli 0.171.9"),
             Triple(AgentType.PI, "1.0.1", "1.0.0"),
         )) {
@@ -69,14 +67,21 @@ class CliToolListingTest {
 
     @Test
     fun `Claude 按实际清单排除重复工具，新建和续聊沿用同一个工程`() {
-        CliVersions.setForTest(AgentType.CLAUDE, "2.1.352")
+        CliVersions.setForTest(AgentType.CLAUDE, "2.1.323")
         var reads = 0
-        val plan = prepareIdeaTools(AgentType.CLAUDE, idea) {
+        var probes = 0
+        val plan = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { endpoint, names ->
+            probes++
+            assertEquals(setOf("search_symbol", "lint_files", "future_tool", "analyze_calls"), names)
+            assertEquals(listOf("analyze_calls", "future_tool"), endpoint.deferredTools)
+            true
+        }) {
             reads++
             assertEquals(idea, it)
             setOf("search_symbol", "lint_files", "future_tool", "analyze_calls")
         }
         assertEquals(1, reads)
+        assertEquals(1, probes)
         assertEquals(McpToolListing.COMMON_THEN_SEARCH, plan.listing)
         val command = launchCommand("/bin/zsh", AgentType.CLAUDE, plan.listing, null,
             ideaMcp = plan.endpoint, initialPrompt = "查代码").last()
@@ -100,6 +105,11 @@ class CliToolListingTest {
         assertTrue(resume.contains("--resume"))
         assertTrue(resume.contains("mcp__idea__future_tool"))
         assertTrue(resume.contains("mcp__idea_more__search_symbol"))
+        val resumeJson = resume.substringAfter("\$imuxNativeArgument = ('").substringBefore("'); if (")
+            .replace("' + [char]34 + '", "\"")
+        val resumed = JsonParser.parseString(resumeJson).asJsonObject.getAsJsonObject("mcpServers")
+        assertEquals("/workspace", resumed.getAsJsonObject("idea").getAsJsonObject("headers")[IDEA_MCP_PROJECT_HEADER].asString)
+        assertEquals("/workspace", resumed.getAsJsonObject("idea_more").getAsJsonObject("headers")[IDEA_MCP_PROJECT_HEADER].asString)
         val config = com.github.izerui.imux.agent.AgentMcpConfig(plan.endpoint, "引导", null, toolListing = plan.listing)
         val background = com.github.izerui.imux.agent.oneShotAgentInvocation("/bin/zsh", AgentType.CLAUDE, "/workspace", config)
         assertTrue(background.command.last().contains("mcp__idea__future_tool"))
@@ -108,9 +118,8 @@ class CliToolListingTest {
 
     @Test
     fun `Claude 清单不可用时保留单服务，关掉注入后不读清单`() {
-        CliVersions.setForTest(AgentType.CLAUDE, "2.1.352")
         for (names in listOf(null, emptySet(), setOf("search_symbol", "bad;name"), setOf("search_symbol"))) {
-            val plan = prepareIdeaTools(AgentType.CLAUDE, idea) { names }
+            val plan = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { _, _ -> error("清单无效不探测") }) { names }
             assertEquals(McpToolListing.EVERY_TOOL, plan.listing)
             val guidance = com.github.izerui.imux.settings.agentGuidance(true, true, true, listing = plan.listing)!!
             assertTrue(guidance.contains("工具已在你的列表里，直接调用"))
@@ -122,10 +131,23 @@ class CliToolListingTest {
         }
         val off = prepareIdeaTools(AgentType.CLAUDE, null) { error("不应读取清单") }
         assertNull(ideaMcpCliArgument(ShellDialect.POSIX, AgentType.CLAUDE, off.listing, off.endpoint, null))
-        CliVersions.setForTest(AgentType.CLAUDE, "2.1.351")
-        val old = prepareIdeaTools(AgentType.CLAUDE, idea) { error("旧版不读清单") }
-        assertEquals(idea, old.endpoint)
-        assertEquals(McpToolListing.EVERY_TOOL, old.listing)
+    }
+
+    @Test
+    fun `Claude 不查版本，未知版本探测成功可分组，高版本探测失败仍走单服务`() {
+        var versionChecks = 0
+        CliVersions.refresh(AgentType.CLAUDE, 0) { versionChecks++; "2.1.323" }
+        assertEquals(0, versionChecks)
+        fun plan(supported: Boolean) = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { _, _ -> supported }) {
+            setOf("search_symbol", "analyze_calls")
+        }
+        assertEquals(McpToolListing.COMMON_THEN_SEARCH, plan(true).listing)
+        CliVersions.setForTest(AgentType.CLAUDE, "99.0.0")
+        val fallback = plan(false)
+        assertEquals(IdeaToolPlan(idea, McpToolListing.EVERY_TOOL), fallback)
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, fallback.listing, null, ideaMcp = fallback.endpoint).last()
+        assertFalse(command.contains("idea_more"))
+        assertFalse(command.contains("--disallowedTools"))
     }
 
     @Test

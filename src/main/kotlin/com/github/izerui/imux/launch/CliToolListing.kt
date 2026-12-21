@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 这次实际怎样把 IDEA 工具交给模型。[AgentType.mcpToolListing] 是「这家 CLI 支持时」的方式；要靠 CLI 较新版本才认的设置
- * （[AgentLaunchFormat.commonToolsSince] 不为 null：Claude、Codex、Pi），只有查到本机装的版本够新才用，版本还没查、查不出、太旧
+ * （[AgentLaunchFormat.commonToolsSince] 不为 null：Codex、Pi），只有查到本机装的版本够新才用，版本还没查、查不出、太旧
  * 一律照原来整组直接给（[McpToolListing.EVERY_TOOL]）——旧版不认这些设置时，常用的也可能被藏到搜索后面、甚至整组挂不上。
  * [prepareIdeaTools] 再按可用清单定下启动参数与引导词共用的结果。
  */
@@ -94,11 +94,7 @@ internal object CliVersions {
      * stderr 丢弃，理由同 [com.github.izerui.imux.lsp.ShellBinaryProbe]（不读的管道写满会卡死）。
      */
     private fun probeInShell(cli: String): String? {
-        val shell = resolveShell(
-            System.getenv("SHELL"),
-            isWindows = SystemInfo.isWindows,
-            configuredShell = TerminalLocalOptions.getInstance().shellPath,
-        )
+        val shell = cliProbeShell()
         val dialect = dialectOf(shell)
         val process = ProcessBuilder(listOf(shell) + shellArgs(dialect) + versionScript(dialect, cli))
             .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -115,6 +111,12 @@ internal object CliVersions {
 
     private const val TIMEOUT_SECONDS = 10L
 }
+
+internal fun cliProbeShell(): String = resolveShell(
+    System.getenv("SHELL"),
+    isWindows = SystemInfo.isWindows,
+    configuredShell = TerminalLocalOptions.getInstance().shellPath,
+)
 
 internal const val CLI_VERSION_MARKER = "IMUX_CLI_VERSION:"
 
