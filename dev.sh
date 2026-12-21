@@ -130,6 +130,7 @@ limit_change_notes_context() {
   local marker_bytes
   local context_bytes
   local keep_bytes
+  local next_byte
   local truncated_file
 
   if ! [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]]; then
@@ -149,10 +150,22 @@ limit_change_notes_context() {
     return 1
   fi
 
+  # 第一个被省略的字节若是 UTF-8 续字节（10xxxxxx），退回到该字符的开头。
+  while (( keep_bytes > 0 )); do
+    next_byte=$(od -An -tu1 -j "$keep_bytes" -N 1 "$context_file") || return 1
+    if (( next_byte < 128 || next_byte >= 192 )); then
+      break
+    fi
+    keep_bytes=$((keep_bytes - 1))
+  done
+
   truncated_file="${context_file}.tmp.$$"
-  head -c "$keep_bytes" "$context_file" > "$truncated_file"
-  printf '%s' "$marker" >> "$truncated_file"
-  mv "$truncated_file" "$context_file"
+  if ! head -c "$keep_bytes" "$context_file" > "$truncated_file" ||
+     ! printf '%s' "$marker" >> "$truncated_file" ||
+     ! mv "$truncated_file" "$context_file"; then
+    rm -f "$truncated_file"
+    return 1
+  fi
   echo "⚠ 修改日志上下文超过 ${max_bytes} 字节，已截断后续差异。" >&2
 }
 
@@ -191,7 +204,7 @@ generate_change_notes() {
     printf '\n=== 实际差异（包含尚未提交的工作区）===\n'
     git diff --no-ext-diff --unified=2 "$base" -- .
   } > "$context_file"
-  limit_change_notes_context "$context_file"
+  limit_change_notes_context "$context_file" || return 1
 
   echo "▶ 正在用 Freehand 生成 ${version} 更新日志…"
   # Freehand 没有 --no-tools。用空目录作为工作目录，不把仓库当作任务现场。

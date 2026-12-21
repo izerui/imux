@@ -87,10 +87,6 @@ class DevScriptTest {
             script.contains("""CHANGE_NOTES_CONTEXT_MAX_BYTES:-120000"""),
         )
         assertTrue(
-            "应在调用 Freehand 前按字节数截断上下文",
-            script.contains("head -c \"\$keep_bytes\" \"\$context_file\""),
-        )
-        assertTrue(
             "截断必须向模型明确说明后续差异已省略",
             script.contains("修改日志上下文过大，后续差异已截断"),
         )
@@ -98,6 +94,28 @@ class DevScriptTest {
             "配置错误不能静默发送不受限请求",
             script.contains("CHANGE_NOTES_CONTEXT_MAX_BYTES 必须是正整数"),
         )
+    }
+
+    @Test
+    fun `修改日志按字节限长时保留完整的 UTF-8 字符`() {
+        val repo = ReleaseRepo()
+        try {
+            val marker = "\n\n[... 修改日志上下文过大，后续差异已截断 ...]\n"
+            val file = repo.dir.resolve("context.txt")
+            val text = "Aé中𠮷"
+            val prefixes = listOf("A", "A", "Aé", "Aé", "Aé", "Aé中", "Aé中", "Aé中", "Aé中", text)
+            prefixes.forEachIndexed { index, prefix ->
+                val limit = marker.toByteArray().size + index + 1
+                file.writeText(text + "B".repeat(100))
+                repo.dev("CHANGE_NOTES_CONTEXT_MAX_BYTES=$limit limit_change_notes_context context.txt")
+                assertEquals(prefix + marker, file.readBytes().decodeToString(throwOnInvalidSequence = true))
+            }
+            file.writeText(text)
+            repo.dev("CHANGE_NOTES_CONTEXT_MAX_BYTES=${text.toByteArray().size} limit_change_notes_context context.txt")
+            assertEquals(text, file.readText())
+        } finally {
+            repo.dir.deleteRecursively()
+        }
     }
 
     @Test
