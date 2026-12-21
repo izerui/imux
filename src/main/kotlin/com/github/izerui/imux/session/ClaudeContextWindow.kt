@@ -19,16 +19,19 @@ internal fun claudeSessionWindow(transcript: Path, model: String?, cwd: String?)
 internal fun claudeConfiguredWindow(transcript: Path, model: String?, cwd: String?, track: (Path) -> Unit = {}): Long? {
     val name = model?.trim()?.lowercase() ?: return null
     val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
-    val settings = claudeSettingsObjects(home, cwd, track)
-    val disabled = settings.mapNotNull { json ->
-        json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject?.get(DISABLE_1M)
-            ?.takeIf { it.isJsonPrimitive }?.asString
-    }.lastOrNull() ?: System.getenv(DISABLE_1M)
+    val settings = effectiveWindowSettings(claudeSettingsObjects(home, cwd, track))
+    val disabled = settings[DISABLE_1M] ?: System.getenv(DISABLE_1M)
     if (disabled == "1" || disabled.equals("true", ignoreCase = true)) {
         return TWO_HUNDRED_THOUSAND.takeIf { claudeContextWindow(name.substringAfterLast('/')) == ONE_MILLION }
     }
     if (name.endsWith(ONE_M_SUFFIX) || name.endsWith("-1m")) return ONE_MILLION
-    return ONE_MILLION.takeIf { configuredOneMillion(settings).any { it.matches(name) } }
+    return ONE_MILLION.takeIf {
+        settings.any { (key, value) ->
+            val lower = value.trim().lowercase()
+            key != DISABLE_1M && lower.endsWith(ONE_M_SUFFIX) &&
+                ConfiguredModel(lower.removeSuffix(ONE_M_SUFFIX).trim()).matches(name)
+        }
+    }
 }
 
 /** 配置里带 `[1m]` 的模型：完整模型名（`claude-opus-5-5`）或家族别名（`opus`）。 */
@@ -37,14 +40,16 @@ private class ConfiguredModel(private val base: String) {
         if (base in ALIASES) model.startsWith("claude-$base-") else model == base || model.startsWith("$base-")
 }
 
-private fun configuredOneMillion(settings: List<JsonObject>): List<ConfiguredModel> {
-    return settings
-        .flatMap(::modelsIn)
-        .mapNotNull { value ->
-            val lower = value.trim().lowercase()
-            if (!lower.endsWith(ONE_M_SUFFIX)) return@mapNotNull null
-            ConfiguredModel(lower.removeSuffix(ONE_M_SUFFIX).trim())
+/** 先按键覆盖，再判断窗口。项目改成普通型号时，同一键上的全局 [1m] 不再生效。 */
+private fun effectiveWindowSettings(settings: List<JsonObject>): Map<String, String> = buildMap {
+    for (json in settings) {
+        json.get("model")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.let { put("model", it.asString) }
+        val env = json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+        for ((key, value) in env.entrySet()) {
+            if (key != DISABLE_1M && key != "ANTHROPIC_MODEL" && !MODEL_ENV.matches(key)) continue
+            if (value.isJsonPrimitive) put(key, value.asString)
         }
+    }
 }
 
 /**
@@ -64,14 +69,6 @@ private fun settingsObject(file: Path): JsonObject? = try {
     else Files.newBufferedReader(file).use { JsonParser.parseReader(it) }.takeIf { it.isJsonObject }?.asJsonObject
 } catch (_: Exception) {
     null
-}
-
-/** settings 里会写模型名的地方：顶层 `model`，以及 `env` 里的 ANTHROPIC_MODEL、ANTHROPIC_DEFAULT_*_MODEL。 */
-private fun modelsIn(json: JsonObject): List<String> {
-    fun JsonObject.str(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-    val env = json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject
-    val fromEnv = env?.keySet()?.filter { it == "ANTHROPIC_MODEL" || MODEL_ENV.matches(it) }?.mapNotNull(env::str).orEmpty()
-    return listOfNotNull(json.str("model")) + fromEnv
 }
 
 /**

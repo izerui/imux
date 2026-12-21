@@ -70,6 +70,33 @@ class ModelWindowsTest {
         assertNull(claudeConfiguredWindow(file, "unknown-model", project.toString()))
     }
 
+    @Test fun `Claude 按配置项合并用户和项目设置，删除覆盖后恢复继承`() {
+        val home = temp.newFolder().toPath()
+        val project = temp.newFolder().toPath()
+        val config = Files.createDirectories(project.resolve(".claude"))
+        val shared = config.resolve("settings.json")
+        val local = config.resolve("settings.local.json")
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("session.jsonl")
+        val cwd = com.google.gson.Gson().toJson(project.toString())
+        Files.writeString(file, """{"type":"assistant","cwd":$cwd,"message":{"role":"assistant","model":"claude-opus-4-5","usage":{"input_tokens":180000}}}""")
+        fun verify(expected: Double) {
+            val popup = readSessionUsage(AgentType.CLAUDE, file) {}.reading(AgentType.CLAUDE)
+            assertEquals(expected, popup.fraction!!, 1e-9)
+            assertEquals(popup, CacheLedgers.read(AgentType.CLAUDE, file)!!.reading)
+        }
+        Files.writeString(home.resolve("settings.json"), """{"model":"opus[1m]","env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"sonnet[1m]"}}""")
+        Files.writeString(shared, """{"model":"claude-opus-4-5"}""")
+        verify(0.9)
+        Files.writeString(local, """{"model":"opus[1m]","env":{"ANTHROPIC_DEFAULT_SONNET_MODEL":"sonnet"}}""")
+        verify(0.18)
+        assertNull(claudeConfiguredWindow(file, "claude-sonnet-4-5", project.toString()))
+        Files.delete(local)
+        verify(0.9)
+        assertEquals(1000000L, claudeConfiguredWindow(file, "claude-sonnet-4-5", project.toString()))
+        Files.delete(shared)
+        verify(0.18)
+    }
+
     @Test fun `Pi 内置模型优先读取对应服务商的本地覆盖值`() {
         val home = temp.newFolder().toPath()
         Files.writeString(home.resolve("models.json"), """{"providers":{
@@ -133,8 +160,20 @@ class ModelWindowsTest {
         val windows = ModelWindows.parse(catalog)
         assertEquals(200000L, windows.lookup("vendor", "sample")?.size)
         assertEquals(64000L, windows.lookup("vendor-coding-plan", "sample")?.size)
-        assertEquals(64000L, windows.lookup(null, "vendor-coding-plan/sample")?.size)
+        assertNull(windows.lookup(null, "vendor-coding-plan/sample"))
         assertNull(windows.lookup(null, "sample"))
+    }
+
+    @Test fun `带原厂前缀的模型通过中转站调用时不冒充原厂服务`() {
+        val windows = ModelWindows.parse("""{
+            "lab":{"models":{"sample":{"limit":{"context":1000000}}}},
+            "gateway":{"models":{"lab/sample":{"limit":{"context":128000}}}}
+        }""", """{"lab/sample":{"limit":{"context":262144}}}""")
+        val publisher = WindowLimit(262144, WindowSource.PUBLISHER)
+        assertEquals(publisher, windows.lookup("private", "lab/sample"))
+        assertEquals(publisher, windows.lookup(null, "lab/sample"))
+        assertEquals(WindowLimit(128000, WindowSource.PROVIDER), windows.lookup("gateway", "lab/sample"))
+        assertEquals(WindowLimit(1000000, WindowSource.PROVIDER), windows.lookup("lab", "sample"))
     }
 
     private val channels = """{
@@ -229,6 +268,43 @@ class ModelWindowsTest {
         assertEquals(200000L, resolved(read("openai", "unknown")).window)
         assertEquals(300000L, resolved(read("custom", "plus")).window)
         assertEquals(16000L, resolved(plan.copy(window = 16000)).window)
+    }
+
+    @Test fun `Codex 套餐先到或后到时按订阅查表，切换服务后清除订阅`() {
+        val meta = """{"type":"session_meta","payload":{"model_provider":"openai"}}"""
+        val turn = """{"type":"turn_context","payload":{"model":"sample"}}"""
+        val plan = """{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"plan_type":"plus"}}}"""
+        val usage = """{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":45000}}}}"""
+        val windows = ModelWindows.parse(channels, labs)
+        fun size(vararg rows: String) = sessionUsage(AgentType.CODEX, sequenceOf(meta, turn, *rows))
+            .resolveWindow(CodexUsageFormat, temp.root.toPath(), lookup = windows::lookup).window
+        assertEquals(64000L, size(plan, usage))
+        assertEquals(64000L, size(usage, plan))
+        assertEquals(64000L, size(usage, plan.replace("\"info\":null,", "")))
+        assertEquals(300000L, size(plan, usage, meta.replace("openai", "custom"), turn, usage.replace("45000", "46000")))
+        val actual = usage.replace("\"info\":{", "\"info\":{\"model_context_window\":96000,")
+        assertEquals(96000L, size(actual, plan))
+    }
+
+    @Test fun `Codex 追加套餐记录后小表和弹窗按新渠道查表且不改变缓存计时`() {
+        val file = temp.newFile().toPath()
+        val agent = AgentType.CODEX
+        // 离线表中 gpt-4o 有 API 记录，订阅目录未收录，切换后应改用原厂估值。
+        Files.write(file, listOf(
+            """{"type":"session_meta","payload":{"model_provider":"openai"}}""",
+            """{"type":"turn_context","payload":{"model":"gpt-4o"}}""",
+            """{"timestamp":"2026-12-17T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":45000}}}}""",
+        ))
+        val before = CacheLedgers.read(agent, file)!!
+        assertEquals(WindowSource.PROVIDER, before.reading.source)
+        assertNotNull(before.estimate)
+        val plan = """{"timestamp":"2026-12-17T10:01:00Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"plan_type":"plus"}}}"""
+        Files.write(file, listOf(plan), java.nio.file.StandardOpenOption.APPEND)
+        val after = CacheLedgers.read(agent, file)!!
+        assertEquals(WindowSource.PUBLISHER, after.reading.source)
+        assertEquals(45000L, after.reading.used)
+        assertEquals(after.reading, readSessionUsage(agent, file) {}.reading(agent))
+        assertEquals(before.estimate, after.estimate)
     }
 
     @Test fun `Freehand 区分同一地址的 ChatGPT 登录和 API 密钥，不猜自动登录`() {

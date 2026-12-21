@@ -426,27 +426,33 @@ internal object CodexUsageFormat : UsageFormat {
         val previous = context.usage
         when (row.text("type")) {
             "session_meta" -> {
-                context.sessionProvider = payload.text("model_provider")
-                context.planProvider = null
+                val provider = payload.text("model_provider")
+                if (context.sessionProvider != provider) context.planProvider = null
+                context.sessionProvider = provider
             }
             "turn_context" -> {
                 context.turnModel = payload.text("model") ?: context.turnModel
                 if (previous.last == null) context.usage = previous.copy(model = context.turnModel)
             }
             "event_msg" -> if (payload.text("type") == "token_count") {
-                val info = payload.obj("info") ?: return
+                val info = payload.obj("info")
                 // 换模型后可能先重复上报上一轮的用量，只有新请求才改用新模型。
-                val identity = codexRequestIdentity(info)
+                val identity = info?.let(::codexRequestIdentity)
                 if (codexOlder(identity, context.requestIdentity)) return
-                // plan_type 是本会话的用量上报。只在官方服务上解释，第三方可能复用字段名。
+                // 套餐可能单独上报。既供后续请求使用，也补给同一服务最近的请求。
                 val plan = payload.obj("rate_limits")?.text("plan_type")
-                if (context.sessionProvider == "openai" && plan in CHATGPT_PLANS) context.planProvider = "openai-codex"
-                val used = info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return
+                if (context.sessionProvider == "openai" && plan in CHATGPT_PLANS) {
+                    context.planProvider = "openai-codex"
+                    if (previous.provider == context.sessionProvider) {
+                        context.usage = previous.copy(catalogProvider = context.planProvider)
+                    }
+                }
+                val used = info?.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return
                 val window = info.number("model_context_window")?.takeIf { it > 0 }
                 // 同一请求的重复记录只能补齐窗口。换模型后重播的记录可能带着新模型的窗口。
                 if (identity != null && identity == context.requestIdentity) {
                     if (previous.model == context.turnModel && previous.provider == context.sessionProvider) {
-                        context.usage = previous.copy(window = previous.window ?: window, catalogProvider = context.planProvider)
+                        context.usage = context.usage.copy(window = previous.window ?: window)
                     }
                     return
                 }

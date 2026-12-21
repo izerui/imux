@@ -38,9 +38,7 @@ internal class ModelWindows private constructor(
 
     fun lookup(provider: String?, model: String): WindowLimit? {
         providers[provider]?.get(model)?.let { return WindowLimit(it, WindowSource.PROVIDER) }
-        if ('/' in model) providers[model.substringBefore('/')]?.get(model.substringAfter('/'))?.let {
-            return WindowLimit(it, WindowSource.PROVIDER)
-        }
+        // 中转站也使用 lab/model 作为完整模型编号。只有调用方提供的渠道可以命中服务商目录。
         return publishers[model]?.let { WindowLimit(it, WindowSource.PUBLISHER) }
             ?: unambiguous[model]?.let { WindowLimit(it, WindowSource.CATALOG) }
     }
