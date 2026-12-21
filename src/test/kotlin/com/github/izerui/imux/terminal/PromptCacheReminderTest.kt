@@ -360,7 +360,14 @@ class PromptCacheReminderTest {
         file.append(listOf("""{"timestamp":"2026-12-15T10:05:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":200000},"last_token_usage":{"total_tokens":150000}}}}"""))
         val snapshot = read(agentCodex, file)
         assertEquals("倒计时按新请求", at("2026-12-15T10:05:00Z"), snapshot.estimate!!.lastRequest)
-        assertNull("占比不显示", snapshot.context)
+        assertEquals("本次按模型标称容量估算，不沿用上次的 272000", 1050000L, snapshot.reading.window)
+        assertTrue(snapshot.reading.estimated)
+        assertEquals(0.13, snapshot.context!!, 1e-9)
+        file.append(listOf(turn("2026-12-15T10:06:00Z", "private-unknown"),
+            """{"timestamp":"2026-12-15T10:07:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":32100}}}}"""))
+        val unknown = read(agentCodex, file)
+        assertNull(unknown.context)
+        assertEquals(32100L, unknown.reading.used)
     }
 
     @Test fun `续上之后倒计时从续上的时刻重新开始，档位不变`() {

@@ -62,6 +62,11 @@ class AgentTerminalVirtualFileTest {
         val withContext = report.copy(contextPercent = 42)
         file.recordPiCapabilities(withContext)
         assertEquals(42, file.piCapabilitiesFor("session")?.contextPercent)
+        file.recordPiCapabilities(report.copy(contextPercent = 64, timestampMillis = 2000, sequence = 3))
+        file.recordPiCapabilities(report.copy(contextPercent = 30, timestampMillis = 1000, sequence = 2))
+        assertEquals(64, file.piCapabilitiesFor("session")?.contextPercent)
+        file.recordPiCapabilities(report.copy(contextPercent = 51, timestampMillis = 2000, sequence = 2))
+        assertEquals(64, file.piCapabilitiesFor("session")?.contextPercent)
     }
 
     @Test

@@ -207,8 +207,15 @@ export default function (pi) {
               if (Object.keys(descriptions).length) body.toolDescriptions = descriptions;
             } catch { /* An older Pi may only report names. */ }
           }
-          const percent = ctx.getContextUsage?.()?.percent;
-          if (Number.isFinite(percent)) body.contextPercent = String(Math.round(percent));
+          const usage = ctx.getContextUsage?.();
+          if (Number.isFinite(usage?.percent) && usage.percent >= 0) body.contextPercent = String(Math.round(usage.percent));
+          if (Number.isSafeInteger(usage?.tokens) && usage.tokens >= 0) body.contextTokens = String(usage.tokens);
+          if (Number.isSafeInteger(usage?.contextWindow) && usage.contextWindow > 0) body.contextWindow = String(usage.contextWindow);
+          if (usage && !messageId) {
+            const branch = ctx.sessionManager.getBranch?.();
+            const assistant = branch?.findLast?.(entry => entry.type === "message" && entry.message?.role === "assistant");
+            if (assistant?.id) body.messageId = assistant.id;
+          }
         } catch { /* Older extensions may supply neither field. */ }
         try {
           const commands = pi.getCommands?.();
@@ -277,8 +284,12 @@ export default function (pi) {
           (entry) => entry?.type === "message" && entry?.message?.role === "assistant",
         );
         const stopReason = lastAssistant?.message?.stopReason;
-        if (stopReason !== "error" && stopReason !== "length") return;
-        report("agent_settled", ctx, stopReason, lastAssistant?.id);
+        if (!lastAssistant?.id) return;
+        if (stopReason === "error" || stopReason === "length") {
+          report("agent_settled", ctx, stopReason, lastAssistant.id);
+        } else if (stopReason === "stop") {
+          report("context_update", ctx, undefined, lastAssistant.id);
+        }
       } catch {
         // 同上：终态补报失败不能影响 pi
       }

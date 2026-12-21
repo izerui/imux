@@ -21,41 +21,25 @@ import java.nio.file.StandardCopyOption
  */
 
 /** 以会话窗口为准。Freehand 的模型表缺项时，只采用同一 Responses 服务明确配置的同名模型窗口。 */
-internal fun freehandContextWindow(journal: Path): Long? = runCatching {
+private fun freehandUsage(journal: Path, usage: SessionUsage, track: (Path) -> Unit): SessionUsage = runCatching {
     val config = freehandSessionDirOf(journal).resolve("config.json")
+    track(config)
     val cfg = JsonParser.parseString(Files.readString(config)).asJsonObject
-    cfg.long("context_window").takeIf { it > 0 }
+    val model = cfg.text("model")
+    if (usage.model != null && model != null && usage.model != model) return usage
+    val window = cfg.long("context_window").takeIf { it > 0 }
         ?: cfg.getAsJsonObject("model_defaults")?.long("context_window")?.takeIf { it > 0 }
-        ?: sharedModelWindow(cfg, Path.of(System.getenv("CODEX_HOME") ?: Path.of(System.getProperty("user.home"), ".codex").toString()))
-}.getOrNull()
+    val local = usage.copy(window = window, model = usage.model ?: model, provider = cfg.text("provider"))
+    if (window != null) return local
+    val shared = runCatching { sharedModelWindow(cfg, AgentHomes.current().codex, track) }.getOrNull() ?: return local
+    local.copy(window = shared, windowSource = WindowSource.SHARED)
+}.getOrDefault(usage)
 
-// 只认简单的 TOML 字符串和表头；不解析插值、转义或多行值，无法确认来源就不推测。
-private val catalogSetting = Regex("""([a-z_]+)\s*=\s*"([^"\\]+)"\s*(?:#.*)?""")
-
-internal fun sharedModelWindow(cfg: JsonObject, codex: Path): Long? {
+internal fun sharedModelWindow(cfg: JsonObject, codex: Path, track: (Path) -> Unit = {}): Long? {
     if (cfg.text("provider") != "openai-responses") return null
     val endpoint = cfg.text("api_base")?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
     val model = cfg.text("model") ?: return null
-    var section = ""
-    var provider: String? = null
-    var catalog: String? = null
-    var base: String? = null
-    for (raw in Files.readAllLines(codex.resolve("config.toml"))) {
-        val line = raw.trim()
-        if (line.startsWith('[')) section = line.substringBefore('#').trim()
-        val (key, value) = catalogSetting.matchEntire(line)?.destructured ?: continue
-        when {
-            section.isEmpty() && key == "model_provider" -> provider = value
-            section.isEmpty() && key == "model_catalog_json" -> catalog = value
-            provider != null && section == "[model_providers.$provider]" && key == "base_url" -> base = value
-        }
-    }
-    if (base?.trimEnd('/') != endpoint) return null
-    val path = Path.of(catalog ?: return null)
-    if (!path.isAbsolute || !Files.isRegularFile(path) || Files.size(path) > 4_000_000) return null
-    val models = JsonParser.parseString(Files.readString(path)).asJsonObject.getAsJsonArray("models") ?: return null
-    return models.singleOrNull { it.isJsonObject && it.asJsonObject.text("slug") == model }
-        ?.asJsonObject?.long("context_window")?.takeIf { it > 0 }
+    return codexConfiguredWindow(codex, model, endpoint = endpoint, track = track)
 }
 
 /** 摘要请求不代表主对话；压缩落盘后先用估值，下一条正常请求再换回实测值。 */
@@ -121,16 +105,21 @@ private val MCP_CALL = Regex("""\bmcp\s+call\s+(['"]?[\w.-]+['"]?)\s+(['"]?[\w.-
  * 工具调用按 `tool_call` 的工具名计；在 bash 里调的 MCP 工具从命令里认出服务与工具名，按服务汇总（见 [freehandMcpCalls]）。
  */
 internal object FreehandUsageFormat : UsageFormat {
+    override fun updateContext(row: JsonObject, context: RequestContext) {
+        val tokens = freehandContextTokens(row) ?: return
+        val model = if (row.text("kind") == "model_call") row.text("model") else context.usage.model
+        context.usage = SessionUsage(last = tokens, model = model)
+    }
+
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage =
-        if (usage.window != null) usage else usage.copy(window = freehandContextWindow(transcript))
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage =
+        freehandUsage(transcript, usage, track)
 
     /** freehand 没有写进别的文件的子代理。 */
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) = Unit
 
     override fun accept(row: JsonObject, acc: UsageAccumulator) {
-        freehandContextTokens(row)?.let { acc.last = it }
         when (row.text("kind")) {
             "user" -> row.text("text")?.takeIf { it.startsWith("<context>") }?.let { acceptSkills(it, acc) }
             "tool_call" -> {
@@ -145,7 +134,6 @@ internal object FreehandUsageFormat : UsageFormat {
                 val input = row.long("input_tokens")
                 val count = (input + row.long("output_tokens")).takeIf { it > 0 } ?: return
                 acc.messages[row.callKey()] = count
-                if (row.text("purpose") != "compaction") acc.model = row.text("model")
             }
         }
     }

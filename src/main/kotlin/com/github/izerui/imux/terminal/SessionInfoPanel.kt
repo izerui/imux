@@ -640,20 +640,22 @@ internal class ContextGauge(
         val near = (fraction ?: 0.0) >= COMPACT_NEAR_LIMIT
         // 过半变橙、过了建议压缩的门槛变红，大字和轨道读数跟轨道同色。
         percent.foreground = levelForeground(fraction)
-        contextValue = if (fraction != null) header.context else "—"
-        // 没有占比时是一句「未上报占比」，用正文字号，不放大成读数。
-        percent.font = if (fraction != null) JBUI.Fonts.label(22f).asBold() else UIUtil.getLabelFont()
-        val exact = listOfNotNull(header.lastRequest, header.window)
+        val hasReading = fraction != null || header.lastRequest != null
+        contextValue = if (hasReading) header.context else "—"
+        percent.font = if (hasReading) JBUI.Fonts.label(22f).asBold() else UIUtil.getLabelFont()
+        val exact = listOfNotNull(header.lastRequest, header.window ?: "?".takeIf { fraction == null && header.lastRequest != null })
         usage.text = if (exact.isEmpty()) ImuxBundle.message("session.info.context")
         else ImuxBundle.message("session.info.context") + " · " + exact.joinToString(" / ")
         usage.toolTipText = listOfNotNull(
             header.lastRequest?.let { ImuxBundle.message("session.info.last") + ": " + it },
             header.window?.let { ImuxBundle.message("session.info.window") + ": " + it },
+            header.windowSource?.let { ImuxBundle.message(it.tip) },
         ).joinToString("\n").ifEmpty { null }
         tokens.text = header.tokens
         tokens.toolTipText = header.tokens
         compactable = header.compactable
         contextTip = listOfNotNull(usage.toolTipText ?: usage.text, sessionHitLine(header.sessionHit)).joinToString("\n")
+        percent.toolTipText = contextTip
         compactButton.emphasized = compactable && near
         compactButton.isEnabled = compactable
         revalidate()

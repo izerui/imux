@@ -36,7 +36,12 @@ class AgentTerminalVirtualFile(
     // 新会话的首报可能早于 sessionKey 迁移，旧报告也可能晚到；弹窗按发起查询时的 key 读取。
     private val piReports = java.util.concurrent.ConcurrentHashMap<String, PiSessionReport>()
     internal fun recordPiCapabilities(report: PiSessionReport) {
-        piReports[report.sessionId] = report
+        piReports.compute(report.sessionId) { _, previous ->
+            val last = previous?.timestampMillis
+            val now = report.timestampMillis
+            if (last != null && now != null && (now < last ||
+                    (now == last && (report.sequence ?: 0) < (previous.sequence ?: 0)))) previous else report
+        }
     }
 
     internal fun piCapabilitiesFor(key: String): PiSessionReport? = piReports[key]

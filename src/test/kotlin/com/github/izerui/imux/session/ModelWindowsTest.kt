@@ -1,0 +1,286 @@
+package com.github.izerui.imux.session
+
+import com.github.izerui.imux.model.AgentType
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+
+class ModelWindowsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val catalog = """{
+        "vendor":{"models":{"sample":{"limit":{"context":200000,"input":190000}}}},
+        "vendor-coding-plan":{"models":{"sample":{"limit":{"context":64000}}}}
+    }"""
+
+    @Test fun `Codex 本地覆盖值只用于配置中的服务和模型`() {
+        val home = temp.newFolder().toPath()
+        Files.writeString(home.resolve("config.toml"), """
+            model_provider = "custom"
+            model = "gpt-6.3-astra"
+            model_context_window = 1_000_000
+        """.trimIndent())
+        assertEquals(1000000L, codexConfiguredWindow(home, "gpt-6.3-astra", "custom"))
+        assertNull(codexConfiguredWindow(home, "gpt-6.3-astra", "openai"))
+        assertNull(codexConfiguredWindow(home, "other", "custom"))
+    }
+
+    @Test fun `Pi 同名模型按本地服务商选择窗口`() {
+        val home = temp.newFolder().toPath()
+        Files.writeString(home.resolve("models.json"), """{"providers":{
+          "api":{"models":[{"id":"sample","contextWindow":1000000}]},
+          "plan":{"models":[{"id":"sample","contextWindow":128000}]}
+        }}""")
+        assertEquals(1000000L, piConfiguredWindow(home, "api", "sample"))
+        assertEquals(128000L, piConfiguredWindow(home, "plan", "sample"))
+        assertNull(piConfiguredWindow(home, "unknown", "sample"))
+    }
+
+    @Test fun `Pi 内置模型优先读取对应服务商的本地覆盖值`() {
+        val home = temp.newFolder().toPath()
+        Files.writeString(home.resolve("models.json"), """{"providers":{
+            "openai":{"modelOverrides":{"gpt-6.3-astra":{"contextWindow":230000},"invalid":{"contextWindow":0}}},
+            "other":{"models":[{"id":"gpt-6.3-astra","contextWindow":100000}]},
+            "custom":{"models":[{"id":"sample","contextWindow":300000},{"id":"fallback","contextWindow":50000}],
+                "modelOverrides":{"sample":{"contextWindow":125000},"fallback":{"contextWindow":0}}}
+        }}""")
+        assertEquals(230000L, piConfiguredWindow(home, "openai", "gpt-6.3-astra"))
+        assertEquals(100000L, piConfiguredWindow(home, "other", "gpt-6.3-astra"))
+        assertEquals(125000L, piConfiguredWindow(home, "custom", "sample"))
+        assertEquals(50000L, piConfiguredWindow(home, "custom", "fallback"))
+        assertNull(piConfiguredWindow(home, "openai", "invalid"))
+        assertNull(piConfiguredWindow(home, "unknown", "gpt-6.3-astra"))
+    }
+
+    @Test fun `Claude 按请求服务商选容量，增量读取压缩记录后仍保留服务商`() {
+        val file = temp.newFile().toPath()
+        val agent = AgentType.CLAUDE
+        val row = """{"timestamp":"2026-12-17T00:00:00Z","type":"assistant","message":{"role":"assistant","id":"a","provider":"abacus","model":"gpt-6.3-astra","usage":{"input_tokens":100000}}}"""
+        Files.write(file, listOf(row))
+        fun verify(expected: ContextReading) {
+            assertEquals(expected, readSessionUsage(agent, file) {}.reading(agent))
+            assertEquals(expected, CacheLedgers.read(agent, file)!!.reading)
+        }
+        verify(ContextReading(100000, 1000000, 0.1, WindowSource.PROVIDER))
+        val compact = """{"type":"system","subtype":"compact_boundary","compactMetadata":{"postTokens":20000}}"""
+        Files.write(file, listOf(compact), java.nio.file.StandardOpenOption.APPEND)
+        verify(ContextReading(20000, 1000000, 0.02, WindowSource.PROVIDER))
+    }
+
+    @Test fun `Pi 只上报总用量时更新上下文，不虚增缓存统计或续期`() {
+        val file = temp.newFile().toPath()
+        val agent = AgentType.PI
+        val first = """{"timestamp":"2026-12-17T00:00:00Z","id":"a","type":"message","message":{"role":"assistant","provider":"abacus","model":"gpt-6.3-astra","usage":{"input":10000,"cacheRead":10000}}}"""
+        val second = """{"timestamp":"2026-12-17T00:01:00Z","id":"b","type":"message","message":{"role":"assistant","provider":"abacus","model":"gpt-6.3-astra","usage":{"totalTokens":120000}}}"""
+        Files.write(file, listOf(first))
+        val before = CacheLedgers.read(agent, file)!!
+        assertEquals(20000L, before.reading.used)
+        assertNotNull(before.estimate)
+        assertNotNull(before.sessionHit)
+        Files.write(file, listOf(second), java.nio.file.StandardOpenOption.APPEND)
+        val after = CacheLedgers.read(agent, file)!!
+        val expected = ContextReading(120000, 1000000, 0.12, WindowSource.PROVIDER, "b")
+        assertEquals(expected, readSessionUsage(agent, file) {}.reading(agent))
+        assertEquals(expected, after.reading)
+        assertEquals(before.estimate, after.estimate)
+        assertEquals(before.sessionHit, after.sessionHit)
+    }
+
+    @Test fun `Pi 精简回复无需时间和分项，用户输入与保温不会替换读数`() {
+        val reply = """{"id":"a","message":{"role":"assistant","model":"private-unknown","usage":{"totalTokens":321}}}"""
+        val user = """{"id":"b","message":{"role":"user","usage":{"totalTokens":900}}}"""
+        val warm = """{"timestamp":"2026-12-17T00:00:00Z","type":"usage","kind":"cache_warm","usage":{"input":500}}"""
+        val expected = ContextReading(321, null, null, entryId = "a")
+        assertEquals(expected, checkReading(AgentType.PI, reply, user))
+        assertEquals(expected, checkReading(AgentType.PI, reply, warm))
+    }
+
+    @Test fun `套餐和普通接口容量不同，未指明来源就不猜`() {
+        val windows = ModelWindows.parse(catalog)
+        assertEquals(200000L, windows.lookup("vendor", "sample")?.size)
+        assertEquals(64000L, windows.lookup("vendor-coding-plan", "sample")?.size)
+        assertEquals(64000L, windows.lookup(null, "vendor-coding-plan/sample")?.size)
+        assertNull(windows.lookup(null, "sample"))
+    }
+
+    @Test fun `无效目录与下载失败保留上次的有效文件`() {
+        val file = temp.root.toPath().resolve("models.json")
+        WindowCatalog.refresh(file) { catalog.toByteArray() }
+        for (bad in listOf("{", "{}", """{"bad":{"models":{"x":{"limit":{"context":-1}}}}}""", null)) {
+            assertTrue(runCatching { WindowCatalog.refresh(file) { bad?.toByteArray() ?: throw java.io.IOException() } }.isFailure)
+            assertEquals(64000L, ModelWindows.parse(Files.readString(file)).lookup("vendor-coding-plan", "sample")?.size)
+        }
+    }
+
+    private fun checkReading(agent: AgentType, vararg lines: String): ContextReading {
+        val file = temp.newFolder().toPath().resolve("journal.jsonl")
+        Files.write(file, lines.toList())
+        val popup = readSessionUsage(agent, file) {}.reading(agent)
+        val strip = CacheLedgers.read(agent, file)!!.reading
+        assertEquals(agent.name, popup, strip)
+        return strip
+    }
+
+    @Test fun `Claude 同名模型按服务商目录估算，明确配置优先`() {
+        val row = """{"type":"assistant","message":{"role":"assistant","provider":"frogbot","model":"claude-sonnet-4-6","usage":{"input_tokens":180000}}}"""
+        val reading = checkReading(AgentType.CLAUDE, row)
+        assertEquals(200000L, reading.window)
+        assertEquals(0.9, reading.fraction!!, 0.00001)
+        assertTrue(reading.estimated)
+        val home = temp.newFolder().toPath()
+        val transcript = Files.createDirectories(home.resolve("projects/test")).resolve("session.jsonl")
+        Files.write(transcript, listOf(row))
+        Files.writeString(home.resolve("settings.json"), """{"model":"sonnet[1m]"}""")
+        val configured = CacheLedgers.read(AgentType.CLAUDE, transcript)!!.reading
+        assertEquals(1000000L, configured.window)
+        assertFalse(configured.estimated)
+    }
+
+    @Test fun `Codex 重复上报保留实际窗口，换请求不继承，迟到的旧用量不回滚`() {
+        val turn = """{"type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"""
+        fun count(total: Int, used: Int, extra: String = "") =
+            """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":$total},"last_token_usage":{"total_tokens":$used}$extra}}}"""
+        val first = count(350000, 180000, ""","model_context_window":200000""")
+        val duplicate = count(350000, 180000)
+        val switch = turn.replace("gpt-6.3-astra", "private-unknown")
+        val next = count(400000, 50000)
+        assertEquals(200000L, checkReading(AgentType.CODEX, turn, first, switch, duplicate).window)
+        val conflict = count(350000, 180000, ""","model_context_window":1050000""")
+        val repeated = checkReading(AgentType.CODEX, turn, first, switch, conflict)
+        assertEquals(200000L, repeated.window)
+        assertEquals(0.89, repeated.fraction!!, 1e-9)
+        val fresh = count(400000, 50000, ""","model_context_window":1050000""")
+        assertEquals(1050000L, checkReading(AgentType.CODEX, turn, first, switch, conflict, fresh).window)
+        assertEquals(200000L, checkReading(AgentType.CODEX, turn, duplicate, first).window)
+        assertNull(checkReading(AgentType.CODEX, turn, first, switch, next).window)
+        assertEquals(50000L, checkReading(AgentType.CODEX, turn, first, switch, next, first).used)
+    }
+
+    @Test fun `Freehand 压缩后用离线表补窗口，下一次正常请求恢复实际输入量`() {
+        val call = """{"ts":1,"kind":"model_call","model":"gpt-6.3-astra","input_tokens":238533}"""
+        val compact = """{"ts":2,"kind":"compaction","estimated_tokens_after":15220}"""
+        val next = """{"ts":3,"kind":"model_call","model":"gpt-6.3-astra","input_tokens":45322}"""
+        assertEquals(ContextReading(15220, 1050000, 15220.0 / 1050000, WindowSource.PUBLISHER), checkReading(AgentType.FREEHAND, call, compact))
+        assertEquals(ContextReading(45322, 1050000, 45322.0 / 1050000, WindowSource.PUBLISHER), checkReading(AgentType.FREEHAND, call, compact, next))
+    }
+
+    @Test fun `Claude Code 使用第三方模型时补窗口，未知模型仍有输入量`() {
+        fun row(model: String) = """{"timestamp":"2026-12-17T00:00:00Z","type":"assistant","message":{"role":"assistant","id":"1","model":"$model","usage":{"input_tokens":105000,"output_tokens":12}}}"""
+        assertEquals(ContextReading(105000, 1050000, 0.1, WindowSource.PUBLISHER), checkReading(AgentType.CLAUDE, row("gpt-6.3-astra")))
+        assertEquals(ContextReading(105000, null, null), checkReading(AgentType.CLAUDE, row("private-unknown")))
+    }
+
+    @Test fun `Codex 有实际上报时覆盖标称容量`() {
+        val model = """{"type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"""
+        fun count(extra: String) = """{"timestamp":"2026-12-17T00:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":115800}$extra}}}"""
+        assertEquals(ContextReading(115800, 1050000, 0.1, WindowSource.PUBLISHER), checkReading(AgentType.CODEX, model, count("")))
+        assertEquals(ContextReading(115800, 219600, 0.5, WindowSource.REPORTED), checkReading(AgentType.CODEX, model, count(""","model_context_window":219600""")))
+        val switch = """{"type":"turn_context","payload":{"model":"private-unknown"}}"""
+        assertEquals(ContextReading(115800, 1050000, 0.1, WindowSource.PUBLISHER), checkReading(AgentType.CODEX, model, count(""), switch, count("")))
+    }
+
+    @Test fun `Pi 按服务商补容量，扩展上报后去掉估算值`() {
+        val row = """{"timestamp":"2026-12-17T00:00:00Z","id":"a","type":"message","message":{"role":"assistant","provider":"abacus","model":"gpt-6.3-astra","usage":{"input":100000,"totalTokens":100000}}}"""
+        val reading = checkReading(AgentType.PI, row)
+        assertEquals(ContextReading(100000, 1000000, 0.1, WindowSource.PROVIDER, "a"), reading)
+        val report = PiSessionReport(PiReportType.CONTEXT_UPDATE, "tab", "s", "/tmp", messageId = "a",
+            contextPercent = 25, contextTokens = 110000, contextWindow = 440000)
+        assertEquals(ContextReading(110000, 440000, 0.25, WindowSource.REPORTED, "a"), reading.withReport(report))
+        assertEquals(reading, reading.withReport(report.copy(messageId = "old")))
+        assertEquals(reading, reading.withReport(report.copy(messageId = null)))
+        val compact = """{"type":"compaction","id":"c","tokensBefore":100000}"""
+        val pending = checkReading(AgentType.PI, row, compact)
+        assertNull(pending.used)
+        assertNull(pending.withReport(report).fraction)
+        val next = row.replace("\"a\"", "\"b\"").replace("100000", "20000")
+        assertEquals(0.02, checkReading(AgentType.PI, row, compact, next).withReport(report).fraction!!, 0.00001)
+    }
+
+    @Test fun `Pi 超限时保留实际容量，百分比损坏时仍能按用量计算`() {
+        val base = ContextReading(102000, 1050000, 0.097, WindowSource.PUBLISHER, "a")
+        fun report(percent: String) = parsePiReport(
+            """{"type":"context_update","tabId":"tab","sessionId":"s","cwd":"/tmp","messageId":"a","contextPercent":"$percent","contextTokens":"102000","contextWindow":"100000"}"""
+        )!!
+        assertEquals(102, report("102").contextPercent)
+        val expected = ContextReading(102000, 100000, 1.02, WindowSource.REPORTED, "a")
+        assertEquals(expected, base.withReport(report("102")))
+        assertEquals(expected, base.withReport(report("bad")))
+        assertEquals(expected, base.withReport(report("-1")))
+        assertEquals(base, base.withReport(report("102").copy(messageId = "old")))
+        assertEquals(1.2, contextFraction(AgentType.PI, 120000, 100000)!!, 1e-9)
+    }
+
+    private fun awaitChange(sub: WindowConfigWatch.Subscription) {
+        val until = System.nanoTime() + 15_000_000_000L
+        while (!sub.changed() && System.nanoTime() < until) Thread.sleep(25)
+        assertTrue("配置变更未通知", sub.changed())
+    }
+
+    @Test fun `软链接配置跟随目标修改、换绑与目标重建`() {
+        val home = temp.newFolder().toPath()
+        val targets = Files.createDirectory(home.resolve("targets"))
+        val first = Files.writeString(targets.resolve("first"), """{"model":"opus"}""")
+        val second = Files.writeString(targets.resolve("second"), """{"model":"opus"}""")
+        val settings = home.resolve("settings.json")
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("test.jsonl")
+        Files.writeString(file, """{"type":"assistant","message":{"role":"assistant","model":"claude-opus-4-5","usage":{"input_tokens":100000}}}""")
+        try {
+            Files.createSymbolicLink(settings, home.relativize(first))
+        } catch (e: java.nio.file.FileSystemException) {
+            org.junit.Assume.assumeNoException("当前系统不允许创建符号链接", e)
+        }
+        WindowConfigWatch().use { watch ->
+            watch.Subscription().use { sub ->
+                fun read(): Long? {
+                    sub.beginRead()
+                    return try { CacheLedgers.read(AgentType.CLAUDE, file, track = sub::track)!!.reading.window }
+                    finally { sub.endRead() }
+                }
+                assertEquals(200000L, read())
+                Files.writeString(first, """{"model":"opus[1m]"}""")
+                awaitChange(sub)
+                assertEquals(1000000L, read())
+                Files.delete(settings)
+                Files.createSymbolicLink(settings, second)
+                awaitChange(sub)
+                assertEquals(200000L, read())
+                assertFalse(first in sub.files)
+                Files.delete(second)
+                awaitChange(sub)
+                assertEquals(200000L, read())
+                Files.writeString(second, """{"model":"opus[1m]"}""")
+                awaitChange(sub)
+                assertEquals(1000000L, read())
+            }
+        }
+    }
+
+    @Test fun `修改和删除配置后重算容量，无需新消息`() {
+        val home = temp.newFolder().toPath()
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("test.jsonl")
+        Files.writeString(file, """{"type":"assistant","message":{"role":"assistant","model":"claude-opus-4-5","usage":{"input_tokens":100000}}}""")
+        val settings = home.resolve("settings.json")
+        WindowConfigWatch().use { watch ->
+            watch.Subscription().use { sub ->
+                fun read(): ContextReading {
+                    sub.beginRead()
+                    return try { CacheLedgers.read(AgentType.CLAUDE, file, track = sub::track)!!.reading }
+                    finally { sub.endRead() }
+                }
+                assertEquals(200000L, read().window)
+                Files.writeString(settings, """{"model":"opus[1m]"}""")
+                awaitChange(sub)
+                assertEquals(WindowSource.CONFIG, read().source)
+                assertEquals(1000000L, read().window)
+                Files.writeString(settings, """{"model":"opus"}""")
+                awaitChange(sub)
+                assertEquals(200000L, read().window)
+                Files.delete(settings)
+                awaitChange(sub)
+                assertEquals(WindowSource.PUBLISHER, read().source)
+            }
+        }
+    }
+}

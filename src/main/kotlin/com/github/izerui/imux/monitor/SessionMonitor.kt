@@ -311,6 +311,7 @@ class SessionMonitor(
 
     init {
         Disposer.register(this, peerCoordinator)
+        com.github.izerui.imux.session.WindowCatalog.watch(coroutineScope)
         // 扫描结果、新建 pending、pending 绑定真实 id 都由 model 产出。
         // monitor 必须透传这些变化，否则界面只能等下一次运行态轮询才刷新。
         model.addListener(::notifyListeners)
@@ -338,10 +339,11 @@ class SessionMonitor(
         coroutineScope.launch(Dispatchers.EDT) {
             if (project.isDisposed) return@launch
             val host = TerminalHost.getInstance(project)
-            if (report.activeTools != null || report.contextPercent != null || report.skillNames != null) host.recordPiCapabilities(
+            if (report.activeTools != null || report.hasContext || report.skillNames != null) host.recordPiCapabilities(
                 report
             )
             when (report.type) {
+                PiReportType.CONTEXT_UPDATE -> Unit
                 PiReportType.SESSION_START -> {
                     report.failedMcpServers?.let { host.updatePiRegistrationFailures(report.tabId, it) }
                     val drifts = driftOf(host.openTabsByTabId(), listOf(LiveTab(report.tabId, report.sessionId)))
@@ -949,7 +951,9 @@ class SessionMonitor(
         }
     }
 
-    override fun dispose() = Unit
+    internal val windowConfigWatch = com.github.izerui.imux.session.WindowConfigWatch()
+
+    override fun dispose() = windowConfigWatch.close()
 
     companion object {
         private val LOG = com.intellij.openapi.diagnostic.logger<SessionMonitor>()

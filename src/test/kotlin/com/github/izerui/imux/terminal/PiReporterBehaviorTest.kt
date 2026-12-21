@@ -534,6 +534,60 @@ class PiReporterBehaviorTest {
     }
 
     @Test
+    fun `Pi 正常结束单独上报上下文和回复编号，不触发失败结算`() {
+        val body = runReporter(
+            piExpression = "({ on(name, handler) { (globalThis.__handlers ??= {})[name] = handler; } })",
+            beforeReport = """
+                globalThis.__body = "";
+                globalThis.fetch = (_, options) => { globalThis.__body = options.body; return Promise.resolve(); };
+                await globalThis.__handlers.agent_settled({}, {
+                  getContextUsage: () => ({percent: 32, tokens: 32000, contextWindow: 100000}),
+                  sessionManager: { getSessionId: () => "s1", getCwd: () => "/tmp",
+                    getBranch: () => [{type:"message", id:"a2", message:{role:"assistant", stopReason:"stop"}}] }
+                });
+            """.trimIndent(),
+            report = "globalThis.__body",
+        )
+        val parsed = com.github.izerui.imux.session.parsePiReport(body)
+        assertEquals("context_update", parsed?.type?.wireValue)
+        assertEquals("a2", parsed?.messageId)
+        assertEquals(32, parsed?.contextPercent)
+        assertEquals(null, parsed?.stopReason)
+    }
+
+    @Test
+    fun `Pi 缺少百分比时仍发送用量和容量，超限读数传到小表与弹窗`() {
+        val body = runReporter(
+            piExpression = "({ on(name, handler) { (globalThis.__handlers ??= {})[name] = handler; } })",
+            beforeReport = """
+                globalThis.fetch = (_, options) => { globalThis.__body = options.body; return Promise.resolve(); };
+                await globalThis.__handlers.agent_settled({}, {
+                  getContextUsage: () => ({tokens: 102000, contextWindow: 100000}),
+                  sessionManager: { getSessionId: () => "s1", getCwd: () => "/tmp",
+                    getBranch: () => [{type:"message", id:"a2", message:{role:"assistant", stopReason:"stop"}}] }
+                });
+            """.trimIndent(),
+            report = "globalThis.__body",
+        )
+        val report = com.github.izerui.imux.session.parsePiReport(body)!!
+        val reading = com.github.izerui.imux.session.ContextReading(102000, 1050000, 0.097,
+            com.github.izerui.imux.session.WindowSource.PUBLISHER, "a2").withReport(report)
+        assertEquals(100000L, reading.window)
+        assertEquals(102000L, reading.used)
+        javax.swing.SwingUtilities.invokeAndWait {
+            val agent = com.github.izerui.imux.model.AgentType.PI
+            val strip = StripMeter(agent)
+            strip.show(SessionMeter(reading.fraction, null, used = reading.used, source = reading.source))
+            assertTrue(strip.accessibleContext.accessibleName.contains("102%"))
+            val gauge = ContextGauge(agent)
+            val label = contextLabel(reading.fraction, reading.used, reading.estimated)!!
+            gauge.display(InfoHeader("/tmp", null, null, "102000", label, reading.fraction, "102000", "100000", emptyList()))
+            assertTrue(gauge.components.any { it.accessibleContext?.accessibleName?.contains("102%") == true })
+            assertEquals(1.0, gauge.fraction!!, 1e-9)
+        }
+    }
+
+    @Test
     fun `扩展重载后从 globalThis 恢复凭据并上报 settled`() {
         assertEquals(
             """{"type":"agent_settled","tabId":"imux-tab","sessionId":"abc-1","cwd":"/tmp/project","sequence":"1","timestampMillis":"1000","stopReason":"error","messageId":"a1"}""",

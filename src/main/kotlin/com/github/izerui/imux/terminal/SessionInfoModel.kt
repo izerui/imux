@@ -44,7 +44,7 @@ internal data class InfoStatus(
 
 /**
  * 头部与上下文油表要显示的全部内容。[contextFraction] 为 null 表示 CLI 没报占比、也算不出来，
- * 油表只显示 [context] 里的「未上报占比」，进度条留空。
+ * 仍显示已知的用量，进度条留空。
  */
 internal data class InfoHeader(
     val cwd: String,
@@ -62,4 +62,5 @@ internal data class InfoHeader(
     val cache: com.github.izerui.imux.session.PromptCacheEstimate? = null,
     /** 整个会话（含子代理）累计的缓存命中拆分；null 时上下文条单色、不显示图例。 */
     val sessionHit: com.github.izerui.imux.session.CacheHit? = null,
+    val windowSource: com.github.izerui.imux.session.WindowSource? = null,
 )

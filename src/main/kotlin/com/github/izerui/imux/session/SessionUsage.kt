@@ -36,6 +36,43 @@ internal data class SessionUsage(
     val cache: PromptCacheEstimate? = null,
     /** 整个会话（含子代理）累计的缓存命中拆分（与 [cache] 同一次读账本）；拿不到时为 null。 */
     val sessionCacheHit: CacheHit? = null,
+    val provider: String? = null,
+    val windowSource: WindowSource? = null,
+    val entryId: String? = null,
+)
+
+internal fun SessionUsage.resolveWindow(format: UsageFormat, transcript: Path, track: (Path) -> Unit = {}): SessionUsage {
+    if (window != null) return this
+    val local = format.withSessionWindow(this, transcript, track)
+    if (local.window != null) return local.copy(windowSource = local.windowSource ?: WindowSource.CONFIG)
+    val name = local.model ?: return local
+    if (local.last == null) return local
+    val limit = WindowCatalog.lookup(local.provider, name)
+        ?: claudeContextWindow(name)?.let { WindowLimit(it, WindowSource.INFERRED) }
+        ?: return local
+    return local.copy(window = limit.size, windowSource = limit.source)
+}
+
+internal data class ContextReading(
+    val used: Long?, val window: Long?, val fraction: Double?, val source: WindowSource? = null, val entryId: String? = null,
+) {
+    val estimated get() = source?.estimated == true
+
+    fun withReport(report: PiSessionReport?): ContextReading {
+        if (report == null || !report.hasContext) return this
+        if (entryId != report.messageId || (entryId == null && used != null)) return this
+        val tokens = report.contextTokens ?: used
+        val percent = report.contextPercent?.takeIf { it >= 0 }
+        val limit = report.contextWindow ?: window.takeUnless { estimated && percent != null }
+        val ratio = percent?.div(100.0) ?: if (tokens != null && limit != null) plainContextFraction(tokens, limit) else null
+        return copy(used = tokens, window = limit, fraction = ratio,
+            source = if (report.contextWindow != null || percent != null) WindowSource.REPORTED else source)
+    }
+}
+
+internal fun SessionUsage.reading(agent: AgentType) = ContextReading(
+    last, window, window?.let { size -> last?.let { contextFraction(agent, it, size) } },
+    windowSource ?: WindowSource.REPORTED.takeIf { window != null }, entryId,
 )
 
 /**
@@ -64,9 +101,7 @@ private const val MCP_PREFIX = "mcp__"
 
 /**
  * 终端右上角图标组用的上下文占比（0～1），拿不到返回 null。和缓存倒计时同一本账（[CacheLedgers]），口径与会话信息弹窗一致：
- * Claude 取主对话最后一次请求占的 Token ÷ 上下文窗口（[claudeSessionWindow]：先看 Claude Code 配置里的 `[1m]`，再按模型名推算，
- * 认不出的模型不给），之后做过压缩就按压缩后的大小；Codex 取最后一次用量 ÷ 记录里写明的上下文窗口。
- * Pi 的占比由扩展上报，不在会话文件里，由调用方从上报里取。
+ * 只取文件读数，Pi 对应请求的扩展上报由界面另行合并。
  */
 internal fun readContextFraction(agent: AgentType, transcript: Path): Double? = CacheLedgers.read(agent, transcript)?.context
 
@@ -94,7 +129,7 @@ internal fun contextFraction(agent: AgentType, used: Long, window: Long): Double
 }
 
 /** 直接相除（Claude Code 界面的算法，也是别家的默认）。 */
-internal fun plainContextFraction(used: Long, window: Long): Double = (used.toDouble() / window).coerceIn(0.0, 1.0)
+internal fun plainContextFraction(used: Long, window: Long): Double = used.toDouble() / window
 
 /**
  * Codex 界面上显示的「还剩 X%」，逐步照 Codex 源码 `percent_of_context_window_remaining` 算：
@@ -121,7 +156,7 @@ internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> 
     }
     val main = read(transcript)
     val usage = withSubagentCalls(format, transcript, main, ::read)
-    return format.withSessionWindow(usage, transcript)
+    return usage.resolveWindow(format, transcript)
 }
 
 /** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
@@ -186,6 +221,7 @@ private fun parseUsage(
     for (line in lines) {
         if (line.none { it == '{' }) continue
         val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: continue
+        format.updateContext(row, acc.context)
         format.accept(row, acc)
     }
     return acc.build(format.countsSkillCalls)
@@ -197,11 +233,14 @@ private fun parseUsage(
  * 助手回复段只有一份（[acceptAssistantRow]），由两家各自传入字段名与取值方式。
  */
 internal interface UsageFormat {
+    /** 弹窗全量读取与小表增量读取共用。上下文是否有效不取决于缓存明细或请求时间。 */
+    fun updateContext(row: JsonObject, context: RequestContext)
+
     /** 「最近一次请求 ÷ 窗口」按这一家 CLI 界面的算法；[window] 已保证大于 0。 */
     fun contextFraction(used: Long, window: Long): Double?
 
     /** 记录里不写窗口时补上；不需要时原样返回。 */
-    fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage
+    fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage
 
     /** 子代理记录文件，按本家布局逐个交给 [add]。 */
     fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?)
@@ -226,13 +265,17 @@ internal interface UsageFormat {
     }
 }
 
+/** 增量读取时只需复制这份状态，不保留整段对话或累计工具记录。 */
+internal data class RequestContext(
+    var usage: SessionUsage = SessionUsage(),
+    var turnModel: String? = null,
+    var requestIdentity: String? = null,
+)
+
 /** 读一份会话记录时累加的全部结果。 */
 internal class UsageAccumulator(private val previousIds: MutableSet<String>, private val childFile: Boolean) {
+    val context = RequestContext()
     var total: Long? = null
-    var last: Long? = null
-    var window: Long? = null
-    var model: String? = null
-    var requestCwd: String? = null
     var skills = emptyList<String>()
     var locations = emptyMap<String, String>()
     var skillsReported = false
@@ -271,18 +314,26 @@ internal class UsageAccumulator(private val previousIds: MutableSet<String>, pri
 
     fun build(countsSkillCalls: Boolean): SessionUsage {
         previousIds.addAll(seenCalls)
-        return SessionUsage(total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(), last, window, model,
-            skills, locations, skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
+        return context.usage.copy(total = total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(),
+            skills = skills, skillLocations = locations, skillsReported = skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
             subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
             toolCalls = tools, subagentToolCalls = childTools,
-            skillCalls = skillCalls.takeIf { countsSkillCalls }, subagentSkillCalls = childSkills, requestCwd = requestCwd)
+            skillCalls = skillCalls.takeIf { countsSkillCalls }, subagentSkillCalls = childSkills)
     }
 }
 
-/**
- * Claude 与 Pi 共用的助手回复段：数工具调用、记最近一次请求的用量、模型与工作目录。
- * 两家只差行类型、工具调用块类型与用量的取法，由调用方传入。
- */
+private inline fun RequestContext.assistant(row: JsonObject, rowType: String, tokens: (JsonObject) -> Long?) {
+    // 精简记录可能只有内层角色。外层有类型时排除保温、摘要及请求副本。
+    val type = row.text("type")
+    if ((type != null && type != rowType) || row.get("isSidechain")?.toString() == "true") return
+    val message = row.obj("message") ?: return
+    if (message.text("role") != "assistant" || message.text("model") == SYNTHETIC_MODEL) return
+    val used = message.obj("usage")?.let(tokens)?.takeIf { it > 0 } ?: return
+    // 用量和来源必须来自同一请求。新请求缺字段时不能沿用上一个模型的配置。
+    usage = SessionUsage(last = used, model = message.text("model"), provider = message.text("provider"), requestCwd = row.text("cwd"))
+}
+
+/** Claude 与 Pi 的累计用量需要按消息编号去重，缺编号不影响上下文读数。 */
 private fun acceptAssistantRow(
     row: JsonObject,
     acc: UsageAccumulator,
@@ -290,7 +341,6 @@ private fun acceptAssistantRow(
     callType: String,
     skillTool: String?,
     requestTokens: (JsonObject) -> Long?,
-    contextTokens: (usage: JsonObject, count: Long) -> Long,
 ) {
     val message = row.obj("message") ?: return
     if (message.text("role") != "assistant") return
@@ -312,27 +362,28 @@ private fun acceptAssistantRow(
     // 用量全为零的回复（请求失败、被中断时照样写一条）不算一次请求：不当成最近一次请求，也不改模型名，
     // 和终端图标组、缓存估算的口径一致，免得弹窗把占比显示成 0%。
     val count = requestTokens(usage)?.takeIf { it > 0 } ?: return
-    // 「最近一次请求」占的上下文：Claude 不含输出（与 Claude Code 的占比同一口径）；Pi 用它报的总数。
-    val context = contextTokens(usage, count)
     val id = message.text("id") ?: row.text("id") ?: row.text("uuid") ?: return
     acc.messages[id] = count
-    acc.last = context
-    // 模型名和工作目录都只取这一条自己写的，没写就当不知道，不沿用上一条的（与终端图标组取同一行、同一个值）：
-    // 沿用会拿上一款模型的窗口算占比、把旧模型名当成当前模型显示，而图标组这时是不显示占比的。
-    acc.model = message.text("model")
-    acc.requestCwd = row.text("cwd")
 }
 
 internal object ClaudeUsageFormat : UsageFormat {
     private const val SKILL_TOOL = "Skill"
 
+    override fun updateContext(row: JsonObject, context: RequestContext) {
+        if (row.text("type") == "system" && row.text("subtype") == "compact_boundary") {
+            row.obj("compactMetadata")?.number("postTokens")?.let { context.usage = context.usage.copy(last = it) }
+        } else {
+            context.assistant(row, "assistant", ::claudeContextTokens)
+        }
+    }
+
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
 
-    // Claude 的记录里不写上下文窗口：先看 Claude Code 配置里的 `[1m]`，再按模型名推算（不依赖状态栏插件）；
+    // 此处只识别明确设置的窗口，公共目录和型号推算由 resolveWindow 统一处理。
     // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取最近一次有效请求那一行写的 cwd（项目自己的 .claude 配置在那里），
     // 与终端图标组的账本（[CacheLedger]）取同一行：请求之后切到子目录，也不会两边读到不同的配置。
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage =
-        usage.copy(window = claudeSessionWindow(transcript, usage.model, usage.requestCwd))
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage =
+        usage.copy(window = claudeConfiguredWindow(transcript, usage.model, usage.requestCwd, track))
 
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) {
         claudeSubagentTranscripts(transcript).forEach { add(it) }
@@ -355,14 +406,7 @@ internal object ClaudeUsageFormat : UsageFormat {
                 acc.skillsReported = true
             }
         }
-        // 压缩上下文（/compact）后、下一次请求前，上下文就是压缩后的大小（压缩记录里写着）。
-        if (row.text("type") == "system" && row.text("subtype") == "compact_boundary") {
-            row.obj("compactMetadata")?.number("postTokens")?.let { acc.last = it }
-            return
-        }
-        acceptAssistantRow(row, acc, "assistant", "tool_use", SKILL_TOOL, ::claudeRequestTokens) { usage, count ->
-            claudeContextTokens(usage) ?: count
-        }
+        acceptAssistantRow(row, acc, "assistant", "tool_use", SKILL_TOOL, ::claudeRequestTokens)
     }
 
     override val countsSkillCalls = true
@@ -371,6 +415,33 @@ internal object ClaudeUsageFormat : UsageFormat {
 }
 
 internal object CodexUsageFormat : UsageFormat {
+    override fun updateContext(row: JsonObject, context: RequestContext) {
+        val payload = row.obj("payload") ?: return
+        val previous = context.usage
+        when (row.text("type")) {
+            "session_meta" -> context.usage = previous.copy(provider = payload.text("model_provider"))
+            "turn_context" -> {
+                context.turnModel = payload.text("model") ?: context.turnModel
+                if (previous.last == null) context.usage = previous.copy(model = context.turnModel)
+            }
+            "event_msg" -> if (payload.text("type") == "token_count") {
+                val info = payload.obj("info") ?: return
+                val used = info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return
+                // 换模型后可能先重复上报上一轮的用量，只有新请求才改用新模型。
+                val identity = codexRequestIdentity(info)
+                if (codexOlder(identity, context.requestIdentity)) return
+                val window = info.number("model_context_window")?.takeIf { it > 0 }
+                // 同一请求的重复记录只能补齐窗口。换模型后重播的记录可能带着新模型的窗口。
+                if (identity != null && identity == context.requestIdentity) {
+                    if (previous.window == null && window != null) context.usage = previous.copy(window = window)
+                    return
+                }
+                context.usage = previous.copy(last = used, window = window, model = context.turnModel)
+                context.requestIdentity = identity
+            }
+        }
+    }
+
     /**
      * Codex 先从两边各扣掉固定的 1.2 万 Token 再从它界面上的「还剩 X%」反推（见 [codexRemainingPercent]）；
      * 窗口不足 1.2 万时（不正常的数据）直接相除。
@@ -379,7 +450,12 @@ internal object CodexUsageFormat : UsageFormat {
         if (window > CODEX_BASELINE_TOKENS) (100 - codexRemainingPercent(used, window)) / 100.0
         else plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage = usage
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage {
+        if (usage.window != null || usage.model == null || usage.provider == null || usage.last == null) return usage
+        return usage.copy(window = runCatching {
+            codexConfiguredWindow(AgentHomes.current().codex, usage.model, providerId = usage.provider, track = track)
+        }.getOrNull())
+    }
 
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) {
         if (main.subagentThreadIds.isEmpty()) return
@@ -400,7 +476,6 @@ internal object CodexUsageFormat : UsageFormat {
             "response_item" -> when (payload?.text("type")) {
                 "function_call", "custom_tool_call" -> acc.countCall(payload, false, "call_id", mcpNamespace = true, skillTool = null)
             }
-            "turn_context" -> acc.model = payload?.text("model") ?: acc.model
             "world_state" -> payload?.obj("state")?.obj("host_skills")?.text("body")?.let { body ->
                 acc.skillsReported = true
                 acc.descriptions.clear()
@@ -428,13 +503,8 @@ internal object CodexUsageFormat : UsageFormat {
                 }
             } else if (payload?.text("type") == "token_count") {
                 val info = payload.obj("info") ?: return
-                acc.total = info.obj("total_token_usage")?.number("total_tokens") ?: acc.total
-                // 最近一次请求的用量和上下文窗口必须取自同一条记录：这条没写窗口（比如换模型后）就当不知道，
-                // 不拿上一个模型的窗口去除新用量（与终端图标组的账本（[CacheLedger]）口径一致，那边这时也不显示占比）。
-                info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 }?.let { used ->
-                    acc.last = used
-                    acc.window = info.number("model_context_window")?.takeIf { it > 0 }
-                }
+                val total = info.obj("total_token_usage")?.number("total_tokens")
+                if (total != null && !codexOlder(total.toString(), acc.context.requestIdentity)) acc.total = total
             }
         }
     }
@@ -445,20 +515,47 @@ internal object CodexUsageFormat : UsageFormat {
 }
 
 internal object PiUsageFormat : UsageFormat {
+    override fun updateContext(row: JsonObject, context: RequestContext) {
+        // Pi 压缩行的 tokensBefore 和摘要请求都不能代表压缩后的主对话。
+        if (row.text("type") == "compaction") {
+            context.usage = context.usage.copy(last = null, entryId = row.text("id"))
+            return
+        }
+        val previous = context.usage
+        context.assistant(row, "message", ::piContextTokens)
+        if (previous !== context.usage) context.usage = context.usage.copy(entryId = row.text("id"))
+    }
+
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path): SessionUsage = usage
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage {
+        if (usage.window != null || usage.model == null || usage.provider == null || usage.last == null) return usage
+        return usage.copy(window = runCatching {
+            piConfiguredWindow(AgentHomes.current().piAgent, usage.provider, usage.model, track)
+        }.getOrNull())
+    }
 
     /** Pi 没有内置子代理。 */
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) = Unit
 
     override fun accept(row: JsonObject, acc: UsageAccumulator) {
-        acceptAssistantRow(row, acc, "message", "toolCall", null, { it.number("totalTokens") }) { _, count -> count }
+        acceptAssistantRow(row, acc, "message", "toolCall", null, ::piContextTokens)
     }
 
     override val countsSkillCalls = false
 
     override val hiddenToolNames = emptySet<String>()
+}
+
+internal fun piContextTokens(usage: JsonObject): Long = usage.number("totalTokens")
+    ?: listOf("input", "output", "cacheRead", "cacheWrite").sumOf { usage.number(it) ?: 0 }
+
+internal fun codexRequestIdentity(info: JsonObject): String? =
+    info.obj("total_token_usage")?.number("total_tokens")?.toString() ?: info.obj("last_token_usage")?.toString()
+
+internal fun codexOlder(identity: String?, previous: String?): Boolean {
+    val total = identity?.toLongOrNull() ?: return false
+    return total < (previous?.toLongOrNull() ?: return false)
 }
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject

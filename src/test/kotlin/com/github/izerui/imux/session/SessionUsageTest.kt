@@ -70,7 +70,7 @@ class SessionUsageTest {
     @Test fun `Pi 累加记录中的助手回复并忽略用户正文`() {
         val line = """{"id":"1","message":{"role":"assistant","model":"m","usage":{"totalTokens":33}}}"""
         val next = line.replace("\"1\"", "\"2\"")
-        assertEquals(SessionUsage(66, 33, model = "m", mcpCalls = emptyMap(), toolCalls = emptyMap()),
+        assertEquals(SessionUsage(66, 33, model = "m", mcpCalls = emptyMap(), toolCalls = emptyMap(), entryId = "2"),
             sessionUsage(AgentType.PI, sequenceOf(line, next, next.replace("assistant", "user"))))
     }
 

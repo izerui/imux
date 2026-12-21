@@ -5,6 +5,9 @@ import com.github.izerui.imux.icons.NoticeTone
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.PromptCacheEstimate
 import com.github.izerui.imux.session.CacheLedgers
+import com.github.izerui.imux.session.ContextReading
+import com.github.izerui.imux.session.WindowCatalog
+import com.github.izerui.imux.session.WindowSource
 import com.github.izerui.imux.settings.ImuxSettings
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.EDT
@@ -88,11 +91,20 @@ internal data class SessionMeter(
     val cache: CacheBar?,
     /** 整个会话（含子代理）累计的命中拆分：有就把上下文轨分成「命中 / 新算」两段，悬停写出累计数；没有就单色。 */
     val sessionHit: com.github.izerui.imux.session.CacheHit? = null,
-)
+    val used: Long? = null,
+    val source: WindowSource? = null,
+) {
+    val estimated = source?.estimated == true
+    val label = contextLabel(context, used, estimated)
+}
+
+internal fun contextLabel(fraction: Double?, used: Long?, estimated: Boolean): String? =
+    if (fraction == null) used?.let(::shortTokens)
+    else (if (estimated) "≈" else "") + "${Math.round(fraction * 100)}%"
 
 /** 图标组里上下文读数的文字和悬停说明。 */
-internal fun contextReadout(fraction: Double): Pair<String, String> {
-    val percent = "${Math.round(fraction * 100)}%"
+internal fun contextReadout(fraction: Double, estimated: Boolean = false): Pair<String, String> {
+    val percent = contextLabel(fraction, null, estimated)!!
     val tip = ImuxBundle.message(if (fraction >= COMPACT_NEAR_LIMIT) "meter.context.tip.near" else "meter.context.tip", percent)
     return percent to tip
 }
@@ -138,8 +150,13 @@ internal fun sessionHitLine(sessionHit: com.github.izerui.imux.session.CacheHit?
 }
 
 /** 上下文那一行的悬停说明：占比一句，后面接整个会话的累计（有才写）。 */
-internal fun contextTooltip(fraction: Double, sessionHit: com.github.izerui.imux.session.CacheHit?): String =
-    listOfNotNull(contextReadout(fraction).second, sessionHitLine(sessionHit)).joinToString("\n")
+internal fun contextTooltip(fraction: Double?, sessionHit: com.github.izerui.imux.session.CacheHit?, used: Long? = null, source: WindowSource? = null): String =
+    listOfNotNull(
+        fraction?.let { contextReadout(it, source?.estimated == true).second },
+        source?.let { ImuxBundle.message(it.tip) },
+        if (fraction == null && used != null) ImuxBundle.message("session.info.last") + ": $used / ?" else null,
+        sessionHitLine(sessionHit),
+    ).joinToString("\n")
 
 /** 上下文轨的底色：会话信息弹窗和图标组小表共用，新算那段的浅色也按它调出来。 */
 internal val CONTEXT_TRACK: java.awt.Color =
@@ -293,13 +310,13 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
 
     private fun font() = com.intellij.util.ui.JBUI.Fonts.miniFont()
     private fun scale(v: Int) = com.intellij.util.ui.JBUI.scale(v)
-    private fun rows(m: SessionMeter? = meter) = listOfNotNull(m?.context?.let { 0 }, m?.cache?.let { 1 })
+    private fun rows(m: SessionMeter? = meter) = listOfNotNull(m?.label?.let { 0 }, m?.cache?.let { 1 })
 
     /** 读数栏宽度：按「100%」、这一档最宽的倒数数字、「已到期」三者最宽的留，倒数和到期前后都不挪动轨道。 */
     private fun valueWidth(m: SessionMeter?): Int {
         val fm = getFontMetrics(font())
         val cache = m?.cache?.let { maxOf(fm.stringWidth(it.widest), fm.stringWidth(ImuxBundle.message("cache.timer.expired"))) } ?: 0
-        val context = if (m?.context != null) fm.stringWidth("100%") else 0
+        val context = m?.label?.let { maxOf(fm.stringWidth(it), fm.stringWidth(if (m.estimated) "≈100%" else "100%")) } ?: 0
         return maxOf(cache, context)
     }
 
@@ -326,7 +343,7 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
         val lines = rows(m)
         val index = if (lines.size > 1 && event.y > height / 2) 1 else 0
         return when (lines.getOrNull(index)) {
-            0 -> m.context?.let { contextTooltip(it, m.sessionHit) }
+            0 -> contextTooltip(m.context, m.sessionHit, m.used, m.source)
             1 -> m.cache?.tooltip
             else -> null
         }
@@ -336,7 +353,7 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
         if (accessibleContext == null) accessibleContext = object : AccessibleJComponent() {
             override fun getAccessibleName() = meter?.let { m ->
                 listOfNotNull(
-                    m.context?.let { ImuxBundle.message("session.info.meter.context") + " " + contextReadout(it).first },
+                    m.label?.let { ImuxBundle.message("session.info.meter.context") + " " + it },
                     m.cache?.let { ImuxBundle.message("session.info.cache") + " " + it.text },
                 ).joinToString(", ")
             }
@@ -371,13 +388,13 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
                 }
                 when (kind) {
                     0 -> {
-                        val f = m.context ?: return@forEachIndexed
-                        val color = contextLevelColor(agentType, f)
-                        value(contextReadout(f).first, color)
+                        val f = m.context
+                        val color = contextLevelColor(agentType, f ?: 0.0)
+                        value(m.label ?: return@forEachIndexed, color)
                         val h = scale(4)
                         g2.color = CONTEXT_TRACK
                         g2.fillRoundRect(railX, c - h / 2, railW, h, h, h)
-                        paintContextFill(g2, agentType, f, m.sessionHit, railX, c - h / 2, railW, h)
+                        if (f != null) paintContextFill(g2, agentType, f, m.sessionHit, railX, c - h / 2, railW, h)
                     }
                     1 -> {
                         val bar = m.cache ?: return@forEachIndexed
@@ -451,9 +468,11 @@ internal class PromptCacheWatchState {
         enabled: Boolean,
         running: Boolean,
         sessionHit: com.github.izerui.imux.session.CacheHit? = null,
+        used: Long? = null,
+        source: WindowSource? = null,
     ): Frame {
-        val meter = if (enabled && (estimate != null || context != null)) {
-            SessionMeter(context, estimate?.let { promptCacheBar(it, now) }, sessionHit.takeIf { context != null })
+        val meter = if (enabled && (estimate != null || context != null || used != null)) {
+            SessionMeter(context, estimate?.let { promptCacheBar(it, now) }, sessionHit.takeIf { context != null || used != null }, used, source)
         } else null
         val notice = update(if (enabled && !running && estimate != null) promptCacheNotice(key, estimate, now) else null)
         var flash: Notice? = null
@@ -520,7 +539,10 @@ internal fun CoroutineScope.watchPromptCache(
         // 上次读失败、文件又没变时，到这个时刻再读一次；null 表示没有要补的重读。
         var retryAt: Instant? = null
         var estimate: PromptCacheEstimate? = null
-        var context: Double? = null
+        var context = ContextReading(null, null, null)
+        val configs = monitor.windowConfigWatch.Subscription()
+        kotlinx.coroutines.currentCoroutineContext()[Job]!!.invokeOnCompletion { configs.close() }
+        var catalog = WindowCatalog.current
         var sessionHit: com.github.izerui.imux.session.CacheHit? = null
         while (true) {
             var wait = 1000L
@@ -536,18 +558,29 @@ internal fun CoroutineScope.watchPromptCache(
                     // 关掉缓存提醒时小表不显示，但 Claude 标签的保温按钮仍要会话档位，照样读。
                     val reading = enabled || (keepalive != null && !project.isDisposed && running())
                     if (reading && transcript != null) {
-                        val size = withContext(Dispatchers.IO) { runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) }
-                        if (shouldRead(size, readSize, transcript != readPath, retryAt, Instant.now())) {
+                        val latest = WindowCatalog.current
+                        val (size, changed) = withContext(Dispatchers.IO) {
+                            runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) to configs.changed()
+                        }
+                        if (shouldRead(size, readSize, transcript != readPath || latest !== catalog || changed, retryAt, Instant.now())) {
+                            catalog = latest
                             retryAt = null
                             readSize = size
                             readPath = transcript
-                            val snapshot = withContext(Dispatchers.IO) { CacheLedgers.read(file.agentType, transcript) }
+                            val snapshot = withContext(Dispatchers.IO) {
+                                configs.beginRead()
+                                try {
+                                    CacheLedgers.read(file.agentType, transcript, track = configs::track)
+                                } finally {
+                                    configs.endRead()
+                                }
+                            }
                             if (snapshot == null) {
                                 retryAt = Instant.now().plusSeconds(RETRY_SECONDS)
                             } else {
                                 state.onEstimate(estimate, snapshot.estimate, Instant.now())
                                 estimate = snapshot.estimate
-                                context = snapshot.context
+                                context = snapshot.reading
                                 sessionHit = snapshot.sessionHit
                                 // 保温按钮要用的档位在这里（后台读文件时）记下，按钮在界面线程上直接取。
                                 keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest, key)
@@ -555,10 +588,11 @@ internal fun CoroutineScope.watchPromptCache(
                         }
                     }
                     // Pi 的占比来自扩展上报，不在会话文件里，每秒取最新的一次。
-                    val fraction = context ?: file.piCapabilitiesFor(key)?.contextPercent?.takeIf { it in 0..100 }?.let { it / 100.0 }
+                    val displayedContext = context.withReport(file.piCapabilitiesFor(key))
                     val frameAt = Instant.now()
                     val current = estimate?.withKeepalive(keepaliveWarmedAt(project, file))
-                    val frame = state.frame(key, current, fraction, frameAt, enabled, running = key in monitor.runningFlow.value, sessionHit = sessionHit)
+                    val frame = state.frame(key, current, displayedContext.fraction, frameAt, enabled,
+                        running = key in monitor.runningFlow.value, sessionHit = sessionHit, used = displayedContext.used, source = displayedContext.source)
                     meter(frame.meter?.withKeepaliveStatus(keepalive?.let { keepaliveStatusLineOf(it, file.tabId, running(), frameAt) }))
                     apply(frame.notice)
                     frame.flash?.let(sink::flash)

@@ -17,13 +17,19 @@ data class PiSessionReport(
     val sequence: Long? = null,
     val timestampMillis: Long? = null,
     val toolDescriptions: Map<String, String> = emptyMap(),
-)
+    val contextTokens: Long? = null,
+    val contextWindow: Long? = null,
+) {
+    internal val hasContext: Boolean
+        get() = contextPercent != null || contextTokens != null || contextWindow != null
+}
 
 enum class PiReportType(
     val wireValue: String,
 ) {
     SESSION_START("session_start"),
     USER_MESSAGE("user_message"),
+    CONTEXT_UPDATE("context_update"),
     AGENT_SETTLED("agent_settled"),
     UI_PROMPT_START("ui_prompt_start"),
     UI_PROMPT_END("ui_prompt_end"),
@@ -78,6 +84,7 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         PiReportType.USER_MESSAGE, PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END -> {
             if (stopReason != null) return null
         }
+        PiReportType.CONTEXT_UPDATE -> if (messageId == null || stopReason != null) return null
 
         PiReportType.AGENT_SETTLED -> {
             if (
@@ -98,7 +105,7 @@ internal fun parsePiReport(body: String): PiSessionReport? {
     } else null
     val tools = JsonLineScanner.topLevelStringValue(body, "activeTools")?.split(',')
         ?.filter { it.isNotBlank() }?.distinct()?.sorted()
-    val percent = JsonLineScanner.topLevelStringValue(body, "contextPercent")?.toIntOrNull()?.takeIf { it in 0..100 }
+    val percent = JsonLineScanner.topLevelStringValue(body, "contextPercent")?.toIntOrNull()?.takeIf { it >= 0 }
     val skills = JsonLineScanner.topLevelStringValue(body, "skillNames")?.lines()?.filter(String::isNotBlank)?.distinct()?.sorted()
     val metadata = if (skills.isNullOrEmpty() && tools.isNullOrEmpty()) null else runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject }.getOrNull()
     fun strings(key: String, names: List<String>?) = metadata?.get(key)?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet().orEmpty()
@@ -106,7 +113,9 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         .associate { it.key to it.value.asString }
     return PiSessionReport(type, tabId, sessionId, cwd, stopReason, messageId, failures, tools, percent, skills,
         strings("skillLocations", skills), strings("skillDescriptions", skills), sequence, timestamp,
-        strings("toolDescriptions", tools))
+        strings("toolDescriptions", tools),
+        JsonLineScanner.topLevelStringValue(body, "contextTokens")?.toLongOrNull()?.takeIf { it >= 0 },
+        positiveLong("contextWindow"))
 }
 
 private fun looksLikePiSessionId(value: String): Boolean = PI_SESSION_ID.matches(value)

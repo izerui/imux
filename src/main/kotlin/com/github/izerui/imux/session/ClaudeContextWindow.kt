@@ -13,10 +13,13 @@ import java.nio.file.Path
  * 带了 `[1m]`，就按 100 万算。读的是这个会话自己的配置目录（会话记录在 `<配置目录>/projects/…` 下，自然找得到，
  * 另设了 CLAUDE_CONFIG_DIR 也一样）里的 settings.json、settings.local.json，以及工作目录下项目自己 `.claude/` 里的这两个文件。
  */
-internal fun claudeSessionWindow(transcript: Path, model: String?, cwd: String?): Long? {
+internal fun claudeSessionWindow(transcript: Path, model: String?, cwd: String?): Long? =
+    claudeConfiguredWindow(transcript, model, cwd) ?: claudeContextWindow(model)
+
+internal fun claudeConfiguredWindow(transcript: Path, model: String?, cwd: String?, track: (Path) -> Unit = {}): Long? {
     val name = model?.trim()?.lowercase() ?: return null
-    if (configuredOneMillion(transcript, cwd).any { it.matches(name) }) return ONE_MILLION
-    return claudeContextWindow(model)
+    if (name.endsWith(ONE_M_SUFFIX) || name.endsWith("-1m")) return ONE_MILLION
+    return ONE_MILLION.takeIf { configuredOneMillion(transcript, cwd, track).any { it.matches(name) } }
 }
 
 /** 配置里带 `[1m]` 的模型：完整模型名（`claude-opus-5-5`）或家族别名（`opus`）。 */
@@ -25,9 +28,9 @@ private class ConfiguredModel(private val base: String) {
         if (base in ALIASES) model.startsWith("claude-$base-") else model == base || model.startsWith("$base-")
 }
 
-private fun configuredOneMillion(transcript: Path, cwd: String?): List<ConfiguredModel> {
+private fun configuredOneMillion(transcript: Path, cwd: String?, track: (Path) -> Unit): List<ConfiguredModel> {
     val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
-    return claudeSettingsObjects(home, cwd)
+    return claudeSettingsObjects(home, cwd, track)
         .flatMap(::modelsIn)
         .mapNotNull { value ->
             val lower = value.trim().lowercase()
@@ -40,10 +43,11 @@ private fun configuredOneMillion(transcript: Path, cwd: String?): List<Configure
  * Claude Code 的配置文件，按读取顺序：配置目录 [home]（`~/.claude` 或 CLAUDE_CONFIG_DIR）下的 settings.json、settings.local.json，
  * 再是工作目录 [cwd] 下项目 `.claude/` 里的这两个。后读的覆盖先读的。不存在、读不了、不是 JSON 对象的跳过。
  */
-internal fun claudeSettingsObjects(home: Path?, cwd: String?): List<JsonObject> {
+internal fun claudeSettingsObjects(home: Path?, cwd: String?, track: (Path) -> Unit = {}): List<JsonObject> {
     val project = cwd?.takeIf(String::isNotBlank)?.let { runCatching { Path.of(it).resolve(".claude") }.getOrNull() }
     return listOfNotNull(home, project)
         .flatMap { dir -> listOf(dir.resolve("settings.json"), dir.resolve("settings.local.json")) }
+        .onEach(track)
         .mapNotNull(::settingsObject)
 }
 

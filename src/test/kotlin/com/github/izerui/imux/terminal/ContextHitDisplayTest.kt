@@ -34,6 +34,19 @@ class ContextHitDisplayTest {
 
     private fun rgb(c: java.awt.Color) = c.rgb and 0xFFFFFF
 
+    @Test fun `超限显示真实百分比，红色填充不越过轨道`() {
+        val image = BufferedImage(125, 8, BufferedImage.TYPE_INT_RGB)
+        val graphics = image.createGraphics()
+        try {
+            paintContextFill(graphics, AgentType.PI, 1.2, null, 0, 0, 100, 8)
+        } finally {
+            graphics.dispose()
+        }
+        assertEquals("120%", contextReadout(1.2).first)
+        assertEquals(rgb(cacheLevelColor(CacheLevel.EXPIRING)), image.getRGB(97, 4) and 0xFFFFFF)
+        assertEquals(0, image.getRGB(101, 4) and 0xFFFFFF)
+    }
+
     @Test fun `不到一半时四家都是品牌色：左段实色是命中，右段同色的浅色是新算`() {
         val half = CacheHit(50, 50)
         AgentType.entries.forEach { agent ->
@@ -95,7 +108,26 @@ class ContextHitDisplayTest {
         assertEquals(contextReadout(0.09).second, contextTooltip(0.09, null))
     }
 
-    @Test fun `每秒一帧把累计交给小表，没有上下文占比时不带累计`() {
+    @Test fun `小表缺少容量时仍显示用量，补上估算后显示带约等号的占比`() {
+        SwingUtilities.invokeAndWait {
+            val strip = StripMeter(AgentType.FREEHAND)
+            val state = PromptCacheWatchState()
+            val now = Instant.now()
+            strip.show(state.frame("k", null, null, now, enabled = true, running = true, used = 128000).meter)
+            strip.size = strip.preferredSize
+            val hover = java.awt.event.MouseEvent(strip, 0, 0, 0, 5, 2, 0, false)
+            assertTrue(strip.accessibleContext.accessibleName.contains("128K"))
+            assertTrue(strip.getToolTipText(hover)!!.contains("128000 / ?"))
+            strip.show(state.frame("k", null, 0.128, now, true, true, used = 128000, source = com.github.izerui.imux.session.WindowSource.PROVIDER).meter)
+            assertTrue(strip.accessibleContext.accessibleName.contains("≈13%"))
+            assertTrue(strip.getToolTipText(hover)!!.contains("Models.dev"))
+            strip.show(state.frame("k", null, 0.25, now, true, true, used = 128000).meter)
+            assertTrue(strip.accessibleContext.accessibleName.endsWith(" 25%"))
+            assertNull(state.frame("k", null, null, now, false, true, used = 128000).meter)
+        }
+    }
+
+    @Test fun `每秒一帧把累计交给小表，没有上下文用量和占比时不带累计`() {
         val estimate = PromptCacheEstimate(Instant.parse("2026-12-17T10:00:00Z"), Duration.ofMinutes(5))
         val now = Instant.parse("2026-12-17T10:01:00Z")
         val shown = PromptCacheWatchState().frame("k", estimate, 0.4, now, enabled = true, running = false, sessionHit = session).meter!!
