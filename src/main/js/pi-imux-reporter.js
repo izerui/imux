@@ -187,6 +187,18 @@ export default function (pi) {
         if (stopReason) body.stopReason = stopReason;
         if (messageId) body.messageId = messageId;
         try {
+          // Pi can navigate without writing a new entry. Pair the selection with the file tail
+          // so a late notification cannot hide a newer reply.
+          const leaf = ctx.sessionManager.getLeafId?.();
+          if (leaf !== undefined) {
+            const tail = ctx.sessionManager.getEntries?.()?.at(-1)?.id;
+            if (tail && (leaf !== tail || (type === "context_update" && !messageId))) {
+              body.branchTailId = tail;
+              body.branchLeafId = leaf ?? "";
+            }
+          }
+        } catch { /* Branch metadata is optional on older Pi versions. */ }
+        try {
           const tools = pi.getActiveTools?.();
           // 不截断或丢弃未知名字：否则面板会把残缺清单当作完整清单，误报数量甚至显示「无」。
           if (Array.isArray(tools) && tools.every(t => typeof t === "string" && /^[\w.-]+$/.test(t))) {
@@ -255,6 +267,9 @@ export default function (pi) {
 
     // 没有凭据时只保留光标适配，不注册无意义的终态上报。
     if (!credentials?.url || !credentials?.token || !credentials?.tabId) return;
+    try {
+      pi.on("session_tree", (_event, ctx) => report("context_update", ctx));
+    } catch { /* File ancestry still works without the navigation event. */ }
 
     // message_end 已经过最终消息归一化；同步 handler 里只发起 fire-and-forget，
     // 不 await、不读 transcript，也不把用户正文带出进程。失败仍由文件增量索引兜底。

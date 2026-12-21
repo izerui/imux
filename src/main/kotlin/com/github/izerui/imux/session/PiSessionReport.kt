@@ -1,5 +1,8 @@
 package com.github.izerui.imux.session
 
+/** 文件尾仍为 tailId 时，Pi 实际停在 leafId；null 表示回到第一条消息之前。 */
+data class PiBranch(val tailId: String, val leafId: String?)
+
 /** pi 扩展报上来的一条：某个标签页此刻在跑哪个会话。 */
 data class PiSessionReport(
     val type: PiReportType,
@@ -19,9 +22,10 @@ data class PiSessionReport(
     val toolDescriptions: Map<String, String> = emptyMap(),
     val contextTokens: Long? = null,
     val contextWindow: Long? = null,
+    val branch: PiBranch? = null,
 ) {
     internal val hasContext: Boolean
-        get() = contextPercent != null || contextTokens != null || contextWindow != null
+        get() = branch != null || contextPercent != null || contextTokens != null || contextWindow != null
 }
 
 enum class PiReportType(
@@ -75,6 +79,9 @@ internal fun parsePiReport(body: String): PiSessionReport? {
     val stopReason = rawStopReason?.let(PiStopReason::fromWire)
     if (rawStopReason != null && stopReason == null) return null
     val messageId = JsonLineScanner.topLevelStringValue(body, "messageId")?.takeIf { it.isNotBlank() }
+    val branch = JsonLineScanner.topLevelStringValue(body, "branchTailId")?.takeIf { it.isNotBlank() }?.let {
+        PiBranch(it, JsonLineScanner.topLevelStringValue(body, "branchLeafId")?.takeIf(String::isNotBlank))
+    }
 
     when (type) {
         PiReportType.SESSION_START -> {
@@ -84,7 +91,7 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         PiReportType.USER_MESSAGE, PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END -> {
             if (stopReason != null) return null
         }
-        PiReportType.CONTEXT_UPDATE -> if (messageId == null || stopReason != null) return null
+        PiReportType.CONTEXT_UPDATE -> if ((messageId == null && branch == null) || stopReason != null) return null
 
         PiReportType.AGENT_SETTLED -> {
             if (
@@ -115,7 +122,7 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         strings("skillLocations", skills), strings("skillDescriptions", skills), sequence, timestamp,
         strings("toolDescriptions", tools),
         JsonLineScanner.topLevelStringValue(body, "contextTokens")?.toLongOrNull()?.takeIf { it >= 0 },
-        positiveLong("contextWindow"))
+        positiveLong("contextWindow"), branch)
 }
 
 private fun looksLikePiSessionId(value: String): Boolean = PI_SESSION_ID.matches(value)

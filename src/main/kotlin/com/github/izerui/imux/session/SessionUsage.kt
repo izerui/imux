@@ -152,11 +152,11 @@ internal fun codexRemainingPercent(used: Long, window: Long): Long {
 
 private const val CODEX_BASELINE_TOKENS = 12_000L
 
-internal fun readSessionUsage(agent: AgentType, transcript: Path, onLine: () -> Unit): SessionUsage {
+internal fun readSessionUsage(agent: AgentType, transcript: Path, branch: PiBranch? = null, onLine: () -> Unit): SessionUsage {
     val format = UsageFormat.forAgent(agent)
     val seen = mutableSetOf<String>()
     fun read(file: Path) = Files.newBufferedReader(file).useLines {
-        parseUsage(format, it.onEach { onLine() }, seen, file != transcript)
+        parseUsage(format, it.onEach { onLine() }, seen, file != transcript, branch)
     }
     val main = read(transcript)
     val usage = withSubagentCalls(format, transcript, main, ::read)
@@ -220,6 +220,7 @@ internal fun sessionUsage(agent: AgentType, lines: Sequence<String>): SessionUsa
 
 private fun parseUsage(
     format: UsageFormat, lines: Sequence<String>, previousIds: MutableSet<String>, childFile: Boolean,
+    branch: PiBranch? = null,
 ): SessionUsage {
     val acc = UsageAccumulator(previousIds, childFile)
     for (line in lines) {
@@ -228,7 +229,7 @@ private fun parseUsage(
         format.updateContext(row, acc.context)
         format.accept(row, acc)
     }
-    return acc.build(format.countsSkillCalls)
+    return acc.build(format.countsSkillCalls, branch)
 }
 
 /**
@@ -276,7 +277,18 @@ internal data class RequestContext(
     var requestIdentity: String? = null,
     var sessionProvider: String? = null,
     var planProvider: String? = null,
-)
+    var turnId: String? = null,
+    var turnWindow: Long? = null,
+    var requestTurnId: String? = null,
+    var requestWindow: Long? = null,
+    var piTail: String? = null,
+    var piEntries: MutableMap<String, SessionUsage>? = null,
+) {
+    fun selected(branch: PiBranch?): SessionUsage {
+        if (branch == null || branch.tailId != piTail) return usage
+        return branch.leafId?.let { piEntries?.get(it) } ?: SessionUsage()
+    }
+}
 
 /** 读一份会话记录时累加的全部结果。 */
 internal class UsageAccumulator(private val previousIds: MutableSet<String>, private val childFile: Boolean) {
@@ -318,9 +330,9 @@ internal class UsageAccumulator(private val previousIds: MutableSet<String>, pri
         }
     }
 
-    fun build(countsSkillCalls: Boolean): SessionUsage {
+    fun build(countsSkillCalls: Boolean, branch: PiBranch?): SessionUsage {
         previousIds.addAll(seenCalls)
-        return context.usage.copy(total = total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(),
+        return context.selected(branch).copy(total = total ?: messages.values.takeIf { it.isNotEmpty() }?.sum(),
             skills = skills, skillLocations = locations, skillsReported = skillsReported, skillDescriptions = descriptions, mcpCalls = mcpCalls,
             subagentMcpCalls = subagentCalls, subagentThreadIds = childThreads,
             toolCalls = tools, subagentToolCalls = childTools,
@@ -427,14 +439,30 @@ internal object CodexUsageFormat : UsageFormat {
         when (row.text("type")) {
             "session_meta" -> {
                 val provider = payload.text("model_provider")
-                if (context.sessionProvider != provider) context.planProvider = null
+                if (context.sessionProvider != provider) {
+                    context.planProvider = null
+                    context.turnId = null
+                    context.turnWindow = null
+                    context.turnModel = null
+                }
                 context.sessionProvider = provider
             }
             "turn_context" -> {
+                val id = payload.text("turn_id")
+                if (id != context.turnId) context.turnWindow = null
+                context.turnId = id
                 context.turnModel = payload.text("model") ?: context.turnModel
                 if (previous.last == null) context.usage = previous.copy(model = context.turnModel)
             }
-            "event_msg" -> if (payload.text("type") == "token_count") {
+            "event_msg" -> {
+                if (payload.text("type") == "task_started") {
+                    context.turnId = payload.text("turn_id")
+                    context.turnWindow = payload.number("model_context_window")?.takeIf { it > 0 && context.turnId != null }
+                    return
+                }
+                if (payload.text("type") != "token_count") return
+                val turn = payload.text("turn_id") ?: context.turnId
+                if (turn != context.turnId) return
                 val info = payload.obj("info")
                 // 换模型后可能先重复上报上一轮的用量，只有新请求才改用新模型。
                 val identity = info?.let(::codexRequestIdentity)
@@ -451,12 +479,15 @@ internal object CodexUsageFormat : UsageFormat {
                 val window = info.number("model_context_window")?.takeIf { it > 0 }
                 // 同一请求的重复记录只能补齐窗口。换模型后重播的记录可能带着新模型的窗口。
                 if (identity != null && identity == context.requestIdentity) {
-                    if (previous.model == context.turnModel && previous.provider == context.sessionProvider) {
-                        context.usage = context.usage.copy(window = previous.window ?: window)
+                    if (context.requestTurnId == turn && previous.model == context.turnModel && previous.provider == context.sessionProvider) {
+                        context.requestWindow = context.requestWindow ?: window
+                        context.usage = context.usage.copy(window = context.requestWindow ?: previous.window)
                     }
                     return
                 }
-                context.usage = previous.copy(last = used, window = window, model = context.turnModel,
+                context.requestTurnId = turn
+                context.requestWindow = window
+                context.usage = previous.copy(last = used, window = window ?: context.turnWindow, model = context.turnModel,
                     provider = context.sessionProvider, catalogProvider = context.planProvider)
                 context.requestIdentity = identity
             }
@@ -543,14 +574,25 @@ internal object CodexUsageFormat : UsageFormat {
 
 internal object PiUsageFormat : UsageFormat {
     override fun updateContext(row: JsonObject, context: RequestContext) {
+        // 每个节点只引用分支上最近的读数。用户消息、工具结果等不复制用量，也不保留正文。
+        val id = row.text("id")
+        if (row.text("type") == "session") return
+        if (row.has("parentId")) {
+            context.usage = row.text("parentId")?.let { context.piEntries?.get(it) } ?: SessionUsage()
+        }
         // Pi 压缩行的 tokensBefore 和摘要请求都不能代表压缩后的主对话。
         if (row.text("type") == "compaction") {
-            context.usage = context.usage.copy(last = null, entryId = row.text("id"))
-            return
+            context.usage = context.usage.copy(last = null, entryId = id)
+        } else {
+            val previous = context.usage
+            context.assistant(row, "message", ::piContextTokens)
+            if (previous !== context.usage) context.usage = context.usage.copy(entryId = id)
         }
-        val previous = context.usage
-        context.assistant(row, "message", ::piContextTokens)
-        if (previous !== context.usage) context.usage = context.usage.copy(entryId = row.text("id"))
+        if (id != null) {
+            val entries = context.piEntries ?: mutableMapOf<String, SessionUsage>().also { context.piEntries = it }
+            entries[id] = context.usage
+            context.piTail = id
+        }
     }
 
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)

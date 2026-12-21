@@ -122,15 +122,16 @@ internal object CacheLedgers {
         agent: AgentType,
         transcript: Path,
         readLines: (Path, Long, Long, (String) -> Unit) -> Long = ::forEachCompleteLine,
-    ): CacheSnapshot? = read(agent, transcript, {}, readLines)
+    ): CacheSnapshot? = read(agent, transcript, {}, readLines = readLines)
 
     fun read(
         agent: AgentType,
         transcript: Path,
         track: (Path) -> Unit,
+        branch: PiBranch? = null,
         readLines: (Path, Long, Long, (String) -> Unit) -> Long = ::forEachCompleteLine,
     ): CacheSnapshot? {
-        val (main, children) = readOne(agent, transcript, false, readLines, track) ?: return null
+        val (main, children) = readOne(agent, transcript, false, readLines, track, branch) ?: return null
         // 累计命中率连子代理一起算（主对话的锁已放开，再读子代理的账）：子代理还能再派子代理，逐层往下，visited 防止打转。
         // 某个子代理读不了时跳过它，不影响主对话的读数。
         val format = CacheRecordFormat.forAgent(agent)
@@ -154,6 +155,7 @@ internal object CacheLedgers {
         child: Boolean,
         readLines: (Path, Long, Long, (String) -> Unit) -> Long,
         track: (Path) -> Unit = {},
+        branch: PiBranch? = null,
     ): Pair<CacheSnapshot, Set<String>>? {
         val key = Triple(agent, transcript.toAbsolutePath().normalize(), child)
         val entry = synchronized(entries) { entries.getOrPut(key) { Entry(agent, child) } }
@@ -173,7 +175,7 @@ internal object CacheLedgers {
             }
             val view = if (entry.scannedTo < size) trailingLine(transcript, entry.scannedTo, size)
                 ?.let { line -> entry.ledger.copy().apply { accept(line) } } ?: entry.ledger else entry.ledger
-            return CacheSnapshot(view.estimate(), view.reading(transcript, track), view.sessionHit()) to view.children()
+            return CacheSnapshot(view.estimate(), view.reading(transcript, track, branch), view.sessionHit()) to view.children()
         }
     }
 
@@ -239,7 +241,7 @@ internal class CacheLedger(private val agent: AgentType, private val child: Bool
 
     fun copy(): CacheLedger = CacheLedger(agent, child).also {
         it.state = state.copy()
-        it.context = context.copy()
+        it.context = context.copy(piEntries = context.piEntries?.toMutableMap())
         it.last = last
         it.runSource = runSource
         it.runTier = runTier
@@ -294,8 +296,8 @@ internal class CacheLedger(private val agent: AgentType, private val child: Bool
         return PromptCacheEstimate(request.time, ttl, request.id ?: request.total, source)
     }
 
-    fun reading(transcript: Path, track: (Path) -> Unit = {}): ContextReading =
-        context.usage.resolveWindow(usageFormat, transcript, track).reading(agent)
+    fun reading(transcript: Path, track: (Path) -> Unit = {}, branch: PiBranch? = null): ContextReading =
+        context.selected(branch).resolveWindow(usageFormat, transcript, track).reading(agent)
 
     fun context(transcript: Path): Double? = reading(transcript).fraction
 }
@@ -485,7 +487,7 @@ private class CacheRequest(
 private object CodexCacheRecordFormat : CacheRecordFormat {
     override fun newState(): CacheFormatState = CodexCacheState()
 
-    override val lineMarkers: List<String> = LINE_MARKERS + listOf("\"spawn_agent\"", "\"session_meta\"")
+    override val lineMarkers: List<String> = LINE_MARKERS + listOf("\"spawn_agent\"", "\"session_meta\"", "\"task_started\"")
 
     override fun subagentFiles(transcript: Path, children: Set<String>): List<Path> = CodexThreadFiles.resolve(transcript, children)
 
@@ -538,7 +540,7 @@ private object ClaudeCacheRecordFormat : CacheRecordFormat {
 }
 
 private object PiCacheRecordFormat : CacheRecordFormat {
-    override val lineMarkers = LINE_MARKERS + "\"compaction\""
+    override val lineMarkers = LINE_MARKERS + listOf("\"compaction\"", "\"parentId\"")
 
     override fun countsOf(row: JsonObject): TokenCounts? {
         if (row.str("type") != "message") return null

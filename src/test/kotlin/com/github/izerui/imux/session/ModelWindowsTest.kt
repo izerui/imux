@@ -332,6 +332,55 @@ class ModelWindowsTest {
         return strip
     }
 
+    @Test fun `Claude 显式环境型号覆盖设置中的百万别名，其他家族映射不干扰`() {
+        val home = temp.newFolder().toPath()
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("session.jsonl")
+        Files.writeString(file, """{"type":"assistant","message":{"role":"assistant","model":"claude-opus-4-5","usage":{"input_tokens":180000}}}""")
+        val config = home.resolve("settings.json")
+        fun check(json: String, fraction: Double) {
+            Files.writeString(config, json)
+            val popup = readSessionUsage(AgentType.CLAUDE, file) {}.reading(AgentType.CLAUDE)
+            assertEquals(fraction, popup.fraction!!, 1e-9)
+            assertEquals(popup, CacheLedgers.read(AgentType.CLAUDE, file)!!.reading)
+        }
+        check("""{"model":"opus[1m]","env":{"ANTHROPIC_MODEL":"claude-opus-4-5"}}""", 0.9)
+        check("""{"model":"opus","env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-4-5[1m]"}}""", 0.18)
+        check("""{"model":"claude-opus-4-5","env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"opus[1m]"}}""", 0.9)
+        check("""{"model":"opus","env":{"ANTHROPIC_MODEL":"opus[1m]"}}""", 0.18)
+    }
+
+    @Test fun `Codex 轮次窗口只补本轮请求，实报优先且换轮重播不污染旧请求`() {
+        fun start(id: String, size: Long) = """{"type":"event_msg","payload":{"type":"task_started","turn_id":"$id","model_context_window":$size}}"""
+        fun turn(id: String) = """{"type":"turn_context","payload":{"turn_id":"$id","model":"private-model"}}"""
+        fun count(total: Long, extra: String = "") =
+            """{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":$total},"last_token_usage":{"total_tokens":180000}$extra}}}"""
+        val first = arrayOf(start("a", 200000), turn("a"), count(200000))
+        val expected = ContextReading(180000, 200000, 0.89, WindowSource.REPORTED)
+        assertEquals(expected, checkReading(AgentType.CODEX, *first))
+        assertEquals(expected, checkReading(AgentType.CODEX, *first, start("b", 500000), turn("b"), count(200000)))
+        assertEquals(500000L, checkReading(AgentType.CODEX, *first, start("b", 500000), turn("b"), count(400000)).window)
+        assertNull(checkReading(AgentType.CODEX, *first, turn("b"), count(400000)).window)
+        assertEquals(300000L, checkReading(AgentType.CODEX, *first, count(200000, ""","model_context_window":300000""")).window)
+    }
+
+    @Test fun `Pi 追加新分支时继承分叉处的读数，回到根后清空旧用量`() {
+        val file = temp.newFile().toPath()
+        val first = """{"type":"message","id":"a","parentId":null,"message":{"role":"assistant","model":"private","usage":{"totalTokens":20000}}}"""
+        val second = """{"type":"message","id":"b","parentId":"a","message":{"role":"assistant","model":"private","usage":{"totalTokens":180000}}}"""
+        val fork = """{"type":"message","id":"c","parentId":"a","message":{"role":"user"}}"""
+        val root = """{"type":"message","id":"d","parentId":null,"message":{"role":"user"}}"""
+        fun append(row: String, expected: Long?) {
+            Files.write(file, listOf(row), java.nio.file.StandardOpenOption.APPEND)
+            val popup = readSessionUsage(AgentType.PI, file) {}.reading(AgentType.PI)
+            assertEquals(expected, popup.used)
+            assertEquals(popup, CacheLedgers.read(AgentType.PI, file)!!.reading)
+        }
+        append(first, 20000)
+        append(second, 180000)
+        append(fork, 20000)
+        append(root, null)
+    }
+
     @Test fun `Claude 同名模型按服务商目录估算，明确配置优先`() {
         val row = """{"type":"assistant","message":{"role":"assistant","provider":"frogbot","model":"claude-sonnet-4-6","usage":{"input_tokens":180000}}}"""
         val reading = checkReading(AgentType.CLAUDE, row)

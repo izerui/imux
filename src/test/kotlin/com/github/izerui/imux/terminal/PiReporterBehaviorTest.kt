@@ -1,5 +1,9 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.CacheLedgers
+import com.github.izerui.imux.session.readSessionUsage
+import com.github.izerui.imux.session.reading
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -76,7 +80,7 @@ class PiReporterBehaviorTest {
     @Test
     fun `API 正常时注册会话切换与最终结束回调`() {
         assertEquals(
-            "ok:session_start,message_end,ui_prompt_start,ui_prompt_end,agent_settled",
+            "ok:session_start,session_tree,message_end,ui_prompt_start,ui_prompt_end,agent_settled",
             runReporter(
                 piExpression = "({ on(name) { (globalThis.__registered ??= []).push(name); } })",
                 report = """"ok:" + (globalThis.__registered?.join(",") ?? "none")""",
@@ -111,7 +115,7 @@ class PiReporterBehaviorTest {
     @Test
     fun `旧版不支持等待事件时仍注册原有结束回调`() {
         assertEquals(
-            "session_start,message_end,agent_settled",
+            "session_start,session_tree,message_end,agent_settled",
             runReporter(
                 piExpression = """({ on(name) {
                     if (name.startsWith("ui_prompt")) throw Error("unsupported");
@@ -531,6 +535,42 @@ class PiReporterBehaviorTest {
                     """.trimIndent(),
             ),
         )
+    }
+
+    @Test
+    fun `Pi 切换分支不写文件时小表与弹窗跟随选中回复，新写入后旧选择失效`() {
+        val body = runReporter(
+            piExpression = "({ on(name, handler) { (globalThis.__handlers ??= {})[name] = handler; } })",
+            beforeReport = """
+                globalThis.fetch = (_, options) => { globalThis.__body = options.body; return Promise.resolve(); };
+                await globalThis.__handlers.session_tree({}, {
+                  getContextUsage: () => ({tokens:20000, contextWindow:200000, percent:10}),
+                  sessionManager: {getSessionId: () => "s1", getCwd: () => "/tmp", getLeafId: () => "a",
+                    getEntries: () => [{id:"a"},{id:"b"}],
+                    getBranch: () => [{type:"message", id:"a", message:{role:"assistant"}}]}
+                });
+            """.trimIndent(),
+            report = "globalThis.__body",
+        )
+        val report = com.github.izerui.imux.session.parsePiReport(body)!!
+        assertEquals("context_update", report.type.wireValue)
+        assertEquals("a", report.messageId)
+        val file = tmp.newFile().toPath()
+        val agent = AgentType.PI
+        val first = """{"type":"message","id":"a","parentId":null,"message":{"role":"assistant","model":"private","usage":{"totalTokens":20000}}}"""
+        val second = """{"type":"message","id":"b","parentId":"a","message":{"role":"assistant","model":"private","usage":{"totalTokens":180000}}}"""
+        java.nio.file.Files.write(file, listOf(first, second))
+        fun verify(expected: Long) {
+            val popup = readSessionUsage(agent, file, report.branch) {}.reading(agent)
+            val strip = CacheLedgers.read(agent, file, track = {}, branch = report.branch)!!.reading
+            assertEquals(expected, popup.used)
+            assertEquals(popup, strip)
+            assertEquals(expected, strip.withReport(report).used)
+        }
+        assertEquals(180000L, CacheLedgers.read(agent, file)!!.reading.used)
+        verify(20000L)
+        java.nio.file.Files.write(file, listOf(second.replace("\"b\"", "\"c\"").replace("180000", "35000")), java.nio.file.StandardOpenOption.APPEND)
+        verify(35000L)
     }
 
     @Test

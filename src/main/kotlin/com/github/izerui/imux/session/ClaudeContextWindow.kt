@@ -25,19 +25,18 @@ internal fun claudeConfiguredWindow(transcript: Path, model: String?, cwd: Strin
         return TWO_HUNDRED_THOUSAND.takeIf { claudeContextWindow(name.substringAfterLast('/')) == ONE_MILLION }
     }
     if (name.endsWith(ONE_M_SUFFIX) || name.endsWith("-1m")) return ONE_MILLION
-    return ONE_MILLION.takeIf {
-        settings.any { (key, value) ->
-            val lower = value.trim().lowercase()
-            key != DISABLE_1M && lower.endsWith(ONE_M_SUFFIX) &&
-                ConfiguredModel(lower.removeSuffix(ONE_M_SUFFIX).trim()).matches(name)
-        }
+    // Claude 先选模型，只有选中家族别名时才展开对应的默认映射。
+    fun value(key: String) = settings[key]?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    val family = ALIASES.firstOrNull { name.startsWith("claude-$it-") }
+    fun matches(value: String): Boolean {
+        val target = value.removeSuffix(ONE_M_SUFFIX)
+        return target == family || name == target || name.startsWith("$target-")
     }
-}
-
-/** 配置里带 `[1m]` 的模型：完整模型名（`claude-opus-5-5`）或家族别名（`opus`）。 */
-private class ConfiguredModel(private val base: String) {
-    fun matches(model: String): Boolean =
-        if (base in ALIASES) model.startsWith("claude-$base-") else model == base || model.startsWith("$base-")
+    val selected = (value("ANTHROPIC_MODEL") ?: value("model") ?: value("ANTHROPIC_DEFAULT_MODEL"))
+        ?.takeIf(::matches)
+    val mapped = family?.let { value("ANTHROPIC_DEFAULT_${it.uppercase()}_MODEL") }
+    val effective = if (selected == null || selected == family) mapped?.takeIf(::matches) else selected
+    return ONE_MILLION.takeIf { effective?.endsWith(ONE_M_SUFFIX) == true }
 }
 
 /** 先按键覆盖，再判断窗口。项目改成普通型号时，同一键上的全局 [1m] 不再生效。 */
@@ -46,7 +45,7 @@ private fun effectiveWindowSettings(settings: List<JsonObject>): Map<String, Str
         json.get("model")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.let { put("model", it.asString) }
         val env = json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
         for ((key, value) in env.entrySet()) {
-            if (key != DISABLE_1M && key != "ANTHROPIC_MODEL" && !MODEL_ENV.matches(key)) continue
+            if (key != DISABLE_1M && key != "ANTHROPIC_MODEL" && key != "ANTHROPIC_DEFAULT_MODEL" && !MODEL_ENV.matches(key)) continue
             if (value.isJsonPrimitive) put(key, value.asString)
         }
     }
