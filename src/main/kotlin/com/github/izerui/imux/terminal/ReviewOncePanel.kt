@@ -106,10 +106,11 @@ internal class ReviewOncePanel(
     }
 
     /**
-     * 宽度至少 372；勾选框说明、底部按钮（英文较长）放不下时才加宽。头部副标题不参与：放不下就省略、悬停看全文。
+     * 宽度至少 372；审查者切换、勾选框说明、底部按钮放不下时才加宽。头部副标题不参与：放不下就省略、悬停看全文。
      */
     override fun getPreferredSize(): Dimension {
         val inner = maxOf(
+            segment?.preferredSize?.width ?: 0,
             keepPairingBox.preferredSize.width,
             UIUtil.getCheckBoxTextHorizontalOffset(keepPairingBox) +
                 JBLabel(msg("action.peer.once.popup.keepPairing.comment")).apply { font = JBFont.small() }.preferredSize.width,

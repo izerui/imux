@@ -966,6 +966,41 @@ class ClarificationViewPreviewTest {
     }
 
     @Test
+    fun `四个智能体在左栏出现时能按图标选择，拉宽后保留选择并恢复名称`() {
+        val view = ClarificationView(FakeCallbacks(), zh)
+        val agents = listOf(AgentType.CLAUDE, AgentType.CODEX, AgentType.PI, AgentType.FREEHAND)
+        view.setAgentTypes(agents, AgentType.CLAUDE)
+        view.render(ClarificationState.Input, ClarificationRecord(""), "")
+        val segment = view.agentSegment!!
+        segment.font = segment.font.deriveFont(16f)
+        val root = window(view, ClarificationState.Input, JBUI.scale(SIDE_MIN_CONTENT_WIDTH), JBUI.scale(520))
+        fun pointer(index: Int) = MouseEvent(
+            segment, MouseEvent.MOUSE_PRESSED, 0, InputEvent.BUTTON1_DOWN_MASK,
+            segment.width * (2 * index + 1) / 8, segment.height / 2, 1, false, MouseEvent.BUTTON1,
+        )
+        png(root, "input-four-narrow")
+        assertTrue("标签栏应完整留在窗口内", segment.visibleRect.width == segment.width && segment.width > 0)
+        agents.forEachIndexed { index, agent ->
+            assertEquals(agent.displayName, segment.getToolTipText(pointer(index)))
+            segment.dispatchEvent(pointer(index))
+            assertEquals(agent, view.selectedAgentType())
+        }
+        fire(segment, JComponent.WHEN_FOCUSED, KeyEvent.VK_LEFT)
+        assertEquals(AgentType.PI, view.selectedAgentType())
+        root.setSize(JBUI.scale(960), root.height)
+        repeat(4) {
+            invalidateTree(root)
+            layoutTree(root)
+        }
+        png(root, "input-four-wide")
+        assertTrue(segment.width >= segment.preferredSize.width)
+        assertEquals(null, segment.getToolTipText(pointer(2)))
+        assertEquals(AgentType.PI, view.selectedAgentType())
+        segment.dispatchEvent(pointer(3))
+        assertEquals(AgentType.FREEHAND, view.selectedAgentType())
+    }
+
+    @Test
     fun `窄窗口里左栏让位给题目，题目与选项仍不用滚动`() {
         val view = check("asking-batch-narrow-460x400", ClarificationState.Asking(batch), record, 460, 400)
         assertFalse("460 宽时左栏不显示", view.navItems!!.any { showing(it, view.root) })

@@ -1,7 +1,9 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.icons.AgentIcons
 import com.github.izerui.imux.model.AgentType
+import com.intellij.util.ui.JBUI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -43,6 +45,30 @@ class ReviewOncePanelTest {
     fun `只启用一个智能体时不显示审查者切换，启用多个时显示`() {
         assertNull("只有一个可选时不占地方", panel(listOf(AgentType.PI), initial = AgentType.PI).segment)
         assertNotNull(panel().segment)
+    }
+
+    @Test
+    fun `四个审查者在默认和放大字体下留得出图标和完整名称的空间`() {
+        SwingUtilities.invokeAndWait {
+            val agents = all + AgentType.FREEHAND
+            val p = panel(agents)
+            val segment = p.segment!!
+            val font = segment.font
+            for (size in listOf(font.size2D, font.size2D + 4f)) {
+                segment.font = font.deriveFont(size)
+                p.size = p.preferredSize
+                p.doLayout()
+                segment.parent.doLayout()
+                val cell = (segment.width - 2 * JBUI.scale(3)) / agents.size
+                val metrics = segment.getFontMetrics(segment.font)
+                agents.forEachIndexed { index, agent ->
+                    val content = AgentIcons.forAgent(agent).iconWidth + JBUI.scale(6) + metrics.stringWidth(agent.displayName)
+                    assertTrue("${agent.displayName} 字号 $size 需要 $content，格宽 $cell", cell > content)
+                    click(segment, JBUI.scale(3) + index * cell + cell / 2, MouseEvent.MOUSE_PRESSED)
+                    assertEquals(agent, p.reviewer)
+                }
+            }
+        }
     }
 
     @Test

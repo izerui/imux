@@ -22,7 +22,7 @@ import javax.swing.JComponent
 import javax.swing.KeyStroke
 
 /**
- * 智能体分段切换：一排等宽的「图标 + 名字」，选中的铺品牌色淡底并描边。审查一次小弹层与先聊再做窗口共用。
+ * 智能体分段切换：等宽显示图标和名字，窄窗口整排收为图标，悬停看名字。审查一次小弹层与先聊再做窗口共用。
  *
  * 平台没有可单独使用的分段控件（UI DSL 的 segmentedButton 只能放在 DSL 面板里），所以自己画；
  * 整排是一个可获得焦点的组件：左右键切换（停在两端）、点击切换，读屏念「[label]: Codex」。
@@ -42,8 +42,8 @@ class AgentSegment(
 
     init {
         isFocusable = true
-        preferredSize = Dimension(JBUI.scale(300), JBUI.scale(34))
         font = JBFont.small().biggerOn(1f)
+        toolTipText = label // 启用 Swing 的悬停处理，具体名称由 getToolTipText 按位置提供。
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 if (e.button != MouseEvent.BUTTON1 || e.isPopupTrigger) return
@@ -77,10 +77,23 @@ class AgentSegment(
         select(targets[(targets.indexOf(selected) + step).coerceIn(0, targets.lastIndex)])
     }
 
-    private fun cellWidth() = (width - JBUI.scale(6)) / targets.size
+    private val pad get() = JBUI.scale(3)
+    private val gap get() = JBUI.scale(6)
 
-    private fun indexAt(x: Int): Int? =
-        ((x - JBUI.scale(3)) / cellWidth().coerceAtLeast(1)).takeIf { it in targets.indices }
+    private fun fullWidth(): Int {
+        val metrics = getFontMetrics(font)
+        val widest = targets.maxOf { AgentIcons.forAgent(it).iconWidth + gap + metrics.stringWidth(it.displayName) }
+        return 2 * pad + targets.size * (widest + 2 * JBUI.scale(8))
+    }
+
+    override fun getPreferredSize() = Dimension(maxOf(JBUI.scale(300), fullWidth()), JBUI.scale(34))
+
+    private fun boundary(index: Int) = pad + (width - 2 * pad) * index / targets.size
+
+    private fun indexAt(x: Int): Int? = targets.indices.firstOrNull { x in boundary(it) until boundary(it + 1) }
+
+    override fun getToolTipText(event: MouseEvent): String? =
+        if (width < fullWidth()) indexAt(event.x)?.let { targets[it].displayName } else null
 
     private fun refreshAccessibleName() {
         getAccessibleContext().accessibleName = "$label: ${selected.displayName}"
@@ -106,12 +119,12 @@ class AgentSegment(
             g2.fill(outer)
             g2.color = if (focusRing.shown) JBUI.CurrentTheme.Focus.focusColor() else JBColor.border()
             g2.draw(outer)
-            val pad = JBUI.scale(3)
-            val w = cellWidth()
+            val showNames = width >= fullWidth()
             g2.font = font
             val fm = g2.fontMetrics
             targets.forEachIndexed { i, agent ->
-                val x = pad + i * w
+                val x = boundary(i)
+                val w = boundary(i + 1) - x
                 if (agent == selected) {
                     val accent = AgentBrand.accent(agent)
                     val cell = RoundRectangle2D.Float(
@@ -128,11 +141,11 @@ class AgentSegment(
                     g2.draw(cell)
                 }
                 val icon = AgentIcons.forAgent(agent)
-                val gap = JBUI.scale(6)
                 val name = agent.displayName
-                val total = icon.iconWidth + gap + fm.stringWidth(name)
-                val startX = x + maxOf(0, (w - total) / 2)
+                val total = icon.iconWidth + if (showNames) gap + fm.stringWidth(name) else 0
+                val startX = x + (w - total) / 2
                 icon.paintIcon(this, g2, startX, (height - icon.iconHeight) / 2)
+                if (!showNames) return@forEachIndexed
                 g2.color = if (agent == selected) UIUtil.getLabelForeground() else UIUtil.getLabelInfoForeground()
                 g2.drawString(name, startX + icon.iconWidth + gap, (height - fm.height) / 2 + fm.ascent)
             }
