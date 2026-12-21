@@ -348,7 +348,7 @@ class PromptCacheReminderTest {
     }
 
     @Test fun `Claude 换成认不出窗口的模型后不显示占比，不沿用之前模型的`() = withFile { file ->
-        file.write(listOf(claudeRow("2026-12-15T10:00:00Z", "m1", 0, 500), claudeRow("2026-12-15T10:05:00Z", "m2", 0, 0, model = "glm-5")))
+        file.write(listOf(claudeRow("2026-12-15T10:00:00Z", "m1", 0, 500), claudeRow("2026-12-15T10:05:00Z", "m2", 0, 0, model = "private-unknown")))
         val snapshot = read(agentClaude, file)
         assertEquals(at("2026-12-15T10:05:00Z"), snapshot.estimate!!.lastRequest)
         assertNull(snapshot.context)

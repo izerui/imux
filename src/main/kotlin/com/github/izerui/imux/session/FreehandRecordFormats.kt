@@ -29,8 +29,18 @@ private fun freehandUsage(journal: Path, usage: SessionUsage, track: (Path) -> U
     if (usage.model != null && model != null && usage.model != model) return usage
     val window = cfg.long("context_window").takeIf { it > 0 }
         ?: cfg.getAsJsonObject("model_defaults")?.long("context_window")?.takeIf { it > 0 }
-    val local = usage.copy(window = window, model = usage.model ?: model, provider = cfg.text("provider"))
+    val provider = cfg.text("provider")
+    val channel = if (provider == "openai-responses" &&
+        cfg.text("api_base")?.trimEnd('/') == "https://api.openai.com/v1") {
+        when (cfg.text("auth")) {
+            "chatgpt" -> "openai-chatgpt"
+            "api_key" -> "openai"
+            else -> null
+        }
+    } else null
+    val local = usage.copy(window = window, model = usage.model ?: model, provider = provider, catalogProvider = channel)
     if (window != null) return local
+    if (channel == "openai-chatgpt") return local
     val shared = runCatching { sharedModelWindow(cfg, AgentHomes.current().codex, track) }.getOrNull() ?: return local
     local.copy(window = shared, windowSource = WindowSource.SHARED)
 }.getOrDefault(usage)

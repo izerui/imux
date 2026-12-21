@@ -47,10 +47,17 @@ internal fun piConfiguredWindow(home: Path, provider: String, model: String, tra
     val config = modelConfig(home.resolve("models.json").also(track))?.getAsJsonObject("providers")?.getAsJsonObject(provider)
         ?: return null
     // Pi 合并自定义和扩展模型后，最后应用同一服务商的 modelOverrides。
-    return config.get("modelOverrides")?.takeIf { it.isJsonObject }?.asJsonObject
+    val override = config.get("modelOverrides")?.takeIf { it.isJsonObject }?.asJsonObject
         ?.get(model)?.takeIf { it.isJsonObject }?.asJsonObject?.get("contextWindow")
         ?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()?.takeIf { it > 0 }
-        ?: config.getAsJsonArray("models")?.windowFor("id", model, "contextWindow")
+    if (override != null) return override
+    // Pi 的 provider-composer 只给 models 中显式定义的聊天模型补默认窗口。
+    val chat = config.getAsJsonArray("models")?.singleOrNull {
+        it.isJsonObject && it.asJsonObject.get("id")?.asString == model &&
+            (it.asJsonObject.get("type")?.asString ?: "chat") == "chat"
+    }?.asJsonObject ?: return null
+    if (!chat.has("contextWindow")) return 128_000L
+    return chat.get("contextWindow").asString.toLongOrNull()?.takeIf { it > 0 }
 }
 
 private fun modelConfig(path: Path) =

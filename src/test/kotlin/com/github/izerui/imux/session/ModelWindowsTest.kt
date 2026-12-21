@@ -38,6 +38,38 @@ class ModelWindowsTest {
         assertNull(piConfiguredWindow(home, "unknown", "sample"))
     }
 
+    @Test fun `Pi 仅为已定义且未填容量的自定义聊天模型使用默认窗口`() {
+        val home = temp.newFolder().toPath()
+        Files.writeString(home.resolve("models.json"), """{"providers":{"custom":{"models":[
+            {"id":"sample"},{"id":"invalid","contextWindow":0},{"id":"other","type":"image"}
+        ]}}}""")
+        assertEquals(128000L, piConfiguredWindow(home, "custom", "sample"))
+        assertNull(piConfiguredWindow(home, "custom", "missing"))
+        assertNull(piConfiguredWindow(home, "custom", "invalid"))
+        assertNull(piConfiguredWindow(home, "custom", "other"))
+    }
+
+    @Test fun `Claude 禁用百万窗口优先于型号和目录，项目设置能解除限制`() {
+        val home = temp.newFolder().toPath()
+        val project = temp.newFolder().toPath()
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("session.jsonl")
+        val cwd = com.google.gson.Gson().toJson(project.toString())
+        Files.writeString(file, """{"type":"assistant","cwd":$cwd,"message":{"role":"assistant","model":"claude-opus-4-7","usage":{"input_tokens":180000}}}""")
+        Files.writeString(home.resolve("settings.json"), """{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"1"}}""")
+        fun verify(expected: Long) {
+            val popup = readSessionUsage(AgentType.CLAUDE, file) {}.reading(AgentType.CLAUDE)
+            assertEquals(expected, popup.window)
+            assertEquals(popup, CacheLedgers.read(AgentType.CLAUDE, file)!!.reading)
+        }
+        verify(200000L)
+        val local = Files.createDirectories(project.resolve(".claude")).resolve("settings.local.json")
+        Files.writeString(local, """{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"0"}}""")
+        verify(1000000L)
+        Files.writeString(local, """{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"1"},"model":"opus[1m]"}""")
+        verify(200000L)
+        assertNull(claudeConfiguredWindow(file, "unknown-model", project.toString()))
+    }
+
     @Test fun `Pi 内置模型优先读取对应服务商的本地覆盖值`() {
         val home = temp.newFolder().toPath()
         Files.writeString(home.resolve("models.json"), """{"providers":{
@@ -105,13 +137,114 @@ class ModelWindowsTest {
         assertNull(windows.lookup(null, "sample"))
     }
 
-    @Test fun `无效目录与下载失败保留上次的有效文件`() {
-        val file = temp.root.toPath().resolve("models.json")
-        WindowCatalog.refresh(file) { catalog.toByteArray() }
-        for (bad in listOf("{", "{}", """{"bad":{"models":{"x":{"limit":{"context":-1}}}}}""", null)) {
-            assertTrue(runCatching { WindowCatalog.refresh(file) { bad?.toByteArray() ?: throw java.io.IOException() } }.isFailure)
-            assertEquals(64000L, ModelWindows.parse(Files.readString(file)).lookup("vendor-coding-plan", "sample")?.size)
+    private val channels = """{
+        "openai":{"models":{"sample":{"canonical_id":"lab/base","limit":{"context":200000}}}},
+        "openai-codex":{"models":{"sample":{"canonical_id":"lab/base","limit":{"context":64000}}}},
+        "openai-chatgpt":{"models":{"sample":{"canonical_id":"lab/base","limit":{"context":96000}}}},
+        "google-ai-plan":{"models":{"sample":{"canonical_id":"lab/base","limit":{"context":32000}}}}
+    }"""
+    private val labs = """{"lab/base":{"limit":{"context":300000}}}"""
+
+    @Test fun `更新器请求压缩目录，解压后可离线读取订阅和原厂容量`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.use {
+                if (it.requestHeaders.getFirst("Accept-Encoding") != "gzip") {
+                    it.sendResponseHeaders(400, -1)
+                    return@use
+                }
+                val json = if (it.requestURI.path == "/models.json") labs else channels
+                it.responseHeaders.add("Content-Encoding", "gzip")
+                it.sendResponseHeaders(200, 0)
+                java.util.zip.GZIPOutputStream(it.responseBody).use { out -> out.write(json.toByteArray()) }
+            }
         }
+        val file = temp.root.toPath().resolve("catalog.json")
+        server.start()
+        try {
+            WindowCatalog.refresh(file) { url ->
+                WindowCatalog.download(url.replace("https://models.dev", "http://127.0.0.1:${server.address.port}"))
+            }
+        } finally {
+            server.stop(0)
+        }
+        val windows = ModelWindows.fromCompact(Files.readString(file))
+        assertEquals(64000L, windows.lookup("openai-codex", "sample")?.size)
+        assertEquals(300000L, windows.lookup(null, "sample")?.size)
+    }
+
+    @Test fun `按渠道选择同名模型，未知渠道按原厂编号查询`() {
+        val urls = mutableListOf<String>()
+        val file = temp.root.toPath().resolve("catalog.json")
+        WindowCatalog.refresh(file) { url ->
+            urls.add(url)
+            if ("experimental" in url) channels.toByteArray() else labs.toByteArray()
+        }
+        assertEquals(listOf("https://models.dev/experimental/v2.0/api.json?include=openai-codex,openai-chatgpt,google-ai-plan",
+            "https://models.dev/models.json?type=all"), urls)
+        val windows = ModelWindows.fromCompact(Files.readString(file))
+        assertEquals(200000L, windows.lookup("openai", "sample")?.size)
+        assertEquals(64000L, windows.lookup("openai-codex", "sample")?.size)
+        assertEquals(96000L, windows.lookup("openai-chatgpt", "sample")?.size)
+        assertEquals(32000L, windows.lookup("google-ai-plan", "sample")?.size)
+        assertEquals(WindowLimit(300000, WindowSource.PUBLISHER), windows.lookup(null, "sample"))
+    }
+
+    @Test fun `缺少订阅目录、原厂规格无效或下载失败时保留上次缓存`() {
+        val file = temp.root.toPath().resolve("models.json")
+        fun refresh(providers: String, models: String?) = WindowCatalog.refresh(file) { url ->
+            if ("experimental" in url) providers.toByteArray() else models?.toByteArray() ?: throw java.io.IOException()
+        }
+        refresh(channels, labs)
+        val previous = Files.readString(file)
+        for ((providers, models) in listOf(catalog to labs, channels to "{}", channels to "{", channels to null)) {
+            assertTrue(runCatching { refresh(providers, models) }.isFailure)
+            assertEquals(previous, Files.readString(file))
+        }
+    }
+
+    @Test fun `离线表保留订阅渠道和原厂容量`() {
+        for (provider in listOf("openai", "openai-codex", "openai-chatgpt")) {
+            assertEquals(provider, WindowLimit(1050000, WindowSource.PROVIDER), WindowCatalog.lookup(provider, "gpt-6.3-astra"))
+        }
+        assertEquals(WindowSource.PROVIDER, WindowCatalog.lookup("google-ai-plan", "gemini-4-carbon")?.source)
+        assertEquals(WindowSource.PUBLISHER, WindowCatalog.lookup(null, "glm-5")?.source)
+        assertEquals(WindowSource.PUBLISHER, WindowCatalog.lookup(null, "glm-4.6")?.source)
+    }
+
+    @Test fun `Codex 官方套餐信号只影响对应服务的目录选择`() {
+        fun read(provider: String, plan: String) = sessionUsage(AgentType.CODEX, sequenceOf(
+            """{"type":"session_meta","payload":{"model_provider":"$provider"}}""",
+            """{"type":"turn_context","payload":{"model":"sample"}}""",
+            """{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"plan_type":"$plan"},"info":{"last_token_usage":{"total_tokens":100}}}}"""
+        ))
+        val plan = read("openai", "plus")
+        assertEquals("openai", plan.provider)
+        assertEquals("openai-codex", plan.catalogProvider)
+        assertNull(read("openai", "unknown").catalogProvider)
+        assertNull(read("custom", "plus").catalogProvider)
+        val windows = ModelWindows.parse(channels, labs)
+        fun resolved(usage: SessionUsage) = usage.resolveWindow(CodexUsageFormat, temp.root.toPath(), lookup = windows::lookup)
+        assertEquals(64000L, resolved(plan).window)
+        assertEquals(200000L, resolved(read("openai", "unknown")).window)
+        assertEquals(300000L, resolved(read("custom", "plus")).window)
+        assertEquals(16000L, resolved(plan.copy(window = 16000)).window)
+    }
+
+    @Test fun `Freehand 区分同一地址的 ChatGPT 登录和 API 密钥，不猜自动登录`() {
+        val dir = temp.newFolder().toPath()
+        val journal = Files.createDirectory(dir.resolve("log")).resolve("journal.jsonl")
+        Files.writeString(journal, """{"ts":1,"kind":"model_call","model":"gpt-6.3-astra","input_tokens":1000}""")
+        fun read(auth: String, base: String = "https://api.openai.com/v1"): SessionUsage {
+            Files.writeString(dir.resolve("config.json"), """{"provider":"openai-responses","model":"gpt-6.3-astra","api_base":"$base","auth":"$auth"}""")
+            val usage = readSessionUsage(AgentType.FREEHAND, journal) {}
+            assertEquals(usage.reading(AgentType.FREEHAND), CacheLedgers.read(AgentType.FREEHAND, journal)!!.reading)
+            return usage
+        }
+        assertEquals("openai-chatgpt", read("chatgpt").catalogProvider)
+        assertEquals("openai", read("api_key").catalogProvider)
+        assertNull(read("auto").catalogProvider)
+        assertNull(read("chatgpt", "https://example.invalid/v1").catalogProvider)
     }
 
     private fun checkReading(agent: AgentType, vararg lines: String): ContextReading {
@@ -148,6 +281,7 @@ class ModelWindowsTest {
         val next = count(400000, 50000)
         assertEquals(200000L, checkReading(AgentType.CODEX, turn, first, switch, duplicate).window)
         val conflict = count(350000, 180000, ""","model_context_window":1050000""")
+        assertEquals(WindowSource.PUBLISHER, checkReading(AgentType.CODEX, turn, duplicate, switch, conflict).source)
         val repeated = checkReading(AgentType.CODEX, turn, first, switch, conflict)
         assertEquals(200000L, repeated.window)
         assertEquals(0.89, repeated.fraction!!, 1e-9)

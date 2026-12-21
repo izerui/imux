@@ -18,8 +18,17 @@ internal fun claudeSessionWindow(transcript: Path, model: String?, cwd: String?)
 
 internal fun claudeConfiguredWindow(transcript: Path, model: String?, cwd: String?, track: (Path) -> Unit = {}): Long? {
     val name = model?.trim()?.lowercase() ?: return null
+    val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
+    val settings = claudeSettingsObjects(home, cwd, track)
+    val disabled = settings.mapNotNull { json ->
+        json.get("env")?.takeIf { it.isJsonObject }?.asJsonObject?.get(DISABLE_1M)
+            ?.takeIf { it.isJsonPrimitive }?.asString
+    }.lastOrNull() ?: System.getenv(DISABLE_1M)
+    if (disabled == "1" || disabled.equals("true", ignoreCase = true)) {
+        return TWO_HUNDRED_THOUSAND.takeIf { claudeContextWindow(name.substringAfterLast('/')) == ONE_MILLION }
+    }
     if (name.endsWith(ONE_M_SUFFIX) || name.endsWith("-1m")) return ONE_MILLION
-    return ONE_MILLION.takeIf { configuredOneMillion(transcript, cwd, track).any { it.matches(name) } }
+    return ONE_MILLION.takeIf { configuredOneMillion(settings).any { it.matches(name) } }
 }
 
 /** 配置里带 `[1m]` 的模型：完整模型名（`claude-opus-5-5`）或家族别名（`opus`）。 */
@@ -28,9 +37,8 @@ private class ConfiguredModel(private val base: String) {
         if (base in ALIASES) model.startsWith("claude-$base-") else model == base || model.startsWith("$base-")
 }
 
-private fun configuredOneMillion(transcript: Path, cwd: String?, track: (Path) -> Unit): List<ConfiguredModel> {
-    val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
-    return claudeSettingsObjects(home, cwd, track)
+private fun configuredOneMillion(settings: List<JsonObject>): List<ConfiguredModel> {
+    return settings
         .flatMap(::modelsIn)
         .mapNotNull { value ->
             val lower = value.trim().lowercase()
@@ -97,5 +105,6 @@ private val OLD_STYLE = Regex("^claude-\\d")
 private val ALIASES = setOf("opus", "sonnet", "haiku", "fable", "mythos")
 private val MODEL_ENV = Regex("ANTHROPIC_DEFAULT_[A-Z]+_MODEL")
 private const val ONE_M_SUFFIX = "[1m]"
+private const val DISABLE_1M = "CLAUDE_CODE_DISABLE_1M_CONTEXT"
 private const val ONE_MILLION = 1_000_000L
 private const val TWO_HUNDRED_THOUSAND = 200_000L

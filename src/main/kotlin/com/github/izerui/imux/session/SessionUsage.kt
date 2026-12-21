@@ -37,17 +37,21 @@ internal data class SessionUsage(
     /** 整个会话（含子代理）累计的缓存命中拆分（与 [cache] 同一次读账本）；拿不到时为 null。 */
     val sessionCacheHit: CacheHit? = null,
     val provider: String? = null,
+    val catalogProvider: String? = null,
     val windowSource: WindowSource? = null,
     val entryId: String? = null,
 )
 
-internal fun SessionUsage.resolveWindow(format: UsageFormat, transcript: Path, track: (Path) -> Unit = {}): SessionUsage {
+internal fun SessionUsage.resolveWindow(
+    format: UsageFormat, transcript: Path, track: (Path) -> Unit = {},
+    lookup: (String?, String) -> WindowLimit? = WindowCatalog::lookup,
+): SessionUsage {
     if (window != null) return this
     val local = format.withSessionWindow(this, transcript, track)
     if (local.window != null) return local.copy(windowSource = local.windowSource ?: WindowSource.CONFIG)
     val name = local.model ?: return local
     if (local.last == null) return local
-    val limit = WindowCatalog.lookup(local.provider, name)
+    val limit = lookup(local.catalogProvider ?: local.provider, name)
         ?: claudeContextWindow(name)?.let { WindowLimit(it, WindowSource.INFERRED) }
         ?: return local
     return local.copy(window = limit.size, windowSource = limit.source)
@@ -270,6 +274,8 @@ internal data class RequestContext(
     var usage: SessionUsage = SessionUsage(),
     var turnModel: String? = null,
     var requestIdentity: String? = null,
+    var sessionProvider: String? = null,
+    var planProvider: String? = null,
 )
 
 /** 读一份会话记录时累加的全部结果。 */
@@ -419,28 +425,43 @@ internal object CodexUsageFormat : UsageFormat {
         val payload = row.obj("payload") ?: return
         val previous = context.usage
         when (row.text("type")) {
-            "session_meta" -> context.usage = previous.copy(provider = payload.text("model_provider"))
+            "session_meta" -> {
+                context.sessionProvider = payload.text("model_provider")
+                context.planProvider = null
+            }
             "turn_context" -> {
                 context.turnModel = payload.text("model") ?: context.turnModel
                 if (previous.last == null) context.usage = previous.copy(model = context.turnModel)
             }
             "event_msg" -> if (payload.text("type") == "token_count") {
                 val info = payload.obj("info") ?: return
-                val used = info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return
                 // 换模型后可能先重复上报上一轮的用量，只有新请求才改用新模型。
                 val identity = codexRequestIdentity(info)
                 if (codexOlder(identity, context.requestIdentity)) return
+                // plan_type 是本会话的用量上报。只在官方服务上解释，第三方可能复用字段名。
+                val plan = payload.obj("rate_limits")?.text("plan_type")
+                if (context.sessionProvider == "openai" && plan in CHATGPT_PLANS) context.planProvider = "openai-codex"
+                val used = info.obj("last_token_usage")?.number("total_tokens")?.takeIf { it > 0 } ?: return
                 val window = info.number("model_context_window")?.takeIf { it > 0 }
                 // 同一请求的重复记录只能补齐窗口。换模型后重播的记录可能带着新模型的窗口。
                 if (identity != null && identity == context.requestIdentity) {
-                    if (previous.window == null && window != null) context.usage = previous.copy(window = window)
+                    if (previous.model == context.turnModel && previous.provider == context.sessionProvider) {
+                        context.usage = previous.copy(window = previous.window ?: window, catalogProvider = context.planProvider)
+                    }
                     return
                 }
-                context.usage = previous.copy(last = used, window = window, model = context.turnModel)
+                context.usage = previous.copy(last = used, window = window, model = context.turnModel,
+                    provider = context.sessionProvider, catalogProvider = context.planProvider)
                 context.requestIdentity = identity
             }
         }
     }
+
+    private val CHATGPT_PLANS = setOf(
+        "free", "go", "plus", "pro", "prolite", "promax", "team", "business", "enterprise", "edu",
+        "self_serve_business_prolite", "self_serve_business_usage_based", "enterprise_cbp_automation",
+        "enterprise_cbp_usage_based", "ent26", "hc_consumption", "law", "finserv",
+    )
 
     /**
      * Codex 先从两边各扣掉固定的 1.2 万 Token 再从它界面上的「还剩 X%」反推（见 [codexRemainingPercent]）；

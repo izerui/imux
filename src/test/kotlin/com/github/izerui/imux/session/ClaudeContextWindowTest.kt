@@ -41,7 +41,7 @@ class ClaudeContextWindowTest {
             assertEquals(0.09, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
             Files.writeString(file, claudeRow("claude-haiku-4-5", 100_000) + "\n")
             assertEquals(0.5, readContextFraction(AgentType.CLAUDE, file)!!, 1e-9)
-            Files.writeString(file, claudeRow("glm-4.6", 100_000) + "\n")
+            Files.writeString(file, claudeRow("private-unknown", 100_000) + "\n")
             assertNull(readContextFraction(AgentType.CLAUDE, file))
         } finally {
             Files.deleteIfExists(file)
