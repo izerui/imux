@@ -2,6 +2,7 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.icons.AgentIcons
+import com.github.izerui.imux.launch.readIdeaToolCatalog
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.SessionUsage
 import com.github.izerui.imux.session.contextFraction

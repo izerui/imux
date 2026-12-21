@@ -213,6 +213,15 @@ class SessionUsageTest {
         assertEquals("idea", mcpServerOf("mcp__idea_more__xdebug_get_debugger_status"))
     }
 
+    @Test fun `Claude 的直接调用和按需调用合并到 IDEA 并保留工具明细`() {
+        val usage = sessionUsage(AgentType.CLAUDE, sequenceOf(
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"mcp__idea__lint_files"}]}}""",
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b","name":"mcp__idea_more__analyze_calls"}]}}""",
+        ))
+        assertEquals(mapOf("idea" to 2), usage.mcpCalls)
+        assertEquals(mapOf("mcp__idea__lint_files" to 1, "mcp__idea__analyze_calls" to 1), usage.toolCalls)
+    }
+
     @Test fun `工具名认不出服务名时不计数`() {
         assertEquals(null, mcpServerOf("mcp__idea"))
         assertEquals(null, mcpServerOf("Bash"))

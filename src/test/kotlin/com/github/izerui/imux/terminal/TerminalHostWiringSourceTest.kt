@@ -107,7 +107,7 @@ class TerminalHostWiringSourceTest {
                 "功能看起来「没做」而不是「坏了」。若你只是动了排版，照下面的「期望」抄回去即可。",
             """
             {
-                val ideaMcp = ideaMcpEndpoint()
+                val ideaMcp = ideaPlanFor(tabId).endpoint
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
                 val sessionGuidance = configuredSessionGuidance()
                 return launchCommand(
@@ -117,7 +117,7 @@ class TerminalHostWiringSourceTest {
                         configuredShell = TerminalLocalOptions.getInstance().shellPath,
                     ),
                     agentType,
-                    toolListingFor(agentType, tabId),
+                    ideaPlanFor(tabId).listing,
                     resumeId = sessionId,
                     piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
                     ideaMcp = ideaMcp,
@@ -156,7 +156,7 @@ class TerminalHostWiringSourceTest {
                 "恢复出来的每个标签都会落在这里。",
             """
             {
-                val ideaMcp = ideaMcpEndpoint()
+                val ideaMcp = ideaPlanFor(tabId).endpoint
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
                 val sessionGuidance = configuredSessionGuidance()
                 return launchCommand(
@@ -166,7 +166,7 @@ class TerminalHostWiringSourceTest {
                         configuredShell = TerminalLocalOptions.getInstance().shellPath,
                     ),
                     agentType,
-                    toolListingFor(agentType, tabId),
+                    ideaPlanFor(tabId).listing,
                     resumeId = sessionId,
                     piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
                     ideaMcp = ideaMcp,

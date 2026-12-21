@@ -1,7 +1,5 @@
-package com.github.izerui.imux.terminal
+package com.github.izerui.imux.launch
 
-import com.github.izerui.imux.launch.IDEA_MCP_PROJECT_HEADER
-import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.HttpURLConnection

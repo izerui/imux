@@ -2,6 +2,8 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.IdeaToolPlan
+import com.github.izerui.imux.launch.configuredIdeaTools
 import com.github.izerui.imux.launch.configuredAgentGuidance
 import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
@@ -115,8 +117,7 @@ class TerminalHost(
     private val pendingOpens = mutableMapOf<String, Job>()
     private val pendingSelections = mutableMapOf<String, Boolean>()
     private val launchContributions = mutableMapOf<String, TerminalLaunchContribution>()
-    /** 每个标签这次怎样把 IDEA 工具交给模型，见 [toolListingFor]。 */
-    private val toolListings = java.util.concurrent.ConcurrentHashMap<String, com.github.izerui.imux.model.McpToolListing>()
+    private val toolListings = java.util.concurrent.ConcurrentHashMap<String, IdeaToolPlan>()
     internal fun serverLabelKey(tabId: String, name: String): String? = launchContributions[tabId]?.serverLabels?.get(name)
     internal fun configuredServerNames(tabId: String): List<String> = launchContributions[tabId]?.let { part ->
         part.servers.filterNot { part.serverLabels[it.name] in part.piRegistrationFailures }.map { it.name } +
@@ -583,9 +584,8 @@ class TerminalHost(
                 var attached = false
                 try {
                     // IO 调度先后不等于请求顺序，显式等待前一项才能保持恢复标签的插入顺序。
-                    // 本机 CLI 版本决定 IDEA 工具怎么给（启动参数与引导词都按它，见 effectiveToolListing）：过期了在这里（后台）
-                    // 重查，放在排队锁外面，不让后面排队开的标签陪着等。查失败只当旧版，不挡启动。
-                    runCatching { com.github.izerui.imux.launch.CliVersions.refreshForLaunch(agentType) }
+                    // 在排队锁外查询版本和清单，避免串行等待。
+                    val plan = configuredIdeaTools(project, projectPath(), agentType)
                     predecessor?.join()
                     // 恢复多标签时也保持调用顺序；等待端口不能阻塞 EDT。
                     preparationLock.withLock {
@@ -601,6 +601,7 @@ class TerminalHost(
                             val select = pendingSelections.remove(key) ?: selectAsCurrent
                             if (project.isDisposed || projectClosing) return@withContext
                             launchContributions[tabId] = contribution
+                            toolListings[tabId] = plan
                             open(key, agentType, command, tabTitle, sessionId, select, tabId)
                             attached = files[key]?.tabId == tabId
                             if (attached) {
@@ -806,7 +807,7 @@ class TerminalHost(
         tabTitle: String,
         tabId: String,
     ): TerminalView {
-        val ideaMcp = ideaMcpEndpoint()
+        val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val sessionGuidance = configuredSessionGuidance()
         val contribution = launchContributions[tabId]
@@ -820,7 +821,7 @@ class TerminalHost(
                     launchEnvironment(
                         agentType,
                         tabId,
-                        toolListingFor(agentType, tabId),
+                        ideaPlanFor(tabId).listing,
                         piReport = if (agentType.hasSessionReportChannel) PiReportEndpoint.current() else null,
                         ideaMcp = ideaMcp,
                         ideaMcpGuidance = ideaMcpGuidance,
@@ -862,7 +863,7 @@ class TerminalHost(
         initialPrompt: String?,
         tabId: String,
     ): List<String> {
-        val ideaMcp = ideaMcpEndpoint()
+        val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val sessionGuidance = configuredSessionGuidance()
         return launchCommand(
@@ -872,7 +873,7 @@ class TerminalHost(
                 configuredShell = TerminalLocalOptions.getInstance().shellPath,
             ),
             agentType,
-            toolListingFor(agentType, tabId),
+            ideaPlanFor(tabId).listing,
             resumeId = sessionId,
             piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
             ideaMcp = ideaMcp,
@@ -892,7 +893,7 @@ class TerminalHost(
         sessionId: String,
         tabId: String,
     ): List<String> {
-        val ideaMcp = ideaMcpEndpoint()
+        val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
         val sessionGuidance = configuredSessionGuidance()
         return launchCommand(
@@ -902,7 +903,7 @@ class TerminalHost(
                 configuredShell = TerminalLocalOptions.getInstance().shellPath,
             ),
             agentType,
-            toolListingFor(agentType, tabId),
+            ideaPlanFor(tabId).listing,
             resumeId = sessionId,
             piExtensions = piExtensionsFor(agentType, ideaMcp, sessionGuidance, tabId) + launchContributions[tabId]?.piExtensions.orEmpty(),
             ideaMcp = ideaMcp,
@@ -960,8 +961,9 @@ class TerminalHost(
      * Imux 设置是唯一真相。端口探测只负责提示，不决定是否注入：IDE 启动早期服务可能
      * 尚未监听，若因此删掉启动参数，恢复出来的会话会永久缺少 IDEA 工具。
      */
-    private fun ideaMcpEndpoint(): IdeaMcpEndpoint? {
-        return configuredIdeaMcpEndpoint(project, projectPath())
+    // 未安装启动扩展时直接在 EDT 建标签，不在界面线程读取工具清单。
+    private fun ideaPlanFor(tabId: String): IdeaToolPlan = toolListings.getOrPut(tabId) {
+        IdeaToolPlan(configuredIdeaMcpEndpoint(project, projectPath()), com.github.izerui.imux.model.McpToolListing.EVERY_TOOL)
     }
 
     /** 按这个标签实际挂上的工具拼引导词：IDEA MCP 看设置，其余由各附加功能在启动配置里声明。 */
@@ -969,16 +971,8 @@ class TerminalHost(
         configuredAgentGuidance(
             ideaMcp = ideaMcpAttached(agentType, endpoint),
             capabilities = launchContributions[tabId]?.guidance.orEmpty(),
-            listing = toolListingFor(agentType, tabId),
+            listing = ideaPlanFor(tabId).listing,
         )
-
-    /**
-     * 这个标签怎样把 IDEA 工具交给模型：第一次用到时按本机 CLI 版本定下（[com.github.izerui.imux.launch.effectiveToolListing]），
-     * 之后拼启动命令、环境变量、引导词都读这一个值——各自去读版本缓存的话，后台刚查完版本时可能一边按新方式、一边按旧方式。
-     * 标签关闭时清掉（[toolListings] 与 [launchContributions] 同进同出）。
-     */
-    private fun toolListingFor(agentType: AgentType, tabId: String): com.github.izerui.imux.model.McpToolListing =
-        toolListings.getOrPut(tabId) { com.github.izerui.imux.launch.effectiveToolListing(agentType) }
 
     private fun persistRestorableTabs() {
         if (pendingOpens.isNotEmpty()) return

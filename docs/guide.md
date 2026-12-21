@@ -74,7 +74,7 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 
 | 智能体 | 注入方式 | 注入的配置 |
 | --- | --- | --- |
-| Claude Code | `--mcp-config` 传入 | MCP 服务器连接信息，并写 `alwaysLoad: true` |
+| Claude Code | `--mcp-config`、`--disallowedTools` | `idea` 提前加载常用工具，`idea_more` 按需加载其余工具。两组直连同一个 IDEA 服务 |
 | Codex | `-c mcp_servers.idea.url=...` | MCP 服务器 URL 和请求头；`idea` 只开放常用的 10 个并写 `omit_tools_from = ["deferred"]`，同一服务再登记一份 `idea_more` 开放其余的 |
 | Pi | 加载 `pi-imux-idea-mcp.js` | 通过原生 `registerMcpServer` 注册 `idea`：整组放在工具搜索后面，常用的 10 个单独设为直接给；旧版不支持时跳过 |
 
@@ -87,10 +87,11 @@ IDE 里 **Settings → Plugins → Marketplace**，搜索 **imux**，Install，�
 **工具一开始就交给模型。** Claude Code、Codex、Pi 默认把外接的 MCP 工具藏在「工具搜索」后面，模型要先搜到才能用，实际使用中常常不去搜：进度上报被跳过、改完不做检查、直接用文字搜索。imux 因此把自带的 `imux_code`、`imux_session`、`imux_mobile` 都设成一开始就交给模型：Claude Code 写 `alwaysLoad: true`，Codex 写 `omit_tools_from = ["deferred"]`，Pi 注册为 `direct`。IDEA MCP（`idea`）有 58 个工具，全部带上每轮约 2 万 token，一半是调试，所以按各家能做到的分开处理：
 
 - **常用的 10 个一开始就给**：找定义（`search_symbol`）、看符号信息、改名、检查（`lint_files`）、编译、看和跑运行配置、读依赖源码、看模块和依赖。
-- **其余的用到再找**：调试、数据库、与自带工具重复的读写搜文件和终端等。Codex、Pi 用它们自带的工具搜索按名字找出来再调（Codex 里这些工具名是 `mcp__idea_more__…`）；Freehand 在 bash 里用命令调（见下文 Freehand 一节）。
-- **Claude Code 仍整组一开始就给**：它只认 MCP 服务自己在工具清单里逐个标的设置，`idea` 是 JetBrains 的服务改不了；而且经非官方地址（如自建中转站）时它本身就关掉工具搜索、全部直接给。
+- **其余的用到再找**。调试、数据库、读写搜文件和终端等工具在 Claude Code、Codex、Pi 中通过工具搜索按名字找。Claude Code 和 Codex 的这组工具名是 `mcp__idea_more__…`。Freehand 在 bash 里用命令调（见下文 Freehand 一节）。
 
-「常用的直接给、其余用到再找」要 CLI 较新的版本才认：Codex 0.172 起、Pi 1.0.1 起。imux 启动前在后台查一次本机 CLI 的版本（`codex --version`、`pi --version`，10 分钟内不重查），够新才这样给；太旧、没查到或查失败，照原来整组一开始就给。Pi 扩展注册时这份设置被拒，也退回整组直接给。
+imux 从 Claude Code 2.1.352、Codex 0.172、Pi 1.0.1 起启用分组。启动前在后台查本机 CLI 版本，10 分钟内不重查。版本过旧或查不到、Claude Code 启动前读不到 IDEA 工具清单、Pi 扩展注册分组失败时，退回单服务整组加载。Claude Code 关闭工具搜索时，实际展示方式由 CLI 决定。
+
+**Claude Code 自定义权限**。按服务名配置的规则不会自动覆盖另一个名字。若你给 `mcp__idea__…` 设置过允许、询问、拒绝规则或钩子，请同时检查 `mcp__idea_more__…`。会话信息仍合并显示在 IDEA 名下。
 
 引导词按各家的情况（包括上面按版本退回的情况）说清楚列表里没有的工具去哪里找。CLI 启动时会等这些服务连上（Claude Code 的等待有上限，Pi 首轮最多等 10 秒）。不认这些设置的旧版 CLI 仍要先搜索才能用，引导词会提示它按名字搜索。设置在启动时生效，更新插件后要新开会话。
 

@@ -25,4 +25,4 @@
 ## 可选优化（代价提醒，不一定要做）
 
 - [ ] **会话工具按需加载**：`imux_session` 的结对、朗读、听写等低频工具每轮都带着说明（约 6700 字符）。可以只让 `report_progress` 一开始就加载，其余用到时再搜索。难点是三个 CLI 做法不同：Claude 可按工具设 `anthropic/alwaysLoad`，Pi 可按工具注册，Codex 的 `omit_tools_from` 只能整组设置。
-- [ ] **IDEA MCP 整组提前加载的代价**：58 个工具的说明每轮约 7.5 万字符，是每轮发给模型的内容里最大的一块。整组提前是之前定下的（见 `AgentCommand.kt` 的 `claudeIdeaMcpConfig` 注释），这里只记录代价，改动前需重新决定。
+- [x] **IDEA MCP 按需加载**。支持分组的 CLI 只提前加载常用工具，详见 `guide.md`。

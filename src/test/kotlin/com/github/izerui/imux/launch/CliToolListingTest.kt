@@ -3,6 +3,7 @@ package com.github.izerui.imux.launch
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.McpToolListing
 import com.github.izerui.imux.shell.ShellDialect
+import com.google.gson.JsonParser
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,8 +54,9 @@ class CliToolListingTest {
     }
 
     @Test
-    fun `Codex 与 Pi 版本够新才分常用与其余，太旧或查不出都照原来整组直接给`() {
+    fun `Claude、Codex 与 Pi 版本够新才分常用与其余，太旧或查不出都照原来整组直接给`() {
         for ((agent, newEnough, tooOld) in listOf(
+            Triple(AgentType.CLAUDE, "2.1.352 (Claude Code)", "2.1.351"),
             Triple(AgentType.CODEX, "codex-cli 0.172.0", "codex-cli 0.171.9"),
             Triple(AgentType.PI, "1.0.1", "1.0.0"),
         )) {
@@ -66,11 +68,80 @@ class CliToolListingTest {
     }
 
     @Test
-    fun `Claude 与 Freehand 不看版本`() {
-        assertEquals(McpToolListing.EVERY_TOOL, effectiveToolListing(AgentType.CLAUDE))
+    fun `Claude 按实际清单排除重复工具，新建和续聊沿用同一个工程`() {
+        CliVersions.setForTest(AgentType.CLAUDE, "2.1.352")
+        var reads = 0
+        val plan = prepareIdeaTools(AgentType.CLAUDE, idea) {
+            reads++
+            assertEquals(idea, it)
+            setOf("search_symbol", "lint_files", "future_tool", "analyze_calls")
+        }
+        assertEquals(1, reads)
+        assertEquals(McpToolListing.COMMON_THEN_SEARCH, plan.listing)
+        val command = launchCommand("/bin/zsh", AgentType.CLAUDE, plan.listing, null,
+            ideaMcp = plan.endpoint, initialPrompt = "查代码").last()
+        val servers = JsonParser.parseString(command.substringAfter("--mcp-config '").substringBefore("' --disallowedTools"))
+            .asJsonObject.getAsJsonObject("mcpServers")
+        val direct = servers.getAsJsonObject("idea")
+        val more = servers.getAsJsonObject("idea_more")
+        assertTrue(direct["alwaysLoad"].asBoolean)
+        assertFalse(more["alwaysLoad"].asBoolean)
+        assertEquals(idea.url, direct["url"].asString)
+        assertEquals(idea.url, more["url"].asString)
+        assertEquals("/workspace", more.getAsJsonObject("headers")[IDEA_MCP_PROJECT_HEADER].asString)
+        assertEquals(direct["headers"], more["headers"])
+        assertTrue(command.contains(" --disallowedTools mcp__idea__analyze_calls mcp__idea__future_tool "))
+        assertFalse(command.contains("mcp__idea__search_symbol"))
+        assertTrue(command.contains("mcp__idea_more__search_symbol"))
+        assertTrue(command.contains("mcp__idea_more__lint_files"))
+        assertFalse(command.contains("mcp__idea_more__future_tool"))
+        assertTrue(command.contains(" -- '查代码'"))
+        val resume = launchCommand("powershell.exe", AgentType.CLAUDE, plan.listing, "abc", ideaMcp = plan.endpoint).last()
+        assertTrue(resume.contains("--resume"))
+        assertTrue(resume.contains("mcp__idea__future_tool"))
+        assertTrue(resume.contains("mcp__idea_more__search_symbol"))
+        val config = com.github.izerui.imux.agent.AgentMcpConfig(plan.endpoint, "引导", null, toolListing = plan.listing)
+        val background = com.github.izerui.imux.agent.oneShotAgentInvocation("/bin/zsh", AgentType.CLAUDE, "/workspace", config)
+        assertTrue(background.command.last().contains("mcp__idea__future_tool"))
+        assertTrue(background.command.last().contains("mcp__idea_more__search_symbol"))
+    }
+
+    @Test
+    fun `Claude 清单不可用时保留单服务，关掉注入后不读清单`() {
+        CliVersions.setForTest(AgentType.CLAUDE, "2.1.352")
+        for (names in listOf(null, emptySet(), setOf("search_symbol", "bad;name"), setOf("search_symbol"))) {
+            val plan = prepareIdeaTools(AgentType.CLAUDE, idea) { names }
+            assertEquals(McpToolListing.EVERY_TOOL, plan.listing)
+            val guidance = com.github.izerui.imux.settings.agentGuidance(true, true, true, listing = plan.listing)!!
+            assertTrue(guidance.contains("工具已在你的列表里，直接调用"))
+            assertFalse(guidance.contains("先用工具搜索"))
+            val command = launchCommand("/bin/zsh", AgentType.CLAUDE, plan.listing, null, ideaMcp = plan.endpoint).last()
+            assertTrue(command.contains(idea.url))
+            assertFalse(command.contains("idea_more"))
+            assertFalse(command.contains("--disallowedTools"))
+        }
+        val off = prepareIdeaTools(AgentType.CLAUDE, null) { error("不应读取清单") }
+        assertNull(ideaMcpCliArgument(ShellDialect.POSIX, AgentType.CLAUDE, off.listing, off.endpoint, null))
+        CliVersions.setForTest(AgentType.CLAUDE, "2.1.351")
+        val old = prepareIdeaTools(AgentType.CLAUDE, idea) { error("旧版不读清单") }
+        assertEquals(idea, old.endpoint)
+        assertEquals(McpToolListing.EVERY_TOOL, old.listing)
+    }
+
+    @Test
+    fun `Codex、Pi 和 Freehand 在启动准备阶段不读取完整清单`() {
+        fun plan(agent: AgentType) = prepareIdeaTools(agent, idea) { error("$agent 不应预读清单") }
+        CliVersions.setForTest(AgentType.CODEX, "0.172.0")
+        CliVersions.setForTest(AgentType.PI, "1.0.1")
+        assertEquals(IdeaToolPlan(idea, McpToolListing.COMMON_THEN_SEARCH), plan(AgentType.CODEX))
+        assertEquals(IdeaToolPlan(idea, McpToolListing.COMMON_THEN_SEARCH), plan(AgentType.PI))
+        assertEquals(IdeaToolPlan(idea, McpToolListing.COMMON_THEN_COMMAND), plan(AgentType.FREEHAND))
+    }
+
+    @Test
+    fun `Freehand 不看版本`() {
         assertEquals(McpToolListing.COMMON_THEN_COMMAND, effectiveToolListing(AgentType.FREEHAND))
         var probed = 0
-        CliVersions.refresh(AgentType.CLAUDE, 0) { probed++; "1.0.0" }
         CliVersions.refresh(AgentType.FREEHAND, 0) { probed++; "1.0.0" }
         assertEquals("不看版本的家不起进程", 0, probed)
     }
@@ -133,16 +204,18 @@ class CliToolListingTest {
     }
 
     /**
-     * 每次启动只按版本定一次：交互标签在 TerminalHost 的 toolListingFor 里定、记在标签上，后台调用在建配置时定、记在配置里，
+     * 每次启动只按版本定一次：交互标签在 TerminalHost 的后台准备阶段定、记在标签上，后台调用在建配置时定、记在配置里，
      * 拼命令、环境变量、引导词都读这一个值。哪个文件多出一处直接问版本缓存，就可能两头各读一次、说法对不上。
      */
     @Test
     fun `每次启动只按版本定一次：只有记结果的那一处去问版本`() {
-        fun calls(path: String) = Regex("""\beffectiveToolListing\(""")
+        fun calls(path: String, name: String = "effectiveToolListing") = Regex("""\b$name\(""")
             .findAll(com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/$path").normalized).count()
-        assertEquals("交互标签只在 toolListingFor 里", 1, calls("terminal/TerminalHost.kt"))
-        assertEquals("需求澄清只在建配置时", 1, calls("agent/OneShotAgentCommand.kt"))
-        assertEquals("结对审查只在建配置时", 1, calls("peer/PeerCoordinator.kt"))
+        assertEquals(1, calls("launch/IdeaMcpSupport.kt"))
+        for (path in listOf("terminal/TerminalHost.kt", "agent/OneShotAgentCommand.kt", "peer/PeerCoordinator.kt")) {
+            assertEquals("$path 使用统一入口", 1, calls(path, "configuredIdeaTools"))
+            assertEquals("$path 不单独查版本", 0, calls(path))
+        }
         assertEquals("拼命令与环境变量只用传进来的值", 0, calls("launch/AgentCommand.kt"))
         assertEquals(0, calls("launch/AgentLaunchFormat.kt"))
         assertEquals(0, calls("peer/PeerCli.kt"))

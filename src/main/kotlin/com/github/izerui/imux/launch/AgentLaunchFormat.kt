@@ -33,9 +33,12 @@ internal interface AgentLaunchFormat {
 
     /**
      * 「IDEA 常用工具直接给、其余藏到搜索后面」要这家 CLI 从哪个版本起才认（`主.次.修订`）；更旧、或查不出版本时
-     * 照原来整组直接给（[effectiveToolListing]）。不靠版本的家为 null：Claude 本来就整组直接给，Freehand 由注入脚本自己判断、接不上就退回命令。
+     * 照原来整组直接给（[effectiveToolListing]）。Freehand 由注入脚本自己判断、接不上就退回命令。
      */
     val commonToolsSince: String?
+
+    /** 只有无法直接配置允许名单的 CLI 才需要预先查询全部工具名。 */
+    val requiresToolCatalog: Boolean get() = false
 
     /** 追加到系统提示的参数；[guidance] 已保证非空白。本家没有对应参数时返回 null。 */
     fun guidanceArgument(dialect: ShellDialect, guidance: String): String?
@@ -99,8 +102,10 @@ internal data class InteractiveLaunch(
 internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
-    /** 整组直接给（[claudeIdeaMcpConfig]），不靠版本。 */
-    override val commonToolsSince: String? = null
+    /** 本机验证过同地址双注册、按完整工具名排除和 ToolSearch 的版本。 */
+    override val commonToolsSince: String = "2.1.352"
+
+    override val requiresToolCatalog: Boolean = true
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI
 
@@ -111,9 +116,16 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
         additionalServers: List<TerminalMcpServer>,
         toolListing: McpToolListing,
     ): String {
-        val config = claudeIdeaMcpConfig(ideaMcp, additionalServers)
+        val deferred = ideaMcp?.deferredTools.orEmpty()
+        val direct = toolListing.directIdeaTools?.takeIf { deferred.isNotEmpty() }
+        val config = claudeIdeaMcpConfig(ideaMcp, additionalServers, split = direct != null)
         return buildString {
             append("--mcp-config ${quoteEmbeddingDoubleQuotes(dialect, config, CLI)}")
+            if (direct != null) {
+                append(" --disallowedTools")
+                for (name in deferred) append(" mcp__idea__$name")
+                for (name in direct) append(" mcp__${IDEA_MORE_SERVER}__$name")
+            }
             ideaMcpGuidance?.takeIf(String::isNotBlank)?.let { append(" ${guidanceArgument(dialect, it)}") }
         }
     }
@@ -183,15 +195,14 @@ internal object CodexLaunchFormat : AgentLaunchFormat {
             // 设提前与否，所以同一个服务登记两份——`idea` 只开放这几个并提前，`idea_more` 开放其余的、留在工具搜索后面。
             // 本机 Codex 太旧或查不出版本时（[toolListing] 为整组直接给），照原来只登记一份、整组提前。
             val deferred = tomlStringArray(listOf("deferred"))
-            val direct = tomlStringArray(IDEA_DIRECT_TOOLS)
-            val split = toolListing == McpToolListing.COMMON_THEN_SEARCH
+            val direct = toolListing.directIdeaTools?.let(::tomlStringArray)
             val arguments = buildList {
                 if (ideaMcp != null) {
                     add("mcp_servers.idea.url=${tomlBasicString(ideaMcp.url)}")
                     add("mcp_servers.idea.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(ideaMcp.projectPath)}")
-                    if (split) add("mcp_servers.idea.enabled_tools=$direct")
+                    if (direct != null) add("mcp_servers.idea.enabled_tools=$direct")
                     add("mcp_servers.idea.omit_tools_from=$deferred")
-                    if (split) {
+                    if (direct != null) {
                         add("mcp_servers.$IDEA_MORE_SERVER.url=${tomlBasicString(ideaMcp.url)}")
                         add("mcp_servers.$IDEA_MORE_SERVER.http_headers.$IDEA_MCP_PROJECT_HEADER=${tomlBasicString(ideaMcp.projectPath)}")
                         add("mcp_servers.$IDEA_MORE_SERVER.disabled_tools=$direct")
@@ -327,7 +338,9 @@ internal object FreehandLaunchFormat : AgentLaunchFormat {
             servers.add("idea", com.google.gson.JsonObject().apply {
                 addProperty("url", idea.url)
                 add("headers", com.google.gson.JsonObject().apply { addProperty(IDEA_MCP_PROJECT_HEADER, idea.projectPath) })
-                add(DIRECT_KEY, com.google.gson.JsonArray().apply { IDEA_DIRECT_TOOLS.forEach(::add) })
+                val direct = toolListing.directIdeaTools
+                if (direct == null) addProperty(DIRECT_KEY, "*")
+                else add(DIRECT_KEY, com.google.gson.JsonArray().apply { direct.forEach(::add) })
             })
         }
         additionalServers.forEach { server ->

@@ -1,6 +1,8 @@
 package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.model.McpToolListing
 import com.github.izerui.imux.settings.DEFAULT_IDEA_MCP_PORT
 import com.github.izerui.imux.settings.GuidanceCapability
 import com.github.izerui.imux.settings.GuidanceRole
@@ -40,9 +42,46 @@ internal fun tomlStringArray(values: List<String>): String = values.joinToString
 internal data class IdeaMcpEndpoint(
     val port: Int,
     val projectPath: String,
+    val deferredTools: List<String> = emptyList(),
 ) {
     val url: String = "http://127.0.0.1:$port/stream"
 }
+
+/** 命令、环境和引导共用一次启动的结果。读取工具清单只在后台进行。 */
+internal data class IdeaToolPlan(val endpoint: IdeaMcpEndpoint?, val listing: McpToolListing)
+
+/** 在启动准备阶段调用一次。命令、引导和环境变量都不再单独查版本。 */
+internal fun configuredIdeaTools(project: Project, projectPath: String, agentType: AgentType): IdeaToolPlan {
+    CliVersions.refreshForLaunch(agentType)
+    return prepareIdeaTools(agentType, configuredIdeaMcpEndpoint(project, projectPath))
+}
+
+private val TOOL_NAME = Regex("[A-Za-z0-9_-]+")
+
+internal fun prepareIdeaTools(
+    agentType: AgentType,
+    endpoint: IdeaMcpEndpoint?,
+    catalog: (IdeaMcpEndpoint) -> Set<String>? = { readIdeaToolCatalog(it)?.keys },
+): IdeaToolPlan {
+    val listing = effectiveToolListing(agentType)
+    if (endpoint == null || listing == McpToolListing.EVERY_TOOL || !AgentLaunchFormat.forAgent(agentType).requiresToolCatalog) {
+        return IdeaToolPlan(endpoint, listing)
+    }
+    // 只支持逐名排除时，必须知道完整的补集。名字不能带权限通配符或 shell 元字符。
+    val names = catalog(endpoint).orEmpty()
+    val deferred = names.filterNot { it in IDEA_DIRECT_TOOLS }
+    if (deferred.isEmpty() || deferred.size == names.size || deferred.any { !TOOL_NAME.matches(it) }) {
+        return IdeaToolPlan(endpoint, McpToolListing.EVERY_TOOL)
+    }
+    return IdeaToolPlan(endpoint.copy(deferredTools = deferred.sorted()), listing)
+}
+
+/** 两份注册使用互补的名单。整组加载时不设过滤条件。 */
+internal val McpToolListing.directIdeaTools: List<String>?
+    get() = when (this) {
+        McpToolListing.EVERY_TOOL -> null
+        McpToolListing.COMMON_THEN_SEARCH, McpToolListing.COMMON_THEN_COMMAND -> IDEA_DIRECT_TOOLS
+    }
 
 internal fun configuredIdeaMcpEndpoint(
     project: Project,
@@ -250,7 +289,7 @@ internal class IdeaMcpReadiness(
  * IDEA MCP 里一开始就直接交给模型的那几个（[com.github.izerui.imux.model.McpToolListing] 不是全部直接给的家用）：bash 做不到、
  * 引导词又让它常用的（找定义、看符号、改名、检查、编译、运行配置、读依赖源码、模块与依赖）。全部 58 个约 2 万 token、每轮都带，
  * 一半是调试；与 bash 重复的（读写搜文件、终端、git）、与 `imux_code` 重复的（`analyze_calls`、`get_file_problems`）和偶尔才用的
- * （调试、数据库、Python、自定义检查）不在其中，用到时 Codex、Pi 用工具搜索找、Freehand 在 bash 里用命令调。
+ * （调试、数据库、Python、自定义检查）不在其中，用到时 Claude、Codex、Pi 用工具搜索找、Freehand 在 bash 里用命令调。
  */
 internal val IDEA_DIRECT_TOOLS = listOf(
     "search_symbol", "get_symbol_info", "rename_refactoring", "lint_files", "build_project",

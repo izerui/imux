@@ -49,7 +49,7 @@ internal fun mcpServerOf(name: String?, namespace: String? = null): String? {
 }
 
 /**
- * Codex 把 IDEA MCP 登记成两份（常用的 `idea`、其余的 `idea_more`，见 [com.github.izerui.imux.model.IDEA_MORE_SERVER]），
+ * Claude 和 Codex 把 IDEA MCP 登记成两份（常用的 `idea`、其余的 `idea_more`，见 [com.github.izerui.imux.model.IDEA_MORE_SERVER]），
  * 对用户都是同一个 IDE 服务：调用次数、工具名都记在 `idea` 名下，会话信息里那一行才算得全、对得上 IDE 的工具清单。
  */
 private fun canonicalServer(server: String): String =

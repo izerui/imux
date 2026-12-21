@@ -1,6 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.readIdeaToolCatalog
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.*

@@ -1,12 +1,10 @@
 package com.github.izerui.imux.agent
 
 import com.github.izerui.imux.code.CodeToolsLease
-import com.github.izerui.imux.launch.CliVersions
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
 import com.github.izerui.imux.launch.ideaMcpAttached
-import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
-import com.github.izerui.imux.launch.effectiveToolListing
+import com.github.izerui.imux.launch.configuredIdeaTools
 import com.github.izerui.imux.launch.ideaMcpCliArgument
 import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.launch.piIdeaMcpScript
@@ -29,7 +27,7 @@ internal data class AgentMcpConfig(
     val piExtensionScript: Path?,
     val codeTools: CodeToolsLease? = null,
     /**
-     * 这次怎样把 IDEA 工具交给模型：建配置时按本机 CLI 版本定一次（[effectiveToolListing]），[guidance] 与启动命令都用它。
+     * 这次怎样把 IDEA 工具交给模型：建配置时按本机 CLI 版本定一次（[configuredIdeaTools]），[guidance] 与启动命令都用它。
      * 不挂工具（[NONE]、测试）时按原来整组直接给。
      */
     val toolListing: com.github.izerui.imux.model.McpToolListing = com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
@@ -45,13 +43,10 @@ internal data class AgentMcpConfig(
          * `imux_code` 随它自己的开关；引导词用只查不改的版本。等内置服务器端口会阻塞，须在后台线程调用。
          */
         fun investigator(project: Project, projectPath: String, agentType: AgentType): AgentMcpConfig {
-            // 本机 CLI 版本决定 IDEA 工具怎么给（引导词与启动参数都按它），过期了在这里（后台线程）重查
-            CliVersions.refreshForLaunch(agentType)
-            val endpoint = configuredIdeaMcpEndpoint(project, projectPath)
+            val (endpoint, listing) = configuredIdeaTools(project, projectPath, agentType)
             val codeTools = CodeToolsLease.acquire(project, agentType)
             // 凭证已发出：后面任何一步出错都要撤销。
             return try {
-                val listing = effectiveToolListing(agentType)
                 AgentMcpConfig(
                     endpoint = endpoint,
                     guidance = configuredAgentGuidance(ideaMcpAttached(agentType, endpoint), codeTools?.guidance.orEmpty(), GuidanceRole.INVESTIGATOR, listing),

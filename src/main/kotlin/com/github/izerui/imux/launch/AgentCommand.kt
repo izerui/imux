@@ -1,6 +1,7 @@
 package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.model.IDEA_MORE_SERVER
 import com.github.izerui.imux.session.IMUX_TAB_ENV
 import com.github.izerui.imux.session.PiReportEndpoint
 import com.github.izerui.imux.shell.ShellDialect
@@ -214,16 +215,14 @@ internal fun claudeHookSettings(url: String, tokenEnvironment: String): String {
 /**
  * 用 Gson 生成配置，避免 Windows 反斜杠、引号和控制字符破坏 JSON。
  *
- * 所有服务（IDEA MCP 的 `idea`，以及 imux 自带的 `imux_code`、`imux_session`、`imux_mobile`）都写
- * `alwaysLoad: true`（Codex 对应的是 `omit_tools_from`，见 [ideaMcpCliArgument]；Pi 是注册时的 `exposure`）：
- * Claude Code 默认把外接工具藏在工具搜索后面，模型得先搜到才能用。会话记录里，进度上报每次都要先搜一次、常被
- * 跳过，用户就看不到进度；查代码、查错、编译工具藏起来时，模型直接用文字搜索、不做检查。
- * 用户定的：IDEA MCP 也整组提前（Claude 只认服务在自己的工具清单里逐个标的提前与否，JetBrains 的 IDEA MCP 改不了），
- * 代价是五十多个工具的说明每轮多带约两万 token。另外 Claude 经非官方地址（中转站）时自己就关掉工具搜索、全部提前。
- * Codex、Pi 能逐个工具设置，IDEA MCP 只提前常用的 [IDEA_DIRECT_TOOLS]，其余用工具搜索（[com.github.izerui.imux.model.McpToolListing]）。
- * 副作用是 Claude 启动时会等这些服务连上（有上限）；它们都在本机 IDE 里，几乎不耽误。
+ * `idea` 和 imux 自带服务直接加载。分组时 `idea_more` 复用同一地址和工程头，
+ * 由 Claude 的 --disallowedTools 分别去掉另一组工具，调用仍由 CLI 直连。
  */
-internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: List<TerminalMcpServer> = emptyList()): String {
+internal fun claudeIdeaMcpConfig(
+    endpoint: IdeaMcpEndpoint?,
+    additionalServers: List<TerminalMcpServer> = emptyList(),
+    split: Boolean = false,
+): String {
     val server = endpoint?.let {
         JsonObject().apply {
             addProperty("type", "http")
@@ -241,7 +240,10 @@ internal fun claudeIdeaMcpConfig(endpoint: IdeaMcpEndpoint?, additionalServers: 
             add(
                 "mcpServers",
                 JsonObject().apply {
-                    if (server != null) add("idea", server)
+                    if (server != null) {
+                        add("idea", server)
+                        if (split) add(IDEA_MORE_SERVER, server.deepCopy().apply { addProperty("alwaysLoad", false) })
+                    }
                     additionalServers.forEach { additional ->
                         add(additional.name, JsonObject().apply {
                             addProperty("type", "http")
@@ -354,8 +356,8 @@ internal fun piMcpEnvironment(
             put("IMUX_IDEA_MCP_URL", ideaMcp.url)
             put("IMUX_IDEA_MCP_PROJECT", ideaMcp.projectPath)
             // 一开始就直接给模型的几个，其余放在 pi 的工具搜索后面（见 pi-imux-idea-mcp.js、[IDEA_DIRECT_TOOLS]）
-            if (toolListing == com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH) {
-                put("IMUX_IDEA_MCP_DIRECT_TOOLS", com.google.gson.JsonArray().apply { IDEA_DIRECT_TOOLS.forEach(::add) }.toString())
+            toolListing.directIdeaTools?.let { direct ->
+                put("IMUX_IDEA_MCP_DIRECT_TOOLS", com.google.gson.JsonArray().apply { direct.forEach(::add) }.toString())
             }
             guidance?.let { put("IMUX_IDEA_MCP_GUIDANCE", it) }
         }

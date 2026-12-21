@@ -5,7 +5,7 @@ import com.github.izerui.imux.code.CodeToolsLease
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
 import com.github.izerui.imux.launch.ideaMcpAttached
-import com.github.izerui.imux.launch.configuredIdeaMcpEndpoint
+import com.github.izerui.imux.launch.configuredIdeaTools
 import com.github.izerui.imux.launch.piIdeaMcpScript
 import com.github.izerui.imux.model.AgentSession
 import com.github.izerui.imux.model.AgentType
@@ -203,15 +203,12 @@ class PeerCoordinator internal constructor(
         onProgress: (PeerProgressEvent) -> Unit,
     ) -> String? = ::runPeerCli,
     private val resolveMcpConfig: (AgentType) -> PeerMcpConfig = { agentType ->
-        // 本机 CLI 版本决定 IDEA 工具怎么给（引导词与启动参数都按它）；界面线程上不查、只用已知的
-        com.github.izerui.imux.launch.CliVersions.refreshForLaunch(agentType)
-        val ep = configuredIdeaMcpEndpoint(project, projectPath)
+        val (ep, listing) = configuredIdeaTools(project, projectPath, agentType)
         // 副驾驶就是来查搭档有没有漏改的：挂上查调用链工具，引导词也带上对应那部分。
         val codeTools = CodeToolsLease.acquire(project, agentType)
         // 凭证已发出：后面任何一步出错都要撤销，否则它一直留在服务里、还拽着 Project 不放。
         try {
             // 副驾驶只查不改：引导词只讲怎么用 IDE 查清事实（含审查时核对调用链），不讲改、构建、调试。
-            val listing = com.github.izerui.imux.launch.effectiveToolListing(agentType)
             val guidance = configuredAgentGuidance(ideaMcp = ideaMcpAttached(agentType, ep), capabilities = codeTools?.guidance.orEmpty(), role = GuidanceRole.INVESTIGATOR, listing = listing)
             val piScript = if (agentType.mcpViaExtension && ep != null) piIdeaMcpScript() else null
             PeerMcpConfig(ep, guidance, piScript, codeTools, listing)

@@ -100,8 +100,8 @@ class AgentCapabilitiesTest {
     }
 
     @Test
-    fun `四家交给模型的 MCP 工具：Claude 全部，Codex、Pi 常用的加工具搜索，Freehand 常用的加命令`() {
-        assertEquals(McpToolListing.EVERY_TOOL, AgentType.CLAUDE.mcpToolListing)
+    fun `四家交给模型的 MCP 工具：Claude、Codex、Pi 常用的加工具搜索，Freehand 常用的加命令`() {
+        assertEquals(McpToolListing.COMMON_THEN_SEARCH, AgentType.CLAUDE.mcpToolListing)
         assertEquals(McpToolListing.COMMON_THEN_SEARCH, AgentType.CODEX.mcpToolListing)
         assertEquals(McpToolListing.COMMON_THEN_SEARCH, AgentType.PI.mcpToolListing)
         assertEquals(McpToolListing.COMMON_THEN_COMMAND, AgentType.FREEHAND.mcpToolListing)

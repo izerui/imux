@@ -15,9 +15,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 这次实际怎样把 IDEA 工具交给模型。[AgentType.mcpToolListing] 是「这家 CLI 支持时」的方式；要靠 CLI 较新版本才认的设置
- * （[AgentLaunchFormat.commonToolsSince] 不为 null：Codex、Pi），只有查到本机装的版本够新才用，版本还没查、查不出、太旧
+ * （[AgentLaunchFormat.commonToolsSince] 不为 null：Claude、Codex、Pi），只有查到本机装的版本够新才用，版本还没查、查不出、太旧
  * 一律照原来整组直接给（[McpToolListing.EVERY_TOOL]）——旧版不认这些设置时，常用的也可能被藏到搜索后面、甚至整组挂不上。
- * 启动参数（Codex 的两份登记、Pi 的直接给名单）与引导词都按这里，两边说法一致。
+ * [prepareIdeaTools] 再按可用清单定下启动参数与引导词共用的结果。
  */
 internal fun effectiveToolListing(agentType: AgentType): McpToolListing {
     val since = AgentLaunchFormat.forAgent(agentType).commonToolsSince ?: return agentType.mcpToolListing
@@ -118,7 +118,7 @@ internal object CliVersions {
 
 internal const val CLI_VERSION_MARKER = "IMUX_CLI_VERSION:"
 
-/** 先打标记再跑 `<cli> --version`；[cli] 是各家固定的命令名（codex、pi），不含用户输入。 */
+/** 先打标记再跑 `<cli> --version`；[cli] 是各家固定的命令名，不含用户输入。 */
 internal fun versionScript(dialect: ShellDialect, cli: String): String =
     when (dialect) {
         ShellDialect.POSIX -> "printf '%s\\n' '$CLI_VERSION_MARKER'; $cli --version 2>/dev/null"
