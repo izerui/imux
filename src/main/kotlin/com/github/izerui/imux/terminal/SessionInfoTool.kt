@@ -132,6 +132,7 @@ internal class SessionInfoTool(
             }
             val transcript = transcript()
             val selection = file.piCapabilitiesFor(key)?.branch
+            val modelEnv = file.modelEnvironmentFor(key)
             val endpoint = host.sessionIdeaEndpoint(file.tabId)
             panel.reading()
             job = file.terminalView.coroutineScope.launch(Dispatchers.IO) {
@@ -141,7 +142,7 @@ internal class SessionInfoTool(
                     if (transcript == null) SessionUsage()
                     else {
                         val ledger = CacheLedgers.read(file.agentType, transcript)
-                        readSessionUsage(file.agentType, transcript, selection) { ensureActive() }.copy(
+                        readSessionUsage(file.agentType, transcript, selection, modelEnv) { ensureActive() }.copy(
                             cache = ledger?.estimate?.withKeepalive(keepaliveWarmedAt(project, file)),
                             sessionCacheHit = ledger?.sessionHit,
                         )

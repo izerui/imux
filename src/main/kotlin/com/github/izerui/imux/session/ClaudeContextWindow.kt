@@ -16,17 +16,34 @@ import java.nio.file.Path
 internal fun claudeSessionWindow(transcript: Path, model: String?, cwd: String?): Long? =
     claudeConfiguredWindow(transcript, model, cwd) ?: claudeContextWindow(model)
 
-internal fun claudeConfiguredWindow(transcript: Path, model: String?, cwd: String?, track: (Path) -> Unit = {}): Long? {
+internal val claudeModelVariables = listOf(
+    "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_MYTHOS_MODEL",
+)
+
+internal fun claudeConfiguredWindow(
+    transcript: Path, model: String?, cwd: String?, track: (Path) -> Unit = {},
+    modelEnv: Map<String, String>? = null,
+): Long? {
     val name = model?.trim()?.lowercase() ?: return null
     val home = transcript.toAbsolutePath().parent?.parent?.takeIf { it.fileName?.toString() == "projects" }?.parent
     val settings = effectiveWindowSettings(claudeSettingsObjects(home, cwd, track))
-    val disabled = settings[DISABLE_1M] ?: System.getenv(DISABLE_1M)
+    // 已收到本标签的环境时，缺失的变量也不能从另一个进程补。配置文件的 env 按键覆盖继承值。
+    fun value(key: String): String? {
+        val inherited = when {
+            key == "model" -> null
+            modelEnv != null -> modelEnv[key]
+            else -> System.getenv(key)
+        }
+        return (settings[key] ?: inherited)?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    }
+    val disabled = value(DISABLE_1M)
     if (disabled == "1" || disabled.equals("true", ignoreCase = true)) {
         return TWO_HUNDRED_THOUSAND.takeIf { claudeContextWindow(name.substringAfterLast('/')) == ONE_MILLION }
     }
     if (name.endsWith(ONE_M_SUFFIX) || name.endsWith("-1m")) return ONE_MILLION
     // Claude 先选模型，只有选中家族别名时才展开对应的默认映射。
-    fun value(key: String) = settings[key]?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
     val family = ALIASES.firstOrNull { name.startsWith("claude-$it-") }
     fun matches(value: String): Boolean {
         val target = value.removeSuffix(ONE_M_SUFFIX)

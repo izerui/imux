@@ -28,6 +28,19 @@ class AgentTerminalVirtualFileTest {
     }
 
     @Test
+    fun `Claude 同一会话的不同标签独立选择模型环境，换会话后不沿用`() {
+        val first = AgentTerminalVirtualFile("A", terminalView(), "s", AgentType.CLAUDE, "tab1")
+        val second = AgentTerminalVirtualFile("B", terminalView(), "s", AgentType.CLAUDE, "tab2")
+        first.recordModelEnvironment("s", mapOf("ANTHROPIC_MODEL" to "opus"))
+        second.recordModelEnvironment("s", mapOf("ANTHROPIC_MODEL" to "opus[1m]"))
+        assertEquals("opus", first.modelEnvironmentFor("s")?.get("ANTHROPIC_MODEL"))
+        assertEquals("opus[1m]", second.modelEnvironmentFor("s")?.get("ANTHROPIC_MODEL"))
+        assertEquals(null, first.modelEnvironmentFor("new"))
+        first.recordModelEnvironment("s", null)
+        assertEquals(null, first.modelEnvironmentFor("s"))
+    }
+
+    @Test
     fun `旧报告迟到后切换到新 Pi 会话仍能读到其技能和工具`() {
         val file = AgentTerminalVirtualFile("Pi", terminalView(), "old", AgentType.PI, "tab")
         val fresh = com.github.izerui.imux.session.PiSessionReport(

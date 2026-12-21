@@ -3,6 +3,7 @@ package com.github.izerui.imux.sessiontools
 import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.claudeModelVariables
 import com.github.izerui.imux.terminal.CatalogLaunchContributor
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.intellij.openapi.project.Project
@@ -33,10 +34,13 @@ class SessionLaunchContributor : CatalogLaunchContributor {
 /** Claude 里上报工具的全名；`PreToolUse` 只为它注册，免得每次工具调用都多一次往返。 */
 internal const val REPORT_PROGRESS_TOOL = "mcp__imux_session__report_progress"
 
+internal val modelHeaders = claudeModelVariables.associateBy { "X-Imux-" + it.replace('_', '-') }
+
 internal fun progressHookSettings(url: String): String {
     val hooks = com.google.gson.JsonObject()
     // 开始／结束管进度条的轮次边界；工具完成与子任务结束用于在该报的时刻提醒 AI 上报（见 ProgressNudgePolicy）。
     for (event in listOf("UserPromptSubmit", "Stop", "StopFailure", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop")) {
+        val includeModel = event == "UserPromptSubmit" || event == "Stop" || event == "StopFailure"
         val hook = com.google.gson.JsonObject().apply {
             addProperty("type", "http")
             addProperty("url", "$url?progress-hook")
@@ -44,8 +48,12 @@ internal fun progressHookSettings(url: String): String {
             add("headers", com.google.gson.JsonObject().apply {
                 addProperty("Authorization", "Bearer \$IMUX_SESSION_TOKEN")
                 addProperty("Accept", "application/json, text/event-stream")
+                if (includeModel) modelHeaders.forEach { (header, key) -> addProperty(header, "\$$key") }
             })
-            add("allowedEnvVars", com.google.gson.JsonArray().apply { add("IMUX_SESSION_TOKEN") })
+            add("allowedEnvVars", com.google.gson.JsonArray().apply {
+                add("IMUX_SESSION_TOKEN")
+                if (includeModel) claudeModelVariables.forEach { add(it) }
+            })
         }
         hooks.add(event, com.google.gson.JsonArray().apply {
             add(com.google.gson.JsonObject().apply {

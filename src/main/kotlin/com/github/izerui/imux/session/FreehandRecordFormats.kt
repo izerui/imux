@@ -123,7 +123,7 @@ internal object FreehandUsageFormat : UsageFormat {
 
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage =
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit, modelEnv: Map<String, String>?): SessionUsage =
         freehandUsage(transcript, usage, track)
 
     /** freehand 没有写进别的文件的子代理。 */

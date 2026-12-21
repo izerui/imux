@@ -541,6 +541,7 @@ internal fun CoroutineScope.watchPromptCache(
         var estimate: PromptCacheEstimate? = null
         var context = ContextReading(null, null, null)
         var readBranch: com.github.izerui.imux.session.PiBranch? = null
+        var readEnv: Map<String, String>? = null
         val configs = monitor.windowConfigWatch.Subscription()
         kotlinx.coroutines.currentCoroutineContext()[Job]!!.invokeOnCompletion { configs.close() }
         var catalog = WindowCatalog.current
@@ -556,6 +557,7 @@ internal fun CoroutineScope.watchPromptCache(
                 } else {
                     val enabled = enabled()
                     val pi = file.piCapabilitiesFor(key)
+                    val modelEnv = file.modelEnvironmentFor(key)
                     val transcript = monitor.model.sessionOf(key)?.takeIf { it.agentType == file.agentType }?.filePath
                     // 关掉缓存提醒时小表不显示，但 Claude 标签的保温按钮仍要会话档位，照样读。
                     val reading = enabled || (keepalive != null && !project.isDisposed && running())
@@ -564,7 +566,7 @@ internal fun CoroutineScope.watchPromptCache(
                         val (size, changed) = withContext(Dispatchers.IO) {
                             runCatching { java.nio.file.Files.size(transcript) }.getOrDefault(-1L) to configs.changed()
                         }
-                        val changedInputs = transcript != readPath || latest !== catalog || changed || pi?.branch != readBranch
+                        val changedInputs = transcript != readPath || latest !== catalog || changed || pi?.branch != readBranch || modelEnv != readEnv
                         if (shouldRead(size, readSize, changedInputs, retryAt, Instant.now())) {
                             catalog = latest
                             retryAt = null
@@ -573,7 +575,7 @@ internal fun CoroutineScope.watchPromptCache(
                             val snapshot = withContext(Dispatchers.IO) {
                                 configs.beginRead()
                                 try {
-                                    CacheLedgers.read(file.agentType, transcript, track = configs::track, branch = pi?.branch)
+                                    CacheLedgers.read(file.agentType, transcript, track = configs::track, branch = pi?.branch, modelEnv = modelEnv)
                                 } finally {
                                     configs.endRead()
                                 }
@@ -585,6 +587,7 @@ internal fun CoroutineScope.watchPromptCache(
                                 estimate = snapshot.estimate
                                 context = snapshot.reading
                                 readBranch = pi?.branch
+                                readEnv = modelEnv
                                 sessionHit = snapshot.sessionHit
                                 // 保温按钮要用的档位在这里（后台读文件时）记下，按钮在界面线程上直接取。
                                 keepalive?.setTier(file.tabId, com.github.izerui.imux.keepalive.keepaliveTierOf(snapshot.estimate), snapshot.estimate?.lastRequest, key)

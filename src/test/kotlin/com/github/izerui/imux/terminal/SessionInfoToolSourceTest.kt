@@ -62,7 +62,8 @@ class SessionInfoToolSourceTest {
         assertTrue(reload.contains("if (popup.isDisposed) return"))
         assertTrue(reload.contains("panel.reading()"))
         assertTrue(reload.contains("val selection = file.piCapabilitiesFor(key)?.branch"))
-        assertTrue(reload.contains("readSessionUsage(file.agentType, transcript, selection) { ensureActive() }"))
+        assertTrue(reload.contains("val modelEnv = file.modelEnvironmentFor(key)"))
+        assertTrue(reload.contains("readSessionUsage(file.agentType, transcript, selection, modelEnv) { ensureActive() }"))
     }
 
     @Test

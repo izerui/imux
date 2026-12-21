@@ -129,9 +129,10 @@ internal object CacheLedgers {
         transcript: Path,
         track: (Path) -> Unit,
         branch: PiBranch? = null,
+        modelEnv: Map<String, String>? = null,
         readLines: (Path, Long, Long, (String) -> Unit) -> Long = ::forEachCompleteLine,
     ): CacheSnapshot? {
-        val (main, children) = readOne(agent, transcript, false, readLines, track, branch) ?: return null
+        val (main, children) = readOne(agent, transcript, false, readLines, track, branch, modelEnv) ?: return null
         // 累计命中率连子代理一起算（主对话的锁已放开，再读子代理的账）：子代理还能再派子代理，逐层往下，visited 防止打转。
         // 某个子代理读不了时跳过它，不影响主对话的读数。
         val format = CacheRecordFormat.forAgent(agent)
@@ -156,6 +157,7 @@ internal object CacheLedgers {
         readLines: (Path, Long, Long, (String) -> Unit) -> Long,
         track: (Path) -> Unit = {},
         branch: PiBranch? = null,
+        modelEnv: Map<String, String>? = null,
     ): Pair<CacheSnapshot, Set<String>>? {
         val key = Triple(agent, transcript.toAbsolutePath().normalize(), child)
         val entry = synchronized(entries) { entries.getOrPut(key) { Entry(agent, child) } }
@@ -175,7 +177,7 @@ internal object CacheLedgers {
             }
             val view = if (entry.scannedTo < size) trailingLine(transcript, entry.scannedTo, size)
                 ?.let { line -> entry.ledger.copy().apply { accept(line) } } ?: entry.ledger else entry.ledger
-            return CacheSnapshot(view.estimate(), view.reading(transcript, track, branch), view.sessionHit()) to view.children()
+            return CacheSnapshot(view.estimate(), view.reading(transcript, track, branch, modelEnv), view.sessionHit()) to view.children()
         }
     }
 
@@ -217,7 +219,7 @@ internal object CacheLedgers {
  * 3. 新请求：记下它；Codex 记下这时这一轮的模型（读到这里为止最后一条 `turn_context`）。
  * 4. 档位：Claude 写了就用写的；没写就沿用最近一段连续同一家、同一个模型的请求里最近写入的档位（换了家或模型就清空），
  *    都没有就按这家的默认值。Codex 和 Pi 的 OpenAI 按模型定时长。
- * 5. 上下文用量与来源按 [UsageFormat.updateContext] 记录，与弹窗共用规则，独立于缓存计时。
+ * 5. 上下文用量与来源按 [UsageFormat.processRecord] 记录，与弹窗共用规则，独立于缓存计时。
  * 6. 缓存命中：这份记录里所有对话请求累计的「命中 / 新算 / 输出」（同一次请求的重复行只算一次，按最后一行）。
  *    Pi 的保温请求不算（只读缓存，会把命中率虚抬）。子代理的记录由 [CacheLedgers.read] 另读、加在一起。
  *
@@ -255,11 +257,10 @@ internal class CacheLedger(private val agent: AgentType, private val child: Bool
         if (format.lineMarkers.none { it in line }) return
         val row = runCatching { JsonParser.parseString(line) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return
         // 即使缺少计时或命中明细，主对话仍可能有有效的上下文用量。
-        if (!child) usageFormat.updateContext(row, context)
+        if (!usageFormat.processRecord(row, context)) return
         if (state.consume(row)) return
         val time = format.timeOf(row) ?: return
         val request = format.requestOf(row, time, child) ?: return
-        if (codexOlder(request.total, last?.total)) return
         if (request.source != runSource) {
             runSource = request.source
             runTier = null
@@ -268,7 +269,7 @@ internal class CacheLedger(private val agent: AgentType, private val child: Bool
         val previous = last
         if (previous == null || !request.sameRequestAs(previous)) {
             last = request
-            state.onNewRequest()
+            state.onNewRequest(context.usage.model)
         }
         format.countsOf(row)?.let(CacheHit::of)?.let { hit ->
             // 同一次请求分几行写（Claude）、重复上报（Codex）时，换成最后一行的量，不重复累计。
@@ -296,8 +297,9 @@ internal class CacheLedger(private val agent: AgentType, private val child: Bool
         return PromptCacheEstimate(request.time, ttl, request.id ?: request.total, source)
     }
 
-    fun reading(transcript: Path, track: (Path) -> Unit = {}, branch: PiBranch? = null): ContextReading =
-        context.selected(branch).resolveWindow(usageFormat, transcript, track).reading(agent)
+    fun reading(
+        transcript: Path, track: (Path) -> Unit = {}, branch: PiBranch? = null, modelEnv: Map<String, String>? = null,
+    ): ContextReading = context.selected(branch).resolveWindow(usageFormat, transcript, track, modelEnv = modelEnv).reading(agent)
 
     fun context(transcript: Path): Double? = reading(transcript).fraction
 }
@@ -349,7 +351,7 @@ private interface CacheFormatState {
     fun consume(row: JsonObject): Boolean
 
     /** 认出一次新请求时。 */
-    fun onNewRequest()
+    fun onNewRequest(model: String?)
 
     /** 不为 null 时取代按请求档位推算的保留时长。 */
     fun ttlOverride(): Duration?
@@ -364,7 +366,7 @@ private interface CacheFormatState {
 private object StatelessCache : CacheFormatState {
     override fun copy() = this
     override fun consume(row: JsonObject) = false
-    override fun onNewRequest() = Unit
+    override fun onNewRequest(model: String?) = Unit
     override fun ttlOverride(): Duration? = null
     override fun sourceOverride(): String? = null
 }
@@ -372,13 +374,10 @@ private object StatelessCache : CacheFormatState {
 private class CodexCacheState : CacheFormatState {
     /** 最后一次请求那一轮的模型；读到它之前没有 `turn_context` 时为 null（按认不出的型号估）。 */
     private var lastModel: String? = null
-    /** 读到这里为止这一轮的模型。 */
-    private var turnModel: String? = null
     private var spawned: Set<String> = emptySet()
 
     override fun copy() = CodexCacheState().also {
         it.lastModel = lastModel
-        it.turnModel = turnModel
         it.spawned = spawned
     }
 
@@ -394,13 +393,11 @@ private class CodexCacheState : CacheFormatState {
             }
             return true
         }
-        if (row.str("type") != "turn_context") return false
-        row.obj("payload")?.str("model")?.let { turnModel = it }
-        return true
+        return false
     }
 
-    override fun onNewRequest() {
-        lastModel = turnModel
+    override fun onNewRequest(model: String?) {
+        lastModel = model
     }
 
     /** Codex 的档位按模型算、不沿用。 */

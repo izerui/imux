@@ -52,12 +52,14 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
         return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
-            override suspend fun lifecycle(event: String, sessionId: String) {
+            override suspend fun lifecycle(event: String, sessionId: String, modelEnv: Map<String, String>?) {
                 if (!agentType.hooksViaSettings) return
                 withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (project.isDisposed) return@withContext
-                    val key = TerminalHost.getInstance(project).openTabsByTabId()[tabId] ?: return@withContext
+                    val host = TerminalHost.getInstance(project)
+                    val key = host.openTabsByTabId()[tabId] ?: return@withContext
                     if (key != sessionId && !key.startsWith("pending-")) return@withContext
+                    host.recordModelEnvironment(tabId, sessionId, modelEnv)
                     val store = com.github.izerui.imux.progress.TurnProgressStore.getInstance(project)
                     if (event == "UserPromptSubmit") store.start(key) else store.requestFinish(key)
                 }

@@ -21,8 +21,20 @@ class SessionMcpHandler : LocalMcpHandler(SESSION_MCP_PATH) {
             // Claude attaches prompt/answer text. Skip it without building a second in-memory JSON tree.
             // The higher bound applies only to this authenticated metadata-only endpoint.
             if (request.content().readableBytes() > 16 * 1024 * 1024) throw McpRequestTooLargeException()
-            ByteBufInputStream(request.content().duplicate()).reader(Charsets.UTF_8).use(::readProgressHook)
+            ByteBufInputStream(request.content().duplicate()).reader(Charsets.UTF_8).use(::readProgressHook).apply {
+                val env = modelEnvironment(request.headers()::get)
+                if (env != null) add("model_environment", env)
+            }
         } else super.readBody(request)
+}
+
+internal fun modelEnvironment(header: (String) -> String?): JsonObject? {
+    val result = JsonObject()
+    for ((name, key) in modelHeaders) {
+        val value = header(name)?.trim() ?: continue
+        if (value.length <= 256 && !value.startsWith('$')) result.addProperty(key, value)
+    }
+    return result.takeIf { it.size() > 0 }
 }
 
 internal fun readProgressHook(input: Reader): JsonObject = JsonReader(input).use { reader ->

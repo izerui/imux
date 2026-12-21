@@ -21,7 +21,7 @@ interface SessionToolsBackend {
     suspend fun disable(): McpToolResult
     suspend fun reviewOnce(agent: String?, instruction: String?): McpToolResult
     suspend fun progress(args: JsonObject): McpToolResult = McpToolResult(JsonObject(), failed = true)
-    suspend fun lifecycle(event: String, sessionId: String) = Unit
+    suspend fun lifecycle(event: String, sessionId: String, modelEnv: Map<String, String>?) = Unit
     /** 主会话一次工具调用完成；返回要悄悄送给 AI 的进度提醒，null 为不提醒。 */
     suspend fun toolCompleted(tool: String, failed: Boolean): String? = null
     /** 子任务（或后台任务）返回了结果。 */
@@ -61,7 +61,13 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 runCatching {
                     when (event) {
                         "UserPromptSubmit", "Stop", "StopFailure" -> {
-                            if (!sessionId.isNullOrBlank() && main) backend.lifecycle(event, sessionId)
+                            if (!sessionId.isNullOrBlank() && main) {
+                                val env = root.get("model_environment")?.takeIf { it.isJsonObject }?.asJsonObject
+                                val values = env?.let {
+                                    modelHeaders.values.mapNotNull { key -> it.text(key)?.takeIf { v -> v.length <= 256 }?.let { v -> key to v } }.toMap()
+                                }
+                                backend.lifecycle(event, sessionId, values)
+                            }
                             JsonObject()
                         }
                         "PostToolUse", "PostToolUseFailure" -> {

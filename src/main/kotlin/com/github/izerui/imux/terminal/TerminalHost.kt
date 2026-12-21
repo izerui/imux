@@ -139,6 +139,9 @@ class TerminalHost(
         } ?: return
         file.recordPiCapabilities(report)
     }
+    internal fun recordModelEnvironment(tabId: String, sessionId: String, env: Map<String, String>?) {
+        files.values.firstOrNull { it.tabId == tabId }?.recordModelEnvironment(sessionId, env)
+    }
     private val preparationLock = Mutex()
 
     /**
@@ -276,6 +279,7 @@ class TerminalHost(
      */
     fun closeSession(file: AgentTerminalVirtualFile) {
         file.clearPiCapabilities()
+        file.recordModelEnvironment(file.sessionKey, null)
         launchContributions.remove(file.tabId)?.close()
         toolListings.remove(file.tabId)
         val key = file.sessionKey

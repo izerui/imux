@@ -13,7 +13,9 @@ class SessionMcpProtocolTest {
         val calls = mutableListOf<String>()
         override suspend fun progress(args: JsonObject) = result("progress")
         var lifecycleError = false
-        override suspend fun lifecycle(event: String, sessionId: String) {
+        var receivedEnv: Map<String, String>? = null
+        override suspend fun lifecycle(event: String, sessionId: String, modelEnv: Map<String, String>?) {
+            receivedEnv = modelEnv
             calls += "$event:$sessionId"
             if (lifecycleError) error("boom")
         }
@@ -72,6 +74,31 @@ class SessionMcpProtocolTest {
             assertEquals("Bearer \$IMUX_SESSION_TOKEN", hook.getAsJsonObject("headers")["Authorization"].asString)
             assertEquals(1, hook["timeout"].asInt)
         }
+    }
+
+    @Test fun `Claude 回调仅传模型设置，子代理不能更改主会话环境`() = runBlocking {
+        val settings = json(progressHookSettings("http://127.0.0.1:123/imux/session-mcp"))
+        assertFalse(settings.has("statusLine"))
+        val hooks = settings.getAsJsonObject("hooks")
+        fun config(event: String) = hooks.getAsJsonArray(event)[0].asJsonObject.getAsJsonArray("hooks")[0].asJsonObject
+        val submit = config("UserPromptSubmit")
+        val allowed = submit.getAsJsonArray("allowedEnvVars").map { it.asString }
+        assertTrue("ANTHROPIC_MODEL" in allowed)
+        assertFalse("ANTHROPIC_API_KEY" in allowed)
+        assertEquals("\$ANTHROPIC_MODEL", submit.getAsJsonObject("headers")["X-Imux-ANTHROPIC-MODEL"].asString)
+        assertFalse(config("PostToolUse").getAsJsonObject("headers").has("X-Imux-ANTHROPIC-MODEL"))
+
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        val headers = mapOf("X-Imux-ANTHROPIC-MODEL" to "claude-opus-4-5", "X-Imux-ANTHROPIC-API-KEY" to "ignore")
+        val metadata = hook("""{"hook_event_name":"UserPromptSubmit","session_id":"main"}""")
+        metadata.add("model_environment", modelEnvironment(headers::get))
+        protocol.receive(metadata).body!!.await()
+        assertEquals(mapOf("ANTHROPIC_MODEL" to "claude-opus-4-5"), backend.receivedEnv)
+        metadata.addProperty("agent_id", "child")
+        metadata.remove("model_environment")
+        protocol.receive(metadata).body!!.await()
+        assertEquals(listOf("UserPromptSubmit:main"), backend.calls)
     }
 
     @Test fun `长正文钩子只保留生命周期元信息且仍隔离子代理`() = runBlocking {

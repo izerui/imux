@@ -349,6 +349,50 @@ class ModelWindowsTest {
         check("""{"model":"opus","env":{"ANTHROPIC_MODEL":"opus[1m]"}}""", 0.18)
     }
 
+    @Test fun `Claude 当前进程环境优先于普通型号设置，同一文件的读数不跨标签复用`() {
+        val home = temp.newFolder().toPath()
+        val file = Files.createDirectories(home.resolve("projects/test")).resolve("session.jsonl")
+        val config = home.resolve("settings.json")
+        Files.writeString(config, """{"model":"opus[1m]"}""")
+        Files.writeString(file, """{"type":"assistant","message":{"role":"assistant","model":"claude-opus-4-5","usage":{"input_tokens":180000}}}""")
+        fun verify(env: Map<String, String>, expected: Double) {
+            val popup = readSessionUsage(AgentType.CLAUDE, file, modelEnv = env) {}.reading(AgentType.CLAUDE)
+            val strip = CacheLedgers.read(AgentType.CLAUDE, file, track = {}, modelEnv = env)!!.reading
+            assertEquals(expected, popup.fraction!!, 1e-9)
+            assertEquals(expected, strip.fraction!!, 1e-9)
+        }
+        val ordinary = mapOf("ANTHROPIC_MODEL" to "claude-opus-4-5")
+        verify(ordinary, 0.90)
+        verify(emptyMap(), 0.18)
+        verify(mapOf("ANTHROPIC_MODEL" to "opus", "ANTHROPIC_DEFAULT_OPUS_MODEL" to "claude-opus-4-5[1m]"), 0.18)
+        Files.writeString(config, """{"env":{"ANTHROPIC_MODEL":"opus[1m]"}}""")
+        verify(ordinary, 0.18)
+    }
+
+    @Test fun `Codex 已切轮后迟到的请求不改变上下文、累计、缓存计时和命中统计`() {
+        val agent = AgentType.CODEX
+        val file = temp.newFile().toPath()
+        fun turn(id: String, model: String) = """{"type":"turn_context","payload":{"turn_id":"$id","model":"$model"}}"""
+        fun count(id: String, minute: String, total: Int) =
+            """{"timestamp":"2026-12-21T10:$minute:00Z","type":"event_msg","payload":{"type":"token_count","turn_id":"$id","info":{"total_token_usage":{"total_tokens":$total},"last_token_usage":{"total_tokens":30000,"input_tokens":30000,"cached_input_tokens":10000},"model_context_window":200000}}}"""
+        Files.write(file, listOf(turn("a", "gpt-6.3-astra"), count("a", "00", 30000), turn("b", "gpt-5.5")))
+        val before = CacheLedgers.read(agent, file)!!
+        assertNotNull(before.estimate)
+        assertNotNull(before.sessionHit)
+        Files.write(file, listOf(count("a", "15", 60000)), java.nio.file.StandardOpenOption.APPEND)
+        val stale = CacheLedgers.read(agent, file)!!
+        assertEquals(before.estimate, stale.estimate)
+        assertEquals(before.sessionHit, stale.sessionHit)
+        assertEquals(before.reading, stale.reading)
+        assertEquals(30000L, readSessionUsage(agent, file) {}.total)
+        Files.write(file, listOf(count("b", "16", 60000)), java.nio.file.StandardOpenOption.APPEND)
+        val next = CacheLedgers.read(agent, file)!!
+        assertEquals(java.time.Instant.parse("2026-12-21T10:16:00Z"), next.estimate!!.lastRequest)
+        assertEquals("openai/gpt-5.5", next.estimate.source)
+        assertEquals(20000L, next.sessionHit!!.read)
+        assertEquals(60000L, readSessionUsage(agent, file) {}.total)
+    }
+
     @Test fun `Codex 轮次窗口只补本轮请求，实报优先且换轮重播不污染旧请求`() {
         fun start(id: String, size: Long) = """{"type":"event_msg","payload":{"type":"task_started","turn_id":"$id","model_context_window":$size}}"""
         fun turn(id: String) = """{"type":"turn_context","payload":{"turn_id":"$id","model":"private-model"}}"""

@@ -45,9 +45,10 @@ internal data class SessionUsage(
 internal fun SessionUsage.resolveWindow(
     format: UsageFormat, transcript: Path, track: (Path) -> Unit = {},
     lookup: (String?, String) -> WindowLimit? = WindowCatalog::lookup,
+    modelEnv: Map<String, String>? = null,
 ): SessionUsage {
     if (window != null) return this
-    val local = format.withSessionWindow(this, transcript, track)
+    val local = format.withSessionWindow(this, transcript, track, modelEnv)
     if (local.window != null) return local.copy(windowSource = local.windowSource ?: WindowSource.CONFIG)
     val name = local.model ?: return local
     if (local.last == null) return local
@@ -152,7 +153,9 @@ internal fun codexRemainingPercent(used: Long, window: Long): Long {
 
 private const val CODEX_BASELINE_TOKENS = 12_000L
 
-internal fun readSessionUsage(agent: AgentType, transcript: Path, branch: PiBranch? = null, onLine: () -> Unit): SessionUsage {
+internal fun readSessionUsage(
+    agent: AgentType, transcript: Path, branch: PiBranch? = null, modelEnv: Map<String, String>? = null, onLine: () -> Unit,
+): SessionUsage {
     val format = UsageFormat.forAgent(agent)
     val seen = mutableSetOf<String>()
     fun read(file: Path) = Files.newBufferedReader(file).useLines {
@@ -160,7 +163,7 @@ internal fun readSessionUsage(agent: AgentType, transcript: Path, branch: PiBran
     }
     val main = read(transcript)
     val usage = withSubagentCalls(format, transcript, main, ::read)
-    return usage.resolveWindow(format, transcript)
+    return usage.resolveWindow(format, transcript, modelEnv = modelEnv)
 }
 
 /** 主记录里的旧式子代理行与独立子代理文件合并，读不到的文件跳过。 */
@@ -226,7 +229,7 @@ private fun parseUsage(
     for (line in lines) {
         if (line.none { it == '{' }) continue
         val row = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: continue
-        format.updateContext(row, acc.context)
+        if (!format.processRecord(row, acc.context)) continue
         format.accept(row, acc)
     }
     return acc.build(format.countsSkillCalls, branch)
@@ -238,6 +241,12 @@ private fun parseUsage(
  * 助手回复段只有一份（[acceptAssistantRow]），由两家各自传入字段名与取值方式。
  */
 internal interface UsageFormat {
+    /** 两个入口都先判定记录归属。返回 false 时累计用量、缓存计时和命中统计也跳过。 */
+    fun processRecord(row: JsonObject, context: RequestContext): Boolean {
+        updateContext(row, context)
+        return true
+    }
+
     /** 弹窗全量读取与小表增量读取共用。上下文是否有效不取决于缓存明细或请求时间。 */
     fun updateContext(row: JsonObject, context: RequestContext)
 
@@ -245,7 +254,7 @@ internal interface UsageFormat {
     fun contextFraction(used: Long, window: Long): Double?
 
     /** 记录里不写窗口时补上；不需要时原样返回。 */
-    fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage
+    fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit, modelEnv: Map<String, String>?): SessionUsage
 
     /** 子代理记录文件，按本家布局逐个交给 [add]。 */
     fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?)
@@ -400,8 +409,8 @@ internal object ClaudeUsageFormat : UsageFormat {
     // 此处只识别明确设置的窗口，公共目录和型号推算由 resolveWindow 统一处理。
     // 弹窗据此按「最近一次请求 ÷ 窗口」算占比。工作目录取最近一次有效请求那一行写的 cwd（项目自己的 .claude 配置在那里），
     // 与终端图标组的账本（[CacheLedger]）取同一行：请求之后切到子目录，也不会两边读到不同的配置。
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage =
-        usage.copy(window = claudeConfiguredWindow(transcript, usage.model, usage.requestCwd, track))
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit, modelEnv: Map<String, String>?): SessionUsage =
+        usage.copy(window = claudeConfiguredWindow(transcript, usage.model, usage.requestCwd, track, modelEnv))
 
     override fun forEachSubagentFile(transcript: Path, main: SessionUsage, add: (Path) -> SessionUsage?) {
         claudeSubagentTranscripts(transcript).forEach { add(it) }
@@ -433,6 +442,17 @@ internal object ClaudeUsageFormat : UsageFormat {
 }
 
 internal object CodexUsageFormat : UsageFormat {
+    override fun processRecord(row: JsonObject, context: RequestContext): Boolean {
+        val payload = row.obj("payload")
+        if (row.text("type") == "event_msg" && payload?.text("type") == "token_count") {
+            val turn = payload.text("turn_id")
+            if (turn != null && turn != context.turnId) return false
+            val identity = payload.obj("info")?.let(::codexRequestIdentity)
+            if (codexOlder(identity, context.requestIdentity)) return false
+        }
+        return super.processRecord(row, context)
+    }
+
     override fun updateContext(row: JsonObject, context: RequestContext) {
         val payload = row.obj("payload") ?: return
         val previous = context.usage
@@ -461,12 +481,10 @@ internal object CodexUsageFormat : UsageFormat {
                     return
                 }
                 if (payload.text("type") != "token_count") return
-                val turn = payload.text("turn_id") ?: context.turnId
-                if (turn != context.turnId) return
+                val turn = context.turnId
                 val info = payload.obj("info")
                 // 换模型后可能先重复上报上一轮的用量，只有新请求才改用新模型。
                 val identity = info?.let(::codexRequestIdentity)
-                if (codexOlder(identity, context.requestIdentity)) return
                 // 套餐可能单独上报。既供后续请求使用，也补给同一服务最近的请求。
                 val plan = payload.obj("rate_limits")?.text("plan_type")
                 if (context.sessionProvider == "openai" && plan in CHATGPT_PLANS) {
@@ -508,7 +526,7 @@ internal object CodexUsageFormat : UsageFormat {
         if (window > CODEX_BASELINE_TOKENS) (100 - codexRemainingPercent(used, window)) / 100.0
         else plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage {
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit, modelEnv: Map<String, String>?): SessionUsage {
         if (usage.window != null || usage.model == null || usage.provider == null || usage.last == null) return usage
         return usage.copy(window = runCatching {
             codexConfiguredWindow(AgentHomes.current().codex, usage.model, providerId = usage.provider, track = track)
@@ -561,8 +579,7 @@ internal object CodexUsageFormat : UsageFormat {
                 }
             } else if (payload?.text("type") == "token_count") {
                 val info = payload.obj("info") ?: return
-                val total = info.obj("total_token_usage")?.number("total_tokens")
-                if (total != null && !codexOlder(total.toString(), acc.context.requestIdentity)) acc.total = total
+                info.obj("total_token_usage")?.number("total_tokens")?.let { acc.total = it }
             }
         }
     }
@@ -597,7 +614,7 @@ internal object PiUsageFormat : UsageFormat {
 
     override fun contextFraction(used: Long, window: Long): Double = plainContextFraction(used, window)
 
-    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit): SessionUsage {
+    override fun withSessionWindow(usage: SessionUsage, transcript: Path, track: (Path) -> Unit, modelEnv: Map<String, String>?): SessionUsage {
         if (usage.window != null || usage.model == null || usage.provider == null || usage.last == null) return usage
         return usage.copy(window = runCatching {
             piConfiguredWindow(AgentHomes.current().piAgent, usage.provider, usage.model, track)
@@ -622,7 +639,7 @@ internal fun piContextTokens(usage: JsonObject): Long = usage.number("totalToken
 internal fun codexRequestIdentity(info: JsonObject): String? =
     info.obj("total_token_usage")?.number("total_tokens")?.toString() ?: info.obj("last_token_usage")?.toString()
 
-internal fun codexOlder(identity: String?, previous: String?): Boolean {
+private fun codexOlder(identity: String?, previous: String?): Boolean {
     val total = identity?.toLongOrNull() ?: return false
     return total < (previous?.toLongOrNull() ?: return false)
 }

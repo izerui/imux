@@ -47,6 +47,15 @@ class AgentTerminalVirtualFile(
     internal fun piCapabilitiesFor(key: String): PiSessionReport? = piReports[key]
     internal fun clearPiCapabilities() = piReports.clear()
 
+    private var modelEnvironment: Pair<String, Map<String, String>>? = null
+
+    internal fun recordModelEnvironment(session: String, env: Map<String, String>?) {
+        modelEnvironment = env?.let { session to it }
+    }
+
+    internal fun modelEnvironmentFor(key: String): Map<String, String>? =
+        modelEnvironment?.takeIf { it.first == key }?.second
+
     /** 右上角会话轨迹面板是否展开。放在会话上：拖动标签页重建编辑器后保持。 */
     var trailExpanded: Boolean = false
 
