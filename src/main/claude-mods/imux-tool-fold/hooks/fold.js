@@ -159,7 +159,8 @@ export function labelOf(tool, input, cwd) {
   if (SHELL_TOOLS.has(tool)) {
     const command = commandText(args, cwd);
     const purpose = purposeOf(args);
-    if (purpose !== "" && command !== "") return clip(purpose, MAX_LABEL_CHARS - MIN_DETAIL_CHARS - DETAIL_SEPARATOR.length);
+    // 给命令开头留的只是它实际要的（最多 [MIN_DETAIL_CHARS]）：命令只有 `ls` 时说明不必为它空出 20 个字符。
+    if (purpose !== "" && command !== "") return clip(purpose, MAX_LABEL_CHARS - DETAIL_SEPARATOR.length - Math.min(MIN_DETAIL_CHARS, command.length));
     return command !== "" ? clip(command, MAX_LABEL_CHARS) : String(tool);
   }
   const parts = String(tool).split("__");

@@ -52,6 +52,8 @@ class ToolFoldBehaviorTest {
             assertEquals(tool, "[\"" + "x".repeat(79) + "…\",null]", line("""{ command: "$long" }"""))
             // 说明很长：说明截到 57（80 − 命令至少的 20 − 分隔的 3），命令留 20
             assertEquals(tool, "[\"" + "x".repeat(56) + "…\",\"" + "y".repeat(19) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "$long" }"""))
+            // 说明很长、命令很短：只给命令留它要的，说明截到 80 − 3 − 2 = 75
+            assertEquals(tool, "[\"" + "x".repeat(74) + "…\",\"ls\"]", line("""{ command: "ls", description: "$long" }"""))
             // 说明短：命令补满到合起来 80
             assertEquals(tool, "[\"List\",\"" + "y".repeat(72) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "List" }"""))
         }

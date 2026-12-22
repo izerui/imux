@@ -218,9 +218,7 @@ class ToolFoldHooksTest {
                 const m = await loadMod();
                 m.world.transcript = [said("go"), ran("first", "A")];
                 await m.start();
-                await m.lead("first");
-                await m.lead("A");
-                const tree = await m.render("ToolUse", { ...bash("A"), input: { command: "rm -rf build", description: "Clean build output" }, ...$props });
+                const call = (id) => ({ ...bash(id), input: { command: "rm -rf build", description: "Clean build output" }, ...$props });
                 const out = [];
                 // 每段文字连同它外面一层层 Text 的样式（变暗、颜色）一起记下：外层的样式会叠到里面。
                 const walk = (node, styles) => {
@@ -229,15 +227,18 @@ class ToolFoldHooksTest {
                   const own = node.type === "Text" && node.props ? [node.props.dimColor === true ? "dim" : null, node.props.color ?? null].filter(Boolean) : [];
                   for (const child of node.children ?? []) walk(child, [...styles, ...own]);
                 };
-                walk(tree, []);
-                report(out);
+                // 一串的第一行（圆点）和最后一行（└），各记一份。
+                const rows = [];
+                for (const id of ["first", "A"]) { out.length = 0; walk(await m.render("ToolUse", call(id)), []); rows.push([...out]); }
+                report(rows);
                 """,
             )
         }
-        val row = """"subtle:└","subtle:Clean build output","subtle:· rm -rf build""""
-        assertEquals("做完", """[$row,"success:✓"]""", segments("{}"))
-        assertEquals("在跑", """[$row,"dim:…"]""", segments("{ isRunning: true, output: undefined }"))
-        assertEquals("失败", """[$row,"error:✗","error:exit 1"]""", segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
+        val text = """"subtle:Clean build output","subtle:· rm -rf build""""
+        val rows = { bullet: String, tail: String -> """[["$bullet",$text,$tail],["subtle:└",$text,$tail]]""" }
+        assertEquals("做完", rows("success:⏺", """"success:✓""""), segments("{}"))
+        assertEquals("在跑", rows("dim:⏺", """"dim:…""""), segments("{ isRunning: true, output: undefined }"))
+        assertEquals("失败", rows("error:⏺", """"error:✗","error:exit 1""""), segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
     }
 
     /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
