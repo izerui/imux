@@ -7,6 +7,7 @@ import com.github.izerui.imux.session.PiReportEndpoint
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.quoteEmbeddingDoubleQuotes
 import com.github.izerui.imux.shell.quoteNativeArgument
+import com.intellij.openapi.components.service
 import java.nio.file.Path
 
 /**
@@ -103,7 +104,9 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
     override val commonToolsSince: String? = null
-    override val verifyToolGroups = ClaudeToolSearchProbe()::supports
+    override val verifyToolGroups: (IdeaMcpEndpoint, Set<String>) -> Boolean = { endpoint, names ->
+        service<ClaudeToolSearchService>().probe.supports(endpoint, names)
+    }
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI
 
