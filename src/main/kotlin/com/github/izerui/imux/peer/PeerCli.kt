@@ -4,7 +4,7 @@ import com.github.izerui.imux.agent.BackgroundCommandFormat
 import com.github.izerui.imux.agent.removeClaudeScratchDirs
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.TerminalMcpServer
-import com.github.izerui.imux.launch.ideaMcpCliArgument
+import com.github.izerui.imux.launch.withIdeaMcpArguments
 import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.process.CLI_DRAIN_TIMEOUT_SECONDS
@@ -28,10 +28,11 @@ internal fun peerCliCommand(
     piPluginMcpExtension: Path? = null,
 ): List<String> {
     val dialect = dialectOf(shell)
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, toolListing, ideaMcp, ideaMcpGuidance, additionalMcpServers)
     // 与一次性任务（oneShotAgentInvocation）同一条命令，见 BackgroundCommandFormat.oneShot
-    val cli = BackgroundCommandFormat.forAgent(agentType)
-        .oneShot(dialect, projectPath, ideaMcpArgument, listOfNotNull(piIdeaMcpExtension, piPluginMcpExtension))
+    val cli = withIdeaMcpArguments(dialect, agentType, toolListing, ideaMcp, ideaMcpGuidance, additionalMcpServers) {
+        BackgroundCommandFormat.forAgent(agentType)
+            .oneShot(dialect, projectPath, it, listOfNotNull(piIdeaMcpExtension, piPluginMcpExtension))
+    }
     val marker =
         when (dialect) {
             com.github.izerui.imux.shell.ShellDialect.POSIX ->

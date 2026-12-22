@@ -43,6 +43,7 @@ internal data class IdeaMcpEndpoint(
     val port: Int,
     val projectPath: String,
     val deferredTools: List<String> = emptyList(),
+    val verifiedExecutable: String? = null,
 ) {
     val url: String = "http://127.0.0.1:$port/stream"
 }
@@ -61,21 +62,23 @@ private val TOOL_NAME = Regex("[A-Za-z0-9_-]+")
 internal fun prepareIdeaTools(
     agentType: AgentType,
     endpoint: IdeaMcpEndpoint?,
-    verify: ((IdeaMcpEndpoint, Set<String>) -> Boolean)? = AgentLaunchFormat.forAgent(agentType).verifyToolGroups,
-    catalog: (IdeaMcpEndpoint) -> Set<String>? = { readIdeaToolCatalog(it)?.keys },
+    verify: ((IdeaMcpEndpoint) -> IdeaMcpEndpoint?)? = AgentLaunchFormat.forAgent(agentType).verifyToolGroups,
 ): IdeaToolPlan {
     val listing = effectiveToolListing(agentType)
     if (endpoint == null || listing == McpToolListing.EVERY_TOOL || verify == null) {
         return IdeaToolPlan(endpoint, listing)
     }
-    // 只支持逐名排除时，必须知道完整的补集。名字不能带权限通配符或 shell 元字符。
-    val names = catalog(endpoint).orEmpty()
+    val split = verify(endpoint) ?: return IdeaToolPlan(endpoint, McpToolListing.EVERY_TOOL)
+    return IdeaToolPlan(split, listing)
+}
+
+/** 只支持逐名排除时，必须知道完整的补集。名字不能带权限通配符或 shell 元字符。 */
+internal fun IdeaMcpEndpoint.splitFor(names: Set<String>): IdeaMcpEndpoint? {
     val deferred = names.filterNot { it in IDEA_DIRECT_TOOLS }
     if (deferred.isEmpty() || deferred.size == names.size || deferred.any { !TOOL_NAME.matches(it) }) {
-        return IdeaToolPlan(endpoint, McpToolListing.EVERY_TOOL)
+        return null
     }
-    val split = endpoint.copy(deferredTools = deferred.sorted())
-    return if (verify(split, names)) IdeaToolPlan(split, listing) else IdeaToolPlan(endpoint, McpToolListing.EVERY_TOOL)
+    return copy(deferredTools = deferred.sorted())
 }
 
 /** 两份注册使用互补的名单。整组加载时不设过滤条件。 */

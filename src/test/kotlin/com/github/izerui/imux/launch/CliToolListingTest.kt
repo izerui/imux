@@ -68,20 +68,11 @@ class CliToolListingTest {
     @Test
     fun `Claude 按实际清单排除重复工具，新建和续聊沿用同一个工程`() {
         CliVersions.setForTest(AgentType.CLAUDE, "2.1.323")
-        var reads = 0
-        var probes = 0
-        val plan = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { endpoint, names ->
-            probes++
-            assertEquals(setOf("search_symbol", "lint_files", "future_tool", "analyze_calls"), names)
-            assertEquals(listOf("analyze_calls", "future_tool"), endpoint.deferredTools)
-            true
-        }) {
-            reads++
+        val plan = prepareIdeaTools(AgentType.CLAUDE, idea) {
             assertEquals(idea, it)
-            setOf("search_symbol", "lint_files", "future_tool", "analyze_calls")
+            it.splitFor(setOf("search_symbol", "lint_files", "future_tool", "analyze_calls"))
         }
-        assertEquals(1, reads)
-        assertEquals(1, probes)
+        assertEquals(listOf("analyze_calls", "future_tool"), plan.endpoint?.deferredTools)
         assertEquals(McpToolListing.COMMON_THEN_SEARCH, plan.listing)
         val command = launchCommand("/bin/zsh", AgentType.CLAUDE, plan.listing, null,
             ideaMcp = plan.endpoint, initialPrompt = "查代码").last()
@@ -119,7 +110,7 @@ class CliToolListingTest {
     @Test
     fun `Claude 清单不可用时保留单服务，关掉注入后不读清单`() {
         for (names in listOf(null, emptySet(), setOf("search_symbol", "bad;name"), setOf("search_symbol"))) {
-            val plan = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { _, _ -> error("清单无效不探测") }) { names }
+            val plan = prepareIdeaTools(AgentType.CLAUDE, idea) { it.splitFor(names.orEmpty()) }
             assertEquals(McpToolListing.EVERY_TOOL, plan.listing)
             val guidance = com.github.izerui.imux.settings.agentGuidance(true, true, true, listing = plan.listing)!!
             assertTrue(guidance.contains("工具已在你的列表里，直接调用"))
@@ -138,8 +129,8 @@ class CliToolListingTest {
         var versionChecks = 0
         CliVersions.refresh(AgentType.CLAUDE, 0) { versionChecks++; "2.1.323" }
         assertEquals(0, versionChecks)
-        fun plan(supported: Boolean) = prepareIdeaTools(AgentType.CLAUDE, idea, verify = { _, _ -> supported }) {
-            setOf("search_symbol", "analyze_calls")
+        fun plan(supported: Boolean) = prepareIdeaTools(AgentType.CLAUDE, idea) {
+            it.splitFor(setOf("search_symbol", "analyze_calls")).takeIf { supported }
         }
         assertEquals(McpToolListing.COMMON_THEN_SEARCH, plan(true).listing)
         CliVersions.setForTest(AgentType.CLAUDE, "99.0.0")
@@ -152,7 +143,7 @@ class CliToolListingTest {
 
     @Test
     fun `Codex、Pi 和 Freehand 在启动准备阶段不读取完整清单`() {
-        fun plan(agent: AgentType) = prepareIdeaTools(agent, idea) { error("$agent 不应预读清单") }
+        fun plan(agent: AgentType) = prepareIdeaTools(agent, idea)
         CliVersions.setForTest(AgentType.CODEX, "0.172.0")
         CliVersions.setForTest(AgentType.PI, "1.0.1")
         assertEquals(IdeaToolPlan(idea, McpToolListing.COMMON_THEN_SEARCH), plan(AgentType.CODEX))

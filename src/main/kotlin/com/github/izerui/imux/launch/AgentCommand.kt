@@ -2,6 +2,7 @@ package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.IDEA_MORE_SERVER
+import com.github.izerui.imux.model.McpToolListing
 import com.github.izerui.imux.session.IMUX_TAB_ENV
 import com.github.izerui.imux.session.PiReportEndpoint
 import com.github.izerui.imux.shell.ShellDialect
@@ -67,18 +68,19 @@ internal fun launchCommand(
     //
     // 两种 agent 都要带 IDEA_MCP_PROJECT_HEADER：不带它，多项目窗口下任何没写
     // projectPath 实参的工具调用都会被服务端拒绝，模型只能反过来问用户选哪个项目。
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers)
     // MCP 引导只在真的注入了 MCP 时才有意义；会话引导与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
     // 会话引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
     val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(sessionGuidance, mcpGuidance))
     val format = AgentLaunchFormat.forAgent(agentType)
-    val cli = format.interactiveCli(dialect, injecting = ideaMcpArgument != null || guidanceArgument != null)
-    val script = format.interactiveScript(
-        InteractiveLaunch(
-            dialect, cli, ideaMcpArgument, guidanceArgument, resumeId, newSession, piExtensions, claudeSettings, claudePluginDirs,
-        ),
-    )
+    val script = withIdeaMcpArguments(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers) { argument ->
+        val cli = format.interactiveCli(dialect, injecting = argument != null || guidanceArgument != null)
+        format.interactiveScript(
+            InteractiveLaunch(
+                dialect, cli, argument, guidanceArgument, resumeId, newSession, piExtensions, claudeSettings, claudePluginDirs,
+            ),
+        )
+    }
     // 初始 prompt 是**位置参数**，前面必须有 `--` 把选项解析截断。
     //
     // 不加就踩 claude 的 `--mcp-config`：它是 variadic（可接多个配置），会把紧随其后的
@@ -153,6 +155,38 @@ internal fun ideaMcpCliArgument(
     if (ideaMcp == null && additionalServers.isEmpty()) return null
     return AgentLaunchFormat.forAgent(agentType)
         .mcpArgument(dialect, ideaMcp, ideaMcpGuidance, additionalServers, toolListing)
+}
+
+/** 用实际启动的 shell 核对路径，防止后台刷新完成前把旧安装的排除名单交给新程序。 */
+internal fun withIdeaMcpArguments(
+    dialect: ShellDialect,
+    agentType: AgentType,
+    listing: McpToolListing,
+    endpoint: IdeaMcpEndpoint?,
+    guidance: String?,
+    additional: List<TerminalMcpServer>,
+    command: (String?) -> String,
+): String {
+    val executable = endpoint?.verifiedExecutable
+    if (executable == null || listing != McpToolListing.COMMON_THEN_SEARCH) {
+        return command(ideaMcpCliArgument(dialect, agentType, listing, endpoint, guidance, additional))
+    }
+    val grouped = ideaMcpCliArgument(dialect, agentType, listing, endpoint, null, additional)
+    val full = ideaMcpCliArgument(dialect, agentType, McpToolListing.EVERY_TOOL, endpoint, null, additional)
+    val prompt = systemGuidanceArgument(dialect, agentType, guidance)
+    fun invoke(arguments: String) = command(listOfNotNull(arguments, prompt).joinToString(" "))
+    val expected = quote(dialect, executable)
+    return when (dialect) {
+        ShellDialect.POSIX -> {
+            // command -v 也可能返回 alias claude='/path --flags'。只比较路径，不把别名参数写入命令。
+            val alias = quote(dialect, "alias claude='$executable")
+            "case \"\$(command -v 'claude' 2>/dev/null)\" in $expected|$alias' '*|$alias\"'\") " +
+                "set -- $grouped ;; *) set -- $full ;; esac; ${invoke("\"\$@\"")}"
+        }
+        ShellDialect.POWERSHELL ->
+            "\$imuxClaudeMcp = if ((Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source -eq $expected) " +
+                "{ & { \$args } $grouped } else { & { \$args } $full }; ${invoke("@imuxClaudeMcp")}"
+    }
 }
 
 /**

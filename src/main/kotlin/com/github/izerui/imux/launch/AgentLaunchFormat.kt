@@ -38,8 +38,8 @@ internal interface AgentLaunchFormat {
      */
     val commonToolsSince: String?
 
-    /** 需要完整工具清单才能分组的 CLI 在此验证实际加载结果。 */
-    val verifyToolGroups: ((IdeaMcpEndpoint, Set<String>) -> Boolean)? get() = null
+    /** 需要完整清单才能分组时，只返回后台已验证的配置。 */
+    val verifyToolGroups: ((IdeaMcpEndpoint) -> IdeaMcpEndpoint?)? get() = null
 
     /** 追加到系统提示的参数；[guidance] 已保证非空白。本家没有对应参数时返回 null。 */
     fun guidanceArgument(dialect: ShellDialect, guidance: String): String?
@@ -104,8 +104,8 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
     override val commonToolsSince: String? = null
-    override val verifyToolGroups: (IdeaMcpEndpoint, Set<String>) -> Boolean = { endpoint, names ->
-        service<ClaudeToolSearchService>().probe.supports(endpoint, names)
+    override val verifyToolGroups: (IdeaMcpEndpoint) -> IdeaMcpEndpoint? = { endpoint ->
+        service<ClaudeToolSearchService>().probe.prepared(endpoint)
     }
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String = CLI

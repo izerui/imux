@@ -5,7 +5,7 @@ import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.configuredAgentGuidance
 import com.github.izerui.imux.launch.ideaMcpAttached
 import com.github.izerui.imux.launch.configuredIdeaTools
-import com.github.izerui.imux.launch.ideaMcpCliArgument
+import com.github.izerui.imux.launch.withIdeaMcpArguments
 import com.github.izerui.imux.launch.ideaMcpEnvironment
 import com.github.izerui.imux.launch.piIdeaMcpScript
 import com.github.izerui.imux.model.AgentType
@@ -81,9 +81,10 @@ internal fun oneShotAgentInvocation(
     mcp: AgentMcpConfig = AgentMcpConfig.NONE,
 ): OneShotAgentInvocation {
     val dialect = dialectOf(shell)
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, mcp.toolListing, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server))
-    val cli = BackgroundCommandFormat.forAgent(agentType)
-        .oneShot(dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension))
+    val cli = withIdeaMcpArguments(dialect, agentType, mcp.toolListing, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server)) {
+        BackgroundCommandFormat.forAgent(agentType)
+            .oneShot(dialect, projectPath, it, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension))
+    }
     return shellInvocation(shell, cli, ideaMcpEnvironment(agentType, mcp.toolListing, mcp.endpoint, mcp.guidance) + mcp.codeTools?.environment.orEmpty())
 }
 
@@ -102,10 +103,11 @@ internal fun conversationInvocation(
     resumeId: String? = null,
 ): OneShotAgentInvocation {
     val dialect = dialectOf(shell)
-    val ideaMcpArgument = ideaMcpCliArgument(dialect, agentType, mcp.toolListing, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server))
-    val cli = BackgroundCommandFormat.forAgent(agentType).conversation(
-        dialect, projectPath, ideaMcpArgument, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension), resumeId,
-    )
+    val cli = withIdeaMcpArguments(dialect, agentType, mcp.toolListing, mcp.endpoint, mcp.guidance, listOfNotNull(mcp.codeTools?.server)) {
+        BackgroundCommandFormat.forAgent(agentType).conversation(
+            dialect, projectPath, it, listOfNotNull(mcp.piExtensionScript, mcp.codeTools?.piExtension), resumeId,
+        )
+    }
     return shellInvocation(shell, cli, ideaMcpEnvironment(agentType, mcp.toolListing, mcp.endpoint, mcp.guidance) + mcp.codeTools?.environment.orEmpty())
 }
 

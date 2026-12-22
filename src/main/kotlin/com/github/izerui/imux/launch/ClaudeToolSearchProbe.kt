@@ -15,11 +15,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 internal data class ClaudeProbeReply(val command: String?, val response: String?)
 
@@ -37,57 +40,77 @@ internal class ClaudeToolSearchProbe(
     private val shell: () -> String = ::cliProbeShell,
     private val cache: () -> Path? = { Path.of(PathManager.getSystemPath(), "imux", "claude-tool-search-v1") },
     private val query: (String, IdeaMcpEndpoint?) -> ClaudeProbeReply = ::queryClaudeTools,
+    private val catalog: (IdeaMcpEndpoint) -> Set<String>? = { readIdeaToolCatalog(it)?.keys },
+    private val clock: () -> Long = System::nanoTime,
 ) {
-    private data class Verified(val shell: String, val command: String, val key: String)
-
-    @Volatile private var lastSuccess: Verified? = null
-    private var pending: Job? = null
+    private data class ProjectKey(val shell: String, val endpoint: IdeaMcpEndpoint)
+    private data class Verified(val split: IdeaMcpEndpoint, val command: String, val installation: String)
+    private class State {
+        @Volatile var verified: Verified? = null
+        @Volatile var failedAt: Long? = null
+        var pending: Job? = null
+    }
+    private val projects = LinkedHashMap<ProjectKey, State>(16, 0.75f, true)
+    // 工程各自读取清单，同一安装和清单只验证一次。磁盘上也只存成功指纹。
+    private val verification = Mutex()
+    private val successes = linkedSetOf<String>()
+    private var restored = false
 
     @Synchronized
-    fun supports(endpoint: IdeaMcpEndpoint, names: Set<String>): Boolean {
-        val currentShell = runCatching { shell() }.getOrNull() ?: return false
-        val previous = lastSuccess
-        if (previous?.shell == currentShell &&
-            previous.key == installationKey(currentShell, previous.command, endpoint, names)
-        ) return true
-
-        // 此次启动直接使用完整清单。后台任务不持有启动锁，也不改已经打开的会话。
-        if (pending?.isCompleted != false) {
-            val snapshot = names.toSet()
-            pending = scope.launch(Dispatchers.IO) {
-                runInterruptible { refresh(currentShell, endpoint, snapshot, previous?.shell != currentShell) }
+    fun prepared(endpoint: IdeaMcpEndpoint): IdeaMcpEndpoint? {
+        val currentShell = runCatching { shell() }.getOrNull() ?: return null
+        val state = projects.getOrPut(ProjectKey(currentShell, endpoint)) { State() }
+        if (projects.size > 64) projects.remove(projects.keys.first())
+        state.failedAt?.let { if (clock() - it < TimeUnit.MINUTES.toNanos(1)) return null }
+        val previous = state.verified
+        if (state.pending?.isCompleted != false) {
+            state.pending = scope.launch(Dispatchers.IO) {
+                val result = try {
+                    val names = runInterruptible { catalog(endpoint)?.toSet() }.orEmpty()
+                    endpoint.splitFor(names)?.let { split ->
+                        verification.withLock {
+                            runInterruptible { refresh(currentShell, split, names) }
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                state.verified = result
+                state.failedAt = if (result == null) clock() else null
             }
         }
-        return false
+        return previous?.takeIf { installationKey(currentShell, it.command) == it.installation }
+            ?.let { it.split.copy(verifiedExecutable = executablePath(it.command)) }
     }
 
-    private fun refresh(shell: String, endpoint: IdeaMcpEndpoint, names: Set<String>, restore: Boolean) {
+    private fun refresh(shell: String, endpoint: IdeaMcpEndpoint, names: Set<String>): Verified? {
         val file = runCatching { cache() }.getOrNull()
-        try {
-            if (restore && file != null) {
-                val saved = runCatching { Files.readString(file) }.getOrNull()
-                if (saved != null) {
-                    val command = query(shell, null).command
-                    if (command != null && installationKey(shell, command, endpoint, names) == saved) {
-                        lastSuccess = Verified(shell, command, saved)
-                        return
-                    }
-                }
-            }
-            val result = query(shell, endpoint)
-            val command = result.command ?: return
-            if (!valid(result.response ?: return, names)) return
-            val key = installationKey(shell, command, endpoint, names) ?: return
-            lastSuccess = Verified(shell, command, key)
+        if (!restored) {
             if (file != null) runCatching {
-                Files.createDirectories(file.parent)
-                Files.writeString(file, key)
+                successes.addAll(Files.readAllLines(file).filter { it.matches(Regex("[0-9a-f]{64}")) }.takeLast(64))
             }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        } catch (_: Exception) {
-            // 查询超时或响应无法解析时保留整组加载，下次启动可再试。
+            restored = true
         }
+        fun key(installation: String) = fingerprint(installation, endpoint.port, names.sorted(), endpoint.deferredTools)
+        // 登录 shell 可能已改用另一个仍与旧程序共存的安装。只查命令位置，无需启动 Claude。
+        if (successes.isNotEmpty()) {
+            val command = query(shell, null).command ?: return null
+            val installation = installationKey(shell, command) ?: return null
+            if (key(installation) in successes) return Verified(endpoint, command, installation)
+        }
+        val result = query(shell, endpoint)
+        val command = result.command ?: return null
+        if (!valid(result.response ?: return null, names)) return null
+        val installation = installationKey(shell, command) ?: return null
+        successes.add(key(installation))
+        if (successes.size > 64) successes.remove(successes.first())
+        if (file != null) runCatching {
+            Files.createDirectories(file.parent)
+            Files.write(file, successes)
+        }
+        return Verified(endpoint, command, installation)
     }
 
     private fun valid(line: String, names: Set<String>): Boolean {
@@ -115,21 +138,23 @@ internal class ClaudeToolSearchProbe(
 }
 
 // 清单仍按当前工程读取。只复用分组能力，不保存工程路径、别名中的参数或启动命令。
-private fun installationKey(shell: String, command: String, endpoint: IdeaMcpEndpoint, names: Set<String>): String? =
+private fun executablePath(command: String): String =
+    if (command.startsWith("alias claude='")) {
+        command.removePrefix("alias claude='").removeSuffix("'").substringBefore(' ')
+    } else command
+
+private fun installationKey(shell: String, command: String): String? =
     runCatching {
-        val executable = if (command.startsWith("alias claude='")) {
-            command.removePrefix("alias claude='").removeSuffix("'").substringBefore(' ')
-        } else command
-        val path = Path.of(executable).takeIf { it.isAbsolute }?.toRealPath() ?: return null
+        val path = Path.of(executablePath(command)).takeIf { it.isAbsolute }?.toRealPath() ?: return null
         val attributes = Files.readAttributes(path, BasicFileAttributes::class.java)
         if (!attributes.isRegularFile) return null
-        val fields = listOf(
-            shell, command, path, attributes.fileKey(), attributes.size(), attributes.lastModifiedTime(),
-            endpoint.port, names.sorted(), endpoint.deferredTools
-        )
-        val digest = MessageDigest.getInstance("SHA-256").digest(fields.joinToString("\u0000").toByteArray())
-        HexFormat.of().formatHex(digest)
+        fingerprint(shell, command, path, attributes.fileKey(), attributes.size(), attributes.lastModifiedTime())
     }.getOrNull()
+
+private fun fingerprint(vararg fields: Any?): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(fields.joinToString("\u0000").toByteArray())
+    return HexFormat.of().formatHex(digest)
+}
 
 private const val REQUEST_ID = "imux-tool-search"
 
