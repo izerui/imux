@@ -1,12 +1,11 @@
 package com.github.izerui.imux.keepalive
 
-import com.github.izerui.imux.launch.pluginScriptRoots
+import com.github.izerui.imux.launch.bundledClaudeModDir
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.AgentHomes
 import com.github.izerui.imux.terminal.TerminalLaunchContribution
 import com.github.izerui.imux.terminal.TerminalLaunchContributor
 import com.intellij.openapi.project.Project
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -32,11 +31,5 @@ class CacheKeepaliveLaunchContributor : TerminalLaunchContributor {
 internal fun keepaliveModDirs(modDir: Path?, otherWarmer: String?): List<Path> =
     if (modDir != null && otherWarmer == null) listOf(modDir) else emptyList()
 
-private const val MOD_RELATIVE_PATH = "claude-mods/imux-cache-keepalive"
-
-/** 插件目录下打包的 mod（PrepareSandbox 从 `src/main/claude-mods` 复制）；找不到返回 null，调用方不加 `--plugin-dir`。 */
-internal fun keepaliveModDir(): Path? {
-    val (pluginPath, classPathEntry) = pluginScriptRoots()
-    fun under(root: Path?) = root?.resolve(MOD_RELATIVE_PATH)?.takeIf { Files.isRegularFile(it.resolve("hooks/register.ts")) }
-    return under(pluginPath) ?: generateSequence(classPathEntry) { it.parent }.take(3).firstNotNullOfOrNull(::under)
-}
+/** 插件目录下打包的保温 mod；找不到返回 null，调用方不加 `--plugin-dir`。 */
+internal fun keepaliveModDir(): Path? = bundledClaudeModDir("imux-cache-keepalive")

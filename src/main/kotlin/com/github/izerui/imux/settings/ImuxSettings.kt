@@ -135,6 +135,12 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         /** 在浮动图标组一直显示上下文占比和缓存倒计时（执行中也随请求更新），停下后缓存快到期时在终端顶部倒数；关掉后一秒内收起。会话信息弹窗不受影响。 */
         var promptCacheReminderEnabled: Boolean by property(true)
 
+        /**
+         * 参照 Freehand 折叠工具调用：每次调用从开始到做完只占一行，连着的几次用树形连线串起来，输出不显示，ctrl+o 看全部。
+         * 只对能折叠的家生效（[com.github.izerui.imux.model.AgentType.toolFolding]），对之后新开的会话生效：mod 只能在启动时带上。
+         */
+        var foldToolCalls: Boolean by property(true)
+
         /** Claude Code 会话每轮对话结束后自动保温（会话保温）；默认开：常常等缓存失效了才想起来接着做。 */
         var cacheKeepaliveAutoEnabled: Boolean by property(true)
 

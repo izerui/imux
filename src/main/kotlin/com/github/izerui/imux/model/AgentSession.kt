@@ -84,6 +84,8 @@ enum class AgentType(
      * 常用的由注入脚本补进列表、其余在 bash 里用它的 `mcp call` 命令。
      */
     val mcpToolListing: McpToolListing,
+    /** 工具调用（终端命令、MCP 工具）在终端里怎样折叠成一行，见 [ToolFolding]。 */
+    val toolFolding: ToolFolding,
 ) {
     CLAUDE(
         "Claude Code",
@@ -104,6 +106,8 @@ enum class AgentType(
         runsOnWindows = true,
         claimableOnlyWhileWorking = false,
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
+        // imux 打包的 mod（imux-tool-fold）改画工具调用的那一行，设置里可关
+        toolFolding = ToolFolding.CLAUDE_MOD,
     ),
     CODEX(
         "Codex",
@@ -125,6 +129,8 @@ enum class AgentType(
         claimableOnlyWhileWorking = false,
         // IDEA MCP 登记两次：常用的那份直接给，其余那份放在工具搜索后面（见 CodexLaunchFormat）
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
+        // 没有改界面的扩展机制
+        toolFolding = ToolFolding.NONE,
     ),
     PI(
         "Pi",
@@ -147,6 +153,8 @@ enum class AgentType(
         claimableOnlyWhileWorking = false,
         // 整组放在工具搜索后面，常用的几个单独设成直接给（pi 的 toolExposure，见 pi-imux-idea-mcp.js）
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
+        // 扩展能重画内置工具（官方示例 minimal-mode.ts），imux 尚未接
+        toolFolding = ToolFolding.NONE,
     ),
     /**
      * Microsoft 的 freehand（Python 写的 CLI）。只支持 macOS、Linux；imux 不写它的全局配置，提示语、工具服务、显示模式都在启动时
@@ -176,6 +184,8 @@ enum class AgentType(
         claimableOnlyWhileWorking = true,
         // 只给模型 bash 一个工具；imux 的服务与 IDEA 的常用工具由注入脚本补进列表，见 src/main/freehand/sitecustomize.py
         mcpToolListing = McpToolListing.COMMON_THEN_COMMAND,
+        // 自己的界面本来就把连续的命令收成一行摘要、失败的露出末尾，ctrl+o 展开
+        toolFolding = ToolFolding.BUILT_IN,
     ),
 }
 
@@ -198,6 +208,19 @@ enum class McpToolListing {
  * Claude 和 Codex 里 IDEA MCP 不提前的那一份：工具名是 `mcp__idea_more__…`。
  * 统计调用时归回 `idea`（SessionUsage 的 canonicalServer）。放在这一层，启动与会话统计都能引用。
  */
+/**
+ * 工具调用在终端里怎样折叠（参照 Freehand：每次调用一行，连着的用连线串起来，输出按 ctrl+o 看）。
+ * 新增智能体时 [AgentType.toolFolding] 逼着表态。
+ */
+enum class ToolFolding {
+    /** imux 启动时用 `--plugin-dir` 带上打包的 Claude Code mod（`src/main/claude-mods/imux-tool-fold`），设置里可关。 */
+    CLAUDE_MOD,
+    /** CLI 自己的界面就会折叠，imux 不用做什么。 */
+    BUILT_IN,
+    /** 不折叠：没有能改画工具调用的扩展机制，或 imux 还没接。 */
+    NONE,
+}
+
 const val IDEA_MORE_SERVER = "idea_more"
 
 data class AgentSession(

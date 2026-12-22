@@ -20,7 +20,7 @@ idea {
 }
 
 group = "com.github.izerui"
-version = "1.5.19"
+version = "1.6.0"
 
 repositories {
     // repo.maven.apache.org 在本机网络下 TLS 握手被重置，改用可达镜像。
@@ -187,7 +187,7 @@ tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> 
     from("src/main/js/pi-imux-mcp.js") { into("${project.name}/scripts") }
     // freehand 的启动注入（PYTHONPATH 指向这个目录，Python 启动时自动加载其中的 sitecustomize.py）
     from("src/main/freehand") { into("${project.name}/freehand") }
-    // Claude Code 会话保温 mod：启动 Claude 会话时用 `--plugin-dir` 加载。Claude Code 加载时会在 mod 目录里
+    // Claude Code 的 mod（会话保温、工具折叠）：启动 Claude 会话时用 `--plugin-dir` 加载。Claude Code 加载时会在 mod 目录里
     // 生成 `.claude-plugin/types/`，那是本机产物，不打进插件。
     from("src/main/claude-mods") { into("${project.name}/claude-mods"); exclude("**/.claude-plugin/types/**") }
 }

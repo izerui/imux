@@ -1,0 +1,5 @@
+{
+  "name": "imux-tool-fold",
+  "version": "1.0.0",
+  "description": "Loaded by imux into the Claude Code sessions it starts when tool folding is on in imux. In the terminal, draws each tool call as one line from start to finish (… while running, then ✓ or ✗ with the time taken) and joins calls in a row with tree lines; output is hidden, ctrl+o shows everything as Claude Code draws it."
+}

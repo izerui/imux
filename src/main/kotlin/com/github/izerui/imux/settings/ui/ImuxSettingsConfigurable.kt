@@ -168,6 +168,11 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .bindSelected(settings.state::promptCacheReminderEnabled)
                         .comment(ImuxBundle.message("settings.cache.reminder.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
+                row {
+                    checkBox(ImuxBundle.message("settings.fold.tool.calls.enable"))
+                        .bindSelected(settings.state::foldToolCalls)
+                        .comment(ImuxBundle.message("settings.fold.tool.calls.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
                 // Claude Code 会话每轮做完后自动保温一段时间（默认开）；按钮上手动选的更长时长优先，手动关掉的会话不再自动开。
                 row {
                     val auto = checkBox(ImuxBundle.message("settings.keepalive.auto"))
