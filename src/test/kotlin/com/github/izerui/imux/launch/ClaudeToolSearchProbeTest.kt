@@ -32,6 +32,127 @@ class ClaudeToolSearchProbeTest {
     private suspend fun CoroutineScope.awaitProbe() = coroutineContext.job.children.toList().joinAll()
 
     @Test
+    fun `探测中途升级不能把旧程序结果记给新程序`() = runBlocking {
+        val dir = Files.createTempDirectory("claude-upgrade")
+        try {
+            val binary = Files.writeString(dir.resolve("claude"), "v1")
+            val file = dir.resolve("verified")
+            var checks = 0
+            fun newProbe() = ClaudeToolSearchProbe(this, shell = { "test" }, cache = { file }, catalog = { names },
+                query = { _, target ->
+                    if (target != null && ++checks == 1) Files.writeString(binary, "version 2")
+                    ClaudeProbeReply(binary.toString(), target?.let { reply() })
+                })
+            newProbe().prepared(endpoint)
+            awaitProbe()
+            assertFalse(Files.exists(file))
+            val restarted = newProbe()
+            restarted.prepared(endpoint)
+            awaitProbe()
+            assertEquals(2, checks)
+            assertEquals(binary, restarted.prepared(endpoint)?.verifiedExecutable?.path)
+            awaitProbe()
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `同一安装跨工程共享失败冷却，成功后不再额外启动登录 shell`() = runBlocking {
+        val binary = ProcessHandle.current().info().command().get()
+        val other = endpoint.copy(projectPath = "/other")
+        var now = 0L
+        val launches = AtomicInteger()
+        val checks = AtomicInteger()
+        val probe = ClaudeToolSearchProbe(this, shell = { "test" }, cache = { null }, catalog = { names },
+            clock = { now }, query = { _, target ->
+                launches.incrementAndGet()
+                if (target != null && checks.incrementAndGet() == 1) throw TimeoutException()
+                ClaudeProbeReply(binary, target?.let { reply() })
+            })
+        probe.prepared(endpoint)
+        probe.prepared(other)
+        awaitProbe()
+        assertEquals(1, checks.get())
+        now = TimeUnit.SECONDS.toNanos(59)
+        probe.prepared(endpoint.copy(projectPath = "/third"))
+        awaitProbe()
+        assertEquals(1, checks.get())
+        now = TimeUnit.MINUTES.toNanos(1)
+        probe.prepared(endpoint)
+        probe.prepared(other)
+        awaitProbe()
+        assertEquals(2, checks.get())
+        val before = launches.get()
+        assertEquals(binary, probe.prepared(endpoint)?.verifiedExecutable?.command)
+        assertEquals(binary, probe.prepared(other)?.verifiedExecutable?.command)
+        awaitProbe()
+        assertEquals(before, launches.get())
+    }
+
+    @Test
+    fun `复杂别名不把包装器当作 Claude 验证`() = runBlocking {
+        assumeTrue(Files.isExecutable(Path.of("/usr/bin/env")))
+        var checks = 0
+        val probe = ClaudeToolSearchProbe(this, shell = { "test" }, cache = { null }, catalog = { names },
+            query = { _, target ->
+                if (target != null) checks++
+                ClaudeProbeReply("alias claude='/usr/bin/env /opt/claude'", target?.let { reply() })
+            })
+        probe.prepared(endpoint)
+        awaitProbe()
+        assertNull(probe.prepared(endpoint))
+        awaitProbe()
+        assertEquals(0, checks)
+    }
+
+    @Test
+    fun `定位后验证时切到另一程序，重新定位后可立即验证新程序`() = runBlocking {
+        val dir = Files.createTempDirectory("imux-lookup")
+        try {
+            val old = Files.createFile(dir.resolve("old")).toString()
+            val current = Files.createFile(dir.resolve("new")).toString()
+            val commands = mutableListOf<String>()
+            val probe = ClaudeToolSearchProbe(this, shell = { "test" }, cache = { null }, catalog = { names },
+                clock = { 0L }, query = { _, target ->
+                    val command = if (commands.isEmpty()) old else current
+                    commands.add(command)
+                    ClaudeProbeReply(command, target?.let { reply() })
+                })
+            assertNull(probe.prepared(endpoint))
+            awaitProbe()
+            assertNull(probe.prepared(endpoint))
+            awaitProbe()
+            assertEquals(current, probe.prepared(endpoint)?.verifiedExecutable?.command)
+            awaitProbe()
+            assertEquals(listOf(old, current, current, current), commands)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `缓存文件无法写入时继续复用内存结果`() = runBlocking {
+        val dir = Files.createTempDirectory("imux-memory")
+        try {
+            val binary = Files.createFile(dir.resolve("claude"))
+            var launches = 0
+            val probe = ClaudeToolSearchProbe(this, shell = { "test" }, cache = { dir }, catalog = { names },
+                query = { _, target ->
+                    launches++
+                    ClaudeProbeReply(binary.toString(), target?.let { reply() })
+                })
+            probe.prepared(endpoint)
+            awaitProbe()
+            assertEquals(binary, probe.prepared(endpoint)?.verifiedExecutable?.path)
+            awaitProbe()
+            assertEquals(2, launches)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `早期响应没有搜索开关时检查实际分组，新版明确关闭搜索时退回单服务`() {
         fun accepts(line: String) = runBlocking {
             val probe = ClaudeToolSearchProbe(
@@ -62,7 +183,6 @@ class ClaudeToolSearchProbeTest {
         val dir = Files.createTempDirectory("claude-test")
         try {
             val binary = Files.writeString(dir.resolve("claude"), "v1")
-            val verified = split.copy(verifiedExecutable = binary.toString())
             val calls = mutableListOf<IdeaMcpEndpoint>()
             var now = 0L
             fun newProbe() = ClaudeToolSearchProbe(
@@ -86,23 +206,23 @@ class ClaudeToolSearchProbeTest {
             now = TimeUnit.MINUTES.toNanos(1)
             assertNull(probe.prepared(endpoint))
             awaitProbe()
-            assertEquals(verified, probe.prepared(endpoint))
+            assertEquals(binary, probe.prepared(endpoint)?.verifiedExecutable?.path)
             val other = endpoint.copy(projectPath = "/other")
             assertNull(probe.prepared(other))
             awaitProbe()
-            assertEquals(verified.copy(projectPath = "/other"), probe.prepared(other))
+            assertEquals("/other", probe.prepared(other)?.projectPath)
             awaitProbe()
             assertEquals(listOf(split, split), calls)
             val restarted = newProbe()
             assertNull(restarted.prepared(endpoint))
             awaitProbe()
-            assertEquals(verified, restarted.prepared(endpoint))
+            assertEquals(binary, restarted.prepared(endpoint)?.verifiedExecutable?.path)
             awaitProbe()
             assertEquals(listOf(split, split), calls)
             Files.writeString(binary, "version 2")
             assertNull(restarted.prepared(endpoint))
             awaitProbe()
-            assertEquals(verified, restarted.prepared(endpoint))
+            assertEquals(binary, restarted.prepared(endpoint)?.verifiedExecutable?.path)
             awaitProbe()
             assertEquals(listOf(split, split, split), calls)
         } finally {
@@ -147,7 +267,8 @@ class ClaudeToolSearchProbeTest {
             awaitProbe()
             val next = plan()
             assertEquals(McpToolListing.COMMON_THEN_SEARCH, next.listing)
-            assertEquals(split.copy(verifiedExecutable = binary.toString()), next.endpoint)
+            assertEquals(binary, next.endpoint?.verifiedExecutable?.path)
+            assertEquals(split.deferredTools, next.endpoint?.deferredTools)
             awaitProbe()
             assertEquals(1, calls.get())
         } finally {
@@ -204,10 +325,10 @@ class ClaudeToolSearchProbeTest {
                 assertNull(probe.prepared(endpoint))
                 assertNull(probe.prepared(other))
                 awaitProbe()
-                assertEquals(split.copy(verifiedExecutable = binary.toString()), probe.prepared(endpoint))
-                assertEquals(other.copy(deferredTools = listOf("analyze_calls", "new_tool"), verifiedExecutable = binary.toString()), probe.prepared(other))
+                assertEquals(listOf("analyze_calls"), probe.prepared(endpoint)?.deferredTools)
+                assertEquals(listOf("analyze_calls", "new_tool"), probe.prepared(other)?.deferredTools)
                 awaitProbe()
-                assertEquals(split.copy(verifiedExecutable = binary.toString()), probe.prepared(endpoint))
+                assertEquals(listOf("analyze_calls"), probe.prepared(endpoint)?.deferredTools)
                 awaitProbe()
                 assertEquals(listOf("/other", "/project"), calls.sorted())
             }
@@ -219,12 +340,15 @@ class ClaudeToolSearchProbeTest {
     @Test
     fun `zsh 别名匹配时后台调用按需加载，换程序后恢复完整工具`() {
         assumeTrue(Files.isExecutable(Path.of("/bin/zsh")))
-        val config = com.github.izerui.imux.agent.AgentMcpConfig(
-            split.copy(verifiedExecutable = "/bin/echo"), "引导", null, toolListing = McpToolListing.COMMON_THEN_SEARCH,
-        )
-        val script = com.github.izerui.imux.agent.oneShotAgentInvocation("/bin/zsh", AgentType.CLAUDE, "/project", config)
-            .command.last()
+        val dir = Files.createTempDirectory("imux-alias")
+        val binary = Files.createSymbolicLink(dir.resolve("claude"), Path.of("/bin/echo"))
+        val executable = checkNotNull(ClaudeExecutable.resolve("alias claude='$binary --flag'"))
         fun run(alias: String): String {
+            val config = com.github.izerui.imux.agent.AgentMcpConfig(
+                split.copy(verifiedExecutable = executable), "引导", null, toolListing = McpToolListing.COMMON_THEN_SEARCH,
+            )
+            val script = com.github.izerui.imux.agent.oneShotAgentInvocation("/bin/zsh", AgentType.CLAUDE, "/project", config)
+                .command.last()
             val process = ProcessBuilder("/bin/zsh", "-f", "-c", "alias claude='$alias'; eval \"\$1\"", "test", script)
                 .redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().use { it.readText() }
@@ -233,16 +357,22 @@ class ClaudeToolSearchProbeTest {
             assertTrue(output, output.contains("--output-format stream-json"))
             return output
         }
-        assertTrue(run("/bin/echo --flag").contains("--disallowedTools"))
-        assertFalse(run("/usr/bin/env /bin/echo").contains("idea_more"))
+        try {
+            assertTrue(run("$binary --flag").contains("--disallowedTools"))
+            assertFalse(run("$binary --different").contains("idea_more"))
+            assertFalse(run("/usr/bin/env /bin/echo").contains("idea_more"))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test
     fun `PowerShell 续聊按实际程序路径选择配置并保留会话参数`() {
+        val executable = Path.of("user's apps", "claude.exe").toAbsolutePath().toString()
         val command = launchCommand("powershell.exe", AgentType.CLAUDE, McpToolListing.COMMON_THEN_SEARCH, "abc",
-            ideaMcp = split.copy(verifiedExecutable = "C:\\user's apps\\claude.exe")).last()
+            ideaMcp = split.copy(verifiedExecutable = ClaudeExecutable.resolve(executable))).last()
         assertTrue(command.contains("Get-Command claude"))
-        assertTrue(command.contains("-eq 'C:\\user''s apps\\claude.exe'"))
+        assertTrue(command.contains("-eq '${executable.replace("'", "''")}'"))
         assertTrue(command.substringBefore("} else { & { \$args }").contains("--disallowedTools"))
         val fallback = command.substringAfter("} else { & { \$args }")
         assertTrue(fallback.contains("--mcp-config"))
@@ -262,7 +392,7 @@ class ClaudeToolSearchProbeTest {
             }
             var path = old
             val tested = mutableListOf<Path>()
-            val probe = ClaudeToolSearchProbe(this, shell = { "/bin/sh" }, cache = { null }, catalog = { names },
+            val probe = ClaudeToolSearchProbe(this, shell = { "/bin/sh" }, cache = { dir.resolve("verified") }, catalog = { names },
                 query = { _, target ->
                     if (target != null) tested.add(path)
                     ClaudeProbeReply(path.resolve("claude").toString(), target?.let { reply() })
@@ -288,6 +418,8 @@ class ClaudeToolSearchProbeTest {
             val switched = transfer()
             assertFalse(switched.contains("--disallowedTools"))
             assertFalse(switched.contains("idea_more"))
+            awaitProbe()
+            probe.prepared(endpoint)
             awaitProbe()
             assertTrue(transfer().contains("idea_more"))
             awaitProbe()

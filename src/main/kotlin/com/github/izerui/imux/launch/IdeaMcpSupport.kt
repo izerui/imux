@@ -43,7 +43,7 @@ internal data class IdeaMcpEndpoint(
     val port: Int,
     val projectPath: String,
     val deferredTools: List<String> = emptyList(),
-    val verifiedExecutable: String? = null,
+    val verifiedExecutable: ClaudeExecutable? = null,
 ) {
     val url: String = "http://127.0.0.1:$port/stream"
 }

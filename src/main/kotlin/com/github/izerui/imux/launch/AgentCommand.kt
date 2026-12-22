@@ -172,20 +172,12 @@ internal fun withIdeaMcpArguments(
         return command(ideaMcpCliArgument(dialect, agentType, listing, endpoint, guidance, additional))
     }
     val grouped = ideaMcpCliArgument(dialect, agentType, listing, endpoint, null, additional)
+        ?: return command(null)
     val full = ideaMcpCliArgument(dialect, agentType, McpToolListing.EVERY_TOOL, endpoint, null, additional)
+        ?: return command(null)
     val prompt = systemGuidanceArgument(dialect, agentType, guidance)
-    fun invoke(arguments: String) = command(listOfNotNull(arguments, prompt).joinToString(" "))
-    val expected = quote(dialect, executable)
-    return when (dialect) {
-        ShellDialect.POSIX -> {
-            // command -v 也可能返回 alias claude='/path --flags'。只比较路径，不把别名参数写入命令。
-            val alias = quote(dialect, "alias claude='$executable")
-            "case \"\$(command -v 'claude' 2>/dev/null)\" in $expected|$alias' '*|$alias\"'\") " +
-                "set -- $grouped ;; *) set -- $full ;; esac; ${invoke("\"\$@\"")}"
-        }
-        ShellDialect.POWERSHELL ->
-            "\$imuxClaudeMcp = if ((Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source -eq $expected) " +
-                "{ & { \$args } $grouped } else { & { \$args } $full }; ${invoke("@imuxClaudeMcp")}"
+    return executable.selectArguments(dialect, grouped, full) { arguments ->
+        command(listOfNotNull(arguments, prompt).joinToString(" "))
     }
 }
 
