@@ -82,11 +82,10 @@ class AgentCommandTest {
                 """-c 'mcp_servers.idea_more.http_headers.IJ_MCP_SERVER_PROJECT_PATH="/workspace"' """ +
                 """-c 'mcp_servers.idea_more.disabled_tools=$direct'"""
 
-        // 本机 Codex 够新、这次定为分两份时（太旧时照原来只登记一份，见 CliToolListingTest）
-        assertEquals(
-            "$CODEX_EMBEDDED_POSIX $args",
-            launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, null, ideaMcp = IDEA_MCP).last(),
-        )
+        // 新旧 Codex 都分两份，不在启动时查版本（理由见 CodexLaunchFormat.mcpArgument）
+        val command = launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, null, ideaMcp = IDEA_MCP).last()
+        assertEquals("$CODEX_EMBEDDED_POSIX $args", command)
+        assertFalse("启动命令里不跑 codex --version", command.contains("--version"))
         assertEquals(
             "$CODEX_EMBEDDED_POSIX $args resume 'abc-123'",
             launchCommand("/bin/zsh", AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, "abc-123", ideaMcp = IDEA_MCP).last(),
@@ -750,7 +749,7 @@ class AgentCommandTest {
         assertEquals("http://127.0.0.1:64342/stream", launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_URL"])
         assertEquals("/workspace", launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, ideaMcp = endpoint)["IMUX_IDEA_MCP_PROJECT"])
         assertEquals(
-            "Pi 够新时拿到直接给模型的那几个（太旧时不给，见 CliToolListingTest）",
+            "Pi 拿到直接给模型的那几个（够不够新由扩展在 pi 里判断，见 PiIdeaMcpBehaviorTest）",
             IDEA_DIRECT_TOOLS,
             JsonParser.parseString(launchEnvironment(AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH, ideaMcp = endpoint)["IMUX_IDEA_MCP_DIRECT_TOOLS"]).asJsonArray.map { it.asString },
         )

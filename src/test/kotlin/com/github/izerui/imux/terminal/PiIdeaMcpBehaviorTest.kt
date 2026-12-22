@@ -225,25 +225,67 @@ class PiIdeaMcpBehaviorTest {
         assertEquals("""{"attempts":2,"continued":true,"hooks":0,"customTools":0}""", output)
     }
 
-    /** 插件启动 Pi 时实际给的名单（同一份环境变量，本机 Pi 够新、定为分开给时才有），扩展按它设置。 */
-    private val directTools: String =
+    /** imux 启动前不查 pi 的版本：扩展在 pi 里读自己的版本，不到认逐个工具设置的那一版、或读不到，都整组直接给。 */
+    @Test
+    fun `Pi 版本不够新或读不到版本时整组直接给，够新才分组`() {
+        val script = """
+            await load();
+            report(registrations[0].config);
+        """.trimIndent()
+        fun exposure(piVersion: String?) = JsonParser.parseString(runHarness(script, piVersion)).asJsonObject.let {
+            it["exposure"].asString to it.has("toolExposure")
+        }
+        val since = launchEnvironment.getValue("IMUX_IDEA_MCP_DIRECT_SINCE")
+        assertEquals("1.0.1", since)
+        assertEquals("1.0.0：整组直接给", "direct" to false, exposure("1.0.0"))
+        assertEquals("读不到版本：整组直接给", "direct" to false, exposure(null))
+        assertEquals("正好 1.0.1：分组", "deferred" to true, exposure("1.0.1"))
+    }
+
+    /**
+     * pi 只对 `.js` 扩展把 `import "@earendil-works/pi-coding-agent"` 指到它自己；改成 `.mjs` 后扩展读不到版本，
+     * 不报错、只会一律整组直接给。打包进插件的文件名与启动时加载的路径都必须是 `.js`。
+     */
+    @Test
+    fun `打包和加载的 IDEA 扩展都是 js 文件，扩展才能读到 pi 的版本`() {
+        val build = com.github.izerui.imux.SourceCode("build.gradle.kts").normalized
+        val loader = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/launch/PiReporterScript.kt").normalized
+        assertEquals("打包", true, build.contains("from(\"src/main/js/pi-imux-idea-mcp.js\")"))
+        assertEquals("加载", true, loader.contains("IDEA_MCP_SCRIPT_RELATIVE_PATH = \"scripts/pi-imux-idea-mcp.js\""))
+    }
+
+    /** 插件启动 Pi 时实际给的环境变量（名单与认分组的最低版本），扩展按它设置。 */
+    private val launchEnvironment: Map<String, String> =
         com.github.izerui.imux.launch.launchEnvironment(
             com.github.izerui.imux.model.AgentType.PI, "tab-1", com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH,
             ideaMcp = com.github.izerui.imux.launch.IdeaMcpEndpoint(64342, "/workspace"),
-        ).getValue("IMUX_IDEA_MCP_DIRECT_TOOLS")
+        )
 
-    private fun runHarness(body: String): String {
+    /**
+     * 在 Node 里加载实际扩展。[piVersion] 是扩展从 pi 包里读到的版本：在临时目录放一个同名的假包，扩展照真实方式导入；
+     * 为 null 时没有这个包（导入失败）。
+     */
+    private fun runHarness(body: String, piVersion: String? = "1.10.0"): String {
+        val dir = tmp.newFolder()
         val module =
-            tmp.newFile("pi-imux-idea-mcp.mjs").apply {
+            File(dir, "pi-imux-idea-mcp.mjs").apply {
                 writeText(File("src/main/js/pi-imux-idea-mcp.js").readText())
             }
+        if (piVersion != null) {
+            File(dir, "node_modules/@earendil-works/pi-coding-agent").apply {
+                mkdirs()
+                File(this, "package.json").writeText("""{ "name": "@earendil-works/pi-coding-agent", "type": "module", "main": "index.js" }""")
+                File(this, "index.js").writeText("export const VERSION = ${jsString(piVersion)};\n")
+            }
+        }
         val harness =
-            tmp.newFile("run.mjs").apply {
+            File(dir, "run.mjs").apply {
                 writeText(
                     """
                     process.env.IMUX_IDEA_MCP_URL = "http://127.0.0.1:64342/stream";
                     process.env.IMUX_IDEA_MCP_PROJECT = "/workspace";
-                    process.env.IMUX_IDEA_MCP_DIRECT_TOOLS = ${jsString(directTools)};
+                    process.env.IMUX_IDEA_MCP_DIRECT_TOOLS = ${jsString(launchEnvironment.getValue("IMUX_IDEA_MCP_DIRECT_TOOLS"))};
+                    process.env.IMUX_IDEA_MCP_DIRECT_SINCE = ${jsString(launchEnvironment.getValue("IMUX_IDEA_MCP_DIRECT_SINCE"))};
                     delete process.env.IMUX_IDEA_MCP_GUIDANCE;
 
                     const registrations = [];
@@ -260,12 +302,14 @@ class PiIdeaMcpBehaviorTest {
                       url: process.env.IMUX_IDEA_MCP_URL,
                       project: process.env.IMUX_IDEA_MCP_PROJECT,
                       guidance: process.env.IMUX_IDEA_MCP_GUIDANCE,
+                      direct: process.env.IMUX_IDEA_MCP_DIRECT_TOOLS,
+                      since: process.env.IMUX_IDEA_MCP_DIRECT_SINCE,
                     });
                     const report = (value) => console.log(JSON.stringify(value));
                     let loads = 0;
                     const load = async (target = api) => {
                       const extension = (await import(${jsString(module.toURI().toString())} + "?load=" + loads++)).default;
-                      extension(target);
+                      await extension(target);
                     };
 
                     ${body.replace("\n", "\n                    ")}

@@ -47,7 +47,7 @@ import com.google.gson.JsonObject
 internal fun launchCommand(
     shell: String,
     agentType: AgentType,
-    /** 这次怎样把 IDEA 工具交给模型（[effectiveToolListing]），调用方每次启动只定一次、与引导词用同一个值；故意不给默认值。 */
+    /** 这次怎样把 IDEA 工具交给模型（[IdeaToolPlan.listing]），调用方每次启动只定一次、与引导词用同一个值；故意不给默认值。 */
     toolListing: com.github.izerui.imux.model.McpToolListing,
     resumeId: String?,
     piExtensions: List<java.nio.file.Path> = emptyList(),
@@ -157,7 +157,13 @@ internal fun ideaMcpCliArgument(
         .mcpArgument(dialect, ideaMcp, ideaMcpGuidance, additionalServers, toolListing)
 }
 
-/** 用实际启动的 shell 核对路径，防止后台刷新完成前把旧安装的排除名单交给新程序。 */
+/**
+ * 把 IDEA 工具的启动参数放进命令。要分组（常用的直接给、其余搜索）时，分组用不用得上由实际启动的 shell 当场核对，
+ * 两份参数（分组的、整组直接给的）都写进脚本，当场选一份（[chooseIdeaArguments]）：
+ * - Claude：`claude` 解析到的还是后台验证过分组的那个程序（[ClaudeExecutable.groupingTest]），防止验证完成前把旧安装的排除名单交给新程序；
+ * 其余照 [listing] 原样给：Codex 新旧都分组、不查版本（理由见 [CodexLaunchFormat.mcpArgument]）；
+ * Pi 由扩展在 CLI 里读自己的版本、Freehand 由注入脚本判断，命令行里没有 IDEA 工具参数。
+ */
 internal fun withIdeaMcpArguments(
     dialect: ShellDialect,
     agentType: AgentType,
@@ -167,18 +173,46 @@ internal fun withIdeaMcpArguments(
     additional: List<TerminalMcpServer>,
     command: (String?) -> String,
 ): String {
-    val executable = endpoint?.verifiedExecutable
-    if (executable == null || listing != McpToolListing.COMMON_THEN_SEARCH) {
-        return command(ideaMcpCliArgument(dialect, agentType, listing, endpoint, guidance, additional))
-    }
+    val test = endpoint?.verifiedExecutable?.groupingTest(dialect)
+        ?.takeIf { listing == McpToolListing.COMMON_THEN_SEARCH }
+        ?: return command(ideaMcpCliArgument(dialect, agentType, listing, endpoint, guidance, additional))
     val grouped = ideaMcpCliArgument(dialect, agentType, listing, endpoint, null, additional)
         ?: return command(null)
     val full = ideaMcpCliArgument(dialect, agentType, McpToolListing.EVERY_TOOL, endpoint, null, additional)
         ?: return command(null)
     val prompt = systemGuidanceArgument(dialect, agentType, guidance)
-    return executable.selectArguments(dialect, grouped, full) { arguments ->
+    return chooseIdeaArguments(dialect, test, grouped, full) { arguments ->
         command(listOfNotNull(arguments, prompt).joinToString(" "))
     }
+}
+
+/**
+ * shell 里的一个判断：[posix] 是能放进 `if …; then` 的命令，[powershell] 是能放进 `if (…)` 的表达式。
+ * [posixOtherwise] / [powershellOtherwise] 是判断不成立时先做的事（空串或以分号结尾的语句）。
+ */
+internal data class ShellTest(
+    val posix: String,
+    val powershell: String,
+    val posixOtherwise: String = "",
+    val powershellOtherwise: String = "",
+)
+
+/**
+ * 在实际启动的 shell 里二选一：[test] 成立用 [grouped]，否则用 [full]。选中的参数收好再交给 [invoke]：
+ * POSIX 用 `set --` 放进位置参数、给 `"$@"`；PowerShell 收进 `$imuxMcpArgs`、给 `@imuxMcpArgs`。
+ */
+internal fun chooseIdeaArguments(
+    dialect: ShellDialect,
+    test: ShellTest,
+    grouped: String,
+    full: String,
+    invoke: (String) -> String,
+): String = when (dialect) {
+    ShellDialect.POSIX ->
+        "if ${test.posix}; then set -- $grouped; else ${test.posixOtherwise}set -- $full; fi; ${invoke("\"\$@\"")}"
+    ShellDialect.POWERSHELL ->
+        "\$imuxMcpArgs = if (${test.powershell}) { & { \$args } $grouped } " +
+            "else { ${test.powershellOtherwise}& { \$args } $full }; ${invoke("@imuxMcpArgs")}"
 }
 
 /**
@@ -368,7 +402,8 @@ internal fun ideaMcpEnvironment(
 
 /**
  * 交给 pi 扩展的 IDEA MCP 地址与引导词（扩展读这些变量登记服务、写系统提示）。
- * [toolListing] 为整组直接给时（本机 pi 太旧或查不出版本）不给直接给名单，扩展照原来整组直接给。
+ * 要分组时给直接给的名单和认分组设置的最低版本（[PiLaunchFormat.commonToolsSince]）：扩展在 pi 里读它自己的版本，
+ * 够新才分组，旧的或读不到照原来整组直接给（pi-imux-idea-mcp.js）。imux 启动前不查 pi 的版本。
  */
 internal fun piMcpEnvironment(
     ideaMcp: IdeaMcpEndpoint?,
@@ -384,6 +419,7 @@ internal fun piMcpEnvironment(
             // 一开始就直接给模型的几个，其余放在 pi 的工具搜索后面（见 pi-imux-idea-mcp.js、[IDEA_DIRECT_TOOLS]）
             toolListing.directIdeaTools?.let { direct ->
                 put("IMUX_IDEA_MCP_DIRECT_TOOLS", com.google.gson.JsonArray().apply { direct.forEach(::add) }.toString())
+                put("IMUX_IDEA_MCP_DIRECT_SINCE", PiLaunchFormat.commonToolsSince)
             }
             guidance?.let { put("IMUX_IDEA_MCP_GUIDANCE", it) }
         }

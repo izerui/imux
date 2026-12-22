@@ -4,7 +4,7 @@ import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.parseProbeOutput
 import com.github.izerui.imux.shell.probeScript
 import com.github.izerui.imux.shell.resolveShell
-import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.shellCommandLine
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.SystemInfo
 import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
@@ -88,7 +88,7 @@ internal class ShellBinaryProbe(
             val dialect = dialectOf(shell)
             val process =
                 ProcessBuilder(
-                    listOf(shell) + shellArgs(dialect) + probeScript(dialect, binaries.toList()),
+                    shellCommandLine(shell, probeScript(dialect, binaries.toList())),
                 ).redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
             process.outputStream.close()

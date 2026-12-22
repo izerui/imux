@@ -191,8 +191,8 @@ class BinaryProbeTest {
             body.contains("probeScript("),
         )
         assertTrue(
-            "参数也必须按方言取，否则 PowerShell 收到 -l -i -c 直接报错",
-            body.contains("shellArgs(dialect)"),
+            "参数也必须按 shell 取（经 shellCommandLine），否则 PowerShell 收到 -l -i -c 直接报错",
+            body.contains("shellCommandLine(shell,"),
         )
         assertTrue(
             "方言必须由 shell 名判定",

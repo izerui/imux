@@ -51,11 +51,9 @@ internal data class IdeaMcpEndpoint(
 /** 命令、环境和引导共用一次启动的结果。读取工具清单只在后台进行。 */
 internal data class IdeaToolPlan(val endpoint: IdeaMcpEndpoint?, val listing: McpToolListing)
 
-/** 在启动准备阶段调用一次。命令、引导和环境变量都不再单独查版本。 */
-internal fun configuredIdeaTools(project: Project, projectPath: String, agentType: AgentType): IdeaToolPlan {
-    CliVersions.refreshForLaunch(agentType)
-    return prepareIdeaTools(agentType, configuredIdeaMcpEndpoint(project, projectPath))
-}
+/** 在启动准备阶段调用一次，命令、引导和环境变量共用它的结果。不查 CLI 版本：要看版本的家在启动时当场判断（见 [withIdeaMcpArguments]）。 */
+internal fun configuredIdeaTools(project: Project, projectPath: String, agentType: AgentType): IdeaToolPlan =
+    prepareIdeaTools(agentType, configuredIdeaMcpEndpoint(project, projectPath))
 
 private val TOOL_NAME = Regex("[A-Za-z0-9_-]+")
 
@@ -64,7 +62,7 @@ internal fun prepareIdeaTools(
     endpoint: IdeaMcpEndpoint?,
     verify: ((IdeaMcpEndpoint) -> IdeaMcpEndpoint?)? = AgentLaunchFormat.forAgent(agentType).verifyToolGroups,
 ): IdeaToolPlan {
-    val listing = effectiveToolListing(agentType)
+    val listing = agentType.mcpToolListing
     if (endpoint == null || listing == McpToolListing.EVERY_TOOL || verify == null) {
         return IdeaToolPlan(endpoint, listing)
     }

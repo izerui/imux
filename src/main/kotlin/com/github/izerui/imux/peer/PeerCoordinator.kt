@@ -149,8 +149,8 @@ internal data class PeerMcpConfig(
     /** 这轮审查挂上的查用法、查调用链工具；开关关着或挂不上时为 null。审查结束必须 [release]。 */
     val codeTools: CodeToolsLease? = null,
     /**
-     * 这轮怎样把 IDEA 工具交给模型：建配置时按本机 CLI 版本定一次（[com.github.izerui.imux.launch.effectiveToolListing]），
-     * [guidance] 与启动命令都用它。不挂工具（测试、关了注入）时按原来整组直接给。
+     * 这轮怎样把 IDEA 工具交给模型：建配置时定一次（[com.github.izerui.imux.launch.configuredIdeaTools]），
+     * [guidance] 与启动命令都用它；要看 CLI 版本的家在启动时当场判断。不挂工具（测试、关了注入）时按原来整组直接给。
      */
     val toolListing: com.github.izerui.imux.model.McpToolListing = com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
 ) {

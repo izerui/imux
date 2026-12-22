@@ -3,7 +3,10 @@ package com.github.izerui.imux.shell
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 class ShellDialectTest {
 
@@ -219,5 +222,64 @@ class ShellDialectTest {
                 "\$p = (Get-Command \$_ -ErrorAction SilentlyContinue | Select-Object -First 1).Source; \$_ + [char]9 + \$p }",
             probeScript(ShellDialect.POWERSHELL, listOf("a'b")),
         )
+    }
+
+    // —— fish ——
+
+    @Test
+    fun `只有 fish 把脚本转交 sh，zsh、bash、Git Bash、PowerShell 的命令行与原来一样`() {
+        assertEquals(listOf("/bin/zsh", "-l", "-i", "-c", "S"), shellCommandLine("/bin/zsh", "S"))
+        assertEquals(listOf("/bin/bash", "-l", "-i", "-c", "S"), shellCommandLine("/bin/bash", "S"))
+        assertEquals(
+            listOf("C:\\Git\\bin\\bash.exe", "-l", "-i", "-c", "S"),
+            shellCommandLine("C:\\Git\\bin\\bash.exe", "S"),
+        )
+        assertEquals(listOf("pwsh") + shellArgs(ShellDialect.POWERSHELL) + "S", shellCommandLine("pwsh", "S"))
+        assertEquals(
+            listOf("/opt/homebrew/bin/fish", "-l", "-i", "-c", FISH_TO_POSIX_SH, "S"),
+            shellCommandLine("/opt/homebrew/bin/fish", "S"),
+        )
+        assertEquals(listOf("FISH.EXE", "-l", "-i", "-c", FISH_TO_POSIX_SH, "S"), shellCommandLine("FISH.EXE", "S"))
+    }
+
+    /**
+     * 用真的 fish 跑：fish 自己读不懂 `if …; then … fi`、`set --`，整段不执行；转交给 sh 后判断、参数列表、
+     * 引号、空格、字面的 `$` 都原样生效。本机没装 fish 时跳过（CI 的 Windows 不装 fish）。
+     * 加 `--no-config` 只为不让测试机上的个人配置往输出里掺东西，转交逻辑与真实启动相同。
+     */
+    @Test
+    fun `fish 用户的命令交给 sh 执行：判断、参数列表、引号和空格都原样生效`() {
+        val fish = listOf("/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish", "/bin/fish")
+            .firstOrNull { File(it).canExecute() }
+        assumeTrue("fish not installed", fish != null)
+        val script = "if [ \"\$(echo 1)\" = 1 ]; then set -- 'a b' \"c'd\" '\$HOME'; else set -- no; fi; printf '<%s>\\n' \"\$@\""
+        val line = shellCommandLine(fish!!, script)
+        val process = ProcessBuilder(listOf(line.first(), "--no-config") + line.drop(1))
+            .redirectErrorStream(true)
+            .redirectInput(ProcessBuilder.Redirect.from(File(if (File("/dev/null").exists()) "/dev/null" else "NUL")))
+            .start()
+        try {
+            assertTrue("fish 启动超时", process.waitFor(15, TimeUnit.SECONDS))
+            val lines = process.inputStream.bufferedReader().use { it.readLines() }
+            assertEquals(listOf("<a b>", "<c'd>", "<\$HOME>"), lines)
+            assertEquals(0, process.exitValue())
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    /** 新的调用点若直接拼 `shell + shellArgs + 脚本`，fish 用户又会整段起不来；只许 [shellCommandLine] 一处用 [shellArgs]。 */
+    @Test
+    fun `经用户 shell 跑命令的地方都走 shellCommandLine`() {
+        val offenders = File("src/main/kotlin").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && it.name != "ShellDialect.kt" }
+            .filter { com.github.izerui.imux.SourceCode(it.path).normalized.contains("shellArgs(") }
+            .map { it.path }
+            .toList()
+        assertEquals(emptyList<String>(), offenders)
+        val code = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/shell/ShellDialect.kt")
+        val dialect = code.compact(code.normalized)
+        assertEquals("ShellDialect.kt 里只有 shellCommandLine 调 shellArgs", 1, Regex("""shellArgs\(""").findAll(dialect).count() - 1)
+        assertTrue("终端标签也走 shellCommandLine", dialect.contains("returnshellCommandLine(shell,body)"))
     }
 }

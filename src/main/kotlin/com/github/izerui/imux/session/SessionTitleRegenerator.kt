@@ -5,7 +5,7 @@ import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.process.runCliProcess
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quoteNativeArgument
-import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.shellCommandLine
 import com.google.gson.JsonObject
 import org.sqlite.SQLiteConfig
 import org.sqlite.SQLiteDataSource
@@ -43,7 +43,7 @@ internal fun titleGenerationCommand(
 ): List<String> {
     val dialect = dialectOf(shell)
     val script = SessionTitleFormat.forAgent(agentType).titleGeneration(dialect, projectPath, prompt)
-    return listOf(shell) + shellArgs(dialect) + script
+    return shellCommandLine(shell, script)
 }
 
 /**

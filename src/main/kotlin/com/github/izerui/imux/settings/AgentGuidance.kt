@@ -110,7 +110,8 @@ private object ZH : GuidanceText {
             when (if (ideaMcp) listing else McpToolListing.EVERY_TOOL) {
                 McpToolListing.EVERY_TOOL -> "工具已在你的列表里，直接调用。"
                 // 两种说法只断言「列表里有的直接调、没有的去哪里找」：CLI 那头退回时（Pi 不认分开的设置就整组给，
-                // Freehand 补不进列表就全用命令）只会比说的多给或改走命令，这句话照样对，不用两头再对一次实际结果
+                // 0.172 以前的 Codex 把常用的也放进工具搜索，Freehand 补不进列表就全用命令）只会比说的多给、改去搜索或改走命令，
+                // 这句话照样对，不用两头再对一次实际结果
                 McpToolListing.COMMON_THEN_SEARCH ->
                     "常用的工具已在你的列表里，直接调用；列表里没有的（`idea` 不常用的工具可能不在列表里），先用工具搜索按名字找出来再调用。"
                 McpToolListing.COMMON_THEN_COMMAND ->

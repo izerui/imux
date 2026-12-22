@@ -12,7 +12,7 @@ import com.github.izerui.imux.process.runCliProcess
 import com.github.izerui.imux.session.AgentHomes
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
-import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.shellCommandLine
 import java.nio.file.Path
 
 internal fun peerCliCommand(
@@ -42,7 +42,7 @@ internal fun peerCliCommand(
                 "Write-Output ${quote(dialect, PEER_OUTPUT_MARKER)}"
         }
     val script = "$marker; $cli"
-    return listOf(shell) + shellArgs(dialect) + script
+    return shellCommandLine(shell, script)
 }
 
 internal data class PeerCliInvocation(

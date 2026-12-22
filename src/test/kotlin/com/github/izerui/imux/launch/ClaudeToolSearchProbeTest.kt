@@ -429,7 +429,7 @@ class ClaudeToolSearchProbeTest {
         val fallback = command.substringAfter("} else { & { \$args }")
         assertTrue(fallback.contains("--mcp-config"))
         assertFalse(fallback.contains("idea_more"))
-        assertTrue(command.contains("claude @imuxClaudeMcp --resume 'abc'"))
+        assertTrue(command.contains("claude @imuxMcpArgs --resume 'abc'"))
     }
 
     @Test

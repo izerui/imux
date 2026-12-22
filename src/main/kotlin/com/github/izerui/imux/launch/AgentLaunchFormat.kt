@@ -22,7 +22,8 @@ internal interface AgentLaunchFormat {
 
     /**
      * MCP 服务与随之的工具引导；调用方已保证至少有一个服务。本家不走启动参数时返回 null。
-     * [toolListing] 是这次实际怎样把 IDEA 工具交给模型（[effectiveToolListing]，已按本机 CLI 版本定好），引导词按同一个值写。
+     * [toolListing] 是这次怎样把 IDEA 工具交给模型（启动准备时定下的 [IdeaToolPlan.listing]），引导词按同一个值写。
+     * 要看版本的家，分组与整组两份参数由 [withIdeaMcpArguments] 分别取（各调一次），启动时当场选一份。
      */
     fun mcpArgument(
         dialect: ShellDialect,
@@ -31,12 +32,6 @@ internal interface AgentLaunchFormat {
         additionalServers: List<TerminalMcpServer>,
         toolListing: McpToolListing,
     ): String?
-
-    /**
-     * 「IDEA 常用工具直接给、其余藏到搜索后面」要这家 CLI 从哪个版本起才认（`主.次.修订`）；更旧、或查不出版本时
-     * 照原来整组直接给（[effectiveToolListing]）。Freehand 由注入脚本自己判断、接不上就退回命令。
-     */
-    val commonToolsSince: String?
 
     /** 需要完整清单才能分组时，只返回后台已验证的配置。 */
     val verifyToolGroups: ((IdeaMcpEndpoint) -> IdeaMcpEndpoint?)? get() = null
@@ -103,7 +98,6 @@ internal data class InteractiveLaunch(
 internal object ClaudeLaunchFormat : AgentLaunchFormat {
     private const val CLI = "claude"
 
-    override val commonToolsSince: String? = null
     override val verifyToolGroups: (IdeaMcpEndpoint) -> IdeaMcpEndpoint? = { endpoint ->
         service<ClaudeToolSearchService>().probe.prepared(endpoint)
     }
@@ -167,9 +161,6 @@ internal object ClaudeLaunchFormat : AgentLaunchFormat {
 internal object CodexLaunchFormat : AgentLaunchFormat {
     private const val CLI = "codex"
 
-    /** `omit_tools_from` 实测从 0.172 起认（更旧的把外接工具一律放进工具搜索，常用的也会被藏起来）。 */
-    override val commonToolsSince: String = "0.172.0"
-
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String =
         cliWithSupportedOptions(
             dialect, CLI,
@@ -194,7 +185,10 @@ internal object CodexLaunchFormat : AgentLaunchFormat {
             // 不认这一项的旧版 Codex 读配置时忽略未知字段，不会报错。imux 自带的几组整组提前。
             // IDEA MCP 全部 58 个约 2 万 token，只提前常用的 [IDEA_DIRECT_TOOLS]（[AgentType.mcpToolListing]）：Codex 只能按服务
             // 设提前与否，所以同一个服务登记两份——`idea` 只开放这几个并提前，`idea_more` 开放其余的、留在工具搜索后面。
-            // 本机 Codex 太旧或查不出版本时（[toolListing] 为整组直接给），照原来只登记一份、整组提前。
+            // 不看 Codex 版本、新旧都这样分：`omit_tools_from` 0.172 起才认，更旧的忽略它（不报错），把外接工具一律放进工具搜索——
+            // 这时整组只登记一份也一样全在搜索后面，分不分组没有差别；`enabled_tools` / `disabled_tools` 旧版也认（实测 0.150、0.171）。
+            // 所以不必在启动时跑 `codex --version` 来挑，启动路径上少一个会卡住的外部命令。
+            // [toolListing] 为整组直接给时（关了分组、测试）照原来只登记一份、整组提前。
             val deferred = tomlStringArray(listOf("deferred"))
             val direct = toolListing.directIdeaTools?.let(::tomlStringArray)
             val arguments = buildList {
@@ -254,8 +248,13 @@ internal object CodexLaunchFormat : AgentLaunchFormat {
 internal object PiLaunchFormat : AgentLaunchFormat {
     private const val CLI = "pi"
 
-    /** 注册服务时逐个工具设置（`toolExposure`）在它的更新记录里最早见于 1.0.1；更旧的可能不认，常用的也会被藏到搜索后面。 */
-    override val commonToolsSince: String = "1.0.1"
+    /**
+     * 「IDEA 常用工具直接给、其余藏到搜索后面」从哪个版本起才分：注册服务时逐个工具设置（`toolExposure`）在它的更新记录里
+     * 最早见于 1.0.1，更旧的可能不认、把整组都藏到搜索后面（常用的也找不到），所以更旧或读不到版本时照原来整组直接给。
+     * imux 不查 pi 的版本：把它交给扩展（[piMcpEnvironment]），扩展在 pi 里读自己的版本再定。
+     * 只有 pi 要看版本：Codex 新旧都分组（见 [CodexLaunchFormat.mcpArgument]），Claude 靠后台验证，Freehand 由注入脚本自己判断。
+     */
+    const val commonToolsSince: String = "1.0.1"
 
     override fun interactiveCli(dialect: ShellDialect, injecting: Boolean): String =
         cliWithSupportedOptions(dialect, CLI, listOf(listOf("--tui-mode", "regular")))
@@ -316,9 +315,6 @@ internal object PiLaunchFormat : AgentLaunchFormat {
  */
 internal object FreehandLaunchFormat : AgentLaunchFormat {
     private const val CLI = "freehand"
-
-    /** 注入脚本自己判断接不接得上（接不上就不列、照旧用命令调），不靠版本。 */
-    override val commonToolsSince: String? = null
 
     /** 子命令名：第一句话正好是它们时会被当成子命令，前面补一个空格（freehand 的 `cli.first_message` 规则）。 */
     private val SUBCOMMANDS = setOf(

@@ -7,6 +7,8 @@ import java.nio.file.Path
 
 /** 打包时放进插件目录的上报脚本，见 build.gradle.kts 的 prepareSandbox 配置。 */
 private const val SCRIPT_RELATIVE_PATH = "scripts/pi-imux-reporter.js"
+// 必须是 .js：pi 只对 .js 扩展把 `import "@earendil-works/pi-coding-agent"` 指到它自己（.mjs 走 Node 原生加载、找不到包），
+// 扩展靠这个读 pi 的版本决定分不分组；改成 .mjs 不报错，只会悄悄一律整组直接给（PiIdeaMcpBehaviorTest 钉住）。
 private const val IDEA_MCP_SCRIPT_RELATIVE_PATH = "scripts/pi-imux-idea-mcp.js"
 private const val PLUGIN_MCP_SCRIPT_RELATIVE_PATH = "scripts/pi-imux-mcp.js"
 private const val SESSION_GUIDANCE_SCRIPT_RELATIVE_PATH = "scripts/pi-imux-session-guidance.js"

@@ -28,7 +28,7 @@ imux 解决这个问题：
 - **JetBrains IDE 2026.2 或更新版本**（最低 Platform build 262，不设上限；后续版本如有 API 不兼容将通过新版修复）
 - **`claude` / `codex` / `pi` 至少装好一个**，且在你的终端里直接敲命令能跑通
 
-imux 不负责安装这些 CLI，也不管它们的登录和配置。macOS / Linux 使用你的登录 shell（`$SHELL`，取不到则用 `/bin/zsh`）启动，并加载交互配置以保留 PATH、alias 和环境变量。
+imux 不负责安装这些 CLI，也不管它们的登录和配置。macOS / Linux 使用你的登录 shell（`$SHELL`，取不到则用 `/bin/zsh`）启动，并加载交互配置以保留 PATH、alias 和环境变量。登录 shell 是 fish 时，fish 只负责加载你的配置（PATH、环境变量），启动命令交给系统的 `/bin/sh` 执行，因为 fish 不认 imux 启动命令里的 sh 写法；因此只在 fish 里定义的 alias 和函数不会生效，CLI 按 PATH 中的程序启动。
 
 Windows 默认使用 PowerShell，并读取 IDE 的 Settings → Tools → Terminal → Shell path：配置了 PowerShell 或 Git Bash 等受支持的 shell 时沿用其可执行文件，未配置或配置为 cmd、WSL 等不支持的 shell 时回退到 `powershell.exe`。PowerShell 使用系统 PATH，不加载个人 profile，因此只定义在 profile 中的函数、别名不会生效。建议 Windows 使用 PowerShell；手动选择 Git Bash / MSYS2 时，Claude、Codex 切换会话后的自动跟随有限制，见文末说明。
 
@@ -95,7 +95,7 @@ imux 在后台读取各工程的工具清单。每个工程首次使用或重启
 
 验证使用临时配置，不发送对话消息。检测期间程序发生变化会丢弃这次结果。最多保存 64 份成功指纹，重启 IDE 后仍可复用。实际会话中的模型、网关和用户设置仍可能影响工具搜索。
 
-Codex 0.172 和 Pi 1.0.1 起启用分组。imux 在后台检查版本，10 分钟内不重查。版本过旧或查不到、Pi 扩展注册分组失败时，退回单服务整组加载。
+Codex 不看版本，新旧都分组：0.172 起常用工具直接给模型、其余用到再找；更旧的 Codex 不认「直接给」这项设置，会把 IDEA 工具都放进工具搜索，和整组只登记一份时一样，分组不会更差。Pi 1.0.1 起分组，版本由 imux 的扩展在 Pi 里读它自己的版本再决定，太旧或读不到时退回整组直接给；Pi 扩展注册分组失败时也退回整组直接给。imux 启动前和启动时都不查 CLI 版本，打开标签不用等。
 
 **Claude Code 自定义权限**。按服务名配置的规则不会自动覆盖另一个名字。若你给 `mcp__idea__…` 设置过允许、询问、拒绝规则或钩子，请同时检查 `mcp__idea_more__…`。会话信息仍合并显示在 IDEA 名下。
 

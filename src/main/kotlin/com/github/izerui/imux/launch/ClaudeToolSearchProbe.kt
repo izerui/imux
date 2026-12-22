@@ -8,10 +8,12 @@ import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.parseProbeOutput
 import com.github.izerui.imux.shell.probeScript
 import com.github.izerui.imux.shell.quote
-import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.resolveShell
+import com.github.izerui.imux.shell.shellCommandLine
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.util.SystemInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.TimeUnit
+import org.jetbrains.plugins.terminal.settings.TerminalLocalOptions
 
 private const val CACHE_LIMIT = 64
 private val RETRY_DELAY = TimeUnit.MINUTES.toNanos(1)
@@ -37,6 +40,13 @@ internal data class ClaudeProbeEnvironment(val shell: String, val projectPath: S
 internal class ClaudeToolSearchService(scope: CoroutineScope) {
     val probe = ClaudeToolSearchProbe(scope)
 }
+
+/** 与终端标签同一个 shell（登录 shell，PATH 与标签里一致），后台验证 Claude 分组时用它起进程。 */
+internal fun cliProbeShell(): String = resolveShell(
+    System.getenv("SHELL"),
+    isWindows = SystemInfo.isWindows,
+    configuredShell = TerminalLocalOptions.getInstance().shellPath,
+)
 
 /**
  * --help 只能说明认识 --disallowedTools。让 CLI 用实际启动参数报告工具加载状态，
@@ -219,22 +229,19 @@ internal class ClaudeExecutable private constructor(
         return prefix + quote(dialect, path.toString()) + flags
     }
 
-    // 实际启动的 shell 负责核对解析结果。变化时只发出失效信号，不在磁盘上记录别名或路径。
-    fun selectArguments(dialect: ShellDialect, grouped: String, full: String, invoke: (String) -> String): String {
+    /**
+     * 分组用不用得上，由实际启动的 shell 当场核对：`claude` 解析到的还是验证过的那个程序才分组（见 [chooseIdeaArguments]）。
+     * 变了时只发出失效信号，不在磁盘上记录别名或路径。
+     */
+    fun groupingTest(dialect: ShellDialect): ShellTest {
         val expected = quote(dialect, command)
         val changed = signal?.let { quote(dialect, it.toString()) }
-        return when (dialect) {
-            ShellDialect.POSIX -> {
-                val notify = changed?.let { "(: >> $it) 2>/dev/null || :; " }.orEmpty()
-                "if [ \"\$(command -v 'claude' 2>/dev/null)\" = $expected ]; then set -- $grouped; " +
-                    "else ${notify}set -- $full; fi; ${invoke("\"\$@\"")}"
-            }
-            ShellDialect.POWERSHELL -> {
-                val notify = changed?.let { "try { [IO.File]::AppendAllText($it, '') } catch {}; " }.orEmpty()
-                "\$imuxClaudeMcp = if ((Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source -eq $expected) " +
-                    "{ & { \$args } $grouped } else { $notify& { \$args } $full }; ${invoke("@imuxClaudeMcp")}"
-            }
-        }
+        return ShellTest(
+            posix = "[ \"\$(command -v 'claude' 2>/dev/null)\" = $expected ]",
+            powershell = "(Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source -eq $expected",
+            posixOtherwise = changed?.let { "(: >> $it) 2>/dev/null || :; " }.orEmpty(),
+            powershellOtherwise = changed?.let { "try { [IO.File]::AppendAllText($it, '') } catch {}; " }.orEmpty(),
+        )
     }
 
     fun snapshot(): String? = runCatching {
@@ -284,7 +291,7 @@ private fun queryClaudeTools(environment: ClaudeProbeEnvironment, endpoint: Idea
             "$locate; $changeDirectory $cli -p --verbose --no-session-persistence --strict-mcp-config " +
                 "--input-format stream-json --output-format stream-json $mcp"
         }
-        val builder = ProcessBuilder(listOf(shell) + shellArgs(dialect) + command).directory(Path.of(projectPath).toFile())
+        val builder = ProcessBuilder(shellCommandLine(shell, command)).directory(Path.of(projectPath).toFile())
         builder.environment().apply {
             put("CLAUDE_CONFIG_DIR", temp.absolutePath)
             put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")

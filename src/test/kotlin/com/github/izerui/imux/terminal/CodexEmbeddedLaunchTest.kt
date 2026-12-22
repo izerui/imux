@@ -1,11 +1,13 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.launch.IdeaMcpEndpoint
 import com.github.izerui.imux.launch.TerminalMcpServer
 import com.github.izerui.imux.launch.launchCommand
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
+import com.github.izerui.imux.shell.shellCommandLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -24,7 +26,10 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
             val shells = if (System.getProperty("os.name").startsWith("Windows")) {
                 listOf("powershell.exe", System.getenv("IMUX_TEST_PWSH") ?: "pwsh.exe")
             } else {
-                listOf("/bin/sh", "/bin/bash", "/bin/zsh", System.getenv("IMUX_TEST_PWSH") ?: "pwsh")
+                // fish 不是 POSIX shell：启动命令经它转交 /bin/sh（[shellCommandLine]），在这里真跑一遍。
+                val fish = listOf("/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish")
+                    .firstOrNull { java.io.File(it).canExecute() } ?: "/usr/bin/fish"
+                listOf("/bin/sh", "/bin/bash", "/bin/zsh", fish, System.getenv("IMUX_TEST_PWSH") ?: "pwsh")
             }
             return shells.distinct().flatMap { shell ->
                 listOf(null, "saved-session").map { arrayOf(shell, it) }
@@ -80,6 +85,15 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
         )
     }
 
+    /** 新旧 Codex 都分两份、启动时不查版本（理由见 CodexLaunchFormat.mcpArgument）；这里在各个 shell 里真跑一遍，看 codex 实际收到什么。 */
+    @Test
+    fun `挂上 IDEA 工具时分两份：常用工具一份、其余一份，输入照常带上`() {
+        val lines = received("", guidance = null, idea = true)
+        assertTrue("常用那份：$lines", lines.any { it.startsWith("mcp_servers.idea.enabled_tools=") })
+        assertTrue("其余那份：$lines", lines.any { it.startsWith("mcp_servers.idea_more.disabled_tools=") })
+        assertEquals(input(), lines.takeLast(input().size))
+    }
+
     private fun input(): List<String> =
         (resumeId?.let { listOf("resume", it) } ?: emptyList()) + listOf("--", "say hi")
 
@@ -89,10 +103,15 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
         help: String?,
         guidance: String? = "Explain plainly",
         servers: List<TerminalMcpServer> = emptyList(),
+        idea: Boolean = false,
     ): List<String> {
         val dialect = dialectOf(shell)
         val powershell = dialect == ShellDialect.POWERSHELL
-        val args = if (powershell) listOf(shell, "-NoProfile", "-Command") else listOf(shell, "-c")
+        // 与生产一致经 [shellCommandLine] 拼（fish 会多出转交 sh 那一段），只去掉 `-l -i`：测试机的个人配置不该掺进输出，
+        // 无终端时 zsh 的交互模式还可能卡住；fish 另加 `--no-config` 不读个人配置。
+        val args = shellCommandLine(shell, "").dropLast(1).filter { it != "-l" && it != "-i" }.let { line ->
+            if (shell.endsWith("fish")) listOf(line.first(), "--no-config") + line.drop(1) else line
+        }
         val available = runCatching {
             ProcessBuilder(args + "exit 0").start().let { process ->
                 try {
@@ -129,8 +148,11 @@ class CodexEmbeddedLaunchTest(private val shell: String, private val resumeId: S
                 "codex() { if [ \"\$1\" = --help ]; then $helpOutput; else printf '%s\\n' \"\$@\"; fi; }"
             }
             val command = launchCommand(
-                shell, AgentType.CODEX, com.github.izerui.imux.model.McpToolListing.EVERY_TOOL, resumeId, sessionGuidance = guidance,
-                additionalMcpServers = servers, initialPrompt = "say hi",
+                shell, AgentType.CODEX,
+                if (idea) com.github.izerui.imux.model.McpToolListing.COMMON_THEN_SEARCH
+                else com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
+                resumeId, ideaMcp = if (idea) IdeaMcpEndpoint(64342, "/workspace") else null,
+                sessionGuidance = guidance, additionalMcpServers = servers, initialPrompt = "say hi",
             ).last()
             val process = ProcessBuilder(args + "$fake\n$command").redirectErrorStream(true).start()
             try {

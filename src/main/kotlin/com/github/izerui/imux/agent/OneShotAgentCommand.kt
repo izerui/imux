@@ -13,7 +13,7 @@ import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.quote
-import com.github.izerui.imux.shell.shellArgs
+import com.github.izerui.imux.shell.shellCommandLine
 import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
@@ -27,7 +27,7 @@ internal data class AgentMcpConfig(
     val piExtensionScript: Path?,
     val codeTools: CodeToolsLease? = null,
     /**
-     * 这次怎样把 IDEA 工具交给模型：建配置时按本机 CLI 版本定一次（[configuredIdeaTools]），[guidance] 与启动命令都用它。
+     * 这次怎样把 IDEA 工具交给模型：建配置时定一次（[configuredIdeaTools]），[guidance] 与启动命令都用它；要看 CLI 版本的家在启动时当场判断。
      * 不挂工具（[NONE]、测试）时按原来整组直接给。
      */
     val toolListing: com.github.izerui.imux.model.McpToolListing = com.github.izerui.imux.model.McpToolListing.EVERY_TOOL,
@@ -119,7 +119,7 @@ private fun shellInvocation(shell: String, cli: String, environment: Map<String,
             ShellDialect.POSIX -> "printf '%s\\n' ${quote(dialect, AGENT_OUTPUT_MARKER)}"
             ShellDialect.POWERSHELL -> "Write-Output ${quote(dialect, AGENT_OUTPUT_MARKER)}"
         }
-    return OneShotAgentInvocation(command = listOf(shell) + shellArgs(dialect) + "$marker; $cli", environment = environment)
+    return OneShotAgentInvocation(command = shellCommandLine(shell, "$marker; $cli"), environment = environment)
 }
 
 internal const val AGENT_OUTPUT_MARKER = "__IMUX_AGENT_OUTPUT_BEGIN__"

@@ -85,6 +85,28 @@ internal fun shellArgs(dialect: ShellDialect): List<String> =
     }
 
 /**
+ * 经用户的 [shell] 执行 [script] 的完整命令行：shell + [shellArgs] + 脚本。凡是经用户 shell 跑命令的地方都走这里。
+ *
+ * **fish 不是 POSIX shell，但它的环境只有它自己读得出来。** 方言只分 POSIX 与 PowerShell，fish 按 POSIX 拼脚本；
+ * 而 fish 不认 `if …; then … fi`、`a=$(…)`、`set -- …` 这些写法，整段脚本解析失败、一条都不执行（实测 fish 4.6）。
+ * 所以 fish 只负责登录（`-l -i` 读用户配置，PATH 与 IDE 从 Dock 启动时不同，理由见 [shellArgs]），
+ * 再把脚本原样交给 `/bin/sh` 执行：脚本作为 fish 的第一个位置参数（`$argv[1]`）传入，不经 fish 解析，引号与空格原样保留。
+ * `exec` 让 sh 顶替 fish 进程，进程号不变，按进程找 CLI 的逻辑不受影响。
+ * 代价：用户在 fish 里给 CLI 起的别名或函数 sh 看不到，按 PATH 里的程序执行。
+ * 其它 shell 与改动前逐字节相同。
+ */
+internal fun shellCommandLine(shell: String, script: String): List<String> {
+    val forward = if (isFish(shell)) listOf(FISH_TO_POSIX_SH) else emptyList()
+    return listOf(shell) + shellArgs(dialectOf(shell)) + forward + script
+}
+
+/** fish 把第一个位置参数（imux 的脚本）原样交给 `/bin/sh`，见 [shellCommandLine]。 */
+internal const val FISH_TO_POSIX_SH = "exec /bin/sh -c \"\$argv[1]\""
+
+private fun isFish(shellPath: String): Boolean =
+    shellPath.substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe") == "fish"
+
+/**
  * 交给 IDE 终端标签（`shellCommand`）的完整命令行：shell + [shellArgs] + [script]。
  *
  * **PowerShell 的脚本末尾必须带一个 ` #`，否则 Windows 上每个会话都起不来。**
@@ -110,7 +132,7 @@ internal fun terminalShellCommand(
             ShellDialect.POSIX -> script
             ShellDialect.POWERSHELL -> "$script $POWERSHELL_TRAILING_ARGUMENTS_GUARD"
         }
-    return listOf(shell) + shellArgs(dialect) + body
+    return shellCommandLine(shell, body)
 }
 
 /** 见 [terminalShellCommand]：吞掉 IDE 终端追加在 `-Command` 脚本之后的参数。 */
