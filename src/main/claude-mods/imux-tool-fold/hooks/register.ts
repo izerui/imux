@@ -16,7 +16,7 @@
 // 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX：测试把它原样拷成 .mjs，
 // 在 Node 里用假的 `$` 把每个钩子跑一遍（ToolFoldHooksTest）。Claude Code 要求钩子和用到 `$` 的函数都写在这个入口文件的顶层，
 // 所以状态也放在文件顶层；测试每次加载一份新拷贝，互不影响。
-import { createRunLayout, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
+import { createRunLayout, DETAIL_SEPARATOR, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
 
 /** 这个 Claude Code 能不能折叠：第一次问时查版本，之后用记下的结果。查不到（接口没有、出错）按不能，照原样画。 */
 let engine = null;
@@ -162,15 +162,22 @@ const BULLET = "⏺ ";
 const MIDDLE = "├ ";
 const LAST = "└ ";
 const COLORS = { ok: "success", failed: "error", interrupted: "warning", background: "suggestion" };
+/**
+ * 整行文字的颜色：主题里最淡的那级灰（`subtle`），比 Claude 的回复和它自己的次要文字（`dimColor`）都弱一档，
+ * 工具调用退到背景里，不和回复抢眼。用主题的名字而不写死颜色：Claude Code 按用户选的明暗主题各给一种
+ * （暗色主题是偏暗的灰，亮色主题是偏浅的灰），切换主题跟着变。
+ */
+const ROW_COLOR = "subtle";
 
 /**
  * 那一行，三段：开头的圆点或连线、做了什么、行尾的状态。命令太长时只截命令，行尾的状态总留着。
- * 圆点和行尾记号彩色（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），连线灰色，做成的命令文字变灰，行尾用时灰色、失败的退出码红色。
+ * 文字（连线、做了什么、跟在后面的命令开头、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
+ * 圆点和行尾记号（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），以及失败的退出码红色。
  * [lead] 为空时画圆点（一串的第一行），否则画这段连线。
  */
 function oneLine(Box, Text, line, lead) {
   const pending = line.state === "pending";
-  const bullet = lead ? h(Text, { dimColor: true }, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
+  const bullet = lead ? h(Text, { color: ROW_COLOR }, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
   const tail =
     line.mark || line.status
       ? h(
@@ -178,14 +185,23 @@ function oneLine(Box, Text, line, lead) {
           {},
           "  ",
           line.mark ? h(Text, { color: COLORS[line.state], dimColor: pending }, line.mark + (line.status ? " " : "")) : "",
-          line.status ? h(Text, { dimColor: line.state !== "failed", color: line.state === "failed" ? "error" : undefined }, line.status) : "",
+          line.status ? h(Text, { color: line.state === "failed" ? "error" : ROW_COLOR }, line.status) : "",
         )
       : null;
   return h(
     Box,
     { flexDirection: "row", marginTop: lead ? 0 : 1 },
     h(Box, { flexShrink: 0 }, bullet),
-    h(Box, { flexShrink: 1 }, h(Text, { dimColor: line.state === "ok", wrap: "truncate-end" }, line.label)),
+    h(
+      Box,
+      { flexShrink: 1 },
+      h(
+        Text,
+        { color: ROW_COLOR, wrap: "truncate-end" },
+        line.label,
+        line.detail ? DETAIL_SEPARATOR + line.detail : "",
+      ),
+    ),
     tail ? h(Box, { flexShrink: 0 }, tail) : null,
   );
 }

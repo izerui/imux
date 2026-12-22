@@ -1,8 +1,11 @@
 // imux 工具折叠 mod 的纯函数：不碰 `$`，在 Node 里也能直接测试（ToolFoldBehaviorTest）。
 // 一次工具调用从开始到做完都只占一行：做了什么、成功与否、用了多久；输出、出错原因按 ctrl+o 看。
 
-/** 命令、参数在一行里最多显示多少字符；终端更窄时由 Text 自己截断。 */
-const MAX_LABEL_CHARS = 160;
+/**
+ * 「做了什么」那段最多显示多少字符，超出截断加「…」；终端更窄时由 Text 再截。
+ * 不铺满整个终端：一串调用读起来是一列短行，用时、✓ ✗ 离得近。
+ */
+const MAX_LABEL_CHARS = 80;
 const MAX_ARG_CHARS = 40;
 
 /**
@@ -142,7 +145,9 @@ export const LINE_BREAK = " ⏎ ";
 /**
  * 这一行写的「做了什么」。
  * - 写文件、改文件：工具名加路径（工程目录里的写相对路径）；
- * - 终端命令：整条命令排成一行，多行之间用 [LINE_BREAK] 隔开、每行首尾空白去掉，太长截断（终端更窄时 Text 再截）；
+ * - 终端命令：写 Claude 给这条命令写的用途说明（`description`，如「Run full test suite」），一眼看懂；命令开头另由 [detailOf]
+ *   跟在后面（灰色），实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]），太长截断。
+ *   Claude 先写命令、再写说明，说明写出来之前的那一瞬先显示命令；
  * - MCP 工具：`服务 · 工具` 加前两个参数（`mcp__idea__search_symbol` → `idea · search_symbol q="Foo"`）。
  */
 export function labelOf(tool, input, cwd) {
@@ -152,12 +157,10 @@ export function labelOf(tool, input, cwd) {
     return path ? `${tool} ${shownPath(path, cwd)}` : String(tool);
   }
   if (SHELL_TOOLS.has(tool)) {
-    const lines = String(args.command ?? "")
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "");
-    return lines.length > 0 ? clip(lines.join(LINE_BREAK), MAX_LABEL_CHARS) : String(tool);
+    const command = commandText(args, cwd);
+    const purpose = purposeOf(args);
+    if (purpose !== "" && command !== "") return clip(purpose, MAX_LABEL_CHARS - MIN_DETAIL_CHARS - DETAIL_SEPARATOR.length);
+    return command !== "" ? clip(command, MAX_LABEL_CHARS) : String(tool);
   }
   const parts = String(tool).split("__");
   const name = parts.length >= 3 ? `${parts[1]} · ${parts.slice(2).join("__")}` : String(tool);
@@ -166,6 +169,64 @@ export function labelOf(tool, input, cwd) {
     .map(([key, value]) => `${key}=${shortValue(value)}`)
     .join(" ");
   return clip(shown ? `${name} ${shown}` : name, MAX_LABEL_CHARS);
+}
+
+/** 命令开头和说明之间的记号。 */
+export const DETAIL_SEPARATOR = " · ";
+/** 有说明时命令开头至少留多少字符：说明再长也要看得到命令是哪一条（`rm -rf`、`git push --force` 藏不住）。 */
+const MIN_DETAIL_CHARS = 20;
+
+/** Claude 给终端命令写的用途说明，空白归成一个空格；没写为空串。 */
+function purposeOf(args) {
+  return typeof args.description === "string" ? args.description.replace(/\s+/g, " ").trim() : "";
+}
+
+/**
+ * 开头那段「先进目录」：`cd 目录 && `、`cd 目录; ` 或单独一行的 `cd 目录`（目录可带引号）。后面没有别的命令时不算。
+ * 匹配到时 [1]/[2]/[3] 是目录（双引号、单引号、不带引号），[0] 是连分隔符在内的整段。
+ */
+const LEADING_CD = /^cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;|\n)\s*(?=\S)/;
+
+/**
+ * 去掉命令开头进工程目录的那一步：Claude 常在每条命令前写 `cd /工程/绝对路径 && `，它占掉大半行、却什么也没说。
+ * - 进的是工程目录本身：这一步整段去掉；
+ * - 进的是工程里的子目录：换成相对路径（`cd docs && …`），在哪个目录跑仍看得见；
+ * - 进的是工程外的目录、或不知道工程目录：照原样，不藏命令实际在哪里跑。
+ */
+function withoutProjectCd(command, cwd) {
+  const root = String(cwd ?? "").replace(/[\\/]+$/, "");
+  const found = LEADING_CD.exec(command);
+  if (root === "" || !found) return command;
+  const dir = (found[1] ?? found[2] ?? found[3]).replace(/[\\/]+$/, "");
+  const rest = command.slice(found[0].length);
+  if (dir === root) return rest;
+  const shown = shownPath(dir, root);
+  return shown === dir ? command : `cd ${shown} && ${rest}`;
+}
+
+/**
+ * 终端命令排成一行：开头进工程目录那一步去掉（见 [withoutProjectCd]），多行之间用 [LINE_BREAK] 隔开、每行首尾空白去掉；
+ * 没有命令为空串。
+ */
+function commandText(args, cwd) {
+  return withoutProjectCd(String(args.command ?? "").replace(/\r\n/g, "\n").trim(), cwd)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(LINE_BREAK);
+}
+
+/**
+ * 跟在「做了什么」后面的灰色补充：终端命令有用途说明时，是命令的开头（说明 + [DETAIL_SEPARATOR] + 命令合起来不超过一行的上限，
+ * 命令至少留 [MIN_DETAIL_CHARS] 个字符）。其余情况没有补充，为空串。
+ */
+export function detailOf(tool, input, cwd = "") {
+  if (!SHELL_TOOLS.has(tool)) return "";
+  const args = input !== null && typeof input === "object" ? input : {};
+  const command = commandText(args, cwd);
+  if (command === "" || purposeOf(args) === "") return "";
+  const label = labelOf(tool, args, cwd);
+  return clip(command, Math.max(MIN_DETAIL_CHARS, MAX_LABEL_CHARS - label.length - DETAIL_SEPARATOR.length));
 }
 
 /**
@@ -235,26 +296,28 @@ function backgroundOf(output) {
 /**
  * 一次调用画成的那一行：
  * - `state`：`pending` / `ok` / `failed` / `interrupted` / `background`；
- * - `label`：做了什么；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
+ * - `label`：做了什么；`detail`：跟在后面灰色的补充（终端命令有说明时是命令开头，见 [detailOf]），没有时不带这一项；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
  *   `status`：记号后面的字（用时、改了几行、退出码、已中断、转到后台）；
  *   失败有退出码时只写退出码（✗ 已经说了失败），没有退出码（MCP 工具出错）时写「失败」。
  */
 export function summarize(props, durationMs, texts = DEFAULT_TEXTS, cwd = "") {
   const { tool, input, isErrored, isInterrupted, output } = props;
   const label = callLabel(tool, input, cwd);
-  if (isInterrupted) return { state: "interrupted", label, mark: "", status: texts.interrupted };
-  if (!isFinished(props)) return { state: "pending", label, mark: PENDING, status: "" };
+  const detail = detailOf(tool, input, cwd) || undefined;
+  const line = (rest) => ({ state: rest.state, label, detail, mark: rest.mark, status: rest.status });
+  if (isInterrupted) return line({ state: "interrupted", mark: "", status: texts.interrupted });
+  if (!isFinished(props)) return line({ state: "pending", mark: PENDING, status: "" });
   const took = formatDuration(durationMs);
   // 写文件、改文件行尾写改了几行（用时对它没意义）；其余写用时。
   // 终端命令转到后台（模型要求、按了 Ctrl+B，或跑到超时自动转过去）：其实还没跑完，不打 ✓，也不写用时（那只是转过去之前的几秒）。
   const moved = backgroundOf(output);
-  if (moved) return { state: "background", label, mark: "↗", status: moved === "timedOut" ? texts.timedOut : texts.background };
+  if (moved) return line({ state: "background", mark: "↗", status: moved === "timedOut" ? texts.timedOut : texts.background });
   // 写文件、改文件说不出改了几行时（覆盖后内容没变等）退回写用时。
-  if (!isErrored) return { state: "ok", label, mark: "✓", status: (FILE_TOOLS.has(tool) && changeOf(tool, input, output)) || took };
+  if (!isErrored) return line({ state: "ok", mark: "✓", status: (FILE_TOOLS.has(tool) && changeOf(tool, input, output)) || took });
   const first = typeof output === "string" ? output.split("\n", 1)[0] : "";
   const exit = /^Error: Exit code (\d+)\s*$/.exec(first);
   const status = [exit ? fill(texts.exitCode, exit[1]) : texts.failed, took].filter(Boolean).join(" · ");
-  return { state: "failed", label, mark: "✗", status };
+  return line({ state: "failed", mark: "✗", status });
 }
 
 /**

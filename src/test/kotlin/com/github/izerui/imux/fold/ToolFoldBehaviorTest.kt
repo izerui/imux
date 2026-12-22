@@ -37,6 +37,63 @@ class ToolFoldBehaviorTest {
         assertEquals("\"python3 -c \\\" ⏎ import json ⏎ print(1)\\\"\"", run("""report(labelOf("Bash", { command: "python3 -c \"\n    import json\n\n    print(1)\"" }))"""))
     }
 
+    /**
+     * 终端命令那一行写用途说明，命令开头灰色跟在后面（实际跑了什么照样看得见）；没写说明（可选参数，偶尔缺）或只有空白时写命令本身，
+     * 后面不再跟一遍。说明和命令合起来不超过 80 个字符，说明再长命令也至少留 20 个字符。
+     */
+    @Test
+    fun `终端命令有说明时写说明加命令开头，没有说明或说明为空白时只写截断后的命令，Bash 和 PowerShell 各一组`() {
+        val long = "x".repeat(200)
+        for (tool in listOf("Bash", "PowerShell")) {
+            val line = { input: String -> run("""const l = summarize({ tool: "$tool", input: $input, output: {} }, 10); report([l.label, l.detail ?? null])""") }
+            assertEquals(tool, "[\"Run full test suite\",\"./gradlew test -q 2>&1 | tail -15\"]", line("""{ command: "./gradlew test -q 2>&1 | tail -15", description: "  Run full\n test suite " }"""))
+            assertEquals(tool, "[\"./gradlew test\",null]", line("""{ command: "./gradlew test" }"""))
+            assertEquals(tool, "[\"./gradlew test\",null]", line("""{ command: "./gradlew test", description: "   " }"""))
+            assertEquals(tool, "[\"" + "x".repeat(79) + "…\",null]", line("""{ command: "$long" }"""))
+            // 说明很长：说明截到 57（80 − 命令至少的 20 − 分隔的 3），命令留 20
+            assertEquals(tool, "[\"" + "x".repeat(56) + "…\",\"" + "y".repeat(19) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "$long" }"""))
+            // 说明短：命令补满到合起来 80
+            assertEquals(tool, "[\"List\",\"" + "y".repeat(72) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "List" }"""))
+        }
+    }
+
+    /**
+     * Claude 常在命令前写 `cd /工程绝对路径 && `，占掉大半行却什么也没说：进工程目录本身的这一步去掉，进子目录的换成相对路径；
+     * 进工程外的目录照原样（不藏命令实际在哪跑）。有说明时去在灰色的命令开头里，没说明时去在这一行本身。
+     */
+    @Test
+    fun `命令开头进工程目录的 cd 去掉，进子目录写相对路径，进工程外照原样，有说明和没说明各一组`() {
+        val shown = { cwd: String, command: String ->
+            run(
+                """
+                const input = { command: ${jsString(command)} };
+                const plain = summarize({ tool: "Bash", input, output: {} }, 10, undefined, ${jsString(cwd)});
+                const noted = summarize({ tool: "Bash", input: { ...input, description: "Do it" }, output: {} }, 10, undefined, ${jsString(cwd)});
+                report([plain.label, noted.detail]);
+                """,
+            )
+        }
+        val both = { text: String -> "[" + jsString(text) + "," + jsString(text) + "]" }
+        assertEquals("&& 连着", both("git status"), shown("/work/app", "cd /work/app && git status"))
+        assertEquals("; 连着", both("git status"), shown("/work/app", "cd /work/app; git status"))
+        assertEquals("单独一行", both("git status"), shown("/work/app", "cd /work/app\ngit status"))
+        assertEquals("带引号和末尾斜杠", both("ls"), shown("/work/my app", "cd \"/work/my app/\" && ls"))
+        assertEquals("工程目录末尾带斜杠", both("ls"), shown("/work/app/", "cd /work/app && ls"))
+        assertEquals("子目录", both("cd docs/api && ls"), shown("/work/app", "cd /work/app/docs/api && ls"))
+        assertEquals("工程外", both("cd /tmp && rm -rf x"), shown("/work/app", "cd /tmp && rm -rf x"))
+        assertEquals("同名开头的工程外目录", both("cd /work/app-old && ls"), shown("/work/app", "cd /work/app-old && ls"))
+        assertEquals("只有 cd 没有后文", both("cd /work/app"), shown("/work/app", "cd /work/app"))
+        assertEquals("不知道工程目录", both("cd /work/app && ls"), shown("", "cd /work/app && ls"))
+        assertEquals("Windows 路径", both("git status"), shown("C:\\work\\app", "cd C:\\work\\app; git status"))
+        assertEquals("cd 不在开头", both("ls && cd /work/app && ls"), shown("/work/app", "ls && cd /work/app && ls"))
+    }
+
+    /** 模型先写命令、再写说明：命令还空着时说明不顶上来（那时整行不画，见「调用的三步」）。 */
+    @Test
+    fun `命令还空着时不拿说明当这一行`() {
+        assertEquals("\"Bash\"", run("""report(labelOf("Bash", { command: "", description: "List files" }))"""))
+    }
+
     @Test
     fun `MCP 工具写服务、工具名和前两个参数`() {
         assertEquals(
@@ -286,7 +343,7 @@ class ToolFoldBehaviorTest {
 
     private fun node(): String = File("/opt/homebrew/bin/node").takeIf { it.canExecute() }?.absolutePath ?: "node"
 
-    private fun jsString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    private fun jsString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 
     private companion object {
         const val FOLD = "src/main/claude-mods/imux-tool-fold/hooks/fold.js"

@@ -206,6 +206,55 @@ class ToolFoldHooksTest {
         assertEquals("桌面 App", """["native","native","native"]""", scenario("""{ props: {}, event: { surface: "desktop" } }"""))
     }
 
+    /**
+     * 工具调用退到背景里：一行的文字（连线、说明、命令开头、用时）不论做没做完一律主题里最淡的灰（明暗主题各一种），
+     * 只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明后面必须跟着命令开头：只看说明会让人看不到要跑的是什么（比如删东西）。
+     */
+    @Test
+    fun `一行的文字在做完、在跑、失败三种状态下都用最淡的灰，圆点和记号留颜色，失败的退出码红色；说明后跟命令开头`() {
+        val segments = { props: String ->
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("first", "A")];
+                await m.start();
+                await m.lead("first");
+                await m.lead("A");
+                const tree = await m.render("ToolUse", { ...bash("A"), input: { command: "rm -rf build", description: "Clean build output" }, ...$props });
+                const out = [];
+                // 每段文字连同它外面一层层 Text 的样式（变暗、颜色）一起记下：外层的样式会叠到里面。
+                const walk = (node, styles) => {
+                  if (node === null || node === undefined || node === "") return;
+                  if (typeof node === "string") { if (node.trim() !== "") out.push([...styles, node.trim()].join(":")); return; }
+                  const own = node.type === "Text" && node.props ? [node.props.dimColor === true ? "dim" : null, node.props.color ?? null].filter(Boolean) : [];
+                  for (const child of node.children ?? []) walk(child, [...styles, ...own]);
+                };
+                walk(tree, []);
+                report(out);
+                """,
+            )
+        }
+        val row = """"subtle:└","subtle:Clean build output","subtle:· rm -rf build""""
+        assertEquals("做完", """[$row,"success:✓"]""", segments("{}"))
+        assertEquals("在跑", """[$row,"dim:…"]""", segments("{ isRunning: true, output: undefined }"))
+        assertEquals("失败", """[$row,"error:✗","error:exit 1"]""", segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
+    }
+
+    /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
+    @Test
+    fun `没有说明的终端命令只写命令，用最淡的灰`() {
+        val out = run(
+            """
+            const m = await loadMod();
+            await m.start();
+            const tree = await m.render("ToolUse", { ...bash("A"), input: { command: "rm -rf build" } });
+            const label = tree.children[1].children[0];
+            report([label.props.color, label.props.dimColor ?? null, label.children.filter((c) => c !== "")]);
+            """,
+        )
+        assertEquals("""["subtle",null,["rm -rf build"]]""", out)
+    }
+
     /** 旧版 Claude Code 也加载 mod（2.1.286 起），但读记录要用的接口还没有：不够新、问不到版本时一律照原样，也不去读记录。 */
     @Test
     fun `Claude Code 低于 2_1_327 或问不到版本时，调用、组、结果都照原样画，也不读记录；正好 2_1_327 时折叠`() {
