@@ -31,6 +31,7 @@ private const val CACHE_LIMIT = 64
 private val RETRY_DELAY = TimeUnit.MINUTES.toNanos(1)
 
 internal data class ClaudeProbeReply(val command: String?, val response: String?)
+internal data class ClaudeProbeEnvironment(val shell: String, val projectPath: String)
 
 @Service(Service.Level.APP)
 internal class ClaudeToolSearchService(scope: CoroutineScope) {
@@ -45,7 +46,7 @@ internal class ClaudeToolSearchProbe(
     private val scope: CoroutineScope,
     private val shell: () -> String = ::cliProbeShell,
     cache: () -> Path? = { Path.of(PathManager.getSystemPath(), "imux", "claude-tool-search-v2") },
-    private val query: (String, IdeaMcpEndpoint?) -> ClaudeProbeReply = ::queryClaudeTools,
+    private val query: (ClaudeProbeEnvironment, IdeaMcpEndpoint?) -> ClaudeProbeReply = ::queryClaudeTools,
     private val catalog: (IdeaMcpEndpoint) -> Set<String>? = { readIdeaToolCatalog(it)?.keys },
     private val clock: () -> Long = System::nanoTime,
 ) {
@@ -58,7 +59,7 @@ internal class ClaudeToolSearchProbe(
     }
     private val projects = LinkedHashMap<ProjectKey, State>(16, 0.75f, true)
     private val file by lazy { runCatching { cache() }.getOrNull() }
-    private val commands = SharedChecks<String, ClaudeExecutable>(clock)
+    private val commands = SharedChecks<ClaudeProbeEnvironment, ClaudeExecutable>(clock)
     private val groups = SharedChecks<String, Boolean>(clock)
     private val successes by lazy { SuccessfulChecks(file) }
 
@@ -88,19 +89,21 @@ internal class ClaudeToolSearchProbe(
     }
 
     private suspend fun refresh(shell: String, endpoint: IdeaMcpEndpoint, names: Set<String>): Verified? {
-        val executable = commands.get(shell, { it.snapshot() != null }) {
-            val signal = file?.let { it.resolveSibling("${it.fileName}-${fingerprint(shell)}.changed") }
+        // 登录脚本可能按工作目录设置 PATH。定位和失效通知按工程隔离，能力验证仍按实际安装共享。
+        val environment = ClaudeProbeEnvironment(shell, endpoint.projectPath)
+        val executable = commands.get(environment, { it.snapshot() != null }) {
+            val signal = file?.let { it.resolveSibling("${it.fileName}-${fingerprint(shell, endpoint.projectPath)}.changed") }
             if (signal != null) Files.deleteIfExists(signal)
-            val command = query(shell, null).command ?: return@get null
+            val command = query(environment, null).command ?: return@get null
             ClaudeExecutable.resolve(command, signal)?.takeIf { it.snapshot() != null }
         } ?: return null
         val before = executable.snapshot() ?: return null
         val key = fingerprint(shell, before, endpoint.port, names.sorted(), endpoint.deferredTools)
         val confirmed = groups.get(key) {
             if (key in successes) return@get true
-            val result = query(shell, endpoint)
+            val result = query(environment, endpoint.copy(verifiedExecutable = executable))
             if (result.command != executable.command) {
-                commands.invalidate(shell, executable)
+                commands.invalidate(environment, executable)
                 return@get null
             }
             if (!valid(result.response ?: return@get null, names)) return@get null
@@ -205,7 +208,17 @@ private class SuccessfulChecks(private val file: Path?) {
     }
 }
 
-internal class ClaudeExecutable private constructor(val command: String, val path: Path, private val signal: Path?) {
+internal class ClaudeExecutable private constructor(
+    val command: String,
+    val path: Path,
+    private val flags: String,
+    private val signal: Path?,
+) {
+    fun invocation(dialect: ShellDialect): String {
+        val prefix = if (dialect == ShellDialect.POWERSHELL) "& " else ""
+        return prefix + quote(dialect, path.toString()) + flags
+    }
+
     // 实际启动的 shell 负责核对解析结果。变化时只发出失效信号，不在磁盘上记录别名或路径。
     fun selectArguments(dialect: ShellDialect, grouped: String, full: String, invoke: (String) -> String): String {
         val expected = quote(dialect, command)
@@ -234,12 +247,13 @@ internal class ClaudeExecutable private constructor(val command: String, val pat
 
     companion object {
         // 只认直接调用 Claude 且仅附加无值开关的别名。包装器、管道、变量和带值参数均不猜测。
-        private val alias = Regex("""alias claude='(/[^\s'"\x24`;|&()<>]+/claude)(?: --[A-Za-z0-9-]+)*'""")
+        private val alias = Regex("""alias claude='(/[^\s'"\x24`;|&()<>]+/claude)((?: --[A-Za-z0-9-]+)*)'""")
 
         fun resolve(command: String, signal: Path? = null): ClaudeExecutable? {
-            val executable = alias.matchEntire(command)?.groupValues?.get(1) ?: command
+            val parts = alias.matchEntire(command)?.groupValues
+            val executable = parts?.get(1) ?: command
             val path = runCatching { Path.of(executable) }.getOrNull()?.takeIf { it.isAbsolute } ?: return null
-            return ClaudeExecutable(command, path, signal)
+            return ClaudeExecutable(command, path, parts?.get(2).orEmpty(), signal)
         }
     }
 }
@@ -252,18 +266,25 @@ private fun fingerprint(vararg fields: Any?): String {
 private const val REQUEST_ID = "imux-tool-search"
 
 /** 只发控制消息，不发 user 消息。隔离用户配置、历史和模型服务，保留真实的本机 IDEA 地址和工程头。 */
-private fun queryClaudeTools(shell: String, endpoint: IdeaMcpEndpoint?): ClaudeProbeReply {
+private fun queryClaudeTools(environment: ClaudeProbeEnvironment, endpoint: IdeaMcpEndpoint?): ClaudeProbeReply {
+    val (shell, projectPath) = environment
     val dialect = dialectOf(shell)
     val locate = probeScript(dialect, listOf("claude"))
-    val command = if (endpoint == null) locate else {
-        val mcp =
-            ClaudeLaunchFormat.mcpArgument(dialect, endpoint, null, emptyList(), McpToolListing.COMMON_THEN_SEARCH)
-        "$locate; claude -p --verbose --no-session-persistence --strict-mcp-config " +
-                "--input-format stream-json --output-format stream-json $mcp"
-    }
     val temp = Files.createTempDirectory("imux-claude-probe-").toFile()
     try {
-        val builder = ProcessBuilder(listOf(shell) + shellArgs(dialect) + command).directory(temp)
+        // shell 在工程目录解析命令，Claude 在临时目录用刚确认的绝对路径运行，避免加载工程配置。
+        val command = if (endpoint == null) locate else {
+            val cli = requireNotNull(endpoint.verifiedExecutable).invocation(dialect)
+            val isolated = quote(dialect, temp.absolutePath)
+            val changeDirectory = when (dialect) {
+                ShellDialect.POSIX -> "cd $isolated &&"
+                ShellDialect.POWERSHELL -> "Set-Location -LiteralPath $isolated -ErrorAction Stop;"
+            }
+            val mcp = ClaudeLaunchFormat.mcpArgument(dialect, endpoint, null, emptyList(), McpToolListing.COMMON_THEN_SEARCH)
+            "$locate; $changeDirectory $cli -p --verbose --no-session-persistence --strict-mcp-config " +
+                "--input-format stream-json --output-format stream-json $mcp"
+        }
+        val builder = ProcessBuilder(listOf(shell) + shellArgs(dialect) + command).directory(Path.of(projectPath).toFile())
         builder.environment().apply {
             put("CLAUDE_CONFIG_DIR", temp.absolutePath)
             put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")

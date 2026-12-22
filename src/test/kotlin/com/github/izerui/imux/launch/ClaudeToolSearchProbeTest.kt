@@ -190,7 +190,8 @@ class ClaudeToolSearchProbeTest {
                 clock = { now }, catalog = { names },
                 query = { _, target ->
                     if (target != null) {
-                        calls.add(target)
+                        assertEquals(binary, target.verifiedExecutable?.path)
+                        calls.add(target.copy(verifiedExecutable = null))
                         if (calls.size == 1) throw TimeoutException()
                     }
                     ClaudeProbeReply(binary.toString(), target?.let { reply() })
@@ -301,6 +302,57 @@ class ClaudeToolSearchProbeTest {
             assertFalse(resume.contains("--disallowedTools"))
         } finally {
             release.countDown()
+        }
+    }
+
+    @Test
+    fun `同一 shell 轮流打开使用不同 Claude 的工程，分别定位和验证一次`() = runBlocking {
+        assumeTrue(Files.isExecutable(Path.of("/bin/sh")))
+        val dir = Files.createTempDirectory("imux projects ")
+        try {
+            fun script(path: Path, body: String): Path {
+                Files.writeString(path, "#!/bin/sh\nset -eu\n$body\n")
+                check(path.toFile().setExecutable(true))
+                return path
+            }
+            // 模拟按工作目录设置 PATH 的登录脚本，切到临时目录后仍应调用工程选中的程序。
+            val shell = script(dir.resolve("shell"), """
+                printf '%s\n' login >> "${'$'}PWD/logins"
+                export PATH="${'$'}PWD/bin:${'$'}PATH"
+                exec /bin/sh -c "${'$'}4"
+            """.trimIndent())
+            val projects = listOf("one", "two").map {
+                val root = Files.createDirectory(dir.resolve(it))
+                script(Files.createDirectory(root.resolve("bin")).resolve("claude"), """
+                    test "${'$'}PWD" = "${'$'}CLAUDE_CONFIG_DIR"
+                    read -r request
+                    printf '%s\n' "${'$'}PWD" >> "${'$'}0.runs"
+                    printf '%s\n' '${reply()}'
+                """.trimIndent())
+                endpoint.copy(projectPath = root.toString())
+            }
+            val probe = ClaudeToolSearchProbe(this, shell = { shell.toString() }, cache = { dir.resolve("cache") },
+                catalog = { names })
+            for (project in projects) {
+                assertNull(probe.prepared(project))
+            }
+            awaitProbe()
+            repeat(3) {
+                for (project in projects) {
+                    val plan = probe.prepared(project)
+                    awaitProbe()
+                    assertEquals(Path.of(project.projectPath, "bin", "claude").toRealPath(), plan?.verifiedExecutable?.path?.toRealPath())
+                    assertEquals(project.projectPath, plan?.projectPath)
+                }
+            }
+            for (project in projects) {
+                val root = Path.of(project.projectPath)
+                assertEquals(listOf("login", "login"), Files.readAllLines(root.resolve("logins")))
+                val isolated = Path.of(Files.readAllLines(root.resolve("bin/claude.runs")).single())
+                assertFalse(Files.exists(isolated))
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
         }
     }
 
