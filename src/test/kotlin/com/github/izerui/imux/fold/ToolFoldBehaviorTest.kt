@@ -10,7 +10,7 @@ import kotlin.concurrent.thread
 
 /**
  * 在 Node 里加载折叠 mod 的 `fold.js`：每次调用那一行写什么。
- * 画法本身（行怎么排、连线怎么串、ctrl+o 交回原样）在 register.ts 里，在真实 Claude Code 里核对过，这里钉住文字。
+ * 钩子本身（读记录、换会话、插话、存断开点、版本、ctrl+o 交回原样）见 ToolFoldHooksTest；这里钉住文字和不碰状态的判断。
  */
 class ToolFoldBehaviorTest {
     @get:Rule

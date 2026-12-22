@@ -17,6 +17,8 @@ import java.nio.file.Path
  * 各家怎么做看 [AgentType.toolFolding]：Claude Code 启动时用 `--plugin-dir` 带上打包的 mod（`src/main/claude-mods/imux-tool-fold`），
  * 文案按 imux 界面语言放进 [TEXTS_ENV]；CLI 自己会折叠的、没法折叠的什么都不加。
  * 设置里关掉后，之后新开的会话不再带 mod，与原来完全一样；已经开着的会话要重开才变（mod 只能在启动时带上）。
+ * 启动前不查 Claude Code 的版本（查要起进程，会拖慢打开）：mod 自己在会话里问版本，不够新就照原样画，
+ * 最低版本见 mod 的 `fold.js` 里的 `MIN_ENGINE`。更旧的、不加载 mod 的版本（2.1.286 之前）带上也只是被忽略。
  */
 class ToolFoldLaunchContributor : TerminalLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution =

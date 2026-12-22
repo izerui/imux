@@ -241,6 +241,7 @@ Claude Code、Codex 沿用现有 MCP 注入；Pi 要求原生 MCP 注册与插�
 - **只改显示**：执行什么、模型读到什么、会话记录里存什么都不变。
 - **只在终端里**：只改 Claude Code 终端界面里的显示；同一个会话在 Claude 的手机 App、桌面 App 里看，照原样。
 - **开关**：Settings → Tools → Imux 的「折叠 Claude Code 的工具调用」，默认开。对之后新开的 Claude Code 会话生效，已经开着的要重开一次；关掉后新开的会话和原来完全一样。
+- **Claude Code 版本**：需要 2.1.327 及以上，更早的版本照原样显示。版本由 mod 自己在会话里问 Claude Code（不起进程），imux 启动前不查，打开标签不多等，第一次打开就能折叠；升级 Claude Code 后新开的会话自动按新版本走。2.1.286 之前的 Claude Code 不加载 mod，带上也只是被忽略；2.1.286 到 2.1.326 加载 mod，但 mod 发现版本不够就什么都不改（读会话记录要用的接口那几版还没有）。
 - **原理**：imux 启动 Claude Code 时，用 `--plugin-dir` 带上随插件打包的 mod（`imux-tool-fold`，与会话保温的 mod 走同一条路），不改用户的 Claude Code 配置；文案跟随 imux 的界面语言。mod 只在 Claude Code 的终端界面里生效，三个平台一样。
 - **其他 CLI**：Freehand 自己就会把连续的命令收成一行摘要，不需要 imux 做什么；Codex 没有能改界面的扩展机制，不支持；Pi 的扩展能重画内置工具，imux 还没接。
 

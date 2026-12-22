@@ -1,0 +1,289 @@
+package com.github.izerui.imux.fold
+
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * 在 Node 里加载折叠 mod 的 `register.ts`（原样拷成 .mjs），用假的 Claude Code（`tool-fold/harness.mjs`）把注册的钩子跑一遍：
+ * Claude Code 版本、读记录时有新调用开始、换会话、一轮中途插话、几个终端同时存插话、ctrl+o。
+ * 断言看的是用户在屏幕上看到的那一行开头（圆点、├、└，或照原样画），以及存下来、会话重开时读回的断开点。
+ */
+class ToolFoldHooksTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** 先前的问题：正在读的那次读不到刚开始的调用，它一直按单独一串画（圆点），这一轮结束就错着留下。 */
+    @Test
+    fun `正在读记录时开始的新调用，读完补读一遍，它接上前一串`() {
+        assertEquals(
+            """[true,"└ ","⏺ "]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                m.world.gate = deferred();
+                const before = m.world.reads;
+                await m.call("A");
+                await settle();
+                const stuck = m.world.reads === before + 1;
+                m.world.transcript = [said("go"), ran("A", "B")];
+                const b = m.lead("B");
+                await settle();
+                m.world.gate.resolve();
+                report([stuck, await b, await m.lead("A")]);
+                """,
+            ),
+        )
+    }
+
+    /** 换会话没有事件可等（旧版 Claude Code 不认 `session.load`）：重画新会话历史的第一行时就按会话 id 发现。 */
+    @Test
+    fun `换会话后读回新会话存的断开点，旧会话没认领的插话不带过去`() {
+        assertEquals(
+            """[["⏺ ","⏺ ","└ "],["Y"]]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await m.submit({ turnId: "t1", text: "wait" });
+                m.world.store.data.set("breaks:s2", { value: ["Y"], version: 1 });
+                await m.load("s2", [said("go"), ran("X"), results("X"), ran("Y", "Z")], ["X"]);
+                await m.call("Z");
+                await settle();
+                report([[await m.lead("X"), await m.lead("Y"), await m.lead("Z")], m.saved("s2")]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `一轮中途插话后，主会话的下一次调用另起一串，并按会话存下来`() {
+        assertEquals(
+            """[["⏺ ","⏺ "],["B"]]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await m.submit({ turnId: "t1", text: "also" });
+                m.world.transcript = [said("go"), ran("A"), results("A"), ran("B")];
+                await m.call("B");
+                await settle();
+                report([[await m.lead("A"), await m.lead("B")], m.saved()]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子任务的调用不认领插话，留给主会话的下一次调用`() {
+        assertEquals(
+            """[null,["B"],"⏺ "]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await m.submit({ turnId: "t1", text: "also" });
+                await m.call("S", { agentId: "sub" });
+                await settle();
+                const afterSub = m.saved();
+                m.world.transcript = [said("go"), ran("A"), results("A"), ran("B")];
+                await m.call("B");
+                await settle();
+                report([afterSub, m.saved(), await m.lead("B")]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `被拒收的插话和空闲时发的话，两种都不断开连线`() {
+        val scenario = { submit: String ->
+            run(
+                """
+                const m = await loadMod();
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await $submit;
+                m.world.transcript = [said("go"), ran("A"), results("A"), ran("B")];
+                await m.call("B");
+                await settle();
+                report([m.saved(), await m.lead("B")]);
+                """,
+            )
+        }
+        assertEquals("被拒收的插话", """[null,"└ "]""", scenario("""m.submit({ turnId: "t1", text: "x" }, { drop: "blocked" })"""))
+        assertEquals("空闲时发的话", """[null,"└ "]""", scenario("""m.submit({ text: "x" })"""))
+    }
+
+    @Test
+    fun `会话重新打开时读回存下的插话断开点`() {
+        assertEquals(
+            """["⏺ ","⏺ ","└ "]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.store.data.set("breaks:s1", { value: ["B"], version: 1 });
+                m.world.transcript = [said("go"), ran("A"), results("A"), ran("B", "C")];
+                await m.start();
+                report([await m.lead("A"), await m.lead("B"), await m.lead("C")]);
+                """,
+            ),
+        )
+    }
+
+    /** 先前的问题：所有会话放一个键、整份读改写，两个终端同时存，后写的冲掉先写的。 */
+    @Test
+    fun `两个终端同时给同一个会话存插话，写入撞上时重读合并，两条都留下`() {
+        assertEquals(
+            """[["B1","B2"],true]""",
+            run(
+                """
+                const store = createStore();
+                const one = await loadMod({ store });
+                const two = await loadMod({ store });
+                for (const m of [one, two]) {
+                  m.world.transcript = [said("go"), ran("A")];
+                  await m.start();
+                  await m.submit({ turnId: "t1", text: "also" });
+                }
+                await Promise.all([one.call("B1"), two.call("B2")]);
+                await settle(60);
+                report([[...one.saved()].sort(), store.conflicts > 0]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `存过断开点的会话超过 30 个时删最早的，别的键不动`() {
+        assertEquals(
+            """[30,true,false,true,true]""",
+            run(
+                """
+                const store = createStore();
+                for (let i = 0; i < 30; i++) store.data.set("breaks:k" + i, { value: ["x"], version: 1 });
+                store.data.set("other", { value: 1, version: 1 });
+                const m = await loadMod({ store });
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await m.submit({ turnId: "t1", text: "also" });
+                await m.call("B");
+                await settle(60);
+                const keys = [...store.data.keys()];
+                report([keys.filter((k) => k.startsWith("breaks:")).length, keys.includes("breaks:s1"), keys.includes("breaks:k0"), keys.includes("breaks:k1"), keys.includes("other")]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `ctrl+o 的完整记录和终端以外的界面，调用、组、结果都照原样画`() {
+        val scenario = { extra: String ->
+            run(
+                """
+                const m = await loadMod();
+                await m.start();
+                const shown = (tree) => tree === NATIVE ? "native" : "folded";
+                const extra = $extra;
+                report([
+                  shown(await m.render("ToolUse", { ...bash("A"), ...extra.props }, extra.event)),
+                  shown(await m.render("ToolGroup", { calls: [bash("A")], ...extra.props }, extra.event)),
+                  shown(await m.render("ToolResult", { tool: "Bash", ...extra.props }, extra.event)),
+                ]);
+                """,
+            )
+        }
+        assertEquals("ctrl+o", """["native","native","native"]""", scenario("""{ props: { isExpanded: true }, event: {} }"""))
+        assertEquals("桌面 App", """["native","native","native"]""", scenario("""{ props: {}, event: { surface: "desktop" } }"""))
+    }
+
+    /** 旧版 Claude Code 也加载 mod（2.1.286 起），但读记录要用的接口还没有：不够新、问不到版本时一律照原样，也不去读记录。 */
+    @Test
+    fun `Claude Code 低于 2_1_327 或问不到版本时，调用、组、结果都照原样画，也不读记录；正好 2_1_327 时折叠`() {
+        val scenario = { version: String ->
+            run(
+                """
+                const m = await loadMod({ version: $version });
+                m.world.transcript = [said("go"), ran("A")];
+                await m.start();
+                await m.call("A");
+                await settle();
+                const shown = (tree) => tree === NATIVE ? "native" : "folded";
+                report([
+                  shown(await m.render("ToolUse", bash("A"))),
+                  shown(await m.render("ToolGroup", { calls: [bash("A")] })),
+                  shown(await m.render("ToolResult", { tool: "Bash" })),
+                  m.world.reads > 0,
+                ]);
+                """,
+            )
+        }
+        assertEquals("2.1.326", """["native","native","native",false]""", scenario("\"2.1.326\""))
+        assertEquals("问不到版本", """["native","native","native",false]""", scenario("null"))
+        assertEquals("2.1.327", """["folded","folded","folded",true]""", scenario("\"2.1.327\""))
+    }
+
+    @Test
+    fun `版本只问一次；还没问到时调用照常进行，不等它`() {
+        assertEquals(
+            """[true,1]""",
+            run(
+                """
+                const m = await loadMod();
+                m.world.versionGate = deferred();
+                m.start();
+                const done = await Promise.race([m.call("A").then(() => true), settle().then(() => false)]);
+                m.world.versionGate.resolve();
+                await settle();
+                await m.render("ToolUse", bash("A"));
+                await m.render("ToolGroup", { calls: [bash("A")] });
+                report([done, m.world.versionAsked]);
+                """,
+            ),
+        )
+    }
+
+    private fun run(body: String): String {
+        val dir = tmp.newFolder()
+        File(dir, "package.json").writeText("""{ "type": "module" }""")
+        File(dir, "fold.js").writeText(File(FOLD).readText())
+        File(dir, "register.mjs").writeText(File(REGISTER).readText())
+        File(dir, "harness.mjs").writeText(
+            requireNotNull(javaClass.getResource("/tool-fold/harness.mjs")) { "缺 tool-fold/harness.mjs" }.readText(),
+        )
+        val harness = File(dir, "run.mjs").apply {
+            writeText(
+                "import { bash, createStore, deferred, loadMod, NATIVE, ran, results, said, settle } from \"./harness.mjs\";\n" +
+                    "const report = (value) => console.log(JSON.stringify(value));\n" + body + "\n",
+            )
+        }
+        val process = ProcessBuilder(node(), harness.absolutePath).directory(dir).redirectErrorStream(true).start()
+        val output = StringBuilder()
+        val reader = thread(name = "tool-fold-hooks-test-output", isDaemon = true) {
+            process.inputStream.bufferedReader().useLines { lines -> lines.forEach { output.appendLine(it) } }
+        }
+        val finished = process.waitFor(20, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        reader.join(2_000)
+        val text = output.toString().trim()
+        assertEquals("node 没有在 20 秒内结束：$text", true, finished)
+        assertEquals("node 退出码非 0：$text", 0, process.exitValue())
+        return text
+    }
+
+    private fun node(): String = File("/opt/homebrew/bin/node").takeIf { it.canExecute() }?.absolutePath ?: "node"
+
+    private companion object {
+        const val FOLD = "src/main/claude-mods/imux-tool-fold/hooks/fold.js"
+        const val REGISTER = "src/main/claude-mods/imux-tool-fold/hooks/register.ts"
+    }
+}

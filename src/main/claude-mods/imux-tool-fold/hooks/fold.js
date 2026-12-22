@@ -34,6 +34,26 @@ export function parseTexts(json) {
   return texts;
 }
 
+/**
+ * 能折叠的最低 Claude Code 版本。2.1.286 起 Claude Code 默认加载 mod，但读会话记录时「只读最近几条」（`last`）
+ * 这个参数要到更新的版本才认：实测 2.1.287、2.1.318 一读就出错，画不出连线；2.1.327 完全正常（中间的版本没测）。
+ * 更早的版本不认的话 mod 照样加载，只是什么都不改，照 Claude Code 原样画。
+ */
+export const MIN_ENGINE = "2.1.327";
+
+/** [version]（`$.session.version()` 里的 `version`，如 "2.1.352"）是否不低于 [MIN_ENGINE]；看不懂的一律算不够。 */
+export function engineSupported(version) {
+  const parts = (v) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof v === "string" ? v.trim() : "");
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const have = parts(version);
+  const need = parts(MIN_ENGINE);
+  if (!have || !need) return false;
+  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i] > need[i];
+  return true;
+}
+
 function fill(template, n) {
   return template.replace("{n}", String(n));
 }

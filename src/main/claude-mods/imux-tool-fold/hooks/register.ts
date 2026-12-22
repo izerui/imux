@@ -9,8 +9,32 @@
 // 只改画法：命令怎么执行、模型读到什么、记录里存了什么都不变。子任务、提问、计划与确认照原样，并把前后的调用隔开。
 //
 // 文案由 imux 按界面语言放进环境变量 IMUX_TOOL_FOLD_TEXTS（JSON），缺省英文，见 fold.js。
-// 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX。
-import { createRunLayout, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
+// 版本：mod 自己问 Claude Code 的版本（`$.session.version()`，进程内的调用，不起进程），不到 fold.js 的 MIN_ENGINE 就什么都不改。
+// imux 不用事先查版本，开着开关就带上 mod，第一次打开也能折叠。为此 mod 只用 2.1.286（Claude Code 默认加载 mod 的第一版）就认识的
+// 事件和 `$` 调用：用了旧版不认识的事件（例如换会话的 `session.load`），旧版会拒收整个 mod，并在会话开头显示一行加载失败。
+// 换会话因此不靠事件，由 [current] 比对会话 id 自己发现。
+// 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX：测试把它原样拷成 .mjs，
+// 在 Node 里用假的 `$` 把每个钩子跑一遍（ToolFoldHooksTest）。Claude Code 要求钩子和用到 `$` 的函数都写在这个入口文件的顶层，
+// 所以状态也放在文件顶层；测试每次加载一份新拷贝，互不影响。
+import { createRunLayout, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
+
+/** 这个 Claude Code 能不能折叠：第一次问时查版本，之后用记下的结果。查不到（接口没有、出错）按不能，照原样画。 */
+let engine = null;
+let engineOk = false;
+
+async function supported($) {
+  if (engine === null) {
+    engine = (async () => {
+      try {
+        engineOk = engineSupported((await $.session.version())?.version);
+      } catch {
+        engineOk = false;
+      }
+      return engineOk;
+    })();
+  }
+  return engine;
+}
 
 /** 每次调用的起止时刻（按 tool_use_id），画那一行时算用时。会话里调用多，只留最近这些。 */
 const timings = new Map();
@@ -19,7 +43,7 @@ const MAX_TIMINGS = 500;
 let texts = null;
 
 async function cwdOf($) {
-  const state = session;
+  const state = await current($);
   if (state.cwd === null) state.cwd = (await $.session.cwd()) ?? "";
   return state.cwd;
 }
@@ -42,7 +66,7 @@ function durationOf(id) {
 
 /**
  * 插件的状态按各自的寿命分开放：
- * - 跟着会话走的（连线、读记录到哪、找过的调用、插话、工程目录）放在 [session] 里，`/resume`、`/clear` 等换会话时整个换新；
+ * - 跟着会话走的（连线、读记录到哪、找过的调用、插话、工程目录）放在 [session] 里，`/resume`、`/clear` 等换会话时整个换新（见 [current]）；
  * - 跟着画面走的（是不是 ctrl+o 的完整记录）插件不记，每一行看自己身上的标记，见 [compact]；
  * - 用时按调用 id 记在 [timings]，id 不会重复，不用分会话。
  *
@@ -50,8 +74,10 @@ function durationOf(id) {
  * 不看屏幕上画的顺序。记录先读一大段，之后只读最近的；有新的调用接上来时请 Claude Code 重画，让前一行从 └ 改成 ├。
  * 会话打开时，Claude Code 在插件加载好之前就按原样画了历史记录；第一次读完记录后也重画一次，把那些行换成一行一行的样子。
  */
-function newSession() {
+function newSession(id) {
   return {
+    /** 这是哪个会话（`$.session.id()`）。 */
+    id,
     layout: createRunLayout(),
     /** 正在读记录（同一时刻只读一次）。 */
     syncing: null,
@@ -67,7 +93,18 @@ function newSession() {
   };
 }
 
-let session = newSession();
+let session = newSession(undefined);
+
+/**
+ * 当前会话的状态。同一个进程里换了会话（`/resume`、`/clear`、`/branch`、`/rewind` 等，它们不再发 session.start），
+ * 会话 id 跟着变：这时把状态整个换新，下一次读记录就按新会话完整读一遍、读回它存的插话断开点。
+ * 换会话后 Claude Code 会把新会话的历史重画一遍，画每一行时都经过这里，所以不用等下一次调用就能发现。
+ */
+async function current($) {
+  const id = await $.session.id();
+  if (session.id !== id) session = newSession(id);
+  return session;
+}
 
 /** 第一次读多少条（会话打开时的历史记录）；再早的调用记录里找不到，按单独一串画（圆点开头）。 */
 const FIRST_READ = 4096;
@@ -80,8 +117,8 @@ const MAX_LOOKED = 2000;
  * 同一时刻只读一次；读的过程中又有人要读（新的调用已经开始，正在读的那次可能读不到它），读完再补读一遍，直到没人再要。
  * 等着的人拿到的是补读之后的结果——只复用正在读的那次，新开始的调用会一直按单独一串画，这一轮结束就错着留下。
  */
-function sync($) {
-  const state = session;
+async function sync($) {
+  const state = await current($);
   if (state.syncing) {
     state.again = true;
     return state.syncing;
@@ -90,7 +127,7 @@ function sync($) {
     try {
       do {
         state.again = false;
-        if (!state.synced) for (const id of await savedBreaks($)) state.layout.breakBefore(id);
+        if (!state.synced) for (const id of await savedBreaks($, state.id)) state.layout.breakBefore(id);
         const messages = await $.session.messages({ as: "api", last: state.synced ? RECENT_READ : FIRST_READ });
         if (state !== session) return;
         const changed = state.layout.apply(messages);
@@ -110,7 +147,7 @@ function sync($) {
 
 /** 这次调用那一行开头画什么；记录里还没有它就读一次最近的记录。还是没有（子任务里的调用）按单独一串画（圆点开头）。 */
 async function leadOf($, id) {
-  const state = session;
+  const state = await current($);
   let lead = state.layout.lead(id);
   if (lead === undefined && !state.looked.has(id)) {
     state.looked.add(id);
@@ -184,17 +221,17 @@ function idsIn(value) {
   return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
 }
 
-async function savedBreaks($) {
+async function savedBreaks($, sessionId) {
   try {
-    return idsIn(await $.store.get(BREAKS_PREFIX + (await $.session.id())));
+    return idsIn(await $.store.get(BREAKS_PREFIX + sessionId));
   } catch {
     return [];
   }
 }
 
-async function saveBreak($, id) {
+async function saveBreak($, sessionId, id) {
   try {
-    const key = BREAKS_PREFIX + (await $.session.id());
+    const key = BREAKS_PREFIX + sessionId;
     for (let i = 0; i < MAX_WRITE_TRIES; i++) {
       const held = await $.store.get(key, { isVersioned: true });
       const ids = idsIn(held.value);
@@ -210,34 +247,26 @@ async function saveBreak($, id) {
 }
 
 export const register = (on) => {
-  // 进程里第一个会话开始（包括带着 --resume 打开）：读一遍记录，算好连线后重画，把插件加载好之前按原样画的历史记录换掉。
+  // 进程里第一个会话开始（包括带着 --resume 打开）：查一次版本；能折叠就读一遍记录，算好连线后重画，
+  // 把插件加载好之前按原样画的历史记录换掉。
   on("session.start", async ($, e, next) => {
     const result = await next(e);
-    await sync($);
-    return result;
-  });
-
-  // 同一个进程里换会话（`/resume`、`/clear`、`/branch`、`/rewind` 等；它们不再发 session.start）：会话的状态整个换新，
-  // 按新会话完整读一遍记录、读回它存的插话断开点。
-  on("session.load", async ($, e, next) => {
-    const result = await next(e);
-    if (result && typeof result === "object" && "id" in result) {
-      session = newSession();
-      await sync($);
-    }
+    if (await supported($)) await sync($);
     return result;
   });
 
   on("tool.call", async ($, e, next) => {
     const id = e.tool_use_id;
-    if (!id) return next(e);
+    // 只看 session.start 时记下的版本结果，不在这里等：调用不能因为插件慢一拍。
+    if (!id || !engineOk) return next(e);
     const start = await $.clock.now();
     remember(id, { start });
+    const state = await current($);
     // 插话只由主会话的调用认领：子任务（带 agentId）的调用不在主会话的连线里，认领了插话那一处照样连着。
-    if (session.interjected && e.agentId === undefined) {
-      session.interjected = false;
-      session.layout.breakBefore(id);
-      saveBreak($, id);
+    if (state.interjected && e.agentId === undefined) {
+      state.interjected = false;
+      state.layout.breakBefore(id);
+      saveBreak($, state.id, id);
     }
     // 新的调用开始了：读一次记录，让它接上前一串（前一行从 └ 改成 ├）。不等它读完，调用照常进行。
     sync($);
@@ -252,7 +281,8 @@ export const register = (on) => {
   // 只认一轮正在跑时提交的（带着那一轮的 `turnId`）；空闲时提交的话开始新的一轮，记录里有，不用记。
   // 等这句话真的交进去了（返回里没有 `drop`：没被别的钩子或 Claude Code 拒收）才记，拒收的话屏幕上没有那一行。
   on("prompt.submit", async ($, e, next) => {
-    const state = session;
+    if (!engineOk) return next(e);
+    const state = await current($);
     const result = await next(e);
     const entered = !(result && typeof result === "object" && "drop" in result && result.drop !== undefined);
     if (entered && typeof e.turnId === "string" && e.isMeta !== true && e.command === undefined) state.interjected = true;
@@ -263,7 +293,7 @@ export const register = (on) => {
     const props = e.props;
     const id = props.tool_use_id;
     // 子任务、提问、计划等照原样（它们在记录里把前后的调用隔开）。
-    if (!compact(e) || !isFoldable(props.tool)) return next(e);
+    if (!compact(e) || !isFoldable(props.tool) || !(await supported($))) return next(e);
     const { Box } = $.ui.resolve(e);
     // 模型还在写命令（命令、路径还空着）：先不画，写好了再出现，不先冒一行只有「Bash」的行。
     if (!id || phaseOf(props) === "writing") return h(Box, {});
@@ -276,7 +306,7 @@ export const register = (on) => {
   // 组里夹着的别的内容（回忆起的记忆、钩子耗时等）和输出一样，在折叠时不显示，ctrl+o 看得到。
   on("ui.render", { component: "ToolGroup" }, async ($, e, next) => {
     const calls = Array.isArray(e.props.calls) ? e.props.calls : [];
-    if (!compact(e) || calls.length === 0) return next(e);
+    if (!compact(e) || calls.length === 0 || !(await supported($))) return next(e);
     const t = await textsOf($);
     const dir = await cwdOf($);
     const { Box } = $.ui.resolve(e);
@@ -291,7 +321,7 @@ export const register = (on) => {
 
   // 结果块：折叠时不画；展开时照 Claude Code 原样。
   on("ui.render", { component: "ToolResult" }, async ($, e, next) => {
-    if (!compact(e) || !isFoldable(e.props.tool)) return next(e);
+    if (!compact(e) || !isFoldable(e.props.tool) || !(await supported($))) return next(e);
     const { Box } = $.ui.resolve(e);
     return h(Box, {});
   });

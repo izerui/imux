@@ -3,8 +3,11 @@ package com.github.izerui.imux.launch
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.McpToolListing
 import com.github.izerui.imux.shell.ShellDialect
+import com.github.izerui.imux.shell.probeScript
 import com.google.gson.JsonParser
+import com.intellij.openapi.util.SystemInfo
 import org.junit.After
+import org.junit.Assume
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,8 +51,14 @@ class CliToolListingTest {
         assertEquals("0.178.0", CliVersion.parse(after)?.toString())
         assertNull("没装：标记后面什么都没有", versionAfterMarker("$CLI_VERSION_MARKER\n"))
         assertNull("shell 没跑到标记", versionAfterMarker("v20.1.0"))
-        assertEquals("printf '%s\\n' '$CLI_VERSION_MARKER'; codex --version 2>/dev/null", versionScript(ShellDialect.POSIX, "codex"))
-        assertEquals("Write-Output '$CLI_VERSION_MARKER'; pi --version 2>\$null", versionScript(ShellDialect.POWERSHELL, "pi"))
+        assertEquals(
+            "printf '%s\\n' '$CLI_VERSION_MARKER'; ${probeScript(ShellDialect.POSIX, listOf("codex"))}; codex --version 2>/dev/null",
+            versionScript(ShellDialect.POSIX, "codex"),
+        )
+        assertEquals(
+            "Write-Output '$CLI_VERSION_MARKER'; ${probeScript(ShellDialect.POWERSHELL, listOf("pi"))}; pi --version 2>\$null",
+            versionScript(ShellDialect.POWERSHELL, "pi"),
+        )
     }
 
     @Test
@@ -127,7 +136,7 @@ class CliToolListingTest {
     @Test
     fun `Claude 不查版本，未知版本探测成功可分组，高版本探测失败仍走单服务`() {
         var versionChecks = 0
-        CliVersions.refresh(AgentType.CLAUDE, 0) { versionChecks++; "2.1.323" }
+        CliVersions.refresh(AgentType.CLAUDE) { versionChecks++; "2.1.323" }
         assertEquals(0, versionChecks)
         fun plan(supported: Boolean) = prepareIdeaTools(AgentType.CLAUDE, idea) {
             it.splitFor(setOf("search_symbol", "analyze_calls")).takeIf { supported }
@@ -151,25 +160,152 @@ class CliToolListingTest {
         assertEquals(IdeaToolPlan(idea, McpToolListing.COMMON_THEN_COMMAND), plan(AgentType.FREEHAND))
     }
 
+    /** 先读完输出再计时的话，shell 卡住时读就一直不返回，超时轮不到，等它的终端标签也打不开。 */
+    @Test
+    fun `查版本的命令卡住时到点就放弃，不等它把输出写完`() {
+        Assume.assumeFalse("用 /bin/sh 模拟卡住的 shell", SystemInfo.isWindows)
+        val started = System.nanoTime()
+        val version = runVersionCommand(listOf("/bin/sh", "-c", "printf '%s\\n' '$CLI_VERSION_MARKER'; sleep 30; echo 9.9.9"), 1)
+        val seconds = (System.nanoTime() - started) / 1_000_000_000.0
+        assertNull(version)
+        assertTrue("1 秒超时，实际等了 $seconds 秒", seconds < 8)
+    }
+
+    @Test
+    fun `查版本的命令失败时，输出里有版本号也不算查到`() {
+        Assume.assumeFalse("用 /bin/sh 跑", SystemInfo.isWindows)
+        assertNull(runVersionCommand(listOf("/bin/sh", "-c", "printf '%s\\n' '$CLI_VERSION_MARKER'; echo '2.1.333 (Claude Code)'; exit 1"), 5))
+    }
+
+    @Test
+    fun `查版本的命令正常结束时取标记后面的版本号`() {
+        Assume.assumeFalse("用 /bin/sh 跑", SystemInfo.isWindows)
+        val output = runVersionCommand(listOf("/bin/sh", "-c", "echo rc 1.0.0; printf '%s\\n' '$CLI_VERSION_MARKER'; echo '2.1.333 (Claude Code)'"), 5)
+        assertEquals("2.1.333 (Claude Code)", output?.trim())
+    }
+
+    /** 启动不能慢：要查版本时只在后台查，这次启动照记着的走，下次用新的。 */
+    @Test
+    fun `启动时不等查版本：没记过时这次按没有版本，后台查完记下，下次启动用`() {
+        val queued = mutableListOf<Runnable>()
+        val background = CliVersions.background
+        val probe = CliVersions.probe
+        CliVersions.background = { queued += it }
+        CliVersions.probe = { cli -> "$cli-cli 0.178.0" }
+        try {
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertNull("这次启动不等", CliVersions.known(AgentType.CODEX))
+            assertEquals("交给后台查一次", 1, queued.size)
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("同一家正在查时不再起第二个", 1, queued.size)
+            queued.single().run()
+            assertEquals("后台查完记下，下次启动用", "0.178.0", CliVersions.known(AgentType.CODEX)?.toString())
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("刚查过的不再查", 1, queued.size)
+        } finally {
+            CliVersions.background = background
+            CliVersions.probe = probe
+        }
+    }
+
+    /** Claude 的工具分组不看版本，折叠 mod 也由 mod 自己在会话里问版本：启动前一律不为 Claude 起进程查。 */
+    @Test
+    fun `Claude 启动前不查版本`() {
+        val queued = mutableListOf<Runnable>()
+        val background = CliVersions.background
+        CliVersions.background = { queued += it }
+        try {
+            CliVersions.refreshForLaunch(AgentType.CLAUDE)
+            assertEquals(0, queued.size)
+        } finally {
+            CliVersions.background = background
+        }
+    }
+
+    /** 假的查版本：报出 Codex 程序在 [binary]、版本是 [version]，和真实脚本标记后面的输出一样。 */
+    private fun probeOutput(binary: java.nio.file.Path?, version: String) =
+        (binary?.let { "codex\t$it\n" } ?: "") + "codex-cli $version\n"
+
+    @Test
+    fun `程序文件没变就一直用记下的版本，重启也不再查；程序变了后台查一次，下一次启动用新的`() {
+        val dir = java.nio.file.Files.createTempDirectory("imux-cli-versions")
+        val binary = dir.resolve("codex").also { java.nio.file.Files.writeString(it, "v1") }
+        val saved = CliVersions.file
+        val background = CliVersions.background
+        val probe = CliVersions.probe
+        val queued = mutableListOf<Runnable>()
+        var answer = "2.1.333"
+        try {
+            CliVersions.file = dir.resolve("cli-versions")
+            CliVersions.background = { queued += it }
+            CliVersions.probe = { probeOutput(binary, answer) }
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            queued.removeAt(0).run()
+            assertEquals("2.1.333", CliVersions.known(AgentType.CODEX)?.toString())
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("程序没变：不查", 0, queued.size)
+            CliVersions.clearForTest()
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("重启后照存下的用", "2.1.333", CliVersions.known(AgentType.CODEX)?.toString())
+            assertEquals("重启后程序没变：也不查", 0, queued.size)
+            java.nio.file.Files.writeString(binary, "v2 upgraded")
+            answer = "2.1.340"
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("程序变了：这一次先照记下的", "2.1.333", CliVersions.known(AgentType.CODEX)?.toString())
+            assertEquals("程序变了：后台查一次", 1, queued.size)
+            queued.removeAt(0).run()
+            assertEquals("下一次用新的", "2.1.340", CliVersions.known(AgentType.CODEX)?.toString())
+        } finally {
+            CliVersions.file = saved
+            CliVersions.background = background
+            CliVersions.probe = probe
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `查失败不覆盖记下的版本；认不出程序位置时，这次 IDE 运行里只查一次`() {
+        val background = CliVersions.background
+        val probe = CliVersions.probe
+        val queued = mutableListOf<Runnable>()
+        try {
+            CliVersions.refresh(AgentType.CODEX) { probeOutput(null, "2.1.333") }
+            CliVersions.background = { queued += it }
+            CliVersions.probe = { throw IllegalStateException("超时") }
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("认不出程序：查一次", 1, queued.size)
+            queued.removeAt(0).run()
+            assertEquals("查失败：照记下的", "2.1.333", CliVersions.known(AgentType.CODEX)?.toString())
+            CliVersions.refreshForLaunch(AgentType.CODEX)
+            assertEquals("这次运行里不再查", 0, queued.size)
+        } finally {
+            CliVersions.background = background
+            CliVersions.probe = probe
+        }
+    }
+
+    @Test
+    fun `程序位置认得出绝对路径和只加了参数的别名，认不出包装函数和相对路径；版本号不从路径那一行取`() {
+        val dir = java.nio.file.Files.createTempDirectory("imux-cli-binary")
+        try {
+            val binary = dir.resolve("claude").also { java.nio.file.Files.writeString(it, "x") }
+            assertEquals("绝对路径", binary.toString(), cliBinaryOf(binary.toString())?.path)
+            assertEquals("别名", binary.toString(), cliBinaryOf("alias claude='$binary --dangerously-skip-permissions'")?.path)
+            assertNull("包装函数", cliBinaryOf("claude () { command claude \"\$@\"; }"))
+            assertNull("相对路径", cliBinaryOf("bin/claude"))
+            assertNull("文件不存在", cliBinaryOf(dir.resolve("missing").toString()))
+            assertEquals("2.1.352", versionIn("claude\t/x/versions/2.1.300/claude\n2.1.352 (Claude Code)\n")?.toString())
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `Freehand 不看版本`() {
         assertEquals(McpToolListing.COMMON_THEN_COMMAND, effectiveToolListing(AgentType.FREEHAND))
         var probed = 0
-        CliVersions.refresh(AgentType.FREEHAND, 0) { probed++; "1.0.0" }
+        CliVersions.refresh(AgentType.FREEHAND) { probed++; "1.0.0" }
         assertEquals("不看版本的家不起进程", 0, probed)
-    }
-
-    @Test
-    fun `查过的版本 10 分钟内不重查，查失败当作没有版本`() {
-        var probed = 0
-        CliVersions.refresh(AgentType.CODEX, 0) { probed++; "codex-cli 0.178.0" }
-        CliVersions.refresh(AgentType.CODEX, 9 * 60_000L) { probed++; "codex-cli 0.100.0" }
-        assertEquals(1, probed)
-        assertEquals("0.178.0", CliVersions.known(AgentType.CODEX)?.toString())
-        CliVersions.refresh(AgentType.CODEX, 11 * 60_000L) { probed++; throw IllegalStateException("超时") }
-        assertEquals(2, probed)
-        assertNull(CliVersions.known(AgentType.CODEX))
-        assertEquals(McpToolListing.EVERY_TOOL, effectiveToolListing(AgentType.CODEX))
     }
 
     /** 从版本到启动：先按版本定一次，再拿这个结果拼命令（与 TerminalHost、后台调用的走法一样）。 */
