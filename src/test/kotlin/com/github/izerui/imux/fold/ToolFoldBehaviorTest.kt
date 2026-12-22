@@ -38,24 +38,25 @@ class ToolFoldBehaviorTest {
     }
 
     /**
-     * 终端命令那一行写用途说明，命令开头灰色跟在后面（实际跑了什么照样看得见）；没写说明（可选参数，偶尔缺）或只有空白时写命令本身，
-     * 后面不再跟一遍。说明和命令合起来不超过 80 个字符，说明再长命令也至少留 20 个字符。
+     * 终端命令那一行写用途说明，命令跟在后面（实际跑了什么照样看得见）；没写说明（可选参数，偶尔缺）或只有空白时写命令本身，
+     * 后面不再跟一遍。显示多长由终端宽度定（见 ToolFoldHooksTest），这里不按字数截：几百字的说明和命令都原样交出去，
+     * 只有超过 500 个字（远超任何终端宽度）的才截，免得把整段 heredoc 塞进每一次重画。
      */
     @Test
-    fun `终端命令有说明时写说明加命令开头，没有说明或说明为空白时只写截断后的命令，Bash 和 PowerShell 各一组`() {
-        val long = "x".repeat(200)
+    fun `终端命令有说明时写说明加命令，没有说明或说明为空白时只写命令，不按 80 个字截只按 500 个字兜底，Bash 和 PowerShell 各一组`() {
+        val long = "x".repeat(300)
+        val huge = "y".repeat(800)
         for (tool in listOf("Bash", "PowerShell")) {
             val line = { input: String -> run("""const l = summarize({ tool: "$tool", input: $input, output: {} }, 10); report([l.label, l.detail ?? null])""") }
             assertEquals(tool, "[\"Run full test suite\",\"./gradlew test -q 2>&1 | tail -15\"]", line("""{ command: "./gradlew test -q 2>&1 | tail -15", description: "  Run full\n test suite " }"""))
             assertEquals(tool, "[\"./gradlew test\",null]", line("""{ command: "./gradlew test" }"""))
             assertEquals(tool, "[\"./gradlew test\",null]", line("""{ command: "./gradlew test", description: "   " }"""))
-            assertEquals(tool, "[\"" + "x".repeat(79) + "…\",null]", line("""{ command: "$long" }"""))
-            // 说明很长：说明截到 57（80 − 命令至少的 20 − 分隔的 3），命令留 20
-            assertEquals(tool, "[\"" + "x".repeat(56) + "…\",\"" + "y".repeat(19) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "$long" }"""))
-            // 说明很长、命令很短：只给命令留它要的，说明截到 80 − 3 − 2 = 75
-            assertEquals(tool, "[\"" + "x".repeat(74) + "…\",\"ls\"]", line("""{ command: "ls", description: "$long" }"""))
-            // 说明短：命令补满到合起来 80
-            assertEquals(tool, "[\"List\",\"" + "y".repeat(72) + "…\"]", line("""{ command: "${"y".repeat(200)}", description: "List" }"""))
+            // 300 个字：原样交出去
+            assertEquals(tool, "[\"$long\",null]", line("""{ command: "$long" }"""))
+            assertEquals(tool, "[\"$long\",\"$long\"]", line("""{ command: "$long", description: "$long" }"""))
+            // 800 个字：说明和命令各自截到 499 个字加「…」
+            assertEquals(tool, "[\"" + "y".repeat(499) + "…\",null]", line("""{ command: "$huge" }"""))
+            assertEquals(tool, "[\"" + "y".repeat(499) + "…\",\"" + "y".repeat(499) + "…\"]", line("""{ command: "$huge", description: "$huge" }"""))
         }
     }
 
@@ -88,6 +89,37 @@ class ToolFoldBehaviorTest {
         assertEquals("不知道工程目录", both("cd /work/app && ls"), shown("", "cd /work/app && ls"))
         assertEquals("Windows 路径", both("git status"), shown("C:\\work\\app", "cd C:\\work\\app; git status"))
         assertEquals("cd 不在开头", both("ls && cd /work/app && ls"), shown("/work/app", "ls && cd /work/app && ls"))
+    }
+
+    /**
+     * 表情在程序里占两个单元：按单元数截会切在它中间，剩下半个字画成乱码。按字数、按字切：
+     * 只写命令时、说明加命令时、MCP 参数里，三处各一组；连成一个图形的表情切在中间时，不留连到空处的连接符。
+     */
+    @Test
+    fun `截断按字切不切半个表情，只写命令、说明加命令、MCP 参数三处各一组，组合表情不留连接符`() {
+        val emoji = "\uD83D\uDE80" // 🚀
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67" // 👨‍👩‍👧
+        val line = { input: String -> run("""const l = summarize({ tool: "Bash", input: $input, output: {} }, 10); report([l.label, l.detail ?? null])""") }
+        val rockets = { n: Int -> emoji.repeat(n) }
+        // 每个字都是表情：超过 500 个字时截成 499 个表情加「…」，每个表情都完整
+        assertEquals("只写命令", "[\"${rockets(499)}…\",null]", line("""{ command: "${rockets(600)}" }"""))
+        assertEquals(
+            "说明加命令",
+            "[\"${rockets(499)}…\",\"${rockets(499)}…\"]",
+            line("""{ command: "${rockets(600)}", description: "${rockets(600)}" }"""),
+        )
+        // MCP 参数每个最多 40 个字
+        assertEquals(
+            "MCP 参数",
+            "\"idea · search q=\\\"${rockets(39)}…\\\"\"",
+            run("""report(labelOf("mcp__idea__search", { q: "${rockets(60)}" }, ""))"""),
+        )
+        // 组合表情占 5 个字（👨、连接符、👩、连接符、👧）：497 个 x 之后，第 499 个字正好是 👨 后面的连接符，它要去掉
+        assertEquals(
+            "组合表情",
+            "[\"${"x".repeat(497)}\uD83D\uDC68…\",null]",
+            line("""{ command: "${"x".repeat(497)}$family$family" }"""),
+        )
     }
 
     /** 模型先写命令、再写说明：命令还空着时说明不顶上来（那时整行不画，见「调用的三步」）。 */

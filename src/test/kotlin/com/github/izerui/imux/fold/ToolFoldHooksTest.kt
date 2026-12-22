@@ -241,6 +241,55 @@ class ToolFoldHooksTest {
         assertEquals("失败", rows("error:⏺", """"error:✗","error:exit 1""""), segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
     }
 
+    /**
+     * 终端窄时这一行提前截断、右边空出一截：最多占终端宽度的八成，按 Claude Code 给的终端宽度算成格数。
+     * 单独画的调用和 Claude Code 合成一组拆开的调用，两处各一组；不知道终端多宽时不限。
+     */
+    @Test
+    fun `一行最多占终端宽度的八成，单独的调用和合成一组拆开的调用各一组，不知道终端多宽时不限`() {
+        val out = run(
+            """
+            const m = await loadMod();
+            await m.start();
+            const at = { viewport: { columns: 91, rows: 40 } };
+            const single = await m.render("ToolUse", bash("A"), at);
+            const group = await m.render("ToolGroup", { calls: [bash("B"), bash("C")] }, at);
+            const unknown = await m.render("ToolUse", bash("D"));
+            report([single.props.width, group.children.map((row) => row.props.width), unknown.props.width ?? "none"]);
+            """,
+        )
+        assertEquals("""[72,[72,72],"none"]""", out)
+    }
+
+    /**
+     * 终端放不下时先截命令、命令至少留一截（看得出是哪一条），再截说明：说明一段收缩权重 1，长命令一段权重大于它、带最小宽度；
+     * 不比最小宽度长的命令整段不让。
+     * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定（真机核对过）。
+     */
+    @Test
+    fun `说明和命令分两段，长命令先让且至少留 23 格，短命令整段不让，没有说明时只有一段`() {
+        val boxes = { input: String ->
+            run(
+                """
+                const m = await loadMod();
+                await m.start();
+                const tree = await m.render("ToolUse", { ...bash("A"), input: $input });
+                // 圆点和行尾之间的那几段：[收缩权重, 最小宽度, 文字]
+                report(tree.children.slice(1).filter((box) => box && box.children[0].props.wrap === "truncate-end")
+                  .map((box) => [box.props.flexShrink, box.props.minWidth ?? null, box.children[0].children.join("")]));
+                """,
+            )
+        }
+        val long = "y".repeat(100)
+        assertEquals(
+            "命令长",
+            """[[1,null,"Clean build output"],[20,23," · $long"]]""",
+            boxes("""{ command: "$long", description: "Clean build output" }"""),
+        )
+        assertEquals("命令短", """[[1,null,"Clean build output"],[0,null," · ls"]]""", boxes("""{ command: "ls", description: "Clean build output" }"""))
+        assertEquals("没有说明", """[[1,null,"rm -rf build"]]""", boxes("""{ command: "rm -rf build" }"""))
+    }
+
     /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
     @Test
     fun `没有说明的终端命令只写命令，用最淡的灰`() {

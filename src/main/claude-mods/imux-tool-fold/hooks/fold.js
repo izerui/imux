@@ -2,10 +2,11 @@
 // 一次工具调用从开始到做完都只占一行：做了什么、成功与否、用了多久；输出、出错原因按 ctrl+o 看。
 
 /**
- * 「做了什么」那段最多显示多少字符，超出截断加「…」；终端更窄时由 Text 再截。
- * 不铺满整个终端：一串调用读起来是一列短行，用时、✓ ✗ 离得近。
+ * 「做了什么」最多交给终端多少个字：不是显示的长度。显示多长由终端宽度定（一行最多占终端宽度的几成，见 register.ts 的
+ * `ROW_WIDTH`），放不下时终端按实际显示宽度截（一个汉字两格）。这里只是不把几万字的 heredoc 整段塞进每一次重画，
+ * 远超任何终端的宽度，平常碰不到。
  */
-const MAX_LABEL_CHARS = 80;
+const MAX_TEXT_CHARS = 500;
 const MAX_ARG_CHARS = 40;
 
 /**
@@ -128,8 +129,25 @@ function lineCount(text) {
   return text.replace(/\r?\n$/, "").split(/\r?\n/).length;
 }
 
+/**
+ * 有几个字：按字符（Unicode 码点）数，不按 JavaScript 的 `length`（UTF-16 单元）。表情等一个字占两个单元，
+ * 按单元数会把它算成两个字，截断时还可能切在中间，剩下半个字画成乱码。
+ */
+export function charCount(text) {
+  return Array.from(text).length;
+}
+
+/**
+ * 超过 [max] 个字时截到 max − 1 个字再加「…」，按字切，不切半个字。
+ * 末尾若剩下把前后几个字连成一个图形的记号（零宽连接符、变体选择符），一并去掉：👨‍👩‍👧 切在中间时留下 👨，不留一个连到空处的记号。
+ * 不用 `Intl.Segmenter` 按整个图形切：mod 的运行环境没写明有 `Intl`。
+ */
 function clip(text, max) {
-  return text.length <= max ? text : text.slice(0, max - 1) + "…";
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  const kept = chars.slice(0, max - 1);
+  while (kept.length > 0 && /^[\u200d\ufe0e\ufe0f]$/.test(kept[kept.length - 1])) kept.pop();
+  return kept.join("") + "…";
 }
 
 function shortValue(value) {
@@ -145,8 +163,8 @@ export const LINE_BREAK = " ⏎ ";
 /**
  * 这一行写的「做了什么」。
  * - 写文件、改文件：工具名加路径（工程目录里的写相对路径）；
- * - 终端命令：写 Claude 给这条命令写的用途说明（`description`，如「Run full test suite」），一眼看懂；命令开头另由 [detailOf]
- *   跟在后面（灰色），实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]），太长截断。
+ * - 终端命令：写 Claude 给这条命令写的用途说明（`description`，如「Run full test suite」），一眼看懂；命令另由 [detailOf]
+ *   跟在后面，实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]）。终端放不下时截掉多少由画的一侧定。
  *   Claude 先写命令、再写说明，说明写出来之前的那一瞬先显示命令；
  * - MCP 工具：`服务 · 工具` 加前两个参数（`mcp__idea__search_symbol` → `idea · search_symbol q="Foo"`）。
  */
@@ -159,9 +177,8 @@ export function labelOf(tool, input, cwd) {
   if (SHELL_TOOLS.has(tool)) {
     const command = commandText(args, cwd);
     const purpose = purposeOf(args);
-    // 给命令开头留的只是它实际要的（最多 [MIN_DETAIL_CHARS]）：命令只有 `ls` 时说明不必为它空出 20 个字符。
-    if (purpose !== "" && command !== "") return clip(purpose, MAX_LABEL_CHARS - DETAIL_SEPARATOR.length - Math.min(MIN_DETAIL_CHARS, command.length));
-    return command !== "" ? clip(command, MAX_LABEL_CHARS) : String(tool);
+    if (purpose !== "" && command !== "") return clip(purpose, MAX_TEXT_CHARS);
+    return command !== "" ? clip(command, MAX_TEXT_CHARS) : String(tool);
   }
   const parts = String(tool).split("__");
   const name = parts.length >= 3 ? `${parts[1]} · ${parts.slice(2).join("__")}` : String(tool);
@@ -169,13 +186,11 @@ export function labelOf(tool, input, cwd) {
     .slice(0, 2)
     .map(([key, value]) => `${key}=${shortValue(value)}`)
     .join(" ");
-  return clip(shown ? `${name} ${shown}` : name, MAX_LABEL_CHARS);
+  return clip(shown ? `${name} ${shown}` : name, MAX_TEXT_CHARS);
 }
 
-/** 命令开头和说明之间的记号。 */
+/** 命令和说明之间的记号。 */
 export const DETAIL_SEPARATOR = " · ";
-/** 有说明时命令开头至少留多少字符：说明再长也要看得到命令是哪一条（`rm -rf`、`git push --force` 藏不住）。 */
-const MIN_DETAIL_CHARS = 20;
 
 /** Claude 给终端命令写的用途说明，空白归成一个空格；没写为空串。 */
 function purposeOf(args) {
@@ -218,16 +233,15 @@ function commandText(args, cwd) {
 }
 
 /**
- * 跟在「做了什么」后面的灰色补充：终端命令有用途说明时，是命令的开头（说明 + [DETAIL_SEPARATOR] + 命令合起来不超过一行的上限，
- * 命令至少留 [MIN_DETAIL_CHARS] 个字符）。其余情况没有补充，为空串。
+ * 跟在「做了什么」后面的补充：终端命令有用途说明时，是命令（排成一行，见 [commandText]）。其余情况没有补充，为空串。
+ * 终端放不下时先截它、至少留一截，再截说明（见 register.ts 的 `oneLine`）。
  */
 export function detailOf(tool, input, cwd = "") {
   if (!SHELL_TOOLS.has(tool)) return "";
   const args = input !== null && typeof input === "object" ? input : {};
   const command = commandText(args, cwd);
   if (command === "" || purposeOf(args) === "") return "";
-  const label = labelOf(tool, args, cwd);
-  return clip(command, Math.max(MIN_DETAIL_CHARS, MAX_LABEL_CHARS - label.length - DETAIL_SEPARATOR.length));
+  return clip(command, MAX_TEXT_CHARS);
 }
 
 /**
@@ -297,7 +311,7 @@ function backgroundOf(output) {
 /**
  * 一次调用画成的那一行：
  * - `state`：`pending` / `ok` / `failed` / `interrupted` / `background`；
- * - `label`：做了什么；`detail`：跟在后面灰色的补充（终端命令有说明时是命令开头，见 [detailOf]），没有时不带这一项；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
+ * - `label`：做了什么；`detail`：跟在后面的补充（终端命令有说明时是命令，见 [detailOf]），没有时不带这一项；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
  *   `status`：记号后面的字（用时、改了几行、退出码、已中断、转到后台）；
  *   失败有退出码时只写退出码（✗ 已经说了失败），没有退出码（MCP 工具出错）时写「失败」。
  */
@@ -337,7 +351,7 @@ export function callLabel(tool, input, cwd) {
   if (typeof args.filePath === "string") return `${tool} ${shownPath(args.filePath, cwd)}`;
   if (typeof args.pattern === "string") return `${tool} ${shortValue(args.pattern)}`;
   if (typeof args.path === "string") return `${tool} ${shownPath(args.path, cwd)}`;
-  if (typeof args.url === "string") return `${tool} ${clip(args.url, MAX_LABEL_CHARS)}`;
+  if (typeof args.url === "string") return `${tool} ${clip(args.url, MAX_TEXT_CHARS)}`;
   if (typeof args.query === "string") return `${tool} ${shortValue(args.query)}`;
   return String(tool);
 }

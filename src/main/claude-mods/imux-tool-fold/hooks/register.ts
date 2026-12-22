@@ -16,7 +16,7 @@
 // 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX：测试把它原样拷成 .mjs，
 // 在 Node 里用假的 `$` 把每个钩子跑一遍（ToolFoldHooksTest）。Claude Code 要求钩子和用到 `$` 的函数都写在这个入口文件的顶层，
 // 所以状态也放在文件顶层；测试每次加载一份新拷贝，互不影响。
-import { createRunLayout, DETAIL_SEPARATOR, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
+import { charCount, createRunLayout, DETAIL_SEPARATOR, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
 
 /** 这个 Claude Code 能不能折叠：第一次问时查版本，之后用记下的结果。查不到（接口没有、出错）按不能，照原样画。 */
 let engine = null;
@@ -168,15 +168,51 @@ const COLORS = { ok: "success", failed: "error", interrupted: "warning", backgro
  * （暗色主题是偏暗的灰，亮色主题是偏浅的灰），切换主题跟着变。
  */
 const ROW_COLOR = "subtle";
+/**
+ * 一行最多占终端宽度的几成：放不下时这一行提前截断，右边空出一截，不把文字一直挤到终端的最右边。
+ * 按比例而不是固定留几格：窄的终端留得少，宽的留得多。这一行写多长只由它定，文字本身不再按字数截。
+ */
+const ROW_SHARE = 0.8;
 
 /**
- * 那一行，三段：开头的圆点或连线、做了什么、行尾的状态。命令太长时只截命令，行尾的状态总留着。
+ * 这一行最多几格：终端宽度（`e.viewport.columns`，终端变宽变窄时 Claude Code 会重画）的 [ROW_SHARE]，取整。
+ * 不给 Box 写 `width: "80%"`：Claude Code 的排版按装这一行的那个框算百分比，那个框又按内容定宽，
+ * 结果一行只剩半截（真机：90 格的终端里一行只画到 47 格）。不知道终端多宽时不限，交给终端自己截。
+ */
+function rowWidth(e) {
+  const columns = e.viewport?.columns;
+  return typeof columns === "number" && columns > 0 ? Math.floor(columns * ROW_SHARE) : undefined;
+}
+/**
+ * 终端放不下时命令至少留几格（连前面的「 · 」）：说明再长也要看得到命令是哪一条（`rm -rf`、`git push --force` 藏不住）。
+ * 命令本来更短时只留它要的。
+ */
+const DETAIL_MIN_COLUMNS = 23;
+/**
+ * 命令那段收缩的权重，大于说明的 1：放不下时主要由命令先让，让到 [DETAIL_MIN_COLUMNS] 再截说明。
+ * 两段按「权重 × 自身长度」分摊要截掉的部分，权重一样时短说明会被长命令挤没。
+ */
+const DETAIL_SHRINK = 20;
+
+/**
+ * 命令那段怎么让位：本来就不比 [DETAIL_MIN_COLUMNS] 长的不让（整段留着）；更长的先让、让到 [DETAIL_MIN_COLUMNS] 为止。
+ * 短命令不用「最小宽度 = 自身长度」来表达不让：Claude Code 的排版在它卡到最小宽度时把多出来的截法摊错，
+ * 说明被多截一大截、右边空着（真机：`└ List the files in this directo… · ls  ✓ 50ms`，终端 90 格）。
+ */
+function detailBox(detail) {
+  return charCount(detail) <= DETAIL_MIN_COLUMNS ? { flexShrink: 0 } : { flexShrink: DETAIL_SHRINK, minWidth: DETAIL_MIN_COLUMNS };
+}
+
+/**
+ * 那一行：开头的圆点或连线、做了什么（终端命令有说明时分成说明和命令两段）、行尾的状态。整行最多 [width] 格（见 [rowWidth]），
+ * 放不下时截「做了什么」，行尾的状态总留着：有命令那段时先截命令、至少留 [DETAIL_MIN_COLUMNS] 格，再截说明。
  * 文字（连线、做了什么、跟在后面的命令开头、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
  * 圆点和行尾记号（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），以及失败的退出码红色。
  * [lead] 为空时画圆点（一串的第一行），否则画这段连线。
  */
-function oneLine(Box, Text, line, lead) {
+function oneLine(Box, Text, line, lead, width) {
   const pending = line.state === "pending";
+  const detail = line.detail ? DETAIL_SEPARATOR + line.detail : "";
   const bullet = lead ? h(Text, { color: ROW_COLOR }, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
   const tail =
     line.mark || line.status
@@ -190,18 +226,10 @@ function oneLine(Box, Text, line, lead) {
       : null;
   return h(
     Box,
-    { flexDirection: "row", marginTop: lead ? 0 : 1 },
+    { flexDirection: "row", width, marginTop: lead ? 0 : 1 },
     h(Box, { flexShrink: 0 }, bullet),
-    h(
-      Box,
-      { flexShrink: 1 },
-      h(
-        Text,
-        { color: ROW_COLOR, wrap: "truncate-end" },
-        line.label,
-        line.detail ? DETAIL_SEPARATOR + line.detail : "",
-      ),
-    ),
+    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.label)),
+    detail ? h(Box, detailBox(detail), h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, detail)) : null,
     tail ? h(Box, { flexShrink: 0 }, tail) : null,
   );
 }
@@ -209,7 +237,7 @@ function oneLine(Box, Text, line, lead) {
 /** 一次调用一行，开头按在这一串里的位置画圆点、├ 或 └。 */
 async function draw($, e, id, line) {
   const { Box, Text } = $.ui.resolve(e);
-  return oneLine(Box, Text, line, await leadOf($, id));
+  return oneLine(Box, Text, line, await leadOf($, id), rowWidth(e));
 }
 
 /**
