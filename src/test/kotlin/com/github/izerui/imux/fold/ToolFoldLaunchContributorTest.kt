@@ -32,7 +32,7 @@ class ToolFoldLaunchContributorTest {
     }
 
     @Test
-    fun `找不到打包的 mod 时什么都不加，单独安装的那份照常折叠`() {
+    fun `找不到打包的 mod 时什么都不加`() {
         val launch = toolFoldLaunch(ToolFolding.CLAUDE_MOD, enabled = true, { null }) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertTrue(launch.environment.isEmpty())
