@@ -813,7 +813,7 @@ class TerminalHost(
     ): TerminalView {
         val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val sessionGuidance = configuredSessionGuidance()
+        val sessionGuidance = sessionGuidanceFor(tabId)
         val contribution = launchContributions[tabId]
         val manager = TerminalToolWindowTabsManager.getInstance(project)
         val tab =
@@ -869,7 +869,7 @@ class TerminalHost(
     ): List<String> {
         val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val sessionGuidance = configuredSessionGuidance()
+        val sessionGuidance = sessionGuidanceFor(tabId)
         return launchCommand(
             resolveShell(
                 System.getenv("SHELL"),
@@ -899,7 +899,7 @@ class TerminalHost(
     ): List<String> {
         val ideaMcp = ideaPlanFor(tabId).endpoint
         val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-        val sessionGuidance = configuredSessionGuidance()
+        val sessionGuidance = sessionGuidanceFor(tabId)
         return launchCommand(
             resolveShell(
                 System.getenv("SHELL"),
@@ -977,6 +977,10 @@ class TerminalHost(
             capabilities = launchContributions[tabId]?.guidance.orEmpty(),
             listing = ideaPlanFor(tabId).listing,
         )
+
+    /** 会话工作方式引导，加上这个标签的附加功能声明要带的那部分（如工具折叠要求命令说明按界面语言写）。 */
+    private fun sessionGuidanceFor(tabId: String): String? =
+        configuredSessionGuidance(launchContributions[tabId]?.guidance.orEmpty())
 
     private fun persistRestorableTabs() {
         if (pendingOpens.isNotEmpty()) return

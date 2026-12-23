@@ -3,6 +3,7 @@ package com.github.izerui.imux.fold
 import com.github.izerui.imux.SourceCode
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.ToolFolding
+import com.github.izerui.imux.settings.GuidanceCapability
 import com.github.izerui.imux.settings.PluginLanguage
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
@@ -19,6 +20,7 @@ class ToolFoldLaunchContributorTest {
         val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = true, found) { "{}" }
         assertEquals(listOf(mod), launch.claudePluginDirs)
         assertEquals(mapOf(TEXTS_ENV to "{}"), launch.environment)
+        assertEquals(setOf(GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE), launch.guidance)
     }
 
     @Test
@@ -26,6 +28,7 @@ class ToolFoldLaunchContributorTest {
         val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = false, found) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertTrue(launch.environment.isEmpty())
+        assertTrue(launch.guidance.isEmpty())
     }
 
     @Test
@@ -33,9 +36,10 @@ class ToolFoldLaunchContributorTest {
         val launch = toolFoldLaunch(ToolFolding.CLAUDE_MOD, enabled = true, { null }) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertTrue(launch.environment.isEmpty())
+        assertTrue(launch.guidance.isEmpty())
     }
 
-    /** Codex、Pi 没法折叠，Freehand 自己会折叠：三家各自断言，都不带 mod 也不带变量。 */
+    /** Codex、Pi 没法折叠，Freehand 自己会折叠：三家各自断言，都不带 mod、变量，也不要求命令说明的语言。 */
     @Test
     fun `Codex、Pi、Freehand 各自什么都不加`() {
         assertEquals(ToolFolding.NONE, AgentType.CODEX.toolFolding)
@@ -45,6 +49,7 @@ class ToolFoldLaunchContributorTest {
             val launch = toolFoldLaunch(agent.toolFolding, enabled = true, found) { "{}" }
             assertTrue(agent.name, launch.claudePluginDirs.isEmpty())
             assertTrue(agent.name, launch.environment.isEmpty())
+            assertTrue(agent.name, launch.guidance.isEmpty())
         }
     }
 

@@ -124,17 +124,19 @@ class SessionGuidanceLaunchTest {
      * 任何一处漏传，对应情形下会话就静默地丢掉这些引导，而其余测试全绿。
      */
     @Test
-    fun `会话终端的新建、续聊与建终端三处都传入会话引导`() {
+    fun `会话终端的新建、续聊与建终端三处都传入会话引导，且带上附加功能声明的部分`() {
         val host = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalHost.kt")
         listOf("private fun newCommand(", "private fun resumeCommand(").forEach { entry ->
             val body = host.compact(host.bodyAfter(entry, '{'))
-            assertTrue(entry, body.contains("valsessionGuidance=configuredSessionGuidance()"))
+            assertTrue(entry, body.contains("valsessionGuidance=sessionGuidanceFor(tabId)"))
             assertTrue(entry, body.contains("sessionGuidance=sessionGuidance)"))
             assertTrue(entry, body.contains("piExtensionsFor(agentType,ideaMcp,sessionGuidance,tabId)"))
         }
         val create = host.compact(host.bodyAfter("private fun createView(", '{'))
-        assertTrue(create.contains("valsessionGuidance=configuredSessionGuidance()"))
+        assertTrue(create.contains("valsessionGuidance=sessionGuidanceFor(tabId)"))
         assertTrue(create, create.contains("sessionGuidance=sessionGuidance)+contribution?.environment.orEmpty()"))
+        val perTab = host.compact(host.bodyAfter("private fun sessionGuidanceFor(", '('))
+        assertTrue(perTab, perTab.endsWith("=configuredSessionGuidance(launchContributions[tabId]?.guidance.orEmpty())"))
         val extensions = host.compact(host.bodyAfter("private fun piExtensionsFor(", '{'))
         assertTrue(extensions, extensions.contains("if(sessionGuidance!=null)piSessionGuidanceScript()?.let(::add)"))
     }

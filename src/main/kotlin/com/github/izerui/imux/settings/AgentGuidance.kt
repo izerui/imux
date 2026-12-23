@@ -13,6 +13,32 @@ enum class GuidanceCapability {
     /** 看文件大纲、查用法、查调用链、查继承：引导词带上「摸清链路」一节。 */
     CODE_TOOLS,
     TURN_PROGRESS,
+
+    /**
+     * 终端命令的用途说明（工具参数 `description`）按 imux 界面语言写，见 [toolDescriptionLanguageGuidance]。由工具折叠声明：
+     * 折叠后这句说明就是那一行的主要内容。它和挂了哪些工具无关，不走 [agentGuidance]（那条通道在一个 MCP 服务都没挂上时整段丢掉），
+     * 而是并进会话工作方式引导（`sessionGuidanceOf`），只要会话终端启动就带上。
+     */
+    TOOL_DESCRIPTION_LANGUAGE,
+}
+
+/**
+ * 让模型按 [language] 写终端命令的用途说明（Claude Code 的 Bash、PowerShell 工具的 `description` 参数）。
+ * 说明是模型现写的，用什么语言全看模型；折叠后的工具行只显示这句话，所以按 imux 界面语言要求，不另做翻译
+ * （翻译要等网络、会闪、要把内容发给外部服务）。只是要求，模型偶尔仍会写成别的语言。
+ * 提示词正文同其它引导词只有中、英两套；要写成的语言按名字点出来（简体、繁体分开说，以免字形写错）。
+ */
+internal fun toolDescriptionLanguageGuidance(language: PluginLanguage): String = when (language) {
+    PluginLanguage.SIMPLIFIED_CHINESE, PluginLanguage.TRADITIONAL_CHINESE -> {
+        val name = if (language == PluginLanguage.SIMPLIFIED_CHINESE) "简体中文" else "繁体中文"
+        "## 命令说明\n\n调用终端命令工具时，description 参数（这条命令的用途说明）用${name}写，一句简短的话说清在做什么；" +
+            "用户在终端里看到的就是这句话。命令本身照常写。"
+    }
+    else -> {
+        val name = language.locale.getDisplayName(java.util.Locale.ENGLISH)
+        "## Command descriptions\n\nWhen you call a shell command tool, write its description parameter (what the command is for) in $name, " +
+            "as one short sentence; it is what the user sees in the terminal. Write the command itself as usual."
+    }
 }
 
 /**

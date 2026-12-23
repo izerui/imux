@@ -7,6 +7,7 @@ import com.github.izerui.imux.settings.DEFAULT_IDEA_MCP_PORT
 import com.github.izerui.imux.settings.GuidanceCapability
 import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.settings.toolDescriptionLanguageGuidance
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -135,12 +136,18 @@ internal fun rootCauseGuidanceOf(settings: ImuxSettings): String? =
 
 /**
  * 会话终端启动时交给 CLI 的工作方式引导：修问题的做法在前，回复写法在后（回复引导讲的是「最终回复」，放最后读起来顺）。
- * 两项都关时为 null。下游仍按「回复引导」那一条通道注入：claude、codex 合进系统提示，pi 走环境变量与独立扩展。
+ * 附加功能声明了 [GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE]（工具折叠）时，中间再加一段「命令说明按界面语言写」。
+ * 全都没有时为 null。下游仍按「回复引导」那一条通道注入：claude、codex 合进系统提示，pi 走环境变量与独立扩展。
  */
-internal fun configuredSessionGuidance(): String? = sessionGuidanceOf(ImuxSettings.getInstance())
+internal fun configuredSessionGuidance(capabilities: Set<GuidanceCapability> = emptySet()): String? =
+    sessionGuidanceOf(ImuxSettings.getInstance(), capabilities)
 
-internal fun sessionGuidanceOf(settings: ImuxSettings): String? =
-    joinGuidance(rootCauseGuidanceOf(settings), plainReplyGuidanceOf(settings))
+internal fun sessionGuidanceOf(settings: ImuxSettings, capabilities: Set<GuidanceCapability> = emptySet()): String? =
+    joinGuidance(
+        rootCauseGuidanceOf(settings),
+        if (GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE in capabilities) toolDescriptionLanguageGuidance(settings.language) else null,
+        plainReplyGuidanceOf(settings),
+    )
 
 internal fun canConnectToIdeaMcp(
     port: Int,

@@ -109,7 +109,7 @@ class TerminalHostWiringSourceTest {
             {
                 val ideaMcp = ideaPlanFor(tabId).endpoint
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-                val sessionGuidance = configuredSessionGuidance()
+                val sessionGuidance = sessionGuidanceFor(tabId)
                 return launchCommand(
                     resolveShell(
                         System.getenv("SHELL"),
@@ -158,7 +158,7 @@ class TerminalHostWiringSourceTest {
             {
                 val ideaMcp = ideaPlanFor(tabId).endpoint
                 val ideaMcpGuidance = agentGuidanceFor(agentType, ideaMcp, tabId)
-                val sessionGuidance = configuredSessionGuidance()
+                val sessionGuidance = sessionGuidanceFor(tabId)
                 return launchCommand(
                     resolveShell(
                         System.getenv("SHELL"),
