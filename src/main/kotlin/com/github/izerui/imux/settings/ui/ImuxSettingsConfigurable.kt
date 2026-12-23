@@ -83,13 +83,6 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                 comment(ImuxBundle.message("settings.interface.language.comment"))
             }
             group(ImuxBundle.message("settings.group.sessions")) {
-                row {
-                    link(ImuxBundle.message("settings.sessions.terminal.font")) { event ->
-                        val context = DataManager.getInstance().getDataContext(event.source as java.awt.Component)
-                        val dialog = Settings.KEY.getData(context) ?: return@link
-                        dialog.find("terminal")?.let { dialog.select(it) }
-                    }
-                }
                 buttonsGroup(ImuxBundle.message("settings.open.session")) {
                     row {
                         radioButton(ImuxBundle.message("settings.open.session.single.click"), true)
@@ -118,6 +111,14 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                     checkBox(ImuxBundle.message("settings.project.new.agent.menu"))
                         .bindSelected(settings.state::showProjectNewAgentMenu)
                         .comment(ImuxBundle.message("settings.project.new.agent.menu.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                // 字号归终端设置管，这里只给个直达链接，排在 imux 自己的选项之后
+                row {
+                    link(ImuxBundle.message("settings.sessions.terminal.font")) { event ->
+                        val context = DataManager.getInstance().getDataContext(event.source as java.awt.Component)
+                        val dialog = Settings.KEY.getData(context) ?: return@link
+                        dialog.find("terminal")?.let { dialog.select(it) }
+                    }
                 }
             }
             group(ImuxBundle.message("settings.group.agents")) {
@@ -163,17 +164,23 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .bindSelected(settings.state::progressNudgeEnabled)
                         .comment(ImuxBundle.message("settings.progress.nudge.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
-                row {
-                    checkBox(ImuxBundle.message("settings.cache.reminder.enable"))
-                        .bindSelected(settings.state::promptCacheReminderEnabled)
-                        .comment(ImuxBundle.message("settings.cache.reminder.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
-                }
+            }
+            // 只改终端里怎么显示，不改 AI 收到什么、做什么（折叠附带的「用途说明按界面语言写」是为显示服务的）
+            group(ImuxBundle.message("settings.group.display")) {
                 row {
                     checkBox(ImuxBundle.message("settings.fold.tool.calls.enable"))
                         .bindSelected(settings.state::foldToolCalls)
                         .comment(ImuxBundle.message("settings.fold.tool.calls.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
-                // Claude Code 会话每轮做完后自动保温一段时间（默认开）；按钮上手动选的更长时长优先，手动关掉的会话不再自动开。
+                row {
+                    checkBox(ImuxBundle.message("settings.cache.reminder.enable"))
+                        .bindSelected(settings.state::promptCacheReminderEnabled)
+                        .comment(ImuxBundle.message("settings.cache.reminder.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+            }
+            // 缓存保温：花钱续缓存的行为，和上面显示缓存倒计时的小表分开放
+            group(ImuxBundle.message("settings.group.keepalive")) {
+                // Claude Code、Freehand 会话每轮做完后自动保温一段时间（默认开）；按钮上手动选的更长时长优先，手动关掉的会话不再自动开。
                 row {
                     val auto = checkBox(ImuxBundle.message("settings.keepalive.auto"))
                         .bindSelected(settings.state::cacheKeepaliveAutoEnabled)

@@ -78,6 +78,37 @@ class ImuxSettingsUiSourceTest {
         assertFalse(source.contains("settings.peer.prompt"))
     }
 
+    /**
+     * 主页按性质分组：「给 AI 的提示」只放改 AI 收到什么的三项，只改显示的两项在「终端显示」，花钱续缓存的两项在「缓存保温」。
+     * 混在一组时用户找「折叠」「保温」会去错地方；字号链接只是跳到终端设置，排在会话组最后。
+     */
+    @Test
+    fun `主页三组各放各的开关，字号链接排在会话组末尾`() {
+        fun section(from: String, to: String) =
+            source.substringAfter("group(ImuxBundle.message(\"$from\"))").substringBefore("group(ImuxBundle.message(\"$to\"))")
+        val hints = section("settings.group.reply.style", "settings.group.display")
+        val display = section("settings.group.display", "settings.group.keepalive")
+        val keepalive = section("settings.group.keepalive", "settings.group.peer.programming")
+        // 复选框用 bindSelected(state::x)，下拉框用 bindItem({ state.x }, …)，两种写法都算绑在这一组
+        fun String.binds(property: String) = contains("settings.state::$property") || contains("settings.state.$property")
+        listOf("plainReplyEnabled", "rootCauseFixEnabled", "progressNudgeEnabled").forEach {
+            assertTrue("「给 AI 的提示」缺 $it", hints.binds(it))
+        }
+        listOf("foldToolCalls", "promptCacheReminderEnabled").forEach {
+            assertTrue("「终端显示」缺 $it", display.binds(it))
+            assertFalse("$it 不该留在「给 AI 的提示」", hints.binds(it))
+        }
+        listOf("cacheKeepaliveAutoEnabled", "cacheKeepaliveMinTokens").forEach {
+            assertTrue("「缓存保温」缺 $it", keepalive.binds(it))
+            assertFalse("$it 不该留在「给 AI 的提示」", hints.binds(it))
+        }
+        val sessions = section("settings.group.sessions", "settings.group.agents")
+        assertTrue(
+            "字号链接应在新建菜单开关之后",
+            sessions.indexOf("settings.sessions.terminal.font") > sessions.indexOf("settings.project.new.agent.menu\")"),
+        )
+    }
+
     /** 桌面监视器只有 macOS 版：分组必须整个包在 isMac 判断里，两条链接都在这一组里。 */
     @Test
     fun `桌面监视器分组只在 macOS 显示，并带下载与发布页两条链接`() {
