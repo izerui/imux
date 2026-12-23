@@ -244,7 +244,15 @@ async function runSeed(seed) {
     await settle();
   }
   async function turnComplete() {
-    if (step) await finishRequest(null);
+    if (step) {
+      if (R() < 0.5) await finishRequest(null);
+      else {
+        // 被打断后 Claude Code 不再让这次请求走完：一轮结束时由 mod 一并收尾，记法与没做完就停了相同
+        const f = truth.inflight; step = null; truth.inflight = null;
+        if (f.gen === truth.gen && truth.last !== null && f.start > truth.last) { truth.last = f.start; recompute(); }
+        note("请求被丢下");
+      }
+    }
     await drive(handlers["turn.complete"]($, { reason: "answer" }, async () => ({ text: "" })));
     truth.turnEndAt = now; truth.failed = false; recompute();
     count("turnEnd"); note("一轮结束");

@@ -29,10 +29,7 @@ const instance = "claude-" + Math.random().toString(36).slice(2) + Math.random()
 
 /** 最后一份报告的编号。 */
 let seq = 0;
-/**
- * 当前会话；会话结束后、新会话的第一次请求之前为 null。换会话的时刻：会话结束的那一刻（之后才认出的新会话沿用它）；
- * 没报会话结束就换了（直接从一个会话换到另一个）时，是认出新会话的那次请求发出的时刻。
- */
+/** 当前会话；会话结束后、新会话的第一次请求之前为 null。换会话的时刻（见 [enterSession]）；还没换过为 null。 */
 let session = null;
 let sessionAt = null;
 /** 主对话有一轮正在进行；这个会话最近一轮结束的时刻。 */
@@ -48,7 +45,10 @@ let last = null;
 let warm = null;
 /** 缓存代次：换会话、压缩、换模型时加一（见文件开头）。 */
 let cacheGen = 0;
-/** 正在进行的主对话请求（模型在生成），值是发出时刻。一轮结束时清空：被打断的请求即使没收尾也不会一直算「在生成」。 */
+/**
+ * 正在进行的主对话请求（模型在生成）：记号 → {at: 发出时刻, gen: 发出时的缓存代次}。每次请求都经 [retire] 收尾：自己做完（或没做完就停了）时，
+ * 或一轮结束时还没收尾（被打断的请求，Claude Code 不一定再让它走完）——两条路记法一样，不会有一条漏记。
+ */
 const inflight = new Map();
 
 // ---- 定时
@@ -72,8 +72,20 @@ const RETRY_LIMIT_MS = 3600000;
 /** 进行中最晚发出的那次主对话请求的时刻。 */
 function inflightAt() {
   let at = 0;
-  for (const sentAt of inflight.values()) at = Math.max(at, sentAt);
+  for (const request of inflight.values()) at = Math.max(at, request.at);
   return at;
+}
+
+/**
+ * 一次主对话请求收尾，不再算「在生成」。发出去了却没做完（被打断）的，照样读写了缓存，也算这份缓存最后被用到、也算一次活动，
+ * 上下文大小沿用上一次的；做完的已经记成最后一次请求，这里不再变。请求期间缓存作废了（换会话、压缩、换模型）就不算它。
+ * 其实没到模型服务（网络出错）时，按它算最多多续一次、读到的缓存不够，续的结果如实报「已丢失」。
+ */
+function retire(token) {
+  const request = inflight.get(token);
+  if (!request) return;
+  inflight.delete(token);
+  if (request.gen === cacheGen && last && request.at > last.at) last = { at: request.at, promptTokens: last.promptTokens };
 }
 
 /** 取眼下的完整状态，编好号：[kind] 是 state 或 ask。 */
@@ -101,6 +113,26 @@ function cacheReset() {
   cacheGen += 1;
   last = null;
   warm = null;
+}
+
+/**
+ * 会话变了：认出了当前会话 [id]，或会话结束（[id] 为 null）。启动、每次请求认出会话、会话结束三处都走这里，记法一样：
+ * 离开一个会话（结束，或没报结束就直接换到另一个）时，旧会话的缓存、续的结果、轮次结束都不再算，换会话的时刻记为 [at]；
+ * 会话空着时认出新会话，沿用空出来的那一刻（imux 按它保留用户在空着时做的选择）。
+ */
+function enterSession(id, at) {
+  if (id !== null && id === session) return;
+  if (session !== null || id === null) {
+    cacheReset();
+    turnEndAt = null;
+    sessionAt = at;
+  }
+  session = id;
+}
+
+/** 还没收尾的请求一并收尾（一轮结束、会话结束）。 */
+function retireAll() {
+  for (const token of [...inflight.keys()]) retire(token);
 }
 
 /** 把一份报告发给 imux，返回它的回复；没有地址、请求失败、非 2xx、回复坏掉一律返回 null（联系不上）。 */
@@ -199,32 +231,26 @@ async function* onStep($, e, next) {
   inTurn = true;
   // 先记下「在生成」再做别的：这之后到点的来问一律不续。发出时刻取到之前先按最后一次请求算。
   const token = {};
-  inflight.set(token, last?.at ?? 0);
   const gen = cacheGen;
+  inflight.set(token, { at: last?.at ?? 0, gen });
   let result;
   try {
     // 缓存从请求发出时开始计时：在请求前取时刻。
     const sentAt = await $.clock.now();
-    if (inflight.has(token)) inflight.set(token, sentAt);
+    if (inflight.has(token)) inflight.set(token, { at: sentAt, gen });
     // 当前是哪个会话：和请求并行取，不耽误它；清空、切换后新会话的第一次请求时就是在这里认出来的。
     const sessionOfStep = $.session.id().catch(() => null);
     result = yield* next(e);
     const id = await sessionOfStep;
     // 请求期间换了会话、压缩、换了模型：这次请求属于旧缓存，不算。
     if (gen === cacheGen) {
-      if (id && id !== session) {
-        if (session !== null) sessionAt = sentAt;
-        session = id;
-      }
+      // 这次请求属于认出的这个会话：换了会话的话先把旧的清掉，再把它记成新会话的最后一次请求。
+      if (id) enterSession(id, sentAt);
       const promptTokens = promptTokensOf(result?.usage);
       if (promptTokens > 0) last = { at: sentAt, promptTokens };
     }
   } finally {
-    // 发出去了却没做完（被打断）：请求照样读写了缓存，也算这份缓存最后被用到、也算一次活动；上下文大小沿用上一次的。
-    // 其实没到模型服务（网络出错）时，按它算最多多续一次、读到的缓存不够，续的结果如实报「已丢失」。
-    const sentAt = inflight.get(token);
-    if (gen === cacheGen && last && sentAt && sentAt > last.at) last = { at: sentAt, promptTokens: last.promptTokens };
-    inflight.delete(token);
+    retire(token);
     // 状态变了（一次请求做完、或没做完就停了）：报一份。不等回复，免得耽误下一步。
     void report($).catch(() => {});
   }
@@ -234,8 +260,8 @@ async function* onStep($, e, next) {
 export const register = (on) => {
   on("session.start", async ($, e, next) => {
     const answer = await next(e);
-    session = (await $.session.id().catch(() => null)) ?? session;
-    sessionAt = await $.clock.now();
+    const id = await $.session.id().catch(() => null);
+    if (id) enterSession(id, await $.clock.now());
     await report($);
     return answer;
   });
@@ -243,8 +269,8 @@ export const register = (on) => {
   on("turn.complete", async ($, e, next) => {
     const answer = await next(e);
     if (e.agentId !== undefined) return answer;
-    // 一轮结束（含被打断）：主对话没有请求在进行了。
-    inflight.clear();
+    // 一轮结束（含被打断）：主对话没有请求在进行了，还没收尾的一并收尾。
+    retireAll();
     inTurn = false;
     turnEndAt = await $.clock.now();
     await report($);
@@ -265,12 +291,9 @@ export const register = (on) => {
   on("session.end", async ($, e, next) => {
     // 清空、切换、退出：这个会话结束了，新会话的第一次请求时再认出它（见 onStep）。
     cancel();
-    cacheReset();
-    session = null;
-    sessionAt = await $.clock.now();
+    enterSession(null, await $.clock.now());
     inTurn = false;
-    turnEndAt = null;
-    inflight.clear();
+    retireAll();
     await report($);
     return next(e);
   });

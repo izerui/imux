@@ -186,10 +186,10 @@ true""",
     }
 
     @Test
-    fun `一轮结束时没有请求在进行：被打断的请求即使没收尾，之后到点也照常续`() {
+    fun `一轮结束时还没收尾的请求一并收尾：不再算在生成，到点照常续，缓存按它发出的时刻算`() {
         assertEquals(
-            """[null]
-[271000]""",
+            """[null,100000]
+[370000]""",
             run(
                 """
                 reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
@@ -198,8 +198,9 @@ true""",
                 await start(); now = 1000; const s = await step(); await s.finish(usage(300));
                 now = 100000; const dropped = await step();
                 await complete();
-                report([posts[posts.length - 1].busyAt]);
+                report([posts[posts.length - 1].busyAt, posts[posts.length - 1].last.at]);
                 await advanceTo(271000);
+                await advanceTo(370000);
                 report(forks);
                 """,
             ),
@@ -363,6 +364,28 @@ true""",
                 globalThis.currentSession = "s3";
                 await s.finish(usage(300));
                 report(posts.slice(2).map((p) => p.sessionId).concat([posts[posts.length - 1].sessionId]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `没报会话结束就直接换了会话：和会话结束一样清掉旧会话的续的结果与轮次结束，换的时刻记为认出新会话那次请求的发出时刻`() {
+        assertEquals(
+            """[true,1000]
+["s2",null,null,61000,[61000,300]]""",
+            run(
+                """
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true } : { wakeAt: wakeFor(ev), warm: false };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
+                await advanceTo(271000);
+                const before = posts[posts.length - 1];
+                report([before.warm !== null, before.turnEndAt]);
+                globalThis.currentSession = "s2";
+                now = 61000 + 271000; s = await step(); await s.finish(usage(300));
+                const after = posts[posts.length - 1];
+                report([after.sessionId, after.warm, after.turnEndAt, after.sessionAt - 271000, [after.last.at - 271000, after.last.promptTokens]]);
                 """,
             ),
         )

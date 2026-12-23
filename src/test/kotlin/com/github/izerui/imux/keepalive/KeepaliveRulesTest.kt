@@ -935,9 +935,23 @@ class KeepaliveRulesTest {
     fun `发现缓存已过期：关着，手动和自动都一样，写缓存已过期`() {
         val manual = ready.enabled(Duration.ofHours(2), env, at(10))
         assertFalse(keepaliveOn(keepaliveSettle(manual, env, at(295)), env, at(295)))
-        assertEquals("expired", keepaliveSettle(manual, env, at(295)).stopReason)
+        assertEquals("手动", "expired", (keepaliveView(keepaliveSettle(manual, env, at(295)), env, at(295)) as KeepaliveView.Off).stopReason)
         val auto = ready.turnEnd(t0, autoEnv, at(1))
-        assertEquals("expired", keepaliveSettle(auto, autoEnv, at(295)).stopReason)
+        assertFalse(keepaliveOn(keepaliveSettle(auto, autoEnv, at(295)), autoEnv, at(295)))
+        assertEquals("自动", "expired", (keepaliveView(keepaliveSettle(auto, autoEnv, at(295)), autoEnv, at(295)) as KeepaliveView.Off).stopReason)
+    }
+
+    @Test
+    fun `缓存已过期由状态算出：晚到的报告说明缓存其实又被用过，就不再写过期，照常保温；正常保温到截止不写过期`() {
+        val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
+        val expired = keepaliveSettle(on, env, at(300))
+        assertEquals("expired", (keepaliveView(expired, env, at(300)) as KeepaliveView.Off).stopReason)
+        // 发出得早、报得晚的请求：缓存在 200 秒时又被用过，其实没过期
+        val late = expired.copy(last = at(200))
+        assertTrue("其实没过期，照常保温", keepaliveOn(keepaliveSettle(late, env, at(300)), env, at(300)))
+        // 截止在缓存过期之前：保温到截止就停，缓存比截止活得久，不算过期
+        val ended = on.copy(until = at(100))
+        assertEquals(KeepaliveView.Off(null, false, resumeSpan = Duration.ofMinutes(30)), keepaliveView(ended, env, at(300)))
     }
 
     @Test

@@ -1,7 +1,7 @@
 """imux 会话保温的续问器（freehand 那份），由 sitecustomize.py 第六项装上，只在 imux 开的交互标签里生效。
 
 规则全在 imux（keepalive/KeepaliveRules.kt）。这里与 Claude 的 mod（claude-mods/imux-cache-keepalive/hooks/register.ts）做同一套事：
-每次报眼下的完整状态（state、ask、result，带编号），按 imux 回复的 wakeAt 定时来问，回复 warm 时续；报文约定见 KeepaliveFormat.kt。
+每次报眼下的完整状态（报状态 state、到点来问 ask，带编号），按 imux 回复的 wakeAt 定时来问，回复 warm 时续；报文约定见 KeepaliveFormat.kt。
 自己只守一条：主对话有请求正在进行（模型在生成）时不续。
 
 续法也与 mod 相同：重放主对话最后一次请求，末尾加一句「这是 imux 自动续缓存，只回复 ok」，回复丢掉、不进对话（见 reply_request）。
@@ -225,17 +225,36 @@ class Warmer:
         self._warm = {"at": at, "outcome": outcome,
                       "lostStreak": streak + 1 if outcome == "lost" else 0 if outcome == "warmed" else streak}
 
+    def _enter_session(self, session_id):
+        """
+        会话变了（调用方持有 _lock）：打开了会话 *session_id*，或会话结束（None）。打开和退出都走这里，记法与 mod 的 enterSession 相同：
+        离开一个会话时，旧会话的缓存、续的结果、轮次都不再算，记下换会话的时刻。
+        """
+        if session_id is not None and session_id == self.session:
+            return
+        self._cache_reset()
+        self._in_turn = False
+        self._turn_end_at = None
+        self._session_at = self._now()
+        self.session = session_id
+
+    def _model_changed(self, model):
+        """
+        当前模型 *model* 和最后一次请求的不同（调用方持有 _lock）：换了模型（同一种接口），旧缓存作废。
+        freehand 换同一种接口的模型没有挂点，所以在下一次请求开始和到点来问时各看一次，都走这里。
+        """
+        anchor = self.anchor
+        if anchor is None or model is None or anchor.get("model") is None or anchor["model"] == model:
+            return False
+        self._epoch_reset("model")
+        return True
+
     # ---- 挂点调用（任意线程）：改状态、排事 ----
 
     def opened(self, session_id, warmable):
         """界面打开了一个会话（启动、/new、/resume、/fork）：换成这个会话，旧会话的缓存不再算。"""
         with self._lock:
-            if session_id != self.session:
-                self._cache_reset()
-                self._in_turn = False
-                self._turn_end_at = None
-                self._session_at = self._now()
-            self.session = session_id
+            self._enter_session(session_id)
             self.warmable = bool(warmable)
         self._changed()
 
@@ -248,9 +267,7 @@ class Warmer:
         """主对话（或写摘要）的一次请求开始；返回的记号交给 request_finished。*model* 只对主对话给：和最后一次请求的不同就是换了模型。"""
         token = object()
         with self._lock:
-            changed = model is not None and self.anchor is not None and self.anchor.get("model") != model
-            if changed:
-                self._epoch_reset("model")
+            changed = self._model_changed(model)
             self._inflight[token] = (self._now(), self._cache_gen, model is not None)
         if changed:
             self._changed()
@@ -262,20 +279,29 @@ class Warmer:
         状态变了，报一份。
         """
         with self._lock:
-            started = self._inflight.pop(token, None)
-            if started is not None and started[1] == self._cache_gen:
-                if anchor is not None:
-                    self.anchor = anchor
-                elif started[2] and self.anchor is not None and started[0] > self.anchor["at"]:
-                    # 主对话的请求发出去了却没做完（被打断）：照样读写了缓存，也算这份缓存最后被用到、也算一次活动；
-                    # 重放的仍是上一次做完的那份请求（它的前缀刚被这次请求读过）。其实没到服务时最多多续一次、如实报「已丢失」。
-                    self.anchor = dict(self.anchor, at=started[0])
+            self._retire(token, anchor)
         self._changed()
 
+    def _retire(self, token, anchor=None):
+        """
+        一次请求收尾、不再算「在生成」（调用方持有 _lock）：自己做完（或没做完就停了）时，或一轮结束时还没收尾，两条路记法一样。
+        做完的主对话请求成为最后一次请求；请求期间缓存作废了（换会话、压缩、换模型）就不算它。
+        """
+        started = self._inflight.pop(token, None)
+        if started is None or started[1] != self._cache_gen:
+            return
+        if anchor is not None:
+            self.anchor = anchor
+        elif started[2] and self.anchor is not None and started[0] > self.anchor["at"]:
+            # 主对话的请求发出去了却没做完（被打断）：照样读写了缓存，也算这份缓存最后被用到、也算一次活动；
+            # 重放的仍是上一次做完的那份请求（它的前缀刚被这次请求读过）。其实没到服务时最多多续一次、如实报「已丢失」。
+            self.anchor = dict(self.anchor, at=started[0])
+
     def turn_ended(self):
-        """一轮结束（含被打断）：主对话没有请求在进行了。"""
+        """一轮结束（含被打断）：主对话没有请求在进行了，还没收尾的一并收尾。"""
         with self._lock:
-            self._inflight.clear()
+            for token in list(self._inflight):
+                self._retire(token)
             self._in_turn = False
             self._turn_end_at = self._now()
         self._changed()
@@ -304,11 +330,7 @@ class Warmer:
         with self._lock:
             if self.session is None:
                 return
-            self._cache_reset()
-            self.session = None
-            self._session_at = self._now()
-            self._in_turn = False
-            self._turn_end_at = None
+            self._enter_session(None)
             self._inflight.clear()
             event = self._snapshot("state")
         self._post_raw(event, timeout=EXIT_TIMEOUT_S)
@@ -374,11 +396,8 @@ class Warmer:
         self._timer = None
         model = self._model()
         with self._lock:
-            anchor = self.anchor
-            # 两轮之间换了模型（同一种接口）：旧请求续了也白续，报缓存作废。
-            stale = anchor is not None and model is not None and anchor.get("model") is not None and model != anchor["model"]
-            if stale:
-                self._epoch_reset("model")
+            # 两轮之间换了模型：旧请求续了也白续，报缓存作废。
+            stale = self._model_changed(model)
             event = self._snapshot("state" if stale else "ask")
             anchor, gen = self.anchor, self._cache_gen
         if stale:
