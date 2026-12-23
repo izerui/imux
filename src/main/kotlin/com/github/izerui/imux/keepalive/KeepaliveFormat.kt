@@ -14,10 +14,13 @@ import java.nio.file.Path
  * 按钮上点名这家的两句话（[texts]）。
  *
  * 续问器（Claude 是随 `--plugin-dir` 加载的 mod）各家要做的事一样，接入新智能体时照这个约定写它自己的那一份：
- * - 经 imux 会话入口报告（复用会话工具注入的 `IMUX_SESSION_URL`、`IMUX_SESSION_TOKEN`），报文格式见 [parseKeepaliveEvent]：
- *   启动报到 `hello`、每轮结束 `turn`、定时来问 `ask`（模型正在生成时带 `busy`）、续的结果 `result`、会话结束或换掉 `ended`；
- *   当前接口续不了时 `hello` 带 `warmable: false`（freehand 走 anthropic 以外的接口），imux 置灰写明，接口换了再报一次 `hello`；
- * - 按回复的 `wakeAt` 定时再来问；回复 `warm` 为真时重放最后一次请求续上缓存，不进对话（回复格式见 `KeepaliveReply.toJson`）。
+ * - 经 imux 会话入口报告（复用会话工具注入的 `IMUX_SESSION_URL`、`IMUX_SESSION_TOKEN`），每次都报自己眼下的**完整状态**，
+ *   报文格式见 [parseKeepaliveReport]：当前会话、有没有一轮在进行、完成了几轮、缓存作废了几次（压缩、换模型）、
+ *   当前缓存里最后做完的那次请求、正在生成的请求；种类分报状态 `state`、到点来问 `ask`、续的结果 `result`。
+ *   状态一变（会话开始或结束、主对话的一次请求做完、一轮结束、压缩、换模型、接口换了）就报一份；
+ * - 每份报告带这次运行的实例标识和只增不减的编号，在取状态的那一刻编好；imux 只认更新的那份，所以不必担心报告乱序；
+ * - 回复带对应报告的编号（格式见 `KeepaliveReply.toJson`），续问器只认它最后发出的那份的回复；按回复的 `wakeAt` 定时来问，
+ *   `warm` 为真时重放最后一次请求续上缓存，不进对话。联系不上时过一会儿再报一份当时的完整状态，不重发旧的。
  *
  * 新增智能体时 [forAgent] 的 `when` 逼着表态；支持的那家同时把 [AgentType.supportsCacheKeepalive] 设为真
  * （终端层看开关决定有没有保温按钮，两者由测试钉成一致）。

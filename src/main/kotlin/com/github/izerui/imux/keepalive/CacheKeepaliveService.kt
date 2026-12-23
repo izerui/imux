@@ -75,7 +75,7 @@ internal class CacheKeepaliveService(
 
     @Synchronized
     fun disable(tabId: String, now: Instant = Instant.now()) {
-        update(tabId, running = true, now) { tab, _ -> tab.disabled() }
+        update(tabId, running = true, now) { tab, _ -> tab.disabled(now) }
     }
 
     /** 屏幕上的标签每秒刷新时从会话记录读到的档位和最后一次请求；[sessionId] 是读的那份会话记录的会话 id。 */
@@ -108,13 +108,17 @@ internal class CacheKeepaliveService(
         return keepaliveView(tab, env(tabId, running), now)
     }
 
-    /** mod 报来的事；回它几点再来问、现在续不续。mod 能报告，说明终端在运行。 */
+    /** 续问器报来的状态；回它几点再来问、现在续不续。续问器能报告，说明终端在运行。 */
     @Synchronized
-    fun onMod(tabId: String, event: KeepaliveEvent, now: Instant = Instant.now()): KeepaliveReply {
-        val tab = update(tabId, running = true, now) { tab, env -> tab.onEvent(event, env, now) } ?: return KeepaliveReply(null, false)
-        // 只有 mod 定时来问、且模型没在生成时才可能回「现在续」。
-        return keepaliveReply(tab, env(tabId, running = true), now, asking = event is KeepaliveEvent.Ask && !event.busy)
+    fun onMod(tabId: String, report: KeepaliveReport, now: Instant = Instant.now()): KeepaliveReply {
+        val tab = update(tabId, running = true, now) { tab, env -> tab.onReport(report, env, now) } ?: return KeepaliveReply(null, false)
+        return keepaliveReply(tab, report, env(tabId, running = true), now)
     }
+
+    /** 这份报告来时要不要重读一次这家的空闲压缩设置：续问器刚报到（新实例）或这期间结束了一轮。 */
+    @Synchronized
+    fun needsCompactionCheck(tabId: String, instance: String?, turnEndAt: Instant?): Boolean =
+        tabs[tabId].let { it == null || it.instance != instance || it.turnEndAt != turnEndAt }
 
     companion object {
         fun getInstance(project: Project): CacheKeepaliveService = project.getService(CacheKeepaliveService::class.java)
@@ -122,38 +126,69 @@ internal class CacheKeepaliveService(
 }
 
 /**
- * mod 的报告（正文 `imux_keepalive` 的值，见方案第 4.6 节）。认不出的返回 null。[tier] 是 imux 为这个会话读到的档位。
- * 一轮结束和来问带的 `promptTokens` 是这次请求的整个上下文，用来判断够不够起步值（见 [KeepaliveBlock.Small]）。
+ * 续问器的报告（正文 `imux_keepalive` 的值）：它眼下的完整状态，字段含义见 [KeepaliveReport]。
+ *
+ * ```
+ * {"instance": "…", "seq": 17, "kind": "state" | "ask", "sessionId": "…" | null, "warmable": true,
+ *  "inTurn": true, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "model" | null, "epochAt": 毫秒 | null,
+ *  "sessionAt": 毫秒 | null,
+ *  "last": {"at": 毫秒, "promptTokens": 123456} | null, "busyAt": 毫秒 | null,
+ *  "warm": {"at": 毫秒, "outcome": "warmed" | "lost" | "failed", "lostStreak": 0} | null}
+ * ```
+ * 认不出（没有编号、种类不对）的返回 null；续的结果缺项、不认识时按没续过算。[tier] 是 imux 为这个会话读到的档位。
  */
-internal fun parseKeepaliveEvent(json: JsonObject, tier: KeepaliveTier?): KeepaliveEvent? {
-    fun text(key: String) = json.get(key)?.takeIf { it.isJsonPrimitive }?.asString
-    fun time(key: String) = json.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.let(Instant::ofEpochMilli)
-    val prompt = json.get("promptTokens")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.takeIf { it > 0 }
-    val sessionId = text("sessionId")?.takeIf(String::isNotBlank)
-    return when (text("event")) {
-        // warmable 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
-        "hello" -> KeepaliveEvent.Hello(sessionId, warmable = json.get("warmable")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true)
-        "turn" -> time("at")?.let { KeepaliveEvent.Turn(sessionId, it, tier, prompt) }
-        "ask" -> KeepaliveEvent.Ask(
-            sessionId, time("at"), tier, busy = json.get("busy")?.takeIf { it.isJsonPrimitive }?.asBoolean == true, prompt = prompt,
-        )
-        "result" -> {
-            val outcome = text("outcome")?.takeIf { it in setOf("warmed", "lost", "failed") } ?: return null
-            KeepaliveEvent.Result(sessionId, outcome, time("at") ?: return null)
-        }
-        "ended" -> text("reason")?.takeIf { it in setOf("clear", "resume", "exit", "compact", "model") }?.let { KeepaliveEvent.Ended(sessionId, it) }
-        else -> null
+internal fun parseKeepaliveReport(json: JsonObject, tier: KeepaliveTier?): KeepaliveReport? {
+    fun prim(key: String, from: JsonObject = json) = from.get(key)?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+    fun text(key: String, from: JsonObject = json) = prim(key, from)?.asString?.takeIf(String::isNotBlank)
+    fun number(key: String, from: JsonObject = json) = prim(key, from)?.takeIf { it.isNumber }?.asLong
+    fun time(key: String, from: JsonObject = json) = number(key, from)?.let(Instant::ofEpochMilli)
+    fun flag(key: String) = prim(key)?.takeIf { it.isBoolean }?.asBoolean
+    fun obj(key: String) = json.get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+    val seq = number("seq") ?: return null
+    val kind = when (text("kind")) {
+        "state" -> KeepaliveReport.Kind.STATE
+        "ask" -> KeepaliveReport.Kind.ASK
+        else -> return null
     }
+    val last = obj("last")
+    val warm = obj("warm")?.let { w ->
+        val at = time("at", w)
+        val outcome = text("outcome", w)?.takeIf { it in setOf("warmed", "lost", "failed") }
+        if (at == null || outcome == null) null else KeepaliveWarm(at, outcome, number("lostStreak", w)?.toInt() ?: 0)
+    }
+    return KeepaliveReport(
+        instance = text("instance"),
+        seq = seq,
+        kind = kind,
+        sessionId = text("sessionId"),
+        // 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
+        warmable = flag("warmable") ?: true,
+        inTurn = flag("inTurn") ?: false,
+        turnEndAt = time("turnEndAt"),
+        epoch = number("epoch")?.toInt() ?: 0,
+        epochReason = text("epochReason"),
+        epochAt = time("epochAt"),
+        sessionAt = time("sessionAt"),
+        lastAt = last?.let { time("at", it) },
+        prompt = last?.let { number("promptTokens", it) }?.takeIf { it > 0 },
+        busyAt = time("busyAt"),
+        warm = warm,
+        tier = tier,
+    )
 }
 
-/** 回 mod 的正文：`{"wakeAt": 毫秒数或 null, "warm": 续不续}`。 */
-internal fun KeepaliveReply.toJson(): JsonObject = JsonObject().apply {
+/**
+ * 回续问器的正文：`{"seq": 对应那份报告的编号, "wakeAt": 毫秒数或 null, "warm": 续不续}`。
+ * 续问器只认对它最后发出的那份报告的回复（编号对得上），晚到的旧回复不覆盖新的安排。
+ */
+internal fun KeepaliveReply.toJson(seq: Long?): JsonObject = JsonObject().apply {
+    if (seq == null) add("seq", JsonNull.INSTANCE) else addProperty("seq", seq)
     if (wakeAt == null) add("wakeAt", JsonNull.INSTANCE) else addProperty("wakeAt", wakeAt.toEpochMilli())
     addProperty("warm", warm)
 }
 
-/** 不用再问、也不续（IDE 侧出了意外时用）。 */
-internal fun idleKeepaliveReply(): JsonObject = KeepaliveReply(null, false).toJson()
+/** 不用再问、也不续（IDE 侧出了意外、报告认不出时用）。 */
+internal fun idleKeepaliveReply(seq: Long? = null): JsonObject = KeepaliveReply(null, false).toJson(seq)
 
 /**
  * imux 会话入口收到续问器的报告（[tabId] 是令牌对应的标签，[agentType] 是标签里的智能体）。报到和每轮结束时在后台线程读一次
@@ -161,17 +196,19 @@ internal fun idleKeepaliveReply(): JsonObject = KeepaliveReply(null, false).toJs
  * 状态都在内存里，不上界面线程。各家的读法见 [KeepaliveFormat]；不支持保温的智能体直接回「不用再问」。
  */
 internal suspend fun keepaliveModReply(project: Project, tabId: String, agentType: AgentType, json: JsonObject): JsonObject {
-    val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply()
+    val seq = json.get("seq")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+    val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply(seq)
     val service = CacheKeepaliveService.getInstance(project)
-    val type = json.get("event")?.takeIf { it.isJsonPrimitive }?.asString
-    val sessionId = json.get("sessionId")?.takeIf { it.isJsonPrimitive }?.asString
-    if (type == "hello" || type == "turn") {
+    // 先按不带档位解析一遍，认不出就不用读任何东西。
+    val bare = parseKeepaliveReport(json, null) ?: return idleKeepaliveReply(seq)
+    if (service.needsCompactionCheck(tabId, bare.instance, bare.turnEndAt)) {
         val compaction = withContext(Dispatchers.IO) {
             format.idleCompaction(com.github.izerui.imux.session.AgentHomes.current(), project.basePath)
         }
         service.setIdleCompaction(agentType, compaction)
     }
-    val tier = if (sessionId != null && (type == "turn" || type == "ask") && service.needsTier(tabId, sessionId)) {
+    val sessionId = bare.sessionId
+    val tier = if (sessionId != null && bare.lastAt != null && service.needsTier(tabId, sessionId)) {
         withContext(Dispatchers.IO) {
             // 先按位置算这家的记录；还没写出来就查会话列表，只认同一家的会话，读法与文件格式始终对得上。
             val transcript = format.transcriptOf(com.github.izerui.imux.session.AgentHomes.current(), project.basePath, sessionId)
@@ -180,6 +217,5 @@ internal suspend fun keepaliveModReply(project: Project, tabId: String, agentTyp
             transcript?.let { keepaliveTierOf(com.github.izerui.imux.session.readPromptCacheEstimate(agentType, it)) }
         }
     } else null
-    val event = parseKeepaliveEvent(json, tier) ?: return idleKeepaliveReply()
-    return service.onMod(tabId, event).toJson()
+    return service.onMod(tabId, bare.copy(tier = tier)).toJson(bare.seq)
 }

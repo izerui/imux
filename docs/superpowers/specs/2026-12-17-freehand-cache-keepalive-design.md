@@ -1,5 +1,8 @@
 # Freehand 会话保温：设计
 
+> **2026-12-23 起报文已改**：续问器与 Claude 的 mod 一样每次报完整状态（带编号），不再报 `hello / turn / ask / result / ended` 事件，
+> 见 `2026-12-16-cache-keepalive-redesign.md` 第 4.6 节。下文里的事件名按「哪一刻报一份状态」理解；挂点位置不变。
+
 > 状态：用户要求（2026-12-17）「让 Freehand 像 Claude Code 那样支持保温；Claude Code 不受影响，代码互不影响，功能保持一致」。
 > 前提：保温的规则、状态、按钮、倒计时各家共用（`keepalive/KeepaliveRules.kt`、`CacheKeepaliveService`），
 > 各家只提供一个「续问器」和一份接法（`KeepaliveFormat`），见 2026-12-16-cache-keepalive-redesign.md 与阶段四补漏。

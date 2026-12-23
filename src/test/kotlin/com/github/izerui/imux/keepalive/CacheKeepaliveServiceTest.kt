@@ -12,25 +12,47 @@ import org.junit.Test
 import java.time.Duration
 import java.time.Instant
 
-/** 保温服务：每个标签一份状态，规则交给 KeepaliveRules.kt；这里测按标签记、mod 报告的解析与回复、读写排队。 */
+/** 保温服务：每个标签一份状态，规则交给 KeepaliveRules.kt；这里测按标签记、续问器报告的解析与回复、读写排队。 */
 class CacheKeepaliveServiceTest {
     private val t0: Instant = Instant.parse("2026-12-16T10:00:00Z")
     private fun json(text: String): JsonObject = JsonParser.parseString(text).asJsonObject
-    private fun event(text: String) = parseKeepaliveEvent(json(text), KeepaliveTier.FIVE_MINUTES)!!
     private fun at(seconds: Long) = t0.plusSeconds(seconds)
-    private fun turn(sessionId: String = "s", atSeconds: Long = 0) =
-        event("""{"event":"turn","sessionId":"$sessionId","at":${at(atSeconds).toEpochMilli()},"promptTokens":1}""")
+
+    /** 续问器的一份报告（JSON 原文），按 imux 收到时那样解析，档位按 [tier]。[turnEnd] 是最近一轮结束的时刻（秒）。 */
+    private fun report(
+        seq: Long, session: String? = "s", lastAt: Long? = null, prompt: Long? = null, turnEnd: Long? = null, inTurn: Boolean = false,
+        kind: String = "state", warmable: Boolean? = null, busyAt: Long? = null, tier: KeepaliveTier? = KeepaliveTier.FIVE_MINUTES,
+    ): KeepaliveReport {
+        val last = lastAt?.let { """{"at":${at(it).toEpochMilli()}${prompt?.let { p -> ""","promptTokens":$p""" } ?: ""}}""" } ?: "null"
+        val text = """{"instance":"i","seq":$seq,"kind":"$kind","sessionId":${session?.let { "\"$it\"" } ?: "null"},""" +
+            """"inTurn":$inTurn,"turnEndAt":${turnEnd?.let { at(it).toEpochMilli() } ?: "null"},"epoch":0,"last":$last""" +
+            (warmable?.let { ""","warmable":$it""" } ?: "") + (busyAt?.let { ""","busyAt":${at(it).toEpochMilli()}""" } ?: "") + "}"
+        return parseKeepaliveReport(json(text), tier)!!
+    }
 
     @Test
     fun `每个标签各记各的`() {
         val service = CacheKeepaliveService { null }
         service.launched("a", AgentType.CLAUDE, null, t0)
         service.launched("b", AgentType.CLAUDE, null, t0)
-        service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
-        service.onMod("a", turn(), at(2))
+        service.onMod("a", report(1), at(1))
+        service.onMod("a", report(2, lastAt = 2, turnEnd = 2), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
         assertTrue(service.view("a", running = true, now = at(4)) is KeepaliveView.On)
         assertEquals(KeepaliveView.Off(null, false), service.view("b", running = true, now = at(4)))
+    }
+
+    @Test
+    fun `过时的报告（编号不比收到过的新）：不改状态，回不续、不用再问`() {
+        val service = CacheKeepaliveService { null }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        service.onMod("a", report(1, lastAt = 2, turnEnd = 2), at(2))
+        service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
+        val warmAt = at(2).plus(KeepaliveTier.FIVE_MINUTES.warmDelay())
+        assertTrue("最新的来问照常续", service.onMod("a", report(3, lastAt = 2, turnEnd = 2, kind = "ask"), warmAt).warm)
+        val stale = service.onMod("a", report(2, session = "old", lastAt = 0, kind = "ask"), warmAt)
+        assertEquals(KeepaliveReply(null, false), stale)
+        assertTrue("会话没被换掉", service.view("a", running = true, now = warmAt) is KeepaliveView.On)
     }
 
     @Test
@@ -47,8 +69,7 @@ class CacheKeepaliveServiceTest {
         val service = CacheKeepaliveService { null }
         for (tab in listOf("b", "c")) {
             service.launched(tab, AgentType.CLAUDE, null, t0)
-            service.onMod(tab, event("""{"event":"hello","sessionId":"$tab"}"""), at(1))
-            service.onMod(tab, parseKeepaliveEvent(json("""{"event":"turn","sessionId":"$tab","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
+            service.onMod(tab, report(1, session = tab, lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
             assertEquals(tab, KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view(tab, running = true, now = at(3)))
         }
         service.setIdleCompaction(AgentType.CLAUDE, false)
@@ -61,8 +82,8 @@ class CacheKeepaliveServiceTest {
         var auto: Duration? = Duration.ofMinutes(30)
         val service = CacheKeepaliveService { auto }
         service.launched("a", AgentType.CLAUDE, null, t0)
-        service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
-        service.onMod("a", turn(atSeconds = 1), at(2))
+        service.onMod("a", report(1), at(1))
+        service.onMod("a", report(2, lastAt = 1, turnEnd = 2), at(2))
         assertEquals(KeepaliveView.On(at(2).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), service.view("a", running = true, now = at(3)))
         auto = null
         assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = at(4)))
@@ -76,7 +97,7 @@ class CacheKeepaliveServiceTest {
         service.view("a", running = true, now = at(1))
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(1), now = at(1))
         assertNull("每秒刷新读到档位也不记", service.tier("a"))
-        assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", turn(atSeconds = 1), at(2)))
+        assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", report(1, lastAt = 1, turnEnd = 2), at(2)))
         assertTrue("没有重建", service.needsTier("a", "s"))
         assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = at(3)))
     }
@@ -95,48 +116,61 @@ class CacheKeepaliveServiceTest {
     fun `模型正在生成时来问，到了该续的时刻也不回现在续`() {
         val service = CacheKeepaliveService { null }
         service.launched("a", AgentType.CLAUDE, null, t0)
-        service.onMod("a", event("""{"event":"hello","sessionId":"s"}"""), at(1))
-        service.onMod("a", turn(atSeconds = 1), at(2))
+        service.onMod("a", report(1, lastAt = 1, turnEnd = 2), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
-        val busy = service.onMod("a", event("""{"event":"ask","sessionId":"s","at":${at(1).toEpochMilli()},"busy":true}"""), at(280))
+        val busy = service.onMod("a", report(2, lastAt = 1, turnEnd = 2, kind = "ask", busyAt = 1), at(280))
         assertFalse(busy.warm)
         assertEquals(at(271), busy.wakeAt)
     }
 
     @Test
-    fun `回复 mod 的正文：几点再来问和续不续`() {
-        assertEquals(json("""{"wakeAt":1797400000000,"warm":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson())
-        assertEquals(json("""{"wakeAt":null,"warm":true}"""), KeepaliveReply(null, true).toJson())
-        assertEquals(json("""{"wakeAt":null,"warm":false}"""), idleKeepaliveReply())
+    fun `回复续问器的正文：对应报告的编号、几点再来问和续不续`() {
+        assertEquals(json("""{"seq":7,"wakeAt":1797400000000,"warm":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson(7))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true}"""), KeepaliveReply(null, true).toJson(8))
+        assertEquals(json("""{"seq":null,"wakeAt":null,"warm":false}"""), idleKeepaliveReply())
+        assertEquals("兜底回复也带上报告的编号", json("""{"seq":9,"wakeAt":null,"warm":false}"""), idleKeepaliveReply(9))
     }
 
     @Test
-    fun `mod 的报告逐种解析，认不出的不算`() {
-        assertEquals(KeepaliveEvent.Hello("s"), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s"}"""), null))
-        assertEquals("报到说接口续不了", KeepaliveEvent.Hello("s", warmable = false), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":false}"""), null))
-        assertEquals("说续得了", KeepaliveEvent.Hello("s", warmable = true), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":true}"""), null))
-        assertEquals("不是布尔值按续得了算", KeepaliveEvent.Hello("s", warmable = true), parseKeepaliveEvent(json("""{"event":"hello","sessionId":"s","warmable":"no"}"""), null))
-        assertEquals(KeepaliveEvent.Turn("s", Instant.ofEpochMilli(5), null), parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":5}"""), null))
-        assertEquals(KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null), parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5}"""), null))
-        assertEquals("正在生成", KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null, busy = true), parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5,"busy":true}"""), null))
-        assertEquals(KeepaliveEvent.Result("s", "lost", Instant.ofEpochMilli(5)), parseKeepaliveEvent(json("""{"event":"result","sessionId":"s","outcome":"lost","at":5}"""), null))
-        assertEquals(KeepaliveEvent.Ended("s", "compact"), parseKeepaliveEvent(json("""{"event":"ended","sessionId":"s","reason":"compact"}"""), null))
-        assertNull("没有时刻的一轮", parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s"}"""), null))
-        assertNull("不认识的结果", parseKeepaliveEvent(json("""{"event":"result","sessionId":"s","outcome":"x","at":5}"""), null))
-        assertNull("不认识的结束原因", parseKeepaliveEvent(json("""{"event":"ended","sessionId":"s","reason":"x"}"""), null))
-        assertNull("不认识的事", parseKeepaliveEvent(json("""{"event":"x"}"""), null))
+    fun `续问器的报告：完整状态逐项解析`() {
+        val parsed = parseKeepaliveReport(
+            json(
+                """{"instance":"i","seq":17,"kind":"ask","sessionId":"s","warmable":false,"inTurn":true,"turnEndAt":3,"epoch":2,""" +
+                    """"epochReason":"compact","epochAt":4,"last":{"at":5,"promptTokens":30000},"busyAt":9,""" +
+                    """"warm":{"at":7,"outcome":"warmed","lostStreak":0}}""",
+            ),
+            KeepaliveTier.ONE_HOUR,
+        )
+        assertEquals(
+            KeepaliveReport(
+                instance = "i", seq = 17, kind = KeepaliveReport.Kind.ASK, sessionId = "s", warmable = false, inTurn = true,
+                turnEndAt = Instant.ofEpochMilli(3), epoch = 2, epochReason = "compact", epochAt = Instant.ofEpochMilli(4),
+                lastAt = Instant.ofEpochMilli(5), prompt = 30_000, busyAt = Instant.ofEpochMilli(9),
+                warm = KeepaliveWarm(Instant.ofEpochMilli(7), "warmed", 0), tier = KeepaliveTier.ONE_HOUR,
+            ),
+            parsed,
+        )
     }
 
     @Test
-    fun `一轮结束和来问带上报来的上下文大小`() {
-        assertEquals(
-            KeepaliveEvent.Turn("s", Instant.ofEpochMilli(5), null, prompt = 30_000),
-            parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":5,"promptTokens":30000}"""), null),
-        )
-        assertEquals(
-            KeepaliveEvent.Ask("s", Instant.ofEpochMilli(5), null, prompt = 30_000),
-            parseKeepaliveEvent(json("""{"event":"ask","sessionId":"s","at":5,"promptTokens":30000}"""), null),
-        )
+    fun `续问器的报告：没有会话、没有请求、不报接口时按空和续得了算；续的结果逐项读，缺项按没续过算`() {
+        val bare = parseKeepaliveReport(json("""{"instance":"i","seq":1,"kind":"state","sessionId":null,"last":null}"""), null)!!
+        assertNull(bare.sessionId)
+        assertNull(bare.lastAt)
+        assertTrue("不报这一项按续得了算", bare.warmable)
+        assertEquals("不是布尔值也按续得了算", true, parseKeepaliveReport(json("""{"seq":1,"kind":"state","warmable":"no"}"""), null)!!.warmable)
+        val warmed = parseKeepaliveReport(json("""{"instance":"i","seq":2,"kind":"state","sessionId":"s","warm":{"at":5,"outcome":"lost","lostStreak":2}}"""), null)!!
+        assertEquals(KeepaliveWarm(Instant.ofEpochMilli(5), "lost", 2), warmed.warm)
+        assertNull("续的结果不认识时按没续过算", parseKeepaliveReport(json("""{"seq":2,"kind":"state","warm":{"at":5,"outcome":"x"}}"""), null)!!.warm)
+        assertNull("续的结果没有时刻时按没续过算", parseKeepaliveReport(json("""{"seq":2,"kind":"state","warm":{"outcome":"warmed"}}"""), null)!!.warm)
+    }
+
+    @Test
+    fun `续问器的报告认不出时作废：没有编号、种类不对`() {
+        assertNull("没有编号", parseKeepaliveReport(json("""{"kind":"state","sessionId":"s"}"""), null))
+        assertNull("种类不对", parseKeepaliveReport(json("""{"seq":1,"kind":"x"}"""), null))
+        assertNull("旧格式的事件", parseKeepaliveReport(json("""{"event":"turn","sessionId":"s","at":5}"""), null))
+        assertNull("旧格式单独报的续的结果", parseKeepaliveReport(json("""{"seq":1,"kind":"result","outcome":"warmed","at":5}"""), null))
     }
 
     @Test
@@ -144,23 +178,34 @@ class CacheKeepaliveServiceTest {
         val service = CacheKeepaliveService { null }
         service.launched("a", AgentType.CLAUDE, null, t0)
         assertTrue(service.needsTier("a", "s"))
-        service.onMod("a", turn("s"), at(1))
+        service.onMod("a", report(1, lastAt = 0, turnEnd = 2), at(1))
         assertFalse("同一会话、已有档位", service.needsTier("a", "s"))
         assertTrue("换了会话", service.needsTier("a", "t"))
+    }
+
+    @Test
+    fun `续问器刚报到或这期间结束了一轮时重读空闲压缩设置，其余报告不读`() {
+        val service = CacheKeepaliveService { null }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        assertTrue("刚报到", service.needsCompactionCheck("a", "i", null))
+        service.onMod("a", report(1), at(1))
+        assertFalse("同一实例、没有新的一轮结束（一轮中途的请求）", service.needsCompactionCheck("a", "i", null))
+        assertTrue("结束了一轮", service.needsCompactionCheck("a", "i", at(5)))
+        assertTrue("换了实例", service.needsCompactionCheck("a", "j", null))
     }
 
     @Test
     fun `起步值取自设置：上下文不够时这个标签不倒计时`() {
         val service = CacheKeepaliveService({ 100_000L }) { Duration.ofMinutes(30) }
         service.launched("a", AgentType.CLAUDE, null, t0)
-        service.onMod("a", event("""{"event":"turn","sessionId":"s","at":${at(0).toEpochMilli()},"promptTokens":40000}"""), at(1))
+        service.onMod("a", report(1, lastAt = 0, prompt = 40_000, turnEnd = 2), at(1))
         assertEquals(100_000L, (service.view("a", running = true, at(2)) as KeepaliveView.Off).smallBelow)
-        service.onMod("a", event("""{"event":"turn","sessionId":"s","at":${at(10).toEpochMilli()},"promptTokens":120000}"""), at(11))
+        service.onMod("a", report(2, lastAt = 10, prompt = 120_000, turnEnd = 11), at(11))
         assertTrue(service.view("a", running = true, at(12)) is KeepaliveView.On)
     }
 
     @Test
-    fun `状态的读写一律排队，点开点关和 mod 的报告不会交错`() {
+    fun `状态的读写一律排队，点开点关和续问器的报告不会交错`() {
         val unsynchronized = CacheKeepaliveService::class.java.declaredMethods
             .filter { java.lang.reflect.Modifier.isPublic(it.modifiers) && !it.isSynthetic && it.name != "getChanges" }
             .filterNot { java.lang.reflect.Modifier.isSynchronized(it.modifiers) }
@@ -169,18 +214,20 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `回复续问器时：报到和每轮结束读这家的空闲压缩，档位先按这家算出的会话记录位置读、找不到再查会话列表`() {
+    fun `回复续问器时：认不出的报告和不支持保温的先回不用再问，空闲压缩按需重读，档位先按这家算出的会话记录位置读、找不到再查会话列表`() {
         val source = SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveService.kt")
         val body = source.bodyAfter("internal suspend fun keepaliveModReply(project: Project, tabId: String, agentType: AgentType, json: JsonObject): JsonObject", '{')
         val code = source.compact(body)
-        val early = code.indexOf(source.compact("val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply()"))
+        val early = code.indexOf(source.compact("val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply(seq)"))
         assertTrue("不支持保温的先回不用再问", early >= 0 && early < code.indexOf("CacheKeepaliveService.getInstance"))
-        assertTrue("报到和每轮结束读空闲压缩", code.contains(source.compact("""if (type == "hello" || type == "turn")""")) && "format.idleCompaction(" in body)
+        assertTrue("认不出的回不用再问", code.contains(source.compact("val bare = parseKeepaliveReport(json, null) ?: return idleKeepaliveReply(seq)")))
+        assertTrue("按需重读空闲压缩", code.contains(source.compact("if (service.needsCompactionCheck(tabId, bare.instance, bare.turnEndAt))")) && "format.idleCompaction(" in body)
         val direct = body.indexOf("format.transcriptOf(")
         val monitor = body.indexOf("sessionOf(")
         assertTrue("先按位置算", direct >= 0)
         assertTrue("会话列表只作后备", monitor > direct)
         assertTrue("会话列表里只认同一家的会话", code.contains(source.compact("?.takeIf { it.agentType == agentType }")))
+        assertTrue("回复带上报告的编号", code.contains(source.compact("service.onMod(tabId, bare.copy(tier = tier)).toJson(bare.seq)")))
     }
 
     /** 用户看到的：同一个工程里 Freehand 标签的接口续不了，旁边 Claude 标签的保温照常能开。 */
@@ -189,10 +236,8 @@ class CacheKeepaliveServiceTest {
         val service = CacheKeepaliveService { null }
         service.launched("claude", AgentType.CLAUDE, null, t0)
         service.launched("freehand", AgentType.FREEHAND, null, t0)
-        service.onMod("claude", event("""{"event":"hello","sessionId":"c"}"""), at(1))
-        service.onMod("claude", event("""{"event":"turn","sessionId":"c","at":${at(1).toEpochMilli()}}"""), at(2))
-        service.onMod("freehand", event("""{"event":"hello","sessionId":"f","warmable":false}"""), at(1))
-        service.onMod("freehand", event("""{"event":"turn","sessionId":"f","at":${at(1).toEpochMilli()}}"""), at(2))
+        service.onMod("claude", report(1, session = "c", lastAt = 1, turnEnd = 2), at(2))
+        service.onMod("freehand", report(1, session = "f", lastAt = 1, turnEnd = 2, warmable = false), at(2))
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.Unsupported, null), service.view("freehand", running = true, now = at(3)))
         assertEquals(KeepaliveView.Off(null, closedByUser = false), service.view("claude", running = true, now = at(3)))
     }
@@ -201,8 +246,7 @@ class CacheKeepaliveServiceTest {
     fun `空闲压缩各家分开记：一家关掉不影响另一家的标签`() {
         val service = CacheKeepaliveService { null }
         service.launched("claude", AgentType.CLAUDE, null, t0)
-        service.onMod("claude", event("""{"event":"hello","sessionId":"s"}"""), at(1))
-        service.onMod("claude", parseKeepaliveEvent(json("""{"event":"turn","sessionId":"s","at":${at(1).toEpochMilli()}}"""), KeepaliveTier.ONE_HOUR)!!, at(2))
+        service.onMod("claude", report(1, lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
         service.setIdleCompaction(AgentType.CODEX, false)
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view("claude", running = true, now = at(3)))
     }

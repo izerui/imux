@@ -1,91 +1,73 @@
 // imux 会话保温 mod：由 imux 用 `--plugin-dir` 加载进它启动的 Claude Code 会话。
 //
 // 规则全在 imux（keepalive/KeepaliveRules.kt，设计见 docs/superpowers/specs/2026-12-16-cache-keepalive-redesign.md）。
-// mod 只做三件事：报告发生的事；按 imux 回复里的「几点再来问」定时来问；imux 说续时用 `$.model.fork` 重放主对话最后一次请求
-// （工具全部拒绝、不进对话）。自己只守一条：主对话有请求正在进行（模型在生成）时不续——到点时只告诉 imux「正在生成，这次请求
-// 几点发出」（imux 据此重新计时），续的回复回来时又在生成了就等这次请求结束再问。
+// mod 只做三件事：把自己眼下的完整状态报给 imux（状态一变就报一份）；按 imux 回复里的「几点再来问」定时来问；imux 说续时用
+// `$.model.fork` 重放主对话最后一次请求（工具全部拒绝、不进对话）。自己只守一条：主对话有请求正在进行（模型在生成）时不续。
+//
+// 报的是状态、不是事件（报文见 CacheKeepaliveService.kt 的 parseKeepaliveReport）：报告不等回复就发，会乱序、会丢。每份报告在取状态的
+// 那一刻编号（只增不减），imux 只认更新的；回复带着编号，mod 只认对它最后发出的那份报告的回复，晚到的旧回复不覆盖新的安排；
+// 联系不上时过一会儿再报一份当时的状态，不重发旧的。续的结果、一轮结束、缓存作废也都是状态里的字段，丢了一份由下一份补上。
+//
+// 缓存代次（cacheGen）：换会话、压缩、换模型都让旧缓存作废，代次加一。一次请求、一次续都记下开始时的代次，做完时代次变了就不算——
+// 旧会话的请求晚一步做完，不会记成新会话的最后一次请求；续到一半压缩了，结果也不报给新的这份缓存。
 //
 // 和 imux 的通道是 HTTP：mod 是沙箱，不能读写文件，只能 `$.http.fetch`。地址和令牌复用 imux 给这个会话注入的
 // IMUX_SESSION_URL、IMUX_SESSION_TOKEN；请求体顶层键 `imux_keepalive`。
 //
-// 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），测试在 Node 里直接加载它（KeepaliveModBehaviorTest）。
+// 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），测试在 Node 里直接加载它（KeepaliveModBehaviorTest、KeepaliveFuzzTest）。
 import { outcomeOf, parseReply, promptTokensOf } from "./decide.js";
 
+// 一轮进行中续时，模型常想接着干活（调工具被拒、回复是空的、多出不少输出）；按 Claude Code 的说明，在提示里讲明没有工具、
+// 直接作答，不另设思考强度（另设会把整段对话重新写一遍缓存）。
 const PROMPT =
-  "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. Reply with the single word ok.";
+  "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. You have no tools here: do not call any and do not think it over; reply right away with the single word ok.";
 
-/** 主对话最后一次请求：发出时刻、前缀 Token。 */
-let anchor = null;
+/** 这次运行的标识：imux 按它区分是不是同一个 mod 接着报（编号只在同一次运行里比）。 */
+const instance = "claude-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+
+// ---- 眼下的状态（每份报告都带全）
+
+/** 最后一份报告的编号。 */
+let seq = 0;
+/**
+ * 当前会话；会话结束后、新会话的第一次请求之前为 null。换会话的时刻：会话结束的那一刻（之后才认出的新会话沿用它）；
+ * 没报会话结束就换了（直接从一个会话换到另一个）时，是认出新会话的那次请求发出的时刻。
+ */
+let session = null;
+let sessionAt = null;
+/** 主对话有一轮正在进行；这个会话最近一轮结束的时刻。 */
+let inTurn = false;
+let turnEndAt = null;
+/** 这次运行里缓存作废了几次（压缩、换模型），最近一次因为什么、在什么时刻。 */
+let epoch = 0;
+let epochReason = null;
+let epochAt = null;
+/** 当前这份缓存里主对话最后做完的那次请求：发出时刻、前缀 Token；没有（刚开始、压缩、换模型、换会话后）为 null。 */
+let last = null;
+/** 当前这份缓存最近一次续的结果 {at, outcome, lostStreak}；没续过为 null。 */
+let warm = null;
+/** 缓存代次：换会话、压缩、换模型时加一（见文件开头）。 */
+let cacheGen = 0;
 /** 正在进行的主对话请求（模型在生成），值是发出时刻。一轮结束时清空：被打断的请求即使没收尾也不会一直算「在生成」。 */
 const inflight = new Map();
-/** imux 说续时模型又在生成了：这次请求结束马上再问。 */
-let pendingAsk = false;
+
+// ---- 定时
+
 let timer = undefined;
-/** 定时编号：每次重排或取消都换新的，过期的回调和过期的问询核对不上就作废。 */
+/** 定时编号：每次重排或取消都换新的，过期的回调核对不上就作废。 */
 let generation = 0;
-
-/** 联系不上 imux 时隔多久重发、最长重发到最后一次请求后多久（缓存最长活 1 小时）。 */
-const RETRY_MS = 30000;
-const RETRY_LIMIT_MS = 3600000;
-
-/** 向 imux 报一件事，返回它的回复；没有地址、请求失败、非 2xx、回复坏掉一律返回 null（联系不上，见 [armRetry]）。 */
-async function post($, event) {
-  const url = await $.env.get("IMUX_SESSION_URL");
-  const token = await $.env.get("IMUX_SESSION_TOKEN");
-  if (!url || !token) return null;
-  // 事件自带 sessionId 时用它（会话结束时报的是结束的那个会话）。
-  const sessionId = event.sessionId ?? (await $.session.id());
-  try {
-    const response = await $.http.fetch(url, {
-      method: "POST",
-      // imux 的会话入口与 MCP 共用，要求同时接受这两种类型，否则回 406。
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ imux_keepalive: { ...event, sessionId } }),
-    });
-    return response.ok ? parseReply(response.text) : null;
-  } catch {
-    return null;
-  }
-}
-
-function cancel() {
-  generation += 1;
-  timer?.cancel();
-  timer = undefined;
-}
-
-/** 按回复排下一次来问；回复没有时刻就不排。联系不上（reply 为 null）时 30 秒后重发 [retry] 这份报告，没给就重新来问。 */
-async function arm($, reply, retry) {
-  cancel();
-  if (reply === null) return armRetry($, retry);
-  if (reply.wakeAt === null) return;
-  const mine = generation;
-  const now = await $.clock.now();
-  if (mine !== generation) return;
-  timer = $.clock.after(Math.max(0, reply.wakeAt - now), () => void wake($, mine));
-}
+/** 从几点起一直联系不上 imux、连续没联系上几次；联系上了清掉。 */
+let failingSince = null;
+let failures = 0;
 
 /**
- * 联系不上 imux（IDE 卡住、请求出错）：30 秒后重发，免得 imux 那边还显示保温中、实际已没人来问。
- * 最长重发到最后一次请求后 1 小时：那之后缓存不可能还活着。还没有请求过（没有可续的）就不重发。
+ * 联系不上 imux 时隔多久再报：头 3 次每 5 秒（偶尔丢一两份报告，赶在缓存过期前补上——到点来问时离过期只剩 30 秒），
+ * 之后每 30 秒；最长连续报多久（缓存最长活 1 小时）。
  */
-async function armRetry($, retry) {
-  const current = anchor;
-  if (!current) return;
-  const mine = generation;
-  const now = await $.clock.now();
-  if (mine !== generation) return;
-  if (now + RETRY_MS >= current.at + RETRY_LIMIT_MS) return;
-  timer = $.clock.after(RETRY_MS, () => void (retry ? resend($, retry, mine) : wake($, mine)));
-}
-
-async function resend($, event, mine) {
-  if (mine !== generation) return;
-  timer = undefined;
-  const reply = await post($, event);
-  if (mine !== generation) return;
-  return arm($, reply, event);
-}
+const RETRY_QUICK_MS = 5000;
+const RETRY_QUICK_TIMES = 3;
+const RETRY_MS = 30000;
+const RETRY_LIMIT_MS = 3600000;
 
 /** 进行中最晚发出的那次主对话请求的时刻。 */
 function inflightAt() {
@@ -94,135 +76,212 @@ function inflightAt() {
   return at;
 }
 
-async function wake($, mine) {
-  if (mine !== generation) return;
-  timer = undefined;
-  if (inflight.size > 0) return busy($);
-  await ask($);
+/** 取眼下的完整状态，编好号：[kind] 是 state 或 ask。 */
+function snapshot(kind) {
+  seq += 1;
+  return {
+    instance,
+    seq,
+    kind,
+    sessionId: session,
+    inTurn,
+    turnEndAt,
+    epoch,
+    epochReason,
+    epochAt,
+    sessionAt,
+    last: last && { at: last.at, promptTokens: last.promptTokens },
+    busyAt: inflight.size > 0 ? inflightAt() : null,
+    warm: warm && { at: warm.at, outcome: warm.outcome, lostStreak: warm.lostStreak },
+  };
 }
 
-/** 到点时模型正在生成：不续，只告诉 imux 进行中请求的发出时刻（缓存从那时起重新计时），按回复再排。 */
-async function busy($) {
-  const current = anchor;
-  if (!current) return;
-  const mine = generation;
-  const reply = await post($, { event: "ask", at: inflightAt(), promptTokens: current.promptTokens, busy: true });
-  if (mine !== generation) return;
-  // 回的时刻已经过了（这次生成比该续的时刻还长）：不空转，等这次请求结束马上再问。
-  if (reply && reply.wakeAt !== null && reply.wakeAt <= (await $.clock.now())) {
-    if (mine !== generation) return;
-    if (inflight.size > 0) {
-      pendingAsk = true;
-      return;
-    }
-    return ask($);
+/** 缓存作废（压缩、换模型、换会话）：代次加一，最后一次请求和续的结果都不再算。 */
+function cacheReset() {
+  cacheGen += 1;
+  last = null;
+  warm = null;
+}
+
+/** 把一份报告发给 imux，返回它的回复；没有地址、请求失败、非 2xx、回复坏掉一律返回 null（联系不上）。 */
+async function post($, event) {
+  const url = await $.env.get("IMUX_SESSION_URL");
+  const token = await $.env.get("IMUX_SESSION_TOKEN");
+  if (!url || !token) return null;
+  try {
+    const response = await $.http.fetch(url, {
+      method: "POST",
+      // imux 的会话入口与 MCP 共用，要求同时接受这两种类型，否则回 406。
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ imux_keepalive: event }),
+    });
+    return response.ok ? parseReply(response.text) : null;
+  } catch {
+    return null;
   }
-  return arm($, reply);
 }
 
-/** 来问 imux：带上最后一次请求；回复说续就 fork，把结果报回去，再按回复排。 */
-async function ask($) {
-  const current = anchor;
-  if (!current) return;
+/** 这份报告还是最后一份：只有它的回复算数（期间又报了新的，新的那份的回复会重新安排）。 */
+function latest(report) {
+  return report.seq === seq;
+}
+
+function cancel() {
+  generation += 1;
+  timer?.cancel();
+  timer = undefined;
+}
+
+/**
+ * 按最后一份报告的回复安排下一次：联系不上（null）时过一会儿再报一份当时的状态（头 3 次每 5 秒，之后每 30 秒），连续联系不上 1 小时就不报了；
+ * 回复说几点再来问就排到那时；模型正在生成、回的时刻已经到了，不空转，这次请求做完会再报一份。
+ */
+async function arm($, reply) {
+  cancel();
   const mine = generation;
-  // 记下这次续的是哪个会话：续的过程中清空或切换了会话，结果也报给原来那个（imux 只认当前会话的结果）。
-  const sessionId = await $.session.id();
-  // 取会话 id 的工夫里会话结束了（/clear 等）：旧请求不拿去问新会话。
-  if (mine !== generation || anchor !== current) return;
-  const reply = await post($, { event: "ask", at: current.at, promptTokens: current.promptTokens, sessionId });
+  const now = await $.clock.now();
   if (mine !== generation) return;
-  if (!reply || !reply.warm) return arm($, reply);
-  // 先取时刻再看在不在生成，两者之间不再有等待：判断完马上发 fork。
-  const sentAt = await $.clock.now();
-  // 回复回来时模型又在生成了：这次不续，等这次请求结束再问。
-  if (inflight.size > 0) {
-    pendingAsk = true;
+  if (reply === null) {
+    if (failingSince === null) failingSince = now;
+    failures += 1;
+    const delay = failures <= RETRY_QUICK_TIMES ? RETRY_QUICK_MS : RETRY_MS;
+    if (now + delay - failingSince > RETRY_LIMIT_MS) return;
+    timer = $.clock.after(delay, () => void (mine === generation && report($)));
     return;
   }
+  failingSince = null;
+  failures = 0;
+  if (reply.wakeAt === null) return;
+  if (inflight.size > 0 && reply.wakeAt <= now) return;
+  timer = $.clock.after(Math.max(0, reply.wakeAt - now), () => void (mine === generation && ask($)));
+}
+
+/** 报一份当时的状态，按回复安排下一次。 */
+async function report($, kind = "state") {
+  const event = snapshot(kind);
+  const reply = await post($, event);
+  if (latest(event)) await arm($, reply);
+}
+
+/** 到了 imux 说的时刻来问：它说续、模型没在生成，就 fork 重放最后一次请求，把结果记进状态报回去。 */
+async function ask($) {
+  timer = undefined;
+  const event = snapshot("ask");
+  const reply = await post($, event);
+  // 期间又报了新的状态（新的请求、一轮结束……），这份回复作废，新的那份会重新安排。
+  if (!latest(event)) return;
+  const current = last;
+  if (!reply || !reply.warm || inflight.size > 0 || !current) return arm($, reply);
+  const gen = cacheGen;
+  const sentAt = await $.clock.now();
+  if (!latest(event) || inflight.size > 0 || gen !== cacheGen) return;
   let result;
   try {
     result = await $.model.fork({ prompt: PROMPT });
   } catch {
     result = { isAnswered: false };
   }
-  // 结果一律报回（续上的时刻、失败都要让 imux 知道）；只有「再排下一次」让给期间新排的定时。
+  // 续的过程中换了会话、压缩、换了模型：这次续的是旧缓存，结果不算。
+  if (gen !== cacheGen) return;
   const outcome = outcomeOf({
     cacheRead: result?.usage?.cache_read_input_tokens ?? 0,
     promptTokens: current.promptTokens,
-    answered: result?.isAnswered === true,
+    // 请求做完了：有回复，或回复是空的（一轮进行中常见）。出错、被打断、没有可重放的才算没续成。
+    responded: result?.isAnswered === true || result?.reason === "empty-reply",
   });
-  const report = { event: "result", outcome, at: sentAt, sessionId };
-  const after = await post($, report);
-  if (mine !== generation) return;
-  // 联系不上就重报这次结果（不重新来问，免得多续一次）。
-  return arm($, after, report);
-}
-
-/** 会话结束、压缩、换模型：报给 imux，停止来问。 */
-async function ended($, reason, sessionId) {
-  cancel();
-  anchor = null;
-  pendingAsk = false;
-  await post($, { event: "ended", reason, sessionId });
+  const streak = warm?.lostStreak ?? 0;
+  warm = { at: sentAt, outcome, lostStreak: outcome === "lost" ? streak + 1 : outcome === "warmed" ? 0 : streak };
+  await report($);
 }
 
 async function* onStep($, e, next) {
   if (e.agentId !== undefined) return yield* next(e);
-  // 先记下「在生成」再做别的：这之后到点的定时一律等这次请求结束。发出时刻取到之前先按最后一次请求算。
+  inTurn = true;
+  // 先记下「在生成」再做别的：这之后到点的来问一律不续。发出时刻取到之前先按最后一次请求算。
   const token = {};
-  inflight.set(token, anchor?.at ?? 0);
+  inflight.set(token, last?.at ?? 0);
+  const gen = cacheGen;
   let result;
   try {
     // 缓存从请求发出时开始计时：在请求前取时刻。
     const sentAt = await $.clock.now();
     if (inflight.has(token)) inflight.set(token, sentAt);
+    // 当前是哪个会话：和请求并行取，不耽误它；清空、切换后新会话的第一次请求时就是在这里认出来的。
+    const sessionOfStep = $.session.id().catch(() => null);
     result = yield* next(e);
-    const promptTokens = promptTokensOf(result?.usage);
-    if (promptTokens > 0) anchor = { at: sentAt, promptTokens };
-  } finally {
-    inflight.delete(token);
-    // imux 说续时正在生成：请求一结束马上再问（不等它，免得耽误下一步）。
-    if (inflight.size === 0 && pendingAsk) {
-      pendingAsk = false;
-      void ask($);
+    const id = await sessionOfStep;
+    // 请求期间换了会话、压缩、换了模型：这次请求属于旧缓存，不算。
+    if (gen === cacheGen) {
+      if (id && id !== session) {
+        if (session !== null) sessionAt = sentAt;
+        session = id;
+      }
+      const promptTokens = promptTokensOf(result?.usage);
+      if (promptTokens > 0) last = { at: sentAt, promptTokens };
     }
+  } finally {
+    // 发出去了却没做完（被打断）：请求照样读写了缓存，也算这份缓存最后被用到、也算一次活动；上下文大小沿用上一次的。
+    // 其实没到模型服务（网络出错）时，按它算最多多续一次、读到的缓存不够，续的结果如实报「已丢失」。
+    const sentAt = inflight.get(token);
+    if (gen === cacheGen && last && sentAt && sentAt > last.at) last = { at: sentAt, promptTokens: last.promptTokens };
+    inflight.delete(token);
+    // 状态变了（一次请求做完、或没做完就停了）：报一份。不等回复，免得耽误下一步。
+    void report($).catch(() => {});
   }
   return result;
 }
 
-const END_REASONS = { clear: "clear", resume: "resume" };
-
 export const register = (on) => {
   on("session.start", async ($, e, next) => {
     const answer = await next(e);
-    await arm($, await post($, { event: "hello" }));
+    session = (await $.session.id().catch(() => null)) ?? session;
+    sessionAt = await $.clock.now();
+    await report($);
     return answer;
   });
   on("turn.step", onStep);
   on("turn.complete", async ($, e, next) => {
     const answer = await next(e);
     if (e.agentId !== undefined) return answer;
-    // 一轮结束时主对话没有请求在进行；等着再问的交给下面这一轮的报告（imux 回的时刻已到就马上来问）。
+    // 一轮结束（含被打断）：主对话没有请求在进行了。
     inflight.clear();
-    pendingAsk = false;
-    if (anchor) {
-      const report = { event: "turn", at: anchor.at, promptTokens: anchor.promptTokens };
-      await arm($, await post($, report), report);
-    }
+    inTurn = false;
+    turnEndAt = await $.clock.now();
+    await report($);
     return answer;
   });
   on("session.compact", async ($, e, next) => {
     const answer = await next(e);
-    // precompute 只是后台预算摘要，什么都不改；被否决的也没压缩。
-    if (e.agentId === undefined && e.trigger !== "precompute" && !answer?.skip) await ended($, "compact");
+    // precompute 只是后台预算摘要，什么都不改；被否决的、子代理的也没压缩主对话。
+    if (e.agentId === undefined && e.trigger !== "precompute" && !answer?.skip) {
+      cacheReset();
+      epoch += 1;
+      epochReason = "compact";
+      epochAt = await $.clock.now();
+      await report($);
+    }
     return answer;
   });
   on("session.end", async ($, e, next) => {
-    await ended($, END_REASONS[e.reason] ?? "exit", e.sessionId);
+    // 清空、切换、退出：这个会话结束了，新会话的第一次请求时再认出它（见 onStep）。
+    cancel();
+    cacheReset();
+    session = null;
+    sessionAt = await $.clock.now();
+    inTurn = false;
+    turnEndAt = null;
+    inflight.clear();
+    await report($);
     return next(e);
   });
   on("classic.PostModelSwitch", async ($, e, next) => {
-    if (e.from_model !== e.to_model) await ended($, "model");
+    if (e.from_model !== e.to_model) {
+      cacheReset();
+      epoch += 1;
+      epochReason = "model";
+      epochAt = await $.clock.now();
+      await report($);
+    }
     return next(e);
   });
 };

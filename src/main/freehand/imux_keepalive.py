@@ -1,15 +1,15 @@
 """imux 会话保温的续问器（freehand 那份），由 sitecustomize.py 第六项装上，只在 imux 开的交互标签里生效。
 
 规则全在 imux（keepalive/KeepaliveRules.kt）。这里与 Claude 的 mod（claude-mods/imux-cache-keepalive/hooks/register.ts）做同一套事：
-报告发生的事（hello、turn、ask、result、ended），按 imux 回复的 wakeAt 定时来问，回复 warm 时续；报文约定见 KeepaliveFormat.kt。
+每次报眼下的完整状态（state、ask、result，带编号），按 imux 回复的 wakeAt 定时来问，回复 warm 时续；报文约定见 KeepaliveFormat.kt。
 自己只守一条：主对话有请求正在进行（模型在生成）时不续。
 
 续法也与 mod 相同：重放主对话最后一次请求，末尾加一句「这是 imux 自动续缓存，只回复 ok」，回复丢掉、不进对话（见 reply_request）。
 不用 freehand 自带的「零输出续缓存」（max_tokens 为 0）：那是 Anthropic 的测试能力，不少模型、网关、中转不认，会直接报参数错误。
-只有 anthropic 接口续得了（它给请求打缓存标记）；别的接口 hello 里报 warmable=false，imux 置灰写明。
+只有 anthropic 接口续得了（它给请求打缓存标记）；别的接口报 warmable=false，imux 置灰写明。
 设计见 docs/superpowers/specs/2026-12-17-freehand-cache-keepalive-design.md。
 
-线程：freehand 的界面、每一轮、长命令各在自己的线程里。挂点（open、submit、send……）只记下状态、把要做的事排进本模块的一个后台线程，
+线程：freehand 的界面、每一轮、长命令各在自己的线程里。挂点（open、submit、send……）改好状态、取一份编好号的完整状态，排进本模块的一个后台线程，
 报告、定时、续都在那一个线程里按顺序做，等同 mod 的单线程。续的费用不在后台线程记进会话统计（freehand 写统计时会与它冲突），
 留到下一轮开始、换会话和退出时，由 freehand 自己的线程记。
 """
@@ -22,14 +22,17 @@ import threading
 import time
 import types
 import urllib.request
+import uuid
 
 ENABLE_ENV = "IMUX_FREEHAND_KEEPALIVE"
-RETRY_S = 30.0                  # 联系不上 imux 时隔多久重发
+RETRY_QUICK_S = 5.0             # 联系不上 imux 时头几次隔多久再报（偶尔丢一两份，赶在缓存过期前补上：到点来问时离过期只剩 30 秒）
+RETRY_QUICK_TIMES = 3
+RETRY_S = 30.0                  # 之后隔多久再报
 RETRY_LIMIT_MS = 3_600_000      # 最长重发到最后一次请求后多久（缓存最长活 1 小时）
 POST_TIMEOUT_S = 5.0
 EXIT_TIMEOUT_S = 1.0            # 退出时报 ended 最多等多久
 # 续的那句话与 Claude 的 mod（register.ts 的 PROMPT）相同
-PROMPT = "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. Reply with the single word ok."
+PROMPT = "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. You have no tools here: do not call any and do not think it over; reply right away with the single word ok."
 # 续时的输出上限：只要一个词。思考也算在里面，想多了就在这里截断，照样读了缓存
 REPLY_MAX_TOKENS = 32
 REPLY_TIMEOUT_S = 60.0
@@ -56,15 +59,21 @@ def reply_request(wire, prompt=PROMPT, max_tokens=REPLY_MAX_TOKENS):
     return request
 
 
-def outcome_of(cache_read, prompt_tokens, answered):
-    """一次续的结果：没续成算 failed；读到的缓存不少于前缀一半算 warmed；否则 lost（缓存已丢失，这次重新写入了）。与 mod 的 decide.js 相同。"""
-    if not answered:
+def outcome_of(cache_read, prompt_tokens, responded):
+    """
+    一次续的结果，按这次请求读到多少缓存判断，不看模型回了什么：请求没做完算 failed；读到的缓存不少于前缀一半算 warmed；
+    否则 lost（缓存已丢失，这次重新写入了）。与 mod 的 decide.js 相同。
+    """
+    if not responded:
         return "failed"
     return "warmed" if cache_read * 2 >= prompt_tokens else "lost"
 
 
 def parse_reply(text):
-    """imux 的回复 `{"wakeAt": 毫秒数或 null, "warm": 真假}`；读不到、字段不对一律返回 None（算联系不上）。与 decide.js 相同。"""
+    """
+    imux 的回复 `{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": 真假}`；读不到、字段不对一律返回 None（算联系不上）。
+    与 decide.js 相同。
+    """
     try:
         value = json.loads(text)
     except (TypeError, ValueError):
@@ -74,7 +83,9 @@ def parse_reply(text):
     wake = value["wakeAt"]
     if wake is not None and (isinstance(wake, bool) or not isinstance(wake, (int, float)) or not math.isfinite(wake)):
         return None
-    return {"wakeAt": wake, "warm": value.get("warm") is True}
+    seq = value.get("seq")
+    seq = seq if isinstance(seq, (int, float)) and not isinstance(seq, bool) and math.isfinite(seq) else None
+    return {"seq": seq, "wakeAt": wake, "warm": value.get("warm") is True}
 
 
 def http_post(url, token):
@@ -133,100 +144,186 @@ class Warmer:
     """
     续问器的全部动作。*post(event, timeout=…)* 报给 imux 并返回回复（联系不上为 None）；*refresh(anchor)* 重放 anchor 的请求（末尾加一句只回 ok），
     返回 freehand 格式的用量，失败抛出（异常的 status_code / status 是 HTTP 状态）；*model()* 是当前模型名。
-    *now_ms*、*schedule(delay_s, fn)*（返回带 cancel 的对象）、*run(fn)*（排进后台线程）留给测试换成同步的。
+    *now_ms*、*schedule(delay_s, fn)*（返回带 cancel 的对象）、*run(fn)*（排进后台线程）、*instance*（这次运行的标识）留给测试换成固定的。
+
+    与 Claude 的 mod 同一套报法（报文见 CacheKeepaliveService.kt 的 parseKeepaliveReport）：每次报眼下的完整状态，在挂点上取好、编好号
+    再排进后台线程发出，后台线程排着队时界面换了会话、发了新请求也不会串；imux 只认更新的报告，这边只认对最后一份报告的回复；
+    联系不上时过一会儿再报一份当时的状态，不重发旧的。续的结果、一轮结束、缓存作废都是状态里的字段，丢了一份由下一份补上。
+
+    缓存代次（_cache_gen）：换会话、压缩、换接口或模型都让旧缓存作废，代次加一。请求、续都记下开始时的代次，做完时变了就不算：
+    旧会话的请求晚一步做完，不会记成新会话的最后一次请求；续到一半换了会话，结果也不记给新的。
 
     最后一次请求（anchor）：{"at": 发出时刻毫秒, "promptTokens": 前缀 token, "wire": 请求体 JSON, "model": 模型名,
     "agent": 发出它的会话对象}；报给 imux 的只有时刻与前缀。
     """
 
-    def __init__(self, post, refresh, model=lambda: None, now_ms=None, schedule=None, run=None):
+    def __init__(self, post, refresh, model=lambda: None, now_ms=None, schedule=None, run=None, instance=None):
         self._post_raw = post
         self._refresh = refresh
         self._model = model
         self._now = now_ms or (lambda: int(time.time() * 1000))
         self._schedule = schedule or _timer
         self._run = run or _Worker().submit
+        self._instance = instance or ("freehand-" + uuid.uuid4().hex)
         self._lock = threading.Lock()
+        # ---- 眼下的状态（每份报告都带全），都在 _lock 里改
+        self._seq = 0
         self.session = None
+        self._session_at = None         # 换到当前会话（或会话结束）的时刻
         self.warmable = True
-        self.anchor = None
-        self._inflight = {}
-        self._pending_ask = False
+        self.anchor = None              # 当前这份缓存里主对话最后做完的那次请求；压缩、换模型、换会话后为 None
+        self._warm = None               # 当前这份缓存最近一次续的结果 {"at", "outcome", "lostStreak"}
+        self._cache_gen = 0             # 缓存代次（见类说明）
+        self._in_turn = False
+        self._turn_end_at = None        # 这个会话最近一轮结束（含被打断）的时刻
+        self._epoch = 0                 # 这次运行里缓存作废了几次（压缩、换接口或模型）
+        self._epoch_reason = None       # 最近一次作废的原因：compact、model
+        self._epoch_at = None           # 最近一次作废的时刻
+        self._inflight = {}             # 正在进行的请求（模型在生成）：记号 → (发出时刻, 代次, 是不是主对话的)
+        # ---- 定时（只在后台线程里动）
         self._gen = 0
         self._timer = None
+        self._failing_since = None      # 从几点起一直联系不上 imux
+        self._failures = 0              # 连续没联系上几次
 
-    # ---- 挂点调用（任意线程）：只改状态、排事 ----
+    def _snapshot(self, kind):
+        """取眼下的完整状态、编好号（调用方持有 _lock）。*kind* 是 state 或 ask。"""
+        self._seq += 1
+        anchor = self.anchor
+        return {
+            "instance": self._instance, "seq": self._seq, "kind": kind, "sessionId": self.session,
+            "warmable": self.warmable, "inTurn": self._in_turn, "turnEndAt": self._turn_end_at,
+            "epoch": self._epoch, "epochReason": self._epoch_reason, "epochAt": self._epoch_at,
+            "sessionAt": self._session_at,
+            "last": {"at": anchor["at"], "promptTokens": anchor["promptTokens"]} if anchor is not None else None,
+            "busyAt": max(started[0] for started in self._inflight.values()) if self._inflight else None,
+            "warm": dict(self._warm) if self._warm is not None else None,
+        }
+
+    def _changed(self, kind="state"):
+        """状态改好了（挂点上调用）：取一份完整状态、编好号，排进后台线程发出。"""
+        with self._lock:
+            event = self._snapshot(kind)
+        self._run(lambda: self._send(event))
+
+    def _cache_reset(self):
+        """缓存作废（调用方持有 _lock）：代次加一，最后一次请求和续的结果都不再算。"""
+        self._cache_gen += 1
+        self.anchor = None
+        self._warm = None
+
+    def _epoch_reset(self, reason):
+        """压缩、换接口或模型（调用方持有 _lock）：缓存作废，记下次数、原因和时刻。"""
+        self._cache_reset()
+        self._epoch += 1
+        self._epoch_reason = reason
+        self._epoch_at = self._now()
+
+    def _record_warm(self, at, outcome):
+        """记下一次续的结果（调用方持有 _lock）：连续几次读到的缓存不足一半跟着算。"""
+        streak = self._warm["lostStreak"] if self._warm is not None else 0
+        self._warm = {"at": at, "outcome": outcome,
+                      "lostStreak": streak + 1 if outcome == "lost" else 0 if outcome == "warmed" else streak}
+
+    # ---- 挂点调用（任意线程）：改状态、排事 ----
 
     def opened(self, session_id, warmable):
-        """界面打开了一个会话（启动、/new、/resume、/fork）：旧会话报结束，新会话报到。"""
+        """界面打开了一个会话（启动、/new、/resume、/fork）：换成这个会话，旧会话的缓存不再算。"""
         with self._lock:
-            self.anchor = None
-        self._run(lambda: self._opened(session_id, warmable))
+            if session_id != self.session:
+                self._cache_reset()
+                self._in_turn = False
+                self._turn_end_at = None
+                self._session_at = self._now()
+            self.session = session_id
+            self.warmable = bool(warmable)
+        self._changed()
+
+    def turn_started(self):
+        """一轮开始（主对话提交了一句话）：之后做完的请求都在这一轮里，报告随它们一起发。"""
+        with self._lock:
+            self._in_turn = True
 
     def request_started(self, model=None):
         """主对话（或写摘要）的一次请求开始；返回的记号交给 request_finished。*model* 只对主对话给：和最后一次请求的不同就是换了模型。"""
         token = object()
         with self._lock:
-            self._inflight[token] = self._now()
             changed = model is not None and self.anchor is not None and self.anchor.get("model") != model
             if changed:
-                self.anchor = None
+                self._epoch_reset("model")
+            self._inflight[token] = (self._now(), self._cache_gen, model is not None)
         if changed:
-            self._run(lambda: self._ended("model"))
+            self._changed()
         return token
 
     def request_finished(self, token, anchor=None):
+        """
+        一次请求做完（或没做完就停了）；*anchor* 是主对话那次请求（写摘要等不给）。请求期间缓存作废了（换会话、压缩、换模型）就不算它。
+        状态变了，报一份。
+        """
         with self._lock:
-            self._inflight.pop(token, None)
-            if anchor is not None:
-                self.anchor = anchor
-            again = not self._inflight and self._pending_ask
-            if again:
-                self._pending_ask = False
-        # imux 说续时正在生成：请求一结束马上再问。
-        if again:
-            self._run(self._ask)
+            started = self._inflight.pop(token, None)
+            if started is not None and started[1] == self._cache_gen:
+                if anchor is not None:
+                    self.anchor = anchor
+                elif started[2] and self.anchor is not None and started[0] > self.anchor["at"]:
+                    # 主对话的请求发出去了却没做完（被打断）：照样读写了缓存，也算这份缓存最后被用到、也算一次活动；
+                    # 重放的仍是上一次做完的那份请求（它的前缀刚被这次请求读过）。其实没到服务时最多多续一次、如实报「已丢失」。
+                    self.anchor = dict(self.anchor, at=started[0])
+        self._changed()
 
     def turn_ended(self):
-        """一轮结束（含被打断）：主对话没有请求在进行；等着再问的交给这一轮的报告。"""
+        """一轮结束（含被打断）：主对话没有请求在进行了。"""
         with self._lock:
             self._inflight.clear()
-            self._pending_ask = False
-        self._run(self._turn)
+            self._in_turn = False
+            self._turn_end_at = self._now()
+        self._changed()
 
     def compacted(self):
         with self._lock:
-            self.anchor = None
-        self._run(lambda: self._ended("compact"))
+            self._epoch_reset("compact")
+        self._changed()
 
     def switched(self, warmable):
-        """换了接口（/model 选了另一种接口的模型）：旧缓存作废，按新接口重新报到。"""
+        """换了接口（/model 选了另一种接口的模型）：旧缓存作废，按新接口报续不续得了。"""
         with self._lock:
-            self.anchor = None
-        self._run(lambda: (self._ended("model"), self._hello(warmable)))
+            self.warmable = bool(warmable)
+            self._epoch_reset("model")
+        self._changed()
 
     def builtin_refreshed(self, at, outcome):
-        """freehand 自带保温（长命令期间）续了一次：照样报给 imux，它据此顺延，不会两边各续一次。"""
-        self._run(lambda: self._report({"event": "result", "outcome": outcome, "at": at, "sessionId": self.session}))
+        """freehand 自带保温（长命令期间）续了一次：记进续的结果报给 imux，它据此顺延，不会两边各续一次。"""
+        with self._lock:
+            if self.anchor is not None:
+                self._record_warm(at, outcome)
+        self._changed()
 
     def exiting(self):
-        """进程退出：直接报（后台线程可能来不及），最多等一秒。"""
-        if self.session is not None:
-            self._post({"event": "ended", "reason": "exit"}, timeout=EXIT_TIMEOUT_S)
+        """进程退出：会话结束，直接报（后台线程可能来不及），最多等一秒。"""
+        with self._lock:
+            if self.session is None:
+                return
+            self._cache_reset()
+            self.session = None
+            self._session_at = self._now()
+            self._in_turn = False
+            self._turn_end_at = None
+            self._inflight.clear()
+            event = self._snapshot("state")
+        self._post_raw(event, timeout=EXIT_TIMEOUT_S)
 
     # ---- 后台线程 ----
 
-    def _post(self, event, timeout=None):
-        event = dict(event)
-        if event.get("sessionId") is None:
-            event.pop("sessionId", None)
-            if self.session is not None:
-                event["sessionId"] = self.session
-        return self._post_raw(event) if timeout is None else self._post_raw(event, timeout=timeout)
-
-    def _busy(self):
+    def _latest(self, event):
         with self._lock:
-            return bool(self._inflight)
+            return event["seq"] == self._seq
+
+    def _send(self, event):
+        """发一份报告；它还是最后一份时按回复安排下一次（期间又报了新的，新的那份会重新安排）。"""
+        reply = self._post_raw(event)
+        if self._latest(event):
+            self._arm(reply)
 
     def _cancel(self):
         self._gen += 1
@@ -234,110 +331,79 @@ class Warmer:
             self._timer.cancel()
             self._timer = None
 
-    def _arm(self, reply, retry=None):
-        """按回复排下一次来问；回复没有时刻就不排。联系不上（None）时 30 秒后重发 *retry*，没给就重新来问。"""
+    def _arm(self, reply):
+        """
+        按最后一份报告的回复安排下一次：联系不上（None）时过一会儿再报一份当时的状态（头 3 次每 5 秒，之后每 30 秒），连续联系不上 1 小时就不报了；
+        回复说几点再来问就排到那时；模型正在生成、回的时刻已经到了，不空转，这次请求做完会再报一份。
+        """
         self._cancel()
+        mine = self._gen
+        now = self._now()
         if reply is None:
-            return self._arm_retry(retry)
+            if self._failing_since is None:
+                self._failing_since = now
+            self._failures += 1
+            delay = RETRY_QUICK_S if self._failures <= RETRY_QUICK_TIMES else RETRY_S
+            if now + delay * 1000 - self._failing_since > RETRY_LIMIT_MS:
+                return
+            self._timer = self._schedule(delay, lambda: self._run(lambda: self._retry(mine)))
+            return
+        self._failing_since = None
+        self._failures = 0
         if reply["wakeAt"] is None:
             return
-        mine = self._gen
-        delay = max(0, reply["wakeAt"] - self._now()) / 1000.0
+        with self._lock:
+            busy = bool(self._inflight)
+        if busy and reply["wakeAt"] <= now:
+            return
+        delay = max(0, reply["wakeAt"] - now) / 1000.0
         self._timer = self._schedule(delay, lambda: self._run(lambda: self._wake(mine)))
 
-    def _arm_retry(self, retry):
-        anchor = self.anchor
-        if anchor is None or self._now() + RETRY_S * 1000 >= anchor["at"] + RETRY_LIMIT_MS:
-            return
-        mine = self._gen
-        self._timer = self._schedule(RETRY_S, lambda: self._run(lambda: self._resend(retry, mine) if retry else self._wake(mine)))
-
-    def _resend(self, event, mine):
+    def _retry(self, mine):
         if mine != self._gen:
             return
         self._timer = None
-        self._arm(self._post(event), event)
+        with self._lock:
+            event = self._snapshot("state")
+        self._send(event)
 
     def _wake(self, mine):
+        """到了 imux 说的时刻来问：它说续、模型没在生成，就重放最后一次请求，把结果记进状态报回去。"""
         if mine != self._gen:
             return
         self._timer = None
-        return self._busy_ask() if self._busy() else self._ask()
-
-    def _busy_ask(self):
-        """到点时模型正在生成：不续，只告诉 imux 进行中请求的发出时刻（缓存从那时起重新计时），按回复再排。"""
-        anchor = self.anchor
-        if anchor is None:
+        model = self._model()
+        with self._lock:
+            anchor = self.anchor
+            # 两轮之间换了模型（同一种接口）：旧请求续了也白续，报缓存作废。
+            stale = anchor is not None and model is not None and anchor.get("model") is not None and model != anchor["model"]
+            if stale:
+                self._epoch_reset("model")
+            event = self._snapshot("state" if stale else "ask")
+            anchor, gen = self.anchor, self._cache_gen
+        if stale:
+            return self._send(event)
+        reply = self._post_raw(event)
+        if not self._latest(event):
             return
         with self._lock:
-            at = max(self._inflight.values(), default=anchor["at"])
-        reply = self._post({"event": "ask", "at": at, "promptTokens": anchor["promptTokens"], "busy": True})
-        # 回的时刻已经过了（这次生成比该续的时刻还长）：等这次请求结束马上再问。
-        if reply is not None and reply["wakeAt"] is not None and reply["wakeAt"] <= self._now():
-            with self._lock:
-                if self._inflight:
-                    self._pending_ask = True
-                    return
-            return self._ask()
-        self._arm(reply)
-
-    def _ask(self):
-        anchor = self.anchor
-        if anchor is None:
-            return
-        model = self._model()
-        if model is not None and anchor.get("model") is not None and model != anchor["model"]:
-            # 两轮之间换了模型（同一种接口）：旧请求续了也白续。
-            with self._lock:
-                if self.anchor is anchor:
-                    self.anchor = None
-            return self._ended("model")
-        session = self.session
-        reply = self._post({"event": "ask", "at": anchor["at"], "promptTokens": anchor["promptTokens"], "sessionId": session})
-        if reply is None or not reply["warm"]:
+            busy = bool(self._inflight)
+        if reply is None or not reply["warm"] or busy or anchor is None:
             return self._arm(reply)
         sent_at = self._now()
-        # 回复回来时模型又在生成了：这次不续，等这次请求结束再问。
-        with self._lock:
-            if self._inflight:
-                self._pending_ask = True
-                return
         try:
             usage = self._refresh(anchor) or {}
             cached = int(((usage.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
             outcome = outcome_of(cached, anchor["promptTokens"], True)
         except Exception:
-            # 与 mod 相同：续失败如实报，imux 停下并写明「请求失败」，下一轮结束再按规则开始。
+            # 与 mod 相同：续失败如实报，imux 停下并写明「请求失败」，这一轮结束再按规则开始。
             outcome = "failed"
-        report = {"event": "result", "outcome": outcome, "at": sent_at, "sessionId": session}
-        # 联系不上就重报这次结果（不重新来问，免得多续一次）。
-        self._arm(self._post(report), report)
-
-    def _report(self, report):
-        self._arm(self._post(report), report)
-
-    def _turn(self):
-        anchor = self.anchor
-        if anchor is None:
-            return
-        report = {"event": "turn", "at": anchor["at"], "promptTokens": anchor["promptTokens"]}
-        self._arm(self._post(report), report)
-
-    def _opened(self, session_id, warmable):
-        if self.session is not None and self.session != session_id:
-            self._ended("resume")
-        self.session = session_id
-        self._hello(warmable)
-
-    def _hello(self, warmable):
-        self.warmable = bool(warmable)
-        self._arm(self._post({"event": "hello", "warmable": self.warmable}))
-
-    def _ended(self, reason):
-        self._cancel()
         with self._lock:
-            self._pending_ask = False
-        self._post({"event": "ended", "reason": reason})
+            # 续的过程中换了会话、压缩、换了接口或模型：这次续的是旧缓存，结果不算。
+            if gen == self._cache_gen:
+                self._record_warm(sent_at, outcome)
+            event = self._snapshot("state")
+        self._send(event)
 
 
 def requested(environ=None):
@@ -517,6 +583,7 @@ def install(agent_mod, providers_mod, ui_mod, environ=None, make_warmer=None, re
         ctx["main"] = args["self"] is current["agent"]
         if ctx["main"]:
             flush(args["self"])
+            warmer.turn_started()
 
     def submit_always(args, ctx, error):
         if ctx.get("main"):

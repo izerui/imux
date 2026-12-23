@@ -136,7 +136,7 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
 
             // 保温续问器（Claude Code 里是 mod）的报到、问询与结果；各家的读法见 KeepaliveFormat、keepaliveModReply。
             override suspend fun keepaliveMod(event: com.google.gson.JsonObject): com.google.gson.JsonObject =
-                if (!agentType.supportsCacheKeepalive || project.isDisposed) closedKeepalive()
+                if (!agentType.supportsCacheKeepalive || project.isDisposed) closedKeepalive(event)
                 else com.github.izerui.imux.keepalive.keepaliveModReply(project, tabId, agentType, event)
         }, scope))
     }

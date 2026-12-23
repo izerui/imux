@@ -9,85 +9,67 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * 在 Node 里把随插件打包的保温 mod（register.ts + decide.js）整个跑起来：用一个假的 Claude Code（`$`、钩子、时钟、HTTP、fork），
- * 按方案第 3 节与 4.6 节验证它报什么、什么时候问、什么时候续。每条测试打印 mod 发给 imux 的报告和 fork 的时刻。
+ * 在 Node 里把随插件打包的保温 mod（register.ts + decide.js）整个跑起来：用一个假的 Claude Code（`$`、钩子、时钟、HTTP、fork）
+ * 和一个假的 imux（按报告回复，回复自动带上报告的编号，和真的一样），验证它报什么状态、什么时候问、什么时候续。
+ *
+ * 报告用 `brief` 打印成 `[种类, 编号, 会话, 一轮进行中, 最近一轮结束时刻, 作废次数, 作废原因, 最后请求时刻, 前缀, 生成中请求时刻]`；
+ * 续的结果每份报告都带，用 `results` 按续的时刻去重后取出。
  */
 class KeepaliveModBehaviorTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
     @Test
-    fun `报到时带上会话 id；回复没有几点再来问就不排定时`() {
+    fun `启动报一份状态：编号从 1 起、当前会话、还没有请求；回复没有几点再来问就不排定时`() {
         assertEquals(
-            """[{"event":"hello","sessionId":"s1"}]
-[]""",
+            """[["state",1,"s1",false,null,0,null,null,null,null]]
+[]
+true""",
             run(
                 """
-                reply = () => ({ wakeAt: null, warm: false });
                 await start();
-                await advance(600000);
-                report(posts); report(forks);
+                report(posts.map(brief)); report(pendingDelays());
+                report(typeof posts[0].instance === "string" && posts[0].instance.length > 0);
                 """,
             ),
         )
     }
 
     @Test
-    fun `一轮结束报最后一次主对话请求的发出时刻和前缀；按回复的时刻来问，问时带上最后一次请求`() {
+    fun `主对话每次请求做完报一份（一轮进行中、这次请求的发出时刻和前缀），一轮结束再报一份（带上一轮结束的时刻）；子代理的请求不报`() {
         assertEquals(
-            """2
-[{"event":"hello","sessionId":"s1"},{"event":"turn","at":1000,"promptTokens":300,"sessionId":"s1"},{"event":"ask","at":1000,"promptTokens":300,"sessionId":"s1"}]
-[271000]""",
+            """[["state",2,"s1",true,null,0,null,1000,300,null],["state",3,"s1",false,4000,0,null,1000,300,null]]
+true""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : { wakeAt: null, warm: false };
                 await start();
                 now = 1000; const s = await step(); now = 3000; await s.finish(usage(300));
+                now = 4000; const sub = await step("agent-1"); await sub.finish(usage(9000));
                 await complete();
-                await advanceTo(270999); report(posts.length);
-                await advanceTo(271000);
-                report(posts); report(asks);
+                report(posts.slice(1).map(brief));
+                report(posts.every((p) => p.instance === posts[0].instance));
                 """,
             ),
         )
     }
 
     @Test
-    fun `imux 说续就 fork，读到的缓存够一半报续上，带 fork 发出的时刻；按结果的回复再排`() {
+    fun `按回复的时刻来问（带完整状态）；imux 说续就 fork，报续上和 fork 发出的时刻，按结果的回复再排`() {
         assertEquals(
-            """[{"event":"result","outcome":"warmed","at":271000,"sessionId":"s1"}]
+            """[["ask",4,"s1",false,1000,0,null,1000,300,null]]
+[["warmed",271000,0]]
 [271000,541000]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
-                  : ev.event === "ask" ? { wakeAt: null, warm: true }
-                  : ev.event === "result" ? { wakeAt: ev.at + 270000, warm: false } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 200 } };
                 await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                await advanceTo(541000);
-                report(posts.filter(p => p.event === "result").slice(0, 1)); report(forks);
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `续的过程中这一轮刚好结束：结果照常报回，之后按这一轮的回复排`() {
-        assertEquals(
-            """["ask","turn","result"]
-[{"event":"result","outcome":"warmed","at":271000,"sessionId":"s1"}]""",
-            run(
-                """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
-                let releaseFork; const forkGate = new Promise((r) => { releaseFork = r; });
-                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
-                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                const original = forkResult;
-                globalThis.forkHook = forkGate;
                 await advanceTo(271000);
-                await complete();
-                releaseFork(); await flush();
-                report(posts.slice(2).map(p => p.event)); report(posts.filter(p => p.event === "result"));
+                report(posts.filter((p) => p.kind === "ask").map(brief));
+                report(results().map((w) => [w.outcome, w.at, w.lostStreak]));
+                await advanceTo(541000);
+                report(forks);
                 """,
             ),
         )
@@ -99,35 +81,55 @@ class KeepaliveModBehaviorTest {
             """["lost","failed"]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 100 } };
                 await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
-                await advance(270000);
+                await advanceTo(271000);
                 forkResult = { isAnswered: false, reason: "api-error" };
-                s = await step(); await s.finish(usage(300)); await complete();
-                await advance(270000);
-                report(posts.filter(p => p.event === "result").map(p => p.outcome));
+                now = 280000; s = await step(); await s.finish(usage(300)); await complete();
+                await advanceTo(550000);
+                report(results().map((w) => w.outcome));
                 """,
             ),
         )
     }
 
     @Test
-    fun `模型正在生成时到点不续，只告诉 imux 正在生成和这次请求的发出时刻，按回复再排`() {
+    fun `一轮进行中续、模型回复是空的（想接着调工具被拒）：请求读到了缓存就算续上，出错才算失败`() {
         assertEquals(
-            """[{"event":"ask","at":200000,"promptTokens":300,"busy":true,"sessionId":"s1"}]
+            """["warmed","failed"]""",
+            run(
+                """
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
+                forkResult = { isAnswered: false, reason: "empty-reply", usage: { cache_read_input_tokens: 290 } };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300));
+                await advanceTo(271000);
+                forkResult = { isAnswered: false, reason: "api-error", status: 529, usage: { cache_read_input_tokens: 0 } };
+                await advanceTo(541000);
+                report(results().map((w) => w.outcome));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `模型正在生成时到点：来问带上生成中那次请求的发出时刻、不续；做完后按新报告的回复再续`() {
+        assertEquals(
+            """[["ask",4,"s1",true,1000,0,null,1000,300,200000]]
 []
 [470000]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
-                  : ev.event === "ask" && ev.busy ? { wakeAt: 470000, warm: true }
-                  : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" && ev.busyAt === null ? { wakeAt: null, warm: true }
+                  : ev.kind === "ask" ? { wakeAt: ev.busyAt + 270000, warm: false }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
                 await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
                 now = 200000; s = await step();
                 await advanceTo(271000);
-                report(posts.filter(p => p.event === "ask")); report(forks);
+                report(posts.filter((p) => p.kind === "ask").map(brief)); report(forks);
                 await advanceTo(300000); await s.finish(usage(300));
                 await advanceTo(470000);
                 report(forks);
@@ -137,21 +139,47 @@ class KeepaliveModBehaviorTest {
     }
 
     @Test
-    fun `生成超过该续的时刻：回的时刻已过时不空转，等这次请求结束再问`() {
+    fun `生成超过该续的时刻：回的时刻已经到了时不空转，这次请求做完报一份后按回复来问`() {
         assertEquals(
             """2
-[[2000,true],[2000,true],[2000,false]]""",
+[[true,2000],[true,2000],[false,null]]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
-                  : ev.event === "ask" && ev.busy ? { wakeAt: ev.at + 270000, warm: false }
-                  : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" && ev.busyAt !== null ? { wakeAt: ev.busyAt + 270000, warm: false }
+                  : ev.kind === "ask" ? { wakeAt: null, warm: false }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
                 now = 2000; s = await step();
                 await advanceTo(290000);
-                report(posts.filter(p => p.event === "ask").length);
-                now = 291000; await s.finish(usage(300));
-                report(posts.filter(p => p.event === "ask").map(p => [p.at, p.busy === true]));
+                report(posts.filter((p) => p.kind === "ask").length);
+                now = 291000; await s.finish(usage(300)); await advance(0);
+                report(posts.filter((p) => p.kind === "ask").map((p) => [p.busyAt !== null, p.busyAt]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `来问的回复回来时又开始生成了：这次不续；这次请求做完报一份，按它的发出时刻重新排`() {
+        assertEquals(
+            """[]
+[]
+[571000]""",
+            run(
+                """
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
+                let release; globalThis.askGate = new Promise((r) => { release = r; });
+                await advanceTo(271000);
+                now = 301000; s = await step();
+                globalThis.askGate = null; release(); await flush();
+                report(forks);
+                await s.finish(usage(300));
+                report(forks);
+                await advanceTo(571000);
+                report(forks);
                 """,
             ),
         )
@@ -160,56 +188,19 @@ class KeepaliveModBehaviorTest {
     @Test
     fun `一轮结束时没有请求在进行：被打断的请求即使没收尾，之后到点也照常续`() {
         assertEquals(
-            """[271000]""",
+            """[null]
+[271000]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
-                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300));
                 now = 100000; const dropped = await step();
                 await complete();
+                report([posts[posts.length - 1].busyAt]);
                 await advanceTo(271000);
                 report(forks);
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `续的回复回来时又开始生成了：这次不续，等这次请求结束再问`() {
-        assertEquals(
-            """[]
-[300000]""",
-            run(
-                """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
-                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
-                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
-                let release; globalThis.askGate = new Promise((r) => { release = r; });
-                await advanceTo(271000);
-                s = await step();
-                globalThis.askGate = null; release(); await flush();
-                report(forks);
-                now = 300000; await s.finish(usage(300));
-                report(forks);
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `清空对话和到点赶在同一刻：不拿旧请求去问新会话`() {
-        assertEquals(
-            """[]""",
-            run(
-                """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : { wakeAt: null, warm: true };
-                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                let release; globalThis.sessionGate = new Promise((r) => { release = r; });
-                await advanceTo(271000);
-                await end("clear", "s1");
-                globalThis.sessionGate = null; release(); await flush();
-                report(posts.filter(p => p.event === "ask"));
                 """,
             ),
         )
@@ -218,15 +209,16 @@ class KeepaliveModBehaviorTest {
     @Test
     fun `主对话在等工具或子代理（子代理请求进行中）时到点照常续`() {
         assertEquals(
-            """[271000]""",
+            """[370000]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : ev.event === "ask" ? { wakeAt: null, warm: true } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
                 await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
                 now = 100000; s = await step(); await s.finish(usage(300));
                 const sub = await step("agent-1");
-                await advance(171000);
+                await advanceTo(370000);
                 report(forks);
                 """,
             ),
@@ -234,177 +226,193 @@ class KeepaliveModBehaviorTest {
     }
 
     @Test
-    fun `子代理的请求不改最后一次请求的时刻`() {
+    fun `只认对最后一份报告的回复：一轮结束的报告没送到、排了 5 秒后再报，之前那份晚到的回复不覆盖它`() {
         assertEquals(
-            """[1000]""",
+            """[5000]
+[5000]
+[[2,true,false],[3,false,true],[4,false,true]]""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : { wakeAt: null, warm: false };
-                await start(); now = 1000; let s = await step(); await s.finish(usage(300));
-                now = 5000; const sub = await step("agent-1"); await sub.finish(usage(999));
+                let releaseStep; const stepGate = new Promise((r) => { releaseStep = r; });
+                reply = async (ev) => {
+                  if (ev.seq === 2) { await stepGate; return { wakeAt: ev.last.at + 270000, warm: false }; }
+                  if (ev.seq === 3) return "bad";
+                  return { wakeAt: null, warm: false };
+                };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300));
                 await complete();
-                report(posts.filter(p => p.event === "turn").map(p => p.at));
+                report(pendingDelays());
+                releaseStep(); await flush();
+                report(pendingDelays());
+                await advance(5000);
+                report(posts.slice(1).map((p) => [p.seq, p.inTurn, p.turnEndAt !== null]));
                 """,
             ),
         )
     }
 
     @Test
-    fun `联系不上 imux（回复坏掉、请求出错、非 2xx）时每 30 秒重发，最长到最后一次请求后 1 小时`() {
-        assertEquals(
-            """[[120,1000,3571000],[120,1000,3571000],[120,1000,3571000]]""",
-            run(
-                """
-                const seen = [];
-                for (const bad of ["not json", new Error("connection refused"), { status: 500 }]) {
-                  const times = [];
-                  reply = (ev) => { if (ev.event === "turn") { times.push(now); return bad; } return { wakeAt: null, warm: false }; };
-                  now = 0;
-                  await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                  await advance(2 * 3600000);
-                  seen.push([times.length, times[0], times[times.length - 1]]);
-                  await end("prompt_input_exit", "s1");
-                }
-                report(seen);
-                """,
-            ),
-        )
+    fun `联系不上 imux（回复坏掉、请求出错、非 2xx）：头 3 次每 5 秒、之后每 30 秒报一份当时的状态，连续 1 小时后不再报`() {
+        for (bad in listOf("\"bad\"", "new Error(\"down\")", "{ status: 500 }")) {
+            assertEquals(
+                bad,
+                // 0 秒报到，5、10、15 秒快速补报，之后每 30 秒，到第 3585 秒为止：共 1 + 3 + 119 份
+                """[5000,5000,5000,30000,30000]
+123
+[]
+true""",
+                run(
+                    """
+                    const at = [];
+                    reply = () => { at.push(now); return $bad; };
+                    await start();
+                    await advance(90000);
+                    report(at.slice(1, 6).map((t, i) => t - at[i]));
+                    await advance(4000000);
+                    report(posts.length); report(pendingDelays());
+                    report(posts.every((p, i) => i === 0 || p.seq === posts[i - 1].seq + 1));
+                    """,
+                ),
+            )
+        }
     }
 
     @Test
-    fun `问的时候联系不上：30 秒后再问，联系上了照常续`() {
+    fun `联系不上时再报的是当时的状态：期间做完了请求，再报的就带上它；联系上之后照常来问、续`() {
         assertEquals(
-            """[271000,301000]
-[301000]""",
+            """[[1,null],[2,1000],[3,1000]]
+[271000]""",
             run(
                 """
-                let fail = true;
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
-                  : ev.event === "ask" ? (fail ? (fail = false, new Error("busy ide")) : { wakeAt: null, warm: true })
-                  : { wakeAt: null, warm: false };
+                let down = true;
+                reply = (ev) => down ? "bad" : ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
                 forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
-                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                await advanceTo(400000);
-                report(asks); report(forks);
+                await start();
+                now = 1000; const s = await step(); now = 5000; await s.finish(usage(300));
+                down = false;
+                await advanceTo(35000);
+                report(posts.slice(0, 3).map((p) => [p.seq, p.last ? p.last.at : null]));
+                await advanceTo(271000);
+                report(forks);
                 """,
             ),
         )
     }
 
     @Test
-    fun `报结果时联系不上：30 秒后重报这次结果，不再多续一次`() {
+    fun `压缩：作废次数加一、原因是压缩、没有请求了；后台预算摘要、被否决的、子代理的压缩不算`() {
         assertEquals(
-            """[271000]
-[[271000,"warmed"],[271000,"warmed"]]""",
+            """[["state",3,"s1",true,null,1,"compact",null,null,null]]""",
             run(
                 """
-                let fail = true;
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false }
-                  : ev.event === "ask" ? { wakeAt: null, warm: true }
-                  : ev.event === "result" ? (fail ? (fail = false, { status: 503 }) : { wakeAt: null, warm: false })
-                  : { wakeAt: null, warm: false };
-                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
-                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                await advanceTo(400000);
-                report(forks); report(posts.filter(p => p.event === "result").map(p => [p.at, p.outcome]));
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300));
+                await compact({ trigger: "precompute" }, {});
+                await compact({ trigger: "auto" }, { skip: true });
+                await compact({ trigger: "manual", agentId: "a" }, {});
+                await compact({ trigger: "manual" }, {});
+                report(posts.slice(2).map(brief));
                 """,
             ),
         )
     }
 
     @Test
-    fun `清空、切换会话、退出时报结束并带上结束的会话 id，之后不再问`() {
+    fun `换了模型：作废次数加一、原因是换模型、没有请求了；没换不算`() {
         assertEquals(
-            """[{"event":"ended","reason":"clear","sessionId":"old"},{"event":"ended","reason":"resume","sessionId":"s1"},{"event":"ended","reason":"exit","sessionId":"s1"},{"event":"ended","reason":"exit","sessionId":"s1"}]
+            """[["state",3,"s1",true,null,1,"model",null,null,null]]""",
+            run(
+                """
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300));
+                await modelSwitch("claude-opus-5-5", "claude-opus-5-5");
+                await modelSwitch("claude-opus-5-5", "claude-sonnet-5-5");
+                report(posts.slice(2).map(brief));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `会话结束（清空、切换、退出）：报一份没有会话、没有请求、不在一轮里的状态，之前排的来问作废`() {
+        assertEquals(
+            """[["state",4,null,false,null,0,null,null,null,null]]
+[]
 []""",
             run(
                 """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : { wakeAt: null, warm: false };
+                reply = (ev) => ev.kind === "state" && ev.sessionId ? { wakeAt: wakeFor(ev), warm: false } : { wakeAt: null, warm: true };
                 await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
-                await end("clear", "old"); await end("resume", "s1"); await end("prompt_input_exit", "s1"); await end("other", "s1");
-                await advance(600000);
-                report(posts.filter(p => p.event === "ended")); report(posts.filter(p => p.event === "ask"));
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `会话结束后旧定时作废：新会话发了请求，到旧时刻也不来问`() {
-        assertEquals(
-            """[]""",
-            run(
-                """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: 271000, warm: false } : { wakeAt: null, warm: false };
-                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
                 await end("clear", "s1");
-                now = 2000; s = await step(); await s.finish(usage(300));
-                await advanceTo(300000);
-                report(asks);
+                report(posts.slice(3).map(brief));
+                await advanceTo(271000);
+                report(posts.filter((p) => p.kind === "ask")); report(forks);
                 """,
             ),
         )
     }
 
     @Test
-    fun `真正压缩时报压缩；后台预算摘要、被否决的、子代理的压缩不算`() {
+    fun `新会话在它的第一次请求时认出来；请求做完前又换了会话，这次请求仍算它发出时的会话`() {
         assertEquals(
-            """[{"event":"ended","reason":"compact","sessionId":"s1"}]""",
+            """["s2","s2"]""",
             run(
                 """
-                reply = () => ({ wakeAt: null, warm: false });
-                await start();
-                await compact({ trigger: "precompute" }, {});
-                await compact({ trigger: "auto" }, { skip: "vetoed" });
-                await compact({ trigger: "manual", agentId: "a" }, {});
+                await start(); await end("clear", "s1");
+                globalThis.currentSession = "s2";
+                now = 1000; const s = await step();
+                globalThis.currentSession = "s3";
+                await s.finish(usage(300));
+                report(posts.slice(2).map((p) => p.sessionId).concat([posts[posts.length - 1].sessionId]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `请求做完前会话结束了（清空、切换）：这次请求属于旧会话，不记成新会话的最后一次请求；续到一半压缩了，结果也不记`() {
+        assertEquals(
+            """[null,null]
+[]""",
+            run(
+                """
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true } : { wakeAt: wakeFor(ev), warm: false };
+                await start(); now = 1000; const s = await step();
+                await end("clear", "s1"); globalThis.currentSession = "s2";
+                await s.finish(usage(300));
+                const after = posts[posts.length - 1];
+                report([after.last, after.sessionId]);
+                // 续到一半压缩：
+                now = 5000; const t = await step(); await t.finish(usage(300)); await complete();
+                let releaseFork; globalThis.forkHook = new Promise((r) => { releaseFork = r; });
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await advanceTo(275000);
                 await compact({ trigger: "manual" }, {});
-                report(posts.filter(p => p.event === "ended"));
+                releaseFork(); await flush();
+                report(results());
                 """,
             ),
         )
     }
 
     @Test
-    fun `换了模型时报换模型，没换不算`() {
+    fun `续的过程中这一轮刚好结束：一轮结束照常报，续的结果随后照常报，按最后那份的回复排`() {
         assertEquals(
-            """[{"event":"ended","reason":"model","sessionId":"s1"}]""",
+            """["ask","state","state"]
+["warmed"]
+[270000]""",
             run(
                 """
-                reply = () => ({ wakeAt: null, warm: false });
-                await start();
-                await modelSwitch("claude-opus-5-5", "claude-opus-5-5");
-                await modelSwitch("claude-opus-5-5", "claude-sonnet-5-5");
-                report(posts.filter(p => p.event === "ended"));
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `这个进程还没有请求过时一轮结束不报`() {
-        assertEquals(
-            """[]""",
-            run(
-                """
-                reply = () => ({ wakeAt: null, warm: false });
-                await start(); await complete();
-                report(posts.filter(p => p.event === "turn"));
-                """,
-            ),
-        )
-    }
-
-    @Test
-    fun `新的回复改了时刻时旧定时作废，不会多问`() {
-        assertEquals(
-            """[300000]""",
-            run(
-                """
-                reply = (ev) => ev.event === "turn" ? { wakeAt: ev.at < 50000 ? 271000 : 300000, warm: false } : { wakeAt: null, warm: false };
-                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
-                now = 60000; s = await step(); await s.finish(usage(300)); await complete();
-                await advance(300000);
-                report(asks);
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true }
+                  : { wakeAt: wakeFor(ev), warm: false };
+                let releaseFork; globalThis.forkHook = new Promise((r) => { releaseFork = r; });
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                await advanceTo(271000);
+                await complete();
+                releaseFork(); await flush();
+                report(posts.slice(3).map((p) => p.kind));
+                report(results().map((w) => w.outcome));
+                report(pendingDelays());
                 """,
             ),
         )
@@ -420,11 +428,11 @@ class KeepaliveModBehaviorTest {
         val reader = thread(name = "keepalive-mod-test-output", isDaemon = true) {
             process.inputStream.bufferedReader().useLines { lines -> lines.forEach { output.appendLine(it) } }
         }
-        val finished = process.waitFor(15, TimeUnit.SECONDS)
+        val finished = process.waitFor(30, TimeUnit.SECONDS)
         if (!finished) process.destroyForcibly()
         reader.join(2_000)
         val text = output.toString().trim()
-        assertEquals("node 没有在 15 秒内结束：$text", true, finished)
+        assertEquals("node 没有在 30 秒内结束：$text", true, finished)
         assertEquals("node 退出码非 0：$text", 0, process.exitValue())
         return text
     }
@@ -434,20 +442,19 @@ class KeepaliveModBehaviorTest {
     private companion object {
         const val MOD = "src/main/claude-mods/imux-cache-keepalive"
 
-        /** 假的 Claude Code：钩子注册、`$` 的几样能力、可拨动的时钟。 */
+        /** 假的 Claude Code：钩子注册、`$` 的几样能力、可拨动的时钟；假的 imux：回复自动带上报告的编号。 */
         val HARNESS = """
             import { register } from "./register.mjs";
             globalThis.now = 0;
             globalThis.posts = [];
             globalThis.forks = [];
-            globalThis.asks = [];
             globalThis.reply = () => ({ wakeAt: null, warm: false });
             globalThis.forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 0 } };
             const timers = [];
             const handlers = {};
             const ${'$'} = {
               env: { get: async (k) => ({ IMUX_SESSION_URL: "http://127.0.0.1:1/mcp", IMUX_SESSION_TOKEN: "t" })[k] },
-              session: { id: async () => { if (globalThis.sessionGate) await globalThis.sessionGate; return "s1"; } },
+              session: { id: async () => { if (globalThis.sessionGate) await globalThis.sessionGate; return globalThis.currentSession ?? "s1"; } },
               clock: {
                 now: async () => now,
                 after: (ms, fn) => { const t = { at: now + ms, fn, cancelled: false, fired: false }; timers.push(t); return { cancel() { t.cancelled = true; } }; },
@@ -455,19 +462,23 @@ class KeepaliveModBehaviorTest {
               http: {
                 fetch: async (url, o) => {
                   const ev = JSON.parse(o.body).imux_keepalive;
-                  if (ev.event === "ask" && globalThis.askGate) await globalThis.askGate;
+                  if (ev.kind === "ask" && globalThis.askGate) await globalThis.askGate;
                   posts.push(ev);
-                  if (ev.event === "ask") asks.push(now);
-                  const r = reply(ev);
+                  const r = await reply(ev);
                   if (r instanceof Error) throw r;
                   if (r && typeof r.status === "number") return { ok: r.status >= 200 && r.status < 300, status: r.status, text: "" };
-                  return { ok: true, status: 200, text: typeof r === "string" ? r : JSON.stringify(r) };
+                  return { ok: true, status: 200, text: typeof r === "string" ? r : JSON.stringify({ seq: ev.seq, ...r }) };
                 },
               },
               model: { fork: async () => { forks.push(now); if (globalThis.forkHook) await globalThis.forkHook; return forkResult; } },
             };
             register((name, h) => { handlers[name] = h; });
             globalThis.report = (v) => console.log(JSON.stringify(v));
+            globalThis.brief = (p) => [p.kind, p.seq, p.sessionId, p.inTurn, p.turnEndAt, p.epoch, p.epochReason, p.last ? p.last.at : null, p.last ? p.last.promptTokens : null, p.busyAt];
+            // 像 imux 那样排下一次：最后一次请求或续，取晚的，加 4 分 30 秒；没有请求不用再问。
+            globalThis.wakeFor = (ev) => ev.last ? Math.max(ev.last.at, ev.warm ? ev.warm.at : 0) + 270000 : null;
+            // 续的结果：每份报告都带最近一次，按续的时刻去重。
+            globalThis.results = () => { const seen = new Set(); return posts.filter((p) => p.warm && !seen.has(p.warm.at) && seen.add(p.warm.at)).map((p) => p.warm); };
             globalThis.flush = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
             globalThis.advance = async (ms) => {
               const target = now + ms;
@@ -490,6 +501,7 @@ class KeepaliveModBehaviorTest {
             };
             globalThis.advanceTo = (t) => advance(t - now);
             globalThis.complete = async () => { await handlers["turn.complete"](${'$'}, { reason: "answer" }, async () => ({ text: "" })); await flush(); };
+            globalThis.pendingDelays = () => timers.filter((t) => !t.cancelled && !t.fired).map((t) => t.at - now);
             globalThis.end = async (reason, sessionId) => { await handlers["session.end"](${'$'}, { reason, sessionId }, async () => ({})); await flush(); };
             globalThis.compact = async (e, result) => { await handlers["session.compact"](${'$'}, e, async () => result); await flush(); };
             globalThis.modelSwitch = async (from, to) => { await handlers["classic.PostModelSwitch"](${'$'}, { from_model: from, to_model: to, source: "command" }, async () => ({})); await flush(); };

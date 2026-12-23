@@ -20,52 +20,54 @@ import java.util.concurrent.TimeUnit
  * 不连 IDE、不调模型。本机没有 Python 时跳过。
  */
 class FreehandKeepaliveScriptTest {
-    private fun kinds(events: JsonArray): List<String> = events.map { it.asJsonObject }.map { e ->
-        e.get("event").asString + (e.get("reason")?.let { ":" + it.asString } ?: "") + (e.get("outcome")?.let { ":" + it.asString } ?: "")
-    }
-
     private val JsonObject.events: JsonArray get() = getAsJsonArray("kinds")
     private fun strings(array: JsonArray): List<String> = array.map { it.asString }
 
     @Test
-    fun `会话出现报到并说接口续不续得了；换会话先报旧会话结束再报新会话`() {
-        val sessions = timeline().getAsJsonArray("sessions")
-        assertEquals(listOf("hello", "ended:resume", "hello"), kinds(sessions))
-        val (first, ended, second) = sessions.map { it.asJsonObject }
-        assertEquals("s1", first.get("sessionId").asString)
-        assertTrue(first.get("warmable").asBoolean)
-        assertEquals("结束报的是旧会话", "s1", ended.get("sessionId").asString)
-        assertEquals("s2", second.get("sessionId").asString)
-        assertFalse(second.get("warmable").asBoolean)
+    fun `打开会话报一份状态：会话、接口续不续得了、还没有请求；换会话再报一份，编号接着往下`() {
+        assertEquals(
+            """[["state",1,"s1",true,false,null,0,null,null,null,null],["state",2,"s2",false,false,null,0,null,null,null,null]]""",
+            timeline().getAsJsonArray("sessions").toString(),
+        )
     }
 
     @Test
-    fun `一轮结束报最后一次请求，按回复的时刻来问，说续就重放并报结果，再按回复排下一次`() {
+    fun `一次请求做完、一轮结束各报一份状态；按回复的时刻来问，说续就重放并报结果，再按回复排下一次`() {
         val warm = timeline().getAsJsonObject("warm")
-        assertEquals(listOf("hello", "turn", "ask", "result:warmed"), strings(warm.events))
-        val turn = warm.getAsJsonArray("posted")[1].asJsonObject
-        assertEquals("报的是最后一次请求的发出时刻", 900_000L, turn.get("at").asLong)
-        assertEquals(100L, turn.get("promptTokens").asLong)
-        assertEquals("按回复的 wakeAt 排", 270.0, warm.get("firstDelay").asDouble, 0.0)
+        assertEquals("续的结果报在下一份状态里", listOf("state", "state", "state", "ask", "state:warmed"), strings(warm.events))
+        assertEquals(
+            "请求做完：一轮进行中、这次请求的发出时刻和前缀；一轮结束：不在进行、带上结束的时刻",
+            """[["state",2,"s",true,true,null,0,null,900000,100,null],["state",3,"s",true,false,1000000,0,null,900000,100,null]]""",
+            warm.getAsJsonArray("states").toString(),
+        )
+        assertEquals("按回复的 wakeAt 排", 170.0, warm.get("firstDelay").asDouble, 0.0)
         assertEquals("续了一次", 1, warm.get("refreshed").asInt)
-        assertEquals("结果报的是续的发出时刻", 1_270_000L, warm.getAsJsonArray("posted")[3].asJsonObject.get("at").asLong)
+        assertEquals("结果报的是续的发出时刻", 1_170_000L, warm.get("resultAt").asLong)
         assertEquals("按结果的回复排下一次", listOf(270.0), warm.getAsJsonArray("next").map { it.asDouble })
     }
 
     @Test
-    fun `到点时模型正在生成：不续，只报进行中请求的发出时刻；回的时刻已到就等这次请求结束马上再问`() {
+    fun `后台线程排着队时换了会话、发了新请求：每份报告仍是挂点上那一刻的状态，旧会话的不会带上新会话的请求`() {
+        assertEquals(
+            """[[1,"A",null],[2,"A",120000],[3,"A",120000],[4,"B",null],[5,"B",3000]]""",
+            timeline().getAsJsonArray("queued").toString(),
+        )
+    }
+
+    @Test
+    fun `到点时模型正在生成：来问带上生成中那次请求的发出时刻、不续；回的时刻已到不空转，请求做完报一份后按回复再问`() {
         val busy = timeline().getAsJsonObject("busy")
-        assertEquals("生成中只报 busy", 0, busy.get("refreshedDuring").asInt)
-        val ask = busy.getAsJsonArray("busyAsk")[0].asJsonObject
-        assertEquals("报的是进行中请求的发出时刻", 1_000_000L, ask.get("at").asLong)
-        assertEquals(listOf("hello", "turn", "ask", "ask", "result:warmed"), strings(busy.getAsJsonArray("after")))
-        assertEquals("请求结束后续上", 1, busy.get("refreshedAfter").asInt)
+        assertEquals("生成中不续", 0, busy.get("refreshedDuring").asInt)
+        assertEquals("报的是进行中请求的发出时刻", 1_000_000L, busy.get("busyAt").asLong)
+        assertEquals("回的时刻已到时不排定时", 0, busy.get("liveDuring").asInt)
+        assertEquals(listOf("state", "state", "state", "ask", "state", "ask", "state:warmed"), strings(busy.getAsJsonArray("after")))
+        assertEquals("请求做完后续上", 1, busy.get("refreshedAfter").asInt)
     }
 
     @Test
     fun `续的请求失败（网关报错等）：如实报 failed、按回复再排，不当成接口不支持`() {
         val failed = timeline().getAsJsonObject("failed")
-        assertEquals("报完结果不再报到", listOf("hello", "turn", "ask", "result:failed"), strings(failed.events))
+        assertEquals(listOf("state", "state", "state", "ask", "state:failed"), strings(failed.events))
         assertEquals("按结果的回复排下一次", listOf(270.0), failed.getAsJsonArray("next").map { it.asDouble })
     }
 
@@ -90,41 +92,49 @@ class FreehandKeepaliveScriptTest {
 
     @Test
     fun `续上了但读到的缓存不足一半：报 lost`() {
-        assertEquals(listOf("hello", "turn", "ask", "result:lost"), strings(timeline().getAsJsonArray("lost")))
+        assertEquals(listOf("state", "state", "state", "ask", "state:lost"), strings(timeline().getAsJsonArray("lost")))
     }
 
     @Test
-    fun `换了模型：两轮之间来问前发现、下一次请求前发现，都报 ended(model)，不拿旧请求续`() {
+    fun `换了模型：两轮之间来问前发现、下一次请求前发现，都报缓存作废（换模型）、没有请求，不拿旧请求续`() {
         val idle = timeline().getAsJsonObject("modelIdle")
-        assertEquals(listOf("hello", "turn", "ended:model"), strings(idle.events))
+        assertEquals(listOf("state", "state", "state", "state"), strings(idle.events))
+        assertEquals("""["state",4,"s",true,false,1000000,1,"model",null,null,null]""", idle.get("last").toString())
         assertEquals(0, idle.get("refreshed").asInt)
-        assertEquals(JsonNull.INSTANCE, idle.get("anchor"))
-        assertEquals(listOf("hello", "ended:model"), strings(timeline().getAsJsonArray("modelRequest")))
+        assertEquals("""["state",3,"s",true,true,null,1,"model",null,null,1000000]""", timeline().get("modelRequest").toString())
     }
 
     @Test
-    fun `联系不上 imux：30 秒后重发同一份报告，最后一次请求后 1 小时就不再重发`() {
+    fun `联系不上 imux：5 秒后再报一份当时的状态（编号新），连续 1 小时后不再报`() {
         val unreachable = timeline().getAsJsonObject("unreachable")
-        assertEquals(listOf(30.0), unreachable.getAsJsonArray("retry").map { it.asDouble })
-        assertEquals(listOf("hello", "turn", "turn"), strings(unreachable.getAsJsonArray("resent")))
+        assertEquals("头几次每 5 秒补报", listOf(5.0), unreachable.getAsJsonArray("retry").map { it.asDouble })
+        assertEquals("再报的是新编号的状态", listOf(1, 2), unreachable.getAsJsonArray("seqs").map { it.asInt })
         assertEquals(0, unreachable.getAsJsonArray("afterLimit").size())
     }
 
     @Test
-    fun `压缩、换接口、自带保温续了一次、退出：各报各的`() {
+    fun `自带保温续了一次、压缩、一轮结束、换接口、退出：各报一份当时的状态`() {
         val events = timeline().getAsJsonObject("events")
-        assertEquals(listOf("hello", "ended:compact", "ended:model", "hello", "result:warmed", "ended:exit"), strings(events.events))
-        assertEquals("压缩后丢掉旧请求，一轮结束也不报", JsonNull.INSTANCE, events.get("anchorAfterCompact"))
-        assertFalse("换接口后报到说续不了", events.getAsJsonObject("switchedHello").get("warmable").asBoolean)
-        assertEquals("自带保温的结果照它续的时刻报", 123L, events.getAsJsonObject("builtin").get("at").asLong)
-        assertEquals("退出最多等一秒", 1.0, events.getAsJsonObject("exit").get("timeout").asDouble, 0.0)
+        assertEquals(
+            listOf(
+                """["state",3,"s",true,true,null,0,null,900000,100,null]""",
+                """["state",4,"s",true,true,null,1,"compact",null,null,null]""",
+                """["state",5,"s",true,false,1000000,1,"compact",null,null,null]""",
+                """["state",6,"s",false,false,1000000,2,"model",null,null,null]""",
+                """["state",7,null,false,false,null,2,"model",null,null,null]""",
+            ),
+            events.getAsJsonArray("briefs").map { it.toString() },
+        )
+        assertEquals("自带保温的结果照它续的时刻记进状态", """{"at":950000,"outcome":"warmed","lostStreak":0}""", events.get("builtin").toString())
+        assertEquals("压缩后续的结果清掉", JsonNull.INSTANCE, events.get("afterCompact"))
+        assertEquals("退出直接报、最多等一秒", 1.0, events.getAsJsonObject("exit").get("timeout").asDouble, 0.0)
     }
 
     @Test
     fun `回复解析与结果判断与 Claude 的 mod 相同`() {
         val parse = timeline().getAsJsonArray("parse")
-        assertEquals("""{"wakeAt":5,"warm":true}""", parse[0].toString())
-        assertEquals("""{"wakeAt":null,"warm":false}""", parse[1].toString())
+        assertEquals("""{"seq":3,"wakeAt":5,"warm":true}""", parse[0].toString())
+        assertEquals("""{"seq":null,"wakeAt":null,"warm":false}""", parse[1].toString())
         listOf(2, 3, 4, 5).forEach { assertEquals("第 $it 条读不出", JsonNull.INSTANCE, parse[it]) }
         assertEquals(listOf("warmed", "lost", "failed"), strings(timeline().getAsJsonArray("outcome")))
     }
@@ -132,10 +142,10 @@ class FreehandKeepaliveScriptTest {
     // ---- 端到端：经过包装的挂点
 
     @Test
-    fun `打开会话报到，一轮之后报最后一次请求，到点续的是带缓存标记的那份请求`() {
+    fun `打开会话、一次请求、一轮结束各报一份状态，到点续的是带缓存标记的那份请求`() {
         val e2e = endToEnd()
-        assertEquals(listOf("hello", "turn"), strings(e2e.getAsJsonArray("afterTurn")))
-        assertEquals(listOf("hello:", "turn:", "ask:", "result:warmed"), strings(e2e.getAsJsonArray("afterWake")))
+        assertEquals(listOf("state", "state", "state"), strings(e2e.getAsJsonArray("afterTurn")))
+        assertEquals("续的结果报在下一份状态里", listOf("state:", "state:", "state:", "ask:", "state:warmed"), strings(e2e.getAsJsonArray("afterWake")))
         val call = e2e.getAsJsonArray("keepalive")[0].asJsonObject
         val request = call.getAsJsonObject("request")
         val last = request.getAsJsonArray("messages")[0].asJsonObject
@@ -165,29 +175,34 @@ class FreehandKeepaliveScriptTest {
     }
 
     @Test
-    fun `写摘要的替身对象发的请求不当成主对话的最后一次请求，什么都不报`() {
-        assertEquals(0, endToEnd().getAsJsonArray("summaryPosted").size())
+    fun `写摘要的替身对象发的请求不当成主对话的最后一次请求：报的最后一次请求还是主对话那次`() {
+        val e2e = endToEnd()
+        val summary = e2e.getAsJsonArray("summaryPosted")
+        assertEquals(1, summary.size())
+        assertEquals(e2e.get("mainLast").toString(), summary[0].asJsonObject.get("last").toString())
     }
 
     @Test
     fun `经过包装的自带保温、压缩、换接口、换会话、退出都报给 imux`() {
         val e2e = endToEnd()
-        assertEquals("result:warmed", kinds(JsonArray().apply { add(e2e.get("builtin")) }).single())
-        assertEquals("compact", e2e.getAsJsonObject("compact").get("reason").asString)
-        assertEquals(listOf("ended:model", "hello"), kinds(e2e.getAsJsonArray("switch")))
-        assertFalse("换成 Chat 接口后续不了", e2e.getAsJsonArray("switch")[1].asJsonObject.get("warmable").asBoolean)
-        assertEquals(listOf("ended:resume", "hello"), kinds(e2e.getAsJsonArray("reopen")))
-        assertEquals("exit", e2e.getAsJsonObject("exit").get("reason").asString)
+        assertEquals("自带保温续上了，记进状态", "warmed", e2e.getAsJsonObject("builtin").getAsJsonObject("warm").get("outcome").asString)
+        assertEquals("compact", e2e.getAsJsonObject("compact").get("epochReason").asString)
+        val switch = e2e.getAsJsonObject("switch")
+        assertEquals("model", switch.get("epochReason").asString)
+        assertFalse("换成 Chat 接口后续不了", switch.get("warmable").asBoolean)
+        assertEquals("20261217-2", e2e.getAsJsonObject("reopen").get("sessionId").asString)
+        assertEquals(JsonNull.INSTANCE, e2e.getAsJsonObject("reopen").get("last"))
+        assertEquals("退出报会话结束", JsonNull.INSTANCE, e2e.getAsJsonObject("exit").get("sessionId"))
     }
 
     @Test
     fun `真发请求：带通行证和入口要求的两种类型，正文顶层是 imux_keepalive，不走用户设的代理；连不上为 null`() {
         val http = endToEnd().getAsJsonObject("http")
-        assertEquals("""{"wakeAt":42,"warm":true}""", http.get("reply").toString())
+        assertEquals("""{"seq":1,"wakeAt":42,"warm":true}""", http.get("reply").toString())
         val headers = http.getAsJsonObject("seen").getAsJsonObject("headers")
         assertEquals("Bearer secret", headers.get("Authorization").asString)
         assertEquals("application/json, text/event-stream", headers.get("Accept").asString)
-        assertEquals("""{"event":"hello"}""", http.getAsJsonObject("seen").getAsJsonObject("body").get("imux_keepalive").toString())
+        assertEquals("""{"seq":1,"kind":"state"}""", http.getAsJsonObject("seen").getAsJsonObject("body").get("imux_keepalive").toString())
         assertEquals(JsonNull.INSTANCE, endToEnd().get("httpDown"))
     }
 
@@ -300,7 +315,8 @@ class Harness:
 
     def post(self, event, timeout=None):
         self.posted.append(dict(event, **({"timeout": timeout} if timeout is not None else {})))
-        return self.reply(event)
+        r = self.reply(event)
+        return None if r is None else dict({"seq": event["seq"]}, **r)
 
     def refresh(self, anchor):
         self.refreshed.append(anchor)
@@ -323,50 +339,73 @@ class Harness:
     def live(self):
         return [t.delay for t in self.timers if not t.cancelled]
 
-    def warmer(self, refresh=None, model=None):
+    def warmer(self, refresh=None, model=None, run=None):
         return k.Warmer(self.post, refresh or self.refresh, model=model or (lambda: self.model),
-                        now_ms=lambda: self.now, schedule=self.schedule, run=lambda fn: fn())
+                        now_ms=lambda: self.now, schedule=self.schedule, run=run or (lambda fn: fn()), instance="i")
 
 def anchor(at=900_000, prompt=100, model="m"):
     return {"at": at, "promptTokens": prompt, "wire": "{}", "model": model}
 
 def kinds(h):
-    return [e["event"] + (":" + e["reason"] if e["event"] == "ended" else "") + (":" + e["outcome"] if e["event"] == "result" else "")
-            for e in h.posted]
+    # 报告的种类；带着新的续的结果（和上一份比续的时刻变了）时后面写上结果
+    out, before = [], None
+    for e in h.posted:
+        warm = e.get("warm")
+        out.append(e["kind"] + (":" + warm["outcome"] if warm and (before is None or warm["at"] != before["at"]) else ""))
+        before = warm
+    return out
+
+def brief(e):
+    last = e.get("last")
+    return [e["kind"], e["seq"], e["sessionId"], e["warmable"], e["inTurn"], e["turnEndAt"], e["epoch"], e["epochReason"],
+            last["at"] if last else None, last["promptTokens"] if last else None, e["busyAt"]]
+
+# 像 imux 那样回：有请求就排到它之后 4 分 30 秒；来问说续；续的结果排到续之后 4 分 30 秒
+def imux(event):
+    if event["kind"] == "ask" and event["busyAt"] is None: return {"wakeAt": None, "warm": True}
+    last, warm = event.get("last"), event.get("warm")
+    return {"wakeAt": max(last["at"], warm["at"] if warm else 0) + 270_000 if last else None, "warm": False}
+
+def one_turn(w, at=900_000):
+    w.opened("s", True); w.turn_started()
+    t = w.request_started("m"); w.request_finished(t, anchor(at=at)); w.turn_ended()
 
 out = {}
 
-# 会话出现、换会话
+# 打开会话、换会话
 h = Harness(); w = h.warmer()
 w.opened("s1", True); w.opened("s2", False)
-out["sessions"] = h.posted
+out["sessions"] = [brief(e) for e in h.posted]
 
-# 一轮结束 → 到点来问 → 续 → 报结果 → 按回复再排
-def turn_reply(event):
-    if event["event"] == "turn": return {"wakeAt": h.now + 270_000, "warm": False}
-    if event["event"] == "ask": return {"wakeAt": None, "warm": True}
-    if event["event"] == "result": return {"wakeAt": h.now + 270_000, "warm": False}
-    return {"wakeAt": None, "warm": False}
-h = Harness(reply=lambda e: turn_reply(e)); w = h.warmer()
-w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor()); w.turn_ended()
+# 一次请求、一轮结束 → 到点来问 → 续 → 报结果 → 按回复再排
+h = Harness(reply=imux); w = h.warmer()
+one_turn(w)
 first = h.fire()
-out["warm"] = {"kinds": kinds(h), "posted": h.posted, "firstDelay": first, "refreshed": len(h.refreshed), "next": h.live()}
+out["warm"] = {"kinds": kinds(h), "states": [brief(e) for e in h.posted[1:3]], "firstDelay": first, "refreshed": len(h.refreshed),
+               "resultAt": h.posted[-1]["warm"]["at"], "next": h.live()}
 
-# 到点时正在生成：报 busy，回的时刻已到 → 等请求结束马上再问
+# 后台线程排着队时换了会话、发了新请求
+h = Harness(); queued = []
+w = h.warmer(run=queued.append)
+w.opened("A", True); w.turn_started()
+t = w.request_started("m"); w.request_finished(t, anchor(at=900_000, prompt=120_000)); w.turn_ended()
+w.opened("B", True)
+t = w.request_started("m"); w.request_finished(t, anchor(at=950_000, prompt=3_000))
+for fn in queued: fn()
+out["queued"] = [[e["seq"], e["sessionId"], (e.get("last") or {}).get("promptTokens")] for e in h.posted]
+
+# 到点时正在生成：来问带 busyAt；回的时刻已到 → 不排定时；请求做完报一份 → 按回复再问 → 续
 def busy_reply(event):
-    if event["event"] == "turn": return {"wakeAt": h.now + 270_000, "warm": False}
-    if event["event"] == "ask" and event.get("busy"): return {"wakeAt": h.now - 1, "warm": False}
-    if event["event"] == "ask": return {"wakeAt": None, "warm": True}
-    return {"wakeAt": None, "warm": False}
-h = Harness(reply=lambda e: busy_reply(e)); w = h.warmer()
-w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor()); w.turn_ended()
+    if event["kind"] == "ask" and event["busyAt"] is not None: return {"wakeAt": h.now - 1, "warm": False}
+    return imux(event)
+h = Harness(reply=busy_reply); w = h.warmer()
+one_turn(w)
 running = w.request_started("m")
 h.fire()
-during = kinds(h); refreshed_during = len(h.refreshed)
+busy_at = h.posted[-1]["busyAt"]; refreshed_during = len(h.refreshed); live_during = len(h.live())
 w.request_finished(running, None)
-out["busy"] = {"during": during, "busyAsk": [e for e in h.posted if e.get("busy")], "refreshedDuring": refreshed_during,
+h.fire()
+out["busy"] = {"busyAt": busy_at, "refreshedDuring": refreshed_during, "liveDuring": live_during,
                "after": kinds(h), "refreshedAfter": len(h.refreshed)}
 
 # 续的请求失败（网关报错）
@@ -374,9 +413,8 @@ class Rejected(Exception):
     status_code = 400
 def reject(anchor_):
     raise Rejected()
-h = Harness(reply=lambda e: turn_reply(e), refresh=reject); w = h.warmer()
-w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor()); w.turn_ended(); h.fire()
+h = Harness(reply=imux, refresh=reject); w = h.warmer()
+one_turn(w); h.fire()
 out["failed"] = {"kinds": kinds(h), "next": h.live()}
 
 # 续的请求怎么拼
@@ -391,49 +429,46 @@ out["replyRequest"] = {"prompt": k.PROMPT, "text": built, "toolResult": k.reply_
                        "assistantLast": k.reply_request(last_assistant), "untouched": plain == before}
 
 # 续上了但读到的缓存不足一半
-h = Harness(reply=lambda e: turn_reply(e), refresh=lambda a: {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 10}}); w = h.warmer()
-w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor()); w.turn_ended(); h.fire()
+h = Harness(reply=imux, refresh=lambda a: {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 10}}); w = h.warmer()
+one_turn(w); h.fire()
 out["lost"] = kinds(h)
 
-# 两轮之间换了模型（同一接口）：来问前发现，报 ended(model)，不问不续
-h = Harness(reply=lambda e: turn_reply(e)); w = h.warmer()
-w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor()); w.turn_ended()
+# 两轮之间换了模型（同一接口）：来问前发现，报缓存作废，不问不续
+h = Harness(reply=imux); w = h.warmer()
+one_turn(w)
 h.model = "m2"; h.fire()
-out["modelIdle"] = {"kinds": kinds(h), "refreshed": len(h.refreshed), "anchor": w.anchor}
+out["modelIdle"] = {"kinds": kinds(h), "last": brief(h.posted[-1]), "refreshed": len(h.refreshed)}
 # 下一次请求时发现
 h = Harness(); w = h.warmer()
-w.opened("s", True)
+w.opened("s", True); w.turn_started()
 t = w.request_started("m"); w.request_finished(t, anchor())
 t = w.request_started("m2")
-out["modelRequest"] = kinds(h)
+out["modelRequest"] = brief(h.posted[-1])
 
-# 联系不上 imux：30 秒后重发同一份报告，直到最后一次请求后 1 小时
+# 联系不上 imux：30 秒后再报一份当时的状态，连续 1 小时后不再报
 h = Harness(reply=lambda e: None); w = h.warmer()
 w.opened("s", True)
-t = w.request_started("m"); w.request_finished(t, anchor(at=h.now)); w.turn_ended()
 retry = h.live()
 h.fire()
-resent = kinds(h)
+seqs = [e["seq"] for e in h.posted]
 h.now += 3_600_000
 h.fire()
-out["unreachable"] = {"retry": retry, "resent": resent, "afterLimit": h.live()}
+out["unreachable"] = {"retry": retry, "seqs": seqs, "afterLimit": h.live()}
 
-# 压缩、换接口、自带保温、退出
+# 压缩、一轮结束、换接口、自带保温、退出
 h = Harness(); w = h.warmer()
-w.opened("s", True)
+w.opened("s", True); w.turn_started()
 t = w.request_started("m"); w.request_finished(t, anchor())
+w.builtin_refreshed(950_000, "warmed")
 w.compacted()
-compacted_anchor = w.anchor
 w.turn_ended()
 w.switched(False)
-w.builtin_refreshed(123, "warmed")
 w.exiting()
-out["events"] = {"kinds": kinds(h), "anchorAfterCompact": compacted_anchor, "switchedHello": h.posted[3], "builtin": h.posted[4], "exit": h.posted[-1]}
+out["events"] = {"briefs": [brief(e) for e in h.posted[2:]], "builtin": h.posted[2]["warm"], "afterCompact": h.posted[3]["warm"],
+                 "exit": h.posted[-1]}
 
 # 回复解析与结果判断（与 Claude 的 decide.js 一致）
-out["parse"] = [k.parse_reply(x) for x in ['{"wakeAt": 5, "warm": true}', '{"wakeAt": null}', '{"warm": true}', '{"wakeAt": "x"}', 'nope', None]]
+out["parse"] = [k.parse_reply(x) for x in ['{"seq": 3, "wakeAt": 5, "warm": true}', '{"wakeAt": null}', '{"warm": true}', '{"wakeAt": "x"}', 'nope', None]]
 out["outcome"] = [k.outcome_of(50, 100, True), k.outcome_of(49, 100, True), k.outcome_of(100, 100, False)]
 
 print(json.dumps(out))
@@ -518,12 +553,12 @@ providers = types.SimpleNamespace(ANTHROPIC="anthropic", PROVIDERS={"anthropic":
 posted, timers, exits = [], [], []
 clock = [1_000_000]
 def reply(event):
-    if event["event"] == "turn": return {"wakeAt": clock[0], "warm": False}
-    if event["event"] == "ask": return {"wakeAt": None, "warm": True}
+    if event["kind"] == "state" and event["turnEndAt"] and event["last"] and not event["warm"]: return {"wakeAt": clock[0], "warm": False}
+    if event["kind"] == "ask": return {"wakeAt": None, "warm": True}
     return {"wakeAt": None, "warm": False}
 def make_warmer(refresh, model):
     def post(event, timeout=None):
-        posted.append(event); return reply(event)
+        posted.append(event); return dict({"seq": event["seq"]}, **reply(event))
     def schedule(delay, fn):
         t = types.SimpleNamespace(fn=fn, cancel=lambda: None); timers.append(t); return t
     return k.Warmer(post, refresh, model=model, now_ms=lambda: clock[0], schedule=schedule, run=lambda fn: fn())
@@ -536,9 +571,9 @@ ui = Interactive()
 ui.open("/home/u/.freehand/sessions/20261217-1")
 agent = ui.agent
 agent.submit("hi")
-out["afterTurn"] = [e["event"] for e in posted]
+out["afterTurn"] = [e["kind"] for e in posted]
 timers[-1].fn()
-out["afterWake"] = [e["event"] + ":" + e.get("outcome", "") for e in posted]
+out["afterWake"] = [e["kind"] + ":" + (e["warm"]["outcome"] if e.get("warm") else "") for e in posted]
 out["keepalive"] = [{**{k_: v for k_, v in c.items() if k_ != "tracker"},
                      "trackerAgentIsSession": c["tracker"].agent is agent,
                      "trackerHasAbortSetter": hasattr(c["tracker"].agent, "_set_abort")} for c in calls["keepalive"]]
@@ -553,17 +588,18 @@ ui_warmer_anchor = None
 proxy = types.SimpleNamespace(cfg={"model": "claude"}, sending=agent.sending)
 FakeAnthropic().send(proxy, "tok", "api")
 out["summaryPosted"] = posted[len(before):]
+out["mainLast"] = before[-1]["last"]
 agent._refresh_cache(None, 0)
 out["builtin"] = posted[-1]
 agent.compact_context()
 out["compact"] = posted[-1]
 agent.switch_api("gpt", "openai-chat")
-out["switch"] = posted[-2:]
+out["switch"] = posted[-1]
 ui.open("/home/u/.freehand/sessions/20261217-2")
-out["reopen"] = posted[-2:]
+out["reopen"] = posted[-1]
 exits[0]()
 out["exit"] = posted[-1]
-out["sessionIds"] = sorted({e.get("sessionId") for e in posted})
+out["sessionIds"] = sorted({e.get("sessionId") for e in posted if e.get("sessionId")})
 
 # 真发一次：本地服务记下请求头和正文；设个连不上的代理，确认不走代理
 seen = {}
@@ -571,16 +607,16 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         seen["headers"] = {k_: self.headers[k_] for k_ in ("Authorization", "Content-Type", "Accept")}
         seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        body = b'{"wakeAt": 42, "warm": true}'
+        body = b'{"seq": 1, "wakeAt": 42, "warm": true}'
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
 server = http.server.HTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 os.environ["http_proxy"] = os.environ["HTTP_PROXY"] = "http://127.0.0.1:9"
 post = k.http_post("http://127.0.0.1:%d/mcp" % server.server_port, "secret")
-out["http"] = {"reply": post({"event": "hello"}), "seen": seen}
+out["http"] = {"reply": post({"seq": 1, "kind": "state"}), "seen": seen}
 server.shutdown()
-out["httpDown"] = k.http_post("http://127.0.0.1:9/mcp", "secret")({"event": "hello"}, timeout=1)
+out["httpDown"] = k.http_post("http://127.0.0.1:9/mcp", "secret")({"seq": 1, "kind": "state"}, timeout=1)
 print(json.dumps(out))
 """
     }

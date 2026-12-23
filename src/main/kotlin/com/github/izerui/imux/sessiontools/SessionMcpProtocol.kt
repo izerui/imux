@@ -30,12 +30,17 @@ interface SessionToolsBackend {
     suspend fun reportStarting() = Unit
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
-    /** Claude Code 会话保温 mod 的报告；回 `{"wakeAt", "warm"}`。默认不用再问、不续。 */
-    suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive()
+    /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
+    suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
 }
 
-/** 给保温 mod 的「不用再问、也不续」（不是 Claude 标签、工程已关、请求坏掉时用）。 */
-internal fun closedKeepalive(): JsonObject = JsonObject().apply {
+/**
+ * 给保温续问器的「不用再问、也不续」（不支持保温的标签、工程已关、请求坏掉时用）。带上报告里的编号：续问器只认对它最后那份报告的回复，
+ * 认得出这是回它的，就不再来问；编号读不到时为 null。
+ */
+internal fun closedKeepalive(event: JsonObject? = null): JsonObject = JsonObject().apply {
+    val seq = event?.get("seq")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+    if (seq == null) add("seq", com.google.gson.JsonNull.INSTANCE) else addProperty("seq", seq)
     add("wakeAt", com.google.gson.JsonNull.INSTANCE)
     addProperty("warm", false)
 }
@@ -49,7 +54,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         if (root.has(KEEPALIVE_KEY)) {
             val event = root.get(KEEPALIVE_KEY)?.takeIf { it.isJsonObject }?.asJsonObject
                 ?: return McpRpcReply(200, scope.async { closedKeepalive() })
-            return McpRpcReply(200, scope.async { runCatching { backend.keepaliveMod(event) }.getOrElse { closedKeepalive() } })
+            return McpRpcReply(200, scope.async { runCatching { backend.keepaliveMod(event) }.getOrElse { closedKeepalive(event) } })
         }
         // Passive Claude HTTP hooks share the terminal credential, but are not model-facing tools.
         if (root.has("hook_event_name")) {

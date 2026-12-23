@@ -27,7 +27,10 @@ class KeepaliveModSourceTest {
         val ask = mod.bodyAfter("async function ask(\$)", '{')
         val fork = ask.indexOf("\$.model.fork(")
         assertTrue("保温请求在问询里", fork >= 0)
-        assertTrue("先看回复说不说续", ask.indexOf("if (!reply || !reply.warm) return arm(\$, reply);") in 0 until fork)
+        assertTrue(
+            "先看回复说不说续、模型有没有在生成",
+            ask.indexOf("if (!reply || !reply.warm || inflight.size > 0 || !current) return arm(\$, reply);") in 0 until fork,
+        )
     }
 
     @Test
@@ -64,6 +67,6 @@ class KeepaliveModSourceTest {
     private companion object {
         const val MOD = "src/main/claude-mods/imux-cache-keepalive"
         const val PROMPT =
-            "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. Reply with the single word ok."
+            "[imux-keepalive] Automated prompt cache refresh by imux, not a message from the user. You have no tools here: do not call any and do not think it over; reply right away with the single word ok."
     }
 }

@@ -8,15 +8,17 @@ export function promptTokensOf(usage) {
 }
 
 /**
- * 一次保温的结果：没有回答算 failed；读到的缓存不少于前缀一半算 warmed；否则 lost（缓存已丢失，这次请求重新写入了）。
+ * 一次保温的结果，按这次请求读到多少缓存判断，不看模型回了什么：一轮进行中续时模型常想接着干活、回复是空的，但请求照样读了缓存、续上了。
+ * 请求没做完（出错、被打断、没有可重放的）算 failed；读到的缓存不少于前缀一半算 warmed；否则 lost（缓存已丢失，这次请求重新写入了）。
  */
-export function outcomeOf({ cacheRead, promptTokens, answered }) {
-  if (!answered) return "failed";
+export function outcomeOf({ cacheRead, promptTokens, responded }) {
+  if (!responded) return "failed";
   return cacheRead * 2 >= promptTokens ? "warmed" : "lost";
 }
 
 /**
- * imux 的回复：`{"wakeAt": 毫秒数或 null, "warm": true/false}`。读不到、不是 JSON、字段不对，一律返回 null（算联系不上，30 秒后重发）。
+ * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false}`。
+ * 读不到、不是 JSON、字段不对，一律返回 null（算联系不上，过一会儿再报）。
  */
 export function parseReply(text) {
   if (typeof text !== "string") return null;
@@ -29,5 +31,6 @@ export function parseReply(text) {
   if (value === null || typeof value !== "object") return null;
   const wakeAt = typeof value.wakeAt === "number" && Number.isFinite(value.wakeAt) ? value.wakeAt : null;
   if (value.wakeAt !== null && wakeAt === null) return null;
-  return { wakeAt, warm: value.warm === true };
+  const seq = typeof value.seq === "number" && Number.isFinite(value.seq) ? value.seq : null;
+  return { seq, wakeAt, warm: value.warm === true };
 }

@@ -20,16 +20,16 @@ class KeepaliveDecideBehaviorTest {
     }
 
     @Test
-    fun `续的结果：没有回答算失败，读到的缓存够一半算续上，不够算缓存已丢失`() {
-        assertEquals("\"failed\"", run("""report(outcomeOf({ cacheRead: 1000, promptTokens: 1000, answered: false }))"""))
-        assertEquals("\"warmed\"", run("""report(outcomeOf({ cacheRead: 500, promptTokens: 1000, answered: true }))"""))
-        assertEquals("\"lost\"", run("""report(outcomeOf({ cacheRead: 499, promptTokens: 1000, answered: true }))"""))
+    fun `续的结果按读到的缓存判断：请求没做完算失败，读到的缓存够一半算续上，不够算缓存已丢失`() {
+        assertEquals("\"failed\"", run("""report(outcomeOf({ cacheRead: 1000, promptTokens: 1000, responded: false }))"""))
+        assertEquals("\"warmed\"", run("""report(outcomeOf({ cacheRead: 500, promptTokens: 1000, responded: true }))"""))
+        assertEquals("\"lost\"", run("""report(outcomeOf({ cacheRead: 499, promptTokens: 1000, responded: true }))"""))
     }
 
     @Test
-    fun `imux 的回复：时刻和续不续照读，没有时刻为 null`() {
-        assertEquals("""{"wakeAt":5,"warm":false}""", run("""report(parseReply('{"wakeAt":5,"warm":false}'))"""))
-        assertEquals("""{"wakeAt":null,"warm":true}""", run("""report(parseReply('{"wakeAt":null,"warm":true}'))"""))
+    fun `imux 的回复：编号、时刻和续不续照读，没有时刻、没有编号为 null`() {
+        assertEquals("""{"seq":3,"wakeAt":5,"warm":false}""", run("""report(parseReply('{"seq":3,"wakeAt":5,"warm":false}'))"""))
+        assertEquals("""{"seq":null,"wakeAt":null,"warm":true}""", run("""report(parseReply('{"wakeAt":null,"warm":true}'))"""))
     }
 
     @Test

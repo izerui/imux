@@ -61,7 +61,7 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `关着但有保温时长：悬停写下一轮结束后开始，有停止原因时另起一行`() {
+    fun `关着但有保温时长：悬停写下一次请求后开始，有停止原因时另起一行`() {
         assertEquals(
             "keepalive.status.waiting(keepalive.duration.minutes(30))",
             keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30)), now, claude, ZoneOffset.UTC, messages).description,
@@ -211,13 +211,13 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `重启后还没发消息：说明重启前的缓存几点过期、续不了，不写下一轮结束后开始`() {
+    fun `重启后还没发消息：说明重启前的缓存几点过期、续不了，不写下一次请求后开始`() {
         val restarted = KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = Instant.parse("2026-12-16T10:04:00Z"))
         assertEquals("keepalive.status.restarted(keepalive.duration.minutes(30),10:04)", keepaliveStatusLine(restarted, ZoneOffset.UTC, messages))
     }
 
     @Test
-    fun `上下文不到起步值时说明暂不保温，不写下一轮结束后开始；按钮仍可选时长`() {
+    fun `上下文不到起步值时说明暂不保温，不写下一次请求后开始；按钮仍可选时长`() {
         val small = KeepaliveView.Off(null, false, Duration.ofMinutes(15), smallBelow = 100_000)
         assertEquals("keepalive.status.small(keepalive.duration.minutes(15),100)", keepaliveStatusLine(small, ZoneOffset.UTC, messages))
         assertTrue(keepaliveMenuItems(small, KeepaliveTier.FIVE_MINUTES).contains(KeepaliveMenuItem.Choose(Duration.ofMinutes(15), checked = true)))
