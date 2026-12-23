@@ -246,6 +246,7 @@ Claude Code、Codex 沿用现有 MCP 注入；Pi 要求原生 MCP 注册与插�
 - **开关**：Settings → Tools → Imux 的「折叠 Claude Code 的工具调用」，默认开。对之后新开的 Claude Code 会话生效，已经开着的要重开一次；关掉后新开的会话和原来完全一样。
 - **Claude Code 版本**：需要 2.1.327 及以上，更早的版本照原样显示。版本由 mod 自己在会话里问 Claude Code（不起进程），imux 启动前不查，打开标签不多等，第一次打开就能折叠；升级 Claude Code 后新开的会话自动按新版本走。2.1.286 之前的 Claude Code 不加载 mod，带上也只是被忽略；2.1.286 到 2.1.326 加载 mod，但 mod 发现版本不够就什么都不改（读会话记录要用的接口那几版还没有）。
 - **原理**：imux 启动 Claude Code 时，用 `--plugin-dir` 带上随插件打包的 mod（`imux-tool-fold`，与会话保温的 mod 走同一条路），不改用户的 Claude Code 配置；文案跟随 imux 的界面语言。mod 只在 Claude Code 的终端界面里生效，三个平台一样。
+- **不用 imux 时单独装**：同一个 mod 另有同名的独立版（[izerui/imux-tool-fold](https://github.com/izerui/imux-tool-fold)），在任何终端里的 Claude Code 都能用：`/plugin install imux-tool-fold --marketplace izerui/imux-tool-fold`，语言在 `/config` 里选（缺省跟随系统区域设置）。装了也不影响 imux：imux 启动的会话里一律以 imux 为准——开着折叠时只加载 imux 自带的那份（同名插件只加载先带上的一份），装的那份不加载；在 imux 里关了折叠，imux 会告诉装的那份也别折叠。
 - **其他 CLI**：Freehand 自己就会把连续的命令收成一行摘要，不需要 imux 做什么；Codex 没有能改界面的扩展机制，不支持；Pi 的扩展能重画内置工具，imux 还没接。
 
 ### 查引用和调用链：所有语言通用

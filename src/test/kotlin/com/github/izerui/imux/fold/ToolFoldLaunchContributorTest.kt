@@ -19,37 +19,39 @@ class ToolFoldLaunchContributorTest {
     fun `开着时 Claude 会话带上折叠 mod 和文案`() {
         val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = true, found) { "{}" }
         assertEquals(listOf(mod), launch.claudePluginDirs)
-        assertEquals(mapOf(TEXTS_ENV to "{}"), launch.environment)
+        assertEquals(mapOf(OWNER_ENV to "on", TEXTS_ENV to "{}"), launch.environment)
         assertEquals(setOf(GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE), launch.guidance)
     }
 
     @Test
-    fun `设置里关掉后 Claude 会话什么都不带，和原来一样`() {
+    fun `设置里关掉后 Claude 会话不带 mod，只告诉单独安装的那份别折叠`() {
         val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = false, found) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
-        assertTrue(launch.environment.isEmpty())
+        assertEquals(mapOf(OWNER_ENV to "off"), launch.environment)
         assertTrue(launch.guidance.isEmpty())
     }
 
     @Test
-    fun `找不到打包的 mod 时不加插件目录`() {
+    fun `找不到打包的 mod 时什么都不加，单独安装的那份照常折叠`() {
         val launch = toolFoldLaunch(ToolFolding.CLAUDE_MOD, enabled = true, { null }) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertTrue(launch.environment.isEmpty())
         assertTrue(launch.guidance.isEmpty())
     }
 
-    /** Codex、Pi 没法折叠，Freehand 自己会折叠：三家各自断言，都不带 mod、变量，也不要求命令说明的语言。 */
+    /** Codex、Pi 没法折叠，Freehand 自己会折叠：三家开着、关着各自断言，都不带 mod、变量，也不要求命令说明的语言。 */
     @Test
-    fun `Codex、Pi、Freehand 各自什么都不加`() {
+    fun `Codex、Pi、Freehand 不论开关都各自什么都不加`() {
         assertEquals(ToolFolding.NONE, AgentType.CODEX.toolFolding)
         assertEquals(ToolFolding.NONE, AgentType.PI.toolFolding)
         assertEquals(ToolFolding.BUILT_IN, AgentType.FREEHAND.toolFolding)
         for (agent in listOf(AgentType.CODEX, AgentType.PI, AgentType.FREEHAND)) {
-            val launch = toolFoldLaunch(agent.toolFolding, enabled = true, found) { "{}" }
-            assertTrue(agent.name, launch.claudePluginDirs.isEmpty())
-            assertTrue(agent.name, launch.environment.isEmpty())
-            assertTrue(agent.name, launch.guidance.isEmpty())
+            for (enabled in listOf(true, false)) {
+                val launch = toolFoldLaunch(agent.toolFolding, enabled, found) { "{}" }
+                assertTrue("${agent.name} $enabled", launch.claudePluginDirs.isEmpty())
+                assertTrue("${agent.name} $enabled", launch.environment.isEmpty())
+                assertTrue("${agent.name} $enabled", launch.guidance.isEmpty())
+            }
         }
     }
 

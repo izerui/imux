@@ -9,6 +9,10 @@
 // 只改画法：命令怎么执行、模型读到什么、记录里存了什么都不变。子任务、提问、计划与确认照原样，并把前后的调用隔开。
 //
 // 文案由 imux 按界面语言放进环境变量 IMUX_TOOL_FOLD_TEXTS（JSON），缺省英文，见 fold.js。
+// 同名的独立版（github.com/izerui/imux-tool-fold，代码各自维护）给不用 imux 的人装：imux 带上这一份时，Claude Code 只加载
+// `--plugin-dir` 先到的这份，装的那份不加载；imux 关了折叠时那份看到环境变量 IMUX_TOOL_FOLD=off 自己让位；
+// 装的那份万一排在这份前面（组织统一下发），看到 on 会顶上折叠，并改用 IMUX_TOOL_FOLD_TEXTS 的文案。
+// 这一份不看那边，也不要加按插件名让位的判断（同名之下认出的是自己）。
 // 版本：mod 自己问 Claude Code 的版本（`$.session.version()`，进程内的调用，不起进程），不到 fold.js 的 MIN_ENGINE 就什么都不改。
 // imux 不用事先查版本，开着开关就带上 mod，第一次打开也能折叠。为此 mod 只用 2.1.286（Claude Code 默认加载 mod 的第一版）就认识的
 // 事件和 `$` 调用：用了旧版不认识的事件（例如换会话的 `session.load`），旧版会拒收整个 mod，并在会话开头显示一行加载失败。
