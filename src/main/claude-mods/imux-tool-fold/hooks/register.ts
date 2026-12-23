@@ -167,11 +167,12 @@ const MIDDLE = "├ ";
 const LAST = "└ ";
 const COLORS = { ok: "success", failed: "error", interrupted: "warning", background: "suggestion" };
 /**
- * 整行文字的颜色：主题里最淡的那级灰（`subtle`），比 Claude 的回复和它自己的次要文字（`dimColor`）都弱一档，
- * 工具调用退到背景里，不和回复抢眼。用主题的名字而不写死颜色：Claude Code 按用户选的明暗主题各给一种
- * （暗色主题是偏暗的灰，亮色主题是偏浅的灰），切换主题跟着变。
+ * 整行文字的颜色：主题里次要文字的灰（`inactive`，和 Claude Code 自己「Crunched for 7s」那行同一级），比 Claude 的回复弱一档，
+ * 工具调用退到背景里，不和回复抢眼。用主题的名字而不写死颜色：Claude Code 按用户选的明暗主题各给一种，切换主题跟着变。
+ * 不用更淡的 `subtle`：它在暗色主题里接近背景，普通终端（zsh 等，不调对比度）里几乎看不见；
+ * JetBrains 终端开着「最低对比度」会把它调亮，才显得看得清，两边观感差很多。
  */
-const ROW_COLOR = "subtle";
+const ROW_COLOR = "inactive";
 /**
  * 一行最多占终端宽度的几成：放不下时这一行提前截断，右边空出一截，不把文字一直挤到终端的最右边。
  * 按比例而不是固定留几格：窄的终端留得少，宽的留得多。这一行写多长只由它定，文字本身不再按字数截。

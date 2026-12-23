@@ -207,11 +207,11 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 工具调用退到背景里：一行的文字（连线、说明、命令开头、用时）不论做没做完一律主题里最淡的灰（明暗主题各一种），
+     * 工具调用退到背景里：一行的文字（连线、说明、命令开头、用时）不论做没做完一律主题里次要文字的灰（明暗主题各一种），
      * 只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明后面必须跟着命令开头：只看说明会让人看不到要跑的是什么（比如删东西）。
      */
     @Test
-    fun `一行的文字在做完、在跑、失败三种状态下都用最淡的灰，圆点和记号留颜色，失败的退出码红色；说明后跟命令开头`() {
+    fun `一行的文字在做完、在跑、失败三种状态下都用次要文字的灰，圆点和记号留颜色，失败的退出码红色；说明后跟命令开头`() {
         val segments = { props: String ->
             run(
                 """
@@ -234,8 +234,8 @@ class ToolFoldHooksTest {
                 """,
             )
         }
-        val text = """"subtle:Clean build output","subtle:· rm -rf build""""
-        val rows = { bullet: String, tail: String -> """[["$bullet",$text,$tail],["subtle:└",$text,$tail]]""" }
+        val text = """"inactive:Clean build output","inactive:· rm -rf build""""
+        val rows = { bullet: String, tail: String -> """[["$bullet",$text,$tail],["inactive:└",$text,$tail]]""" }
         assertEquals("做完", rows("success:⏺", """"success:✓""""), segments("{}"))
         assertEquals("在跑", rows("dim:⏺", """"dim:…""""), segments("{ isRunning: true, output: undefined }"))
         assertEquals("失败", rows("error:⏺", """"error:✗","error:exit 1""""), segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
@@ -314,12 +314,12 @@ class ToolFoldHooksTest {
             report(rows);
             """,
         )
-        assertEquals("""[[null,[["subtle","├"],["plain"," "]]],[null,[["subtle","└"],["plain"," "]]]]""", out)
+        assertEquals("""[[null,[["inactive","├"],["plain"," "]]],[null,[["inactive","└"],["plain"," "]]]]""", out)
     }
 
-    /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
+    /** 没写说明时这一行只写命令，同样是次要文字的灰，后面不再跟一遍。 */
     @Test
-    fun `没有说明的终端命令只写命令，用最淡的灰`() {
+    fun `没有说明的终端命令只写命令，用次要文字的灰`() {
         val out = run(
             """
             const m = await loadMod();
@@ -329,7 +329,7 @@ class ToolFoldHooksTest {
             report([label.props.color, label.props.dimColor ?? null, label.children.filter((c) => c !== "")]);
             """,
         )
-        assertEquals("""["subtle",null,["rm -rf build"]]""", out)
+        assertEquals("""["inactive",null,["rm -rf build"]]""", out)
     }
 
     /** 旧版 Claude Code 也加载 mod（2.1.286 起），但读记录要用的接口还没有：不够新、问不到版本时一律照原样，也不去读记录。 */
