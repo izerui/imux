@@ -262,32 +262,37 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 终端放不下时先截命令、命令至少留一截（看得出是哪一条），再截说明：说明一段收缩权重 1，长命令一段权重大于它、带最小宽度；
-     * 不比最小宽度长的命令整段不让。
-     * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定（真机核对过）。
+     * 有说明时说明不截，命令跟在后面剩多少地方放多少：说明一段不收缩、命令一段收缩，整行仍是终端宽度的八成。
+     * 说明自己就放不下（按显示宽度算，一个汉字两格）时不带命令，这时说明才可截；没有说明时只有一段。
+     * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定。
      */
     @Test
-    fun `说明和命令分两段，长命令先让且至少留 23 格，短命令整段不让，没有说明时只有一段`() {
-        val boxes = { input: String ->
+    fun `说明不截命令剩多少放多少，说明放不下时不带命令，汉字按两格算，整行不超过八成，没有说明时只有一段`() {
+        val layout = { input: String ->
             run(
                 """
                 const m = await loadMod();
                 await m.start();
-                const tree = await m.render("ToolUse", { ...bash("A"), input: $input });
-                // 圆点和行尾之间的那几段：[收缩权重, 最小宽度, 文字]
-                report(tree.children.slice(1).filter((box) => box && box.children[0].props.wrap === "truncate-end")
-                  .map((box) => [box.props.flexShrink, box.props.minWidth ?? null, box.children[0].children.join("")]));
+                const tree = await m.render("ToolUse", { ...bash("A"), input: $input }, { viewport: { columns: 91, rows: 40 } });
+                // 整行宽度，加上圆点和行尾之间的那几段：[收缩权重, 文字]
+                report([tree.props.width, tree.children.slice(1).filter((box) => box && box.children[0].props.wrap === "truncate-end")
+                  .map((box) => [box.props.flexShrink, box.children[0].children.join("")])]);
                 """,
             )
         }
         val long = "y".repeat(100)
         assertEquals(
-            "命令长",
-            """[[1,null,"Clean build output"],[20,23," · $long"]]""",
-            boxes("""{ command: "$long", description: "Clean build output" }"""),
+            "说明短、命令长：说明不截，命令收缩",
+            """[72,[[0,"Clean build output"],[1," · $long"]]]""",
+            layout("""{ command: "$long", description: "Clean build output" }"""),
         )
-        assertEquals("命令短", """[[1,null,"Clean build output"],[0,null," · ls"]]""", boxes("""{ command: "ls", description: "Clean build output" }"""))
-        assertEquals("没有说明", """[[1,null,"rm -rf build"]]""", boxes("""{ command: "rm -rf build" }"""))
+        // 60 个字母放得下（2 + 60 + 行尾 < 72），命令仍跟在后面，剩几格放几格
+        val sixty = "d".repeat(60)
+        assertEquals("说明长但放得下", """[72,[[0,"$sixty"],[1," · $long"]]]""", layout("""{ command: "$long", description: "$sixty" }"""))
+        // 35 个汉字占 70 格，放不下：不带命令，整行仍是 72 格
+        val han = "清".repeat(35)
+        assertEquals("说明放不下", """[72,[[1,"$han"]]]""", layout("""{ command: "$long", description: "$han" }"""))
+        assertEquals("没有说明", """[72,[[1,"rm -rf build"]]]""", layout("""{ command: "rm -rf build" }"""))
     }
 
     /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
