@@ -90,14 +90,20 @@ out = {"sending 没被换": agent.Agent.sending is sending, "submit 也没被换
        "标没生效": status()["keepalive"] is False}
 '''),
 "保温·用时记账出错（发请求时）": ('''
-import imux_keepalive
+import imux_keepalive, types
 imux_keepalive.Warmer.request_started = lambda self, model=None: (_ for _ in ()).throw(RuntimeError("changed"))
 from freehand.runtime import providers
+from freehand import ui
 anth = providers.PROVIDERS[providers.ANTHROPIC]
 owner = next(c for c in anth.__mro__ if "send" in c.__dict__)
 owner.send = lambda self, agent, token, kind: {"reply": "orig"}
+ui.Interactive.open = lambda self, session_dir: None
 ''', '''
-r = owner.send(object.__new__(anth), object(), "t", "k")
+# 只有主对话的请求交给续问器：先打开一个会话，用它的会话对象发请求
+main = types.SimpleNamespace(h="/s/a")
+shell = object.__new__(ui.Interactive); shell.agent = main
+ui.Interactive.open(shell, "/s/a")
+r = owner.send(object.__new__(anth), main, "t", "k")
 out = {"请求照常返回原结果": r == {"reply": "orig"}, "标没生效": status()["keepalive"] is False}
 '''),
 "保温·freehand 自己出错照原样抛": ('''

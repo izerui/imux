@@ -34,7 +34,7 @@ class KeepaliveRulesTest {
     /** 续问器眼下的状态（标签上记着的），编号接着往下。档位是 imux 读到的：报告里没有请求时 imux 不去读（见 next）。 */
     private fun KeepaliveTab.state(kind: KeepaliveReport.Kind = KeepaliveReport.Kind.STATE, tier: KeepaliveTier? = five) = KeepaliveReport(
         instance = instance ?: "i", seq = seq + 1, kind = kind, sessionId = sessionId, warmable = !unwarmable,
-        inTurn = inTurn, turnEndAt = turnEndAt, epoch = epoch, lastAt = requestAt, prompt = prompt, tier = tier,
+        inTurn = inTurn, askingAt = askingAt, turnEndAt = turnEndAt, epoch = epoch, lastAt = requestAt, prompt = prompt, tier = tier,
         warm = warmAt?.let { KeepaliveWarm(it, "warmed", 0) },
     )
 
@@ -472,7 +472,7 @@ class KeepaliveRulesTest {
     // ---- 一轮还在进行时不按闲置停
 
     @Test
-    fun `一轮还在进行时保温到点不停，从到点那一刻顺延；这一轮结束后才按时长算`() {
+    fun `一轮还在进行时一直保温，过了上一轮结束后的时长也不停；这一轮结束后才开始倒计时`() {
         val span = Duration.ofMinutes(30)
         val on = ready.turnEnd(at(0), autoEnv, at(0))
         assertEquals(at(0).plus(span), on.until)
@@ -482,7 +482,8 @@ class KeepaliveRulesTest {
         val past = at(31 * 60)
         assertTrue("一轮进行中", tab.inTurn)
         val running = keepaliveSettle(tab, autoEnv, at(37 * 60))
-        assertTrue("过了上一轮结束后的 30 分钟仍在保温", running.until != null && running.until!!.isAfter(past))
+        assertTrue("过了上一轮结束后的 30 分钟仍在保温", keepaliveOn(running, autoEnv, at(37 * 60)))
+        assertTrue("上一轮的截止早已过去", running.until!!.isBefore(past))
         assertEquals("到点时还能续", KeepaliveReply(null, warm = true), keepaliveReply(running, autoEnv, at(36 * 60).plus(five.warmDelay()), asking = true))
         // 这一轮结束：从结束时起再保温 30 分钟，之后没人用就停
         val ended = running.turnEnd(at(36 * 60), autoEnv, at(40 * 60))
@@ -492,7 +493,7 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `一轮里一步等了很久（长编译）：最后一次请求后不到保温时长，到点照常顺延，等待期间照常续`() {
+    fun `一轮里一步等了很久（长编译）：过了上一轮结束后的时长，等待期间也照常续`() {
         val on = ready.turnEnd(at(0), autoEnv, at(0))
         // 上一轮结束后 25 分钟，新一轮的一次请求做完，之后工具跑了 25 分钟；期间只有续的结果把缓存往后挪
         var tab = on.step(at(25 * 60), autoEnv, at(25 * 60 + 1))
@@ -506,31 +507,65 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `一轮卡在确认或提问上等人、超过保温时长没有新请求：和闲置一样停，不无限续，也不自己重开`() {
+    fun `一轮卡在确认或提问上等人：人还在楼里，过了保温时长也照常续；这一轮结束后才开始倒计时，到点停`() {
         var waiting = ready.step(at(60), autoEnv, at(61))
         assertTrue(waiting.inTurn)
-        // 等人期间照常按时续
+        // 等人等了 2 小时（保温时长 30 分钟），期间每到点都续
         var warmAt = at(60).plus(five.warmDelay())
-        val within = at(60).plus(Duration.ofMinutes(29))
-        while (warmAt.isBefore(within)) {
+        val end = at(60).plus(Duration.ofHours(2))
+        var warms = 0
+        while (warmAt.isBefore(end)) {
+            assertTrue("$warmAt 时照常续", keepaliveReply(keepaliveSettle(waiting, autoEnv, warmAt), autoEnv, warmAt, asking = true).warm)
+            waiting = keepaliveSettle(waiting, autoEnv, warmAt).result("warmed", warmAt, autoEnv, warmAt)
+            warmAt = warmAt.plus(five.warmDelay())
+            warms++
+        }
+        assertTrue("2 小时里续了二十多次", warms > 20)
+        // 人回来作答，这一轮结束：从结束起再保温 30 分钟，之后没人用就停
+        val ended = waiting.turnEnd(at(60), autoEnv, end)
+        assertTrue("结束后 29 分钟仍在保温", keepaliveOn(keepaliveSettle(ended, autoEnv, end.plus(Duration.ofMinutes(29))).let {
+            it.result("warmed", end.plus(Duration.ofMinutes(25)), autoEnv, end.plus(Duration.ofMinutes(25)))
+        }, autoEnv, end.plus(Duration.ofMinutes(29))))
+        assertFalse("结束后超过 30 分钟就停", keepaliveOn(keepaliveSettle(ended, autoEnv, end.plus(Duration.ofMinutes(31))), autoEnv, end.plus(Duration.ofMinutes(31))))
+    }
+
+    /** 停在确认、提问上等人（[at] 起），或作答了（[at] 为 null）。 */
+    private fun KeepaliveTab.asking(at: Instant?, env: KeepaliveEnv, now: Instant) = next(env, now) { copy(askingAt = at) }
+
+    @Test
+    fun `停在确认上等人：算人离开，从开始等的那一刻倒计时，超过保温时长就停；作答后回到楼里照常续`() {
+        var waiting = ready.step(at(60), autoEnv, at(61)).asking(at(100), autoEnv, at(101))
+        assertEquals("截止从开始等的那一刻起算", at(100).plus(Duration.ofMinutes(30)), waiting.until)
+        // 等人期间倒计时内到点照常续，缓存一直活着
+        val deadline = at(100).plus(Duration.ofMinutes(30))
+        var warmAt = at(60).plus(five.warmDelay())
+        while (warmAt.isBefore(deadline)) {
+            assertTrue("$warmAt 时照常续", keepaliveReply(keepaliveSettle(waiting, autoEnv, warmAt), autoEnv, warmAt, asking = true).warm)
             waiting = keepaliveSettle(waiting, autoEnv, warmAt).result("warmed", warmAt, autoEnv, warmAt)
             warmAt = warmAt.plus(five.warmDelay())
         }
-        assertTrue("最后一次请求后 29 分钟仍在保温", keepaliveOn(keepaliveSettle(waiting, autoEnv, within), autoEnv, within))
-        val past = at(60).plus(Duration.ofMinutes(30)).plusSeconds(1)
-        val stopped = keepaliveSettle(keepaliveSettle(waiting, autoEnv, within), autoEnv, past)
-        assertFalse("超过 30 分钟没有新请求就停", keepaliveOn(stopped, autoEnv, past))
-        assertFalse("停了之后一轮仍算进行中，也不自己重开", keepaliveOn(keepaliveSettle(stopped, autoEnv, past.plusSeconds(60)), autoEnv, past.plusSeconds(60)))
-        assertFalse("不再续", keepaliveReply(stopped, autoEnv, past.plusSeconds(60), asking = true).warm)
-        val back = stopped.step(past.plusSeconds(120), autoEnv, past.plusSeconds(121))
-        assertTrue("人回来确认、又有新请求：照常开始", keepaliveOn(back, autoEnv, past.plusSeconds(121)))
+        // 过了截止：缓存还活着，但人算离开了，不再续
+        assertTrue("缓存还活着", keepaliveBlock(waiting, autoEnv, warmAt) == null)
+        assertFalse("等了超过 30 分钟就停", keepaliveOn(keepaliveSettle(waiting, autoEnv, warmAt), autoEnv, warmAt))
+        assertFalse("不再续", keepaliveReply(keepaliveSettle(waiting, autoEnv, warmAt), autoEnv, warmAt, asking = true).warm)
+        // 人回来作答：回到楼里，过了截止也照常续
+        val back = keepaliveSettle(waiting, autoEnv, warmAt).asking(null, autoEnv, warmAt)
+        assertTrue("作答后照常续", keepaliveOn(back, autoEnv, warmAt))
+    }
+
+    @Test
+    fun `停在确认上等人：按钮照常倒计时；没在等时剩余时间停在满格`() {
+        val working = ready.step(at(60), autoEnv, at(61))
+        assertEquals(KeepaliveView.On(at(90).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(working, autoEnv, at(90)))
+        val waiting = working.asking(at(100), autoEnv, at(101))
+        assertEquals(KeepaliveView.On(at(100).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(waiting, autoEnv, at(200)))
     }
 
     @Test
     fun `新会话第一轮还没结束：中途请求做完就开始保温，不用等这一轮结束`() {
         val fresh = KeepaliveTab(modLoaded = true, sessionId = "s")
         val tab = fresh.step(at(10), autoEnv, at(11))
-        assertEquals("从这次请求发出时起算", at(10).plus(Duration.ofMinutes(30)), tab.until)
+        assertNull("一轮进行中不倒计时", tab.until)
         assertTrue(keepaliveOn(tab, autoEnv, at(11)))
         assertEquals(KeepaliveReply(at(10).plus(five.warmDelay()), false), keepaliveReply(tab, autoEnv, at(11), asking = false))
     }
@@ -540,7 +575,7 @@ class KeepaliveRulesTest {
         // A（s）→ B（n）→ 切回 A，B 的结束报告丢了；A 只有 1000 Token，不到 10 万的起步值
         val onB = ready.ended("resume", minEnv, at(10))
             .step(at(20), minEnv, at(21), session = "n", prompt = 150_000)
-        assertTrue("B 在保温", onB.until != null)
+        assertTrue("B 在保温", keepaliveOn(onB, minEnv, at(21)))
         val backToA = onB.step(at(100), minEnv, at(101), prompt = 1_000, session = "s")
         assertEquals("换回了 A", "s", backToA.sessionId)
         assertFalse("A 的上下文不到起步值，不保温", keepaliveOn(backToA, minEnv, at(101)))
@@ -569,7 +604,6 @@ class KeepaliveRulesTest {
             .ended("resume", autoEnv, at(30))
             .step(at(40), autoEnv, at(41), session = "s")
         assertEquals("s", back.sessionId)
-        assertEquals(at(40).plus(Duration.ofMinutes(30)), back.until)
         assertTrue(keepaliveOn(back, autoEnv, at(41)))
     }
 
@@ -580,7 +614,6 @@ class KeepaliveRulesTest {
         assertFalse("还不知道档位，先不开始", keepaliveOn(noTier, autoEnv, at(11)))
         val known = keepaliveSettle(noTier.withTier(five, at(10), transcriptSession = "s"), autoEnv, at(40))
         assertTrue("每秒刷新读到档位后开始", keepaliveOn(known, autoEnv, at(40)))
-        assertEquals("截止从那次请求起算", at(10).plus(Duration.ofMinutes(30)), known.until)
         val warmAt = at(10).plus(five.warmDelay())
         assertTrue("到第 4 分 30 秒来问就续", keepaliveReply(keepaliveSettle(known, autoEnv, warmAt), autoEnv, warmAt, asking = true).warm)
     }
@@ -590,16 +623,15 @@ class KeepaliveRulesTest {
         val noTier = KeepaliveTab(modLoaded = true, sessionId = "s").step(at(10), autoEnv, at(11), tier = null)
         val asked = noTier.ask(autoEnv, at(41))
         assertTrue("来问时带上档位就开始", keepaliveOn(asked, autoEnv, at(41)))
-        assertEquals("截止仍从那次请求起算", at(10).plus(Duration.ofMinutes(30)), asked.until)
     }
 
     @Test
-    fun `一轮中途续失败、中转站不留缓存而停：这一轮里不自己重开，这一轮结束再按规则开始`() {
-        for (reason in listOf("failed", "relay")) {
-            val stopped = ready.step(at(10), autoEnv, at(11)).copy(stopReason = reason, stoppedAt = at(20))
-            assertFalse("$reason：中途的新请求不重开", keepaliveOn(stopped.step(at(60), autoEnv, at(61)), autoEnv, at(61)))
-            assertTrue("$reason：一轮结束照常开始", keepaliveOn(stopped.turnEnd(at(60), autoEnv, at(61)), autoEnv, at(61)))
-        }
+    fun `一轮中途续失败而停：下一次请求做完就接着续；中转站不留缓存而停：这一轮里不重开，这一轮结束再开始`() {
+        val failed = ready.step(at(10), autoEnv, at(11)).copy(stopReason = "failed", stoppedAt = at(20))
+        assertTrue("续失败：中途的新请求把缓存写好了，接着续", keepaliveOn(failed.step(at(60), autoEnv, at(61)), autoEnv, at(61)))
+        val relay = ready.step(at(10), autoEnv, at(11)).copy(stopReason = "relay", stoppedAt = at(20))
+        assertFalse("中转站不留缓存：中途的新请求不重开", keepaliveOn(relay.step(at(60), autoEnv, at(61)), autoEnv, at(61)))
+        assertTrue("中转站不留缓存：一轮结束照常开始", keepaliveOn(relay.turnEnd(at(60), autoEnv, at(61)), autoEnv, at(61)))
     }
 
     @Test
@@ -721,7 +753,7 @@ class KeepaliveRulesTest {
         val switched = closed.step(at(100), autoEnv, at(101), session = "n")
         assertEquals("n", switched.sessionId)
         assertFalse("换了会话，关闭不带过去", switched.closedByUser)
-        assertEquals("从新会话这次请求起保温", at(100).plus(Duration.ofMinutes(30)), switched.until)
+        assertTrue("新会话一轮进行中，照常保温", keepaliveOn(switched, autoEnv, at(101)))
     }
 
     @Test
@@ -768,11 +800,13 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `每做完一次请求，按钮上的截止跟着往后挪：截止等于最后一次活动加保温时长`() {
+    fun `一轮进行中按钮不倒计时：截止显示为此刻结束的话保温到几点；一轮结束后从结束起倒计时`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(0))
         assertEquals(at(0).plus(Duration.ofMinutes(30)), on.until)
-        val later = on.step(at(1200), env, at(1210))
-        assertEquals(KeepaliveView.On(at(1200).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(later, env, at(1210)))
+        val running = on.step(at(1200), env, at(1210))
+        assertEquals(KeepaliveView.On(at(1300).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(running, env, at(1300)))
+        val ended = running.turnEnd(at(1200), env, at(1400))
+        assertEquals(KeepaliveView.On(at(1400).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(ended, env, at(1410)))
     }
 
     @Test
@@ -822,9 +856,10 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `mod 来问、关着、能开：隔一个询问间隔再来问，只要那时缓存还活着`() {
+    fun `mod 来问、关着、能开：隔一个询问间隔再来问；下一次赶不上就最后在过期前一刻来问，过了那一刻不再问`() {
         assertEquals("5 分钟档 30 秒", KeepaliveReply(at(130), false), keepaliveReply(ready, env, at(100), asking = true))
-        assertEquals("快过期就不再问", KeepaliveReply(null, false), keepaliveReply(ready, env, at(270), asking = true))
+        assertEquals("快过期时最后在过期前一刻来问", KeepaliveReply(at(290), false), keepaliveReply(ready, env, at(270), asking = true))
+        assertEquals("过了那一刻不再问", KeepaliveReply(null, false), keepaliveReply(ready, env, at(290), asking = true))
         val hourTab = ready.copy(tier = hour)
         assertEquals("1 小时档 5 分钟", KeepaliveReply(at(400), false), keepaliveReply(hourTab, env.copy(idleCompaction = false), at(100), asking = true))
     }
@@ -851,9 +886,20 @@ class KeepaliveRulesTest {
     }
 
     @Test
+    fun `缓存快过期时才选时长：续问器最后那次来问还赶得上，照样续上`() {
+        // 关着到第 270 秒来问：回第 290 秒再来
+        val reply = keepaliveReply(ready, env, at(270), asking = true)
+        assertEquals(at(290), reply.wakeAt)
+        // 第 271 秒选了 30 分钟，第 290 秒来问：续
+        val on = ready.enabled(Duration.ofMinutes(30), env, at(271))
+        assertTrue(keepaliveReply(keepaliveSettle(on, env, at(290)), env, at(290), asking = true).warm)
+    }
+
+    @Test
     fun `档位暂时读不到时按 1 小时为限接着问`() {
         assertEquals(KeepaliveReply(at(430), false), keepaliveReply(ready.copy(tier = null), env, at(400), asking = true))
-        assertEquals(KeepaliveReply(null, false), keepaliveReply(ready.copy(tier = null), env, at(3580), asking = true))
+        assertEquals("快过期时最后在过期前一刻来问", KeepaliveReply(at(3590), false), keepaliveReply(ready.copy(tier = null), env, at(3580), asking = true))
+        assertEquals("过了那一刻不再问", KeepaliveReply(null, false), keepaliveReply(ready.copy(tier = null), env, at(3590), asking = true))
     }
 
     @Test

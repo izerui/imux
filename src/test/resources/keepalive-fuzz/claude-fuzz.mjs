@@ -94,20 +94,28 @@ async function runSeed(seed) {
 
   // ---- 实情
   const truth = {
-    gen: 0, session: null, last: null, prompt: null, touched: null, inflight: null, turnEndAt: null,
+    gen: 0, session: null, last: null, prompt: null, touched: null, inflight: null, turnEndAt: null, inTurn: false, askingAt: null, askChangedAt: -Infinity, modelAt: null,
     pickedAt: null, chosen: null, closed: false, closedAt: null, activityAt: null, until: null,
     auto: 30, min: 0, spanChangedAt: -Infinity, minChangedAt: -Infinity, stop: null, failed: false, picked: null,
   };
   const span = () => (truth.closed ? null : truth.chosen ?? truth.auto);
+  // 保安：一轮进行中（人在楼里）一直保温；一轮结束、停在确认上等人（人走了）或选时长后倒计时，到点停。
   function recompute() {
-    const activity = Math.max(truth.turnEndAt ?? -Infinity, truth.last ?? -Infinity, truth.pickedAt ?? -Infinity);
+    const activity = Math.max(truth.turnEndAt ?? -Infinity, truth.askingAt ?? -Infinity, truth.pickedAt ?? -Infinity);
     if (activity > -Infinity && (truth.activityAt === null || activity > truth.activityAt)) {
       truth.activityAt = activity;
       const s = span();
       truth.until = s === null ? null : activity + s * MIN;
     }
-    if (truth.stop && truth.activityAt !== null && truth.activityAt > truth.stop.at) truth.stop = null;
+    const used = Math.max(truth.turnEndAt ?? -Infinity, truth.pickedAt ?? -Infinity, truth.last ?? -Infinity);
+    if (truth.stop && used > truth.stop.at) truth.stop = null;
   }
+  const working = () => truth.inTurn && truth.askingAt === null;
+  // 换模型的报告可能没到（紧跟着压缩时，imux 只看到压缩、留着换模型前选的时长）：用户说这种极端情况不处理，
+  // 网络不可靠时，换模型之后、用户重新选时长之前，时长相关的检查不按实情查。
+  const modelMaybeLost = () => !CALM && truth.modelAt !== null && (truth.pickedAt === null || truth.pickedAt < truth.modelAt) &&
+    (MODE === "faulty" || drops.some((t) => t >= truth.modelAt && t - truth.modelAt < 60000));
+  const covers = (at) => span() !== null && (working() || (truth.until !== null && at < truth.until));
   function sessionReset() {
     Object.assign(truth, { pickedAt: null, chosen: null, closed: false, closedAt: null, activityAt: null, until: null, stop: null, failed: false, picked: null });
   }
@@ -123,6 +131,10 @@ async function runSeed(seed) {
     clock: {
       now: async () => now,
       after: (ms, fn) => { const t = { at: now + ms, fn, cancelled: false, fired: false }; timers.push(t); return { cancel() { t.cancelled = true; } }; },
+      sleep: (ms, o) => new Promise((resolve, reject) => {
+        const t = { at: now + ms, fn: resolve, cancelled: false, fired: false }; timers.push(t);
+        o?.signal?.addEventListener("abort", () => { t.cancelled = true; reject(new Error("aborted")); });
+      }),
     },
     http: { fetch: async (url, o) => transport(o) },
     model: {
@@ -134,10 +146,11 @@ async function runSeed(seed) {
         if (truth.closed) fail("用户已经点了关，还在续");
         // 网络乱序时，用户选的时长正好等于默认值算「跟着默认值」还是「自己选的」，要看 imux 当时收到了哪些报告：用户选过，就不算错。
         if (s === null && !(MODE === "faulty" && truth.picked !== null)) fail("没有保温时长（设置里关了默认值、会话也没选），还在续");
-        else if (truth.until === null || now > truth.until) {
+        else if (!covers(now)) {
           // 网络不可靠时，活动之后改过时长，imux 按收到报告时的时长算截止，和实情差一点不算错；用户选过时长，按选的时长算也不算错。
           const pickedUntil = truth.picked !== null && truth.activityAt !== null ? truth.activityAt + truth.picked * MIN : null;
-          const excused = MODE === "faulty" && pickedUntil !== null && now <= pickedUntil;
+          // 网络不可靠时，开始等人确认的那份报告丢了或晚到：imux 按「人还在楼里」多续一会儿，不算错。
+          const excused = (MODE === "faulty" && pickedUntil !== null && now <= pickedUntil) || (!CALM && now - truth.askChangedAt < 60000) || modelMaybeLost();
           if (!excused && (CALM || truth.spanChangedAt < (truth.activityAt ?? -Infinity))) fail(`过了保温截止还在续（截止 ${truth.until === null ? "无" : Math.round((truth.until - t0) / 1000) + "s"}）`);
         }
         if (truth.prompt !== null && truth.prompt < truth.min) fail(`上下文 ${truth.prompt} 不到起步值 ${truth.min} 还在续`);
@@ -184,13 +197,13 @@ async function runSeed(seed) {
   let keepSince = null;
   function shouldKeep() {
     const s = span();
-    return s !== null && truth.until !== null && now < truth.until && truth.last !== null && truth.stop === null && !truth.failed &&
+    return s !== null && covers(now) && truth.last !== null && truth.stop === null && !truth.failed &&
       (truth.prompt === null || truth.prompt >= truth.min);
   }
   async function check() {
     if (!LIVE) return;
     // 丢过报告、最后一次活动之后又改过时长：截止按 imux 收到报告时的时长算，和实情可能不一样，这段时间不按实情查，等下一次活动。
-    if (!CALM && truth.spanChangedAt >= (truth.activityAt ?? Infinity)) { keepSince = null; return; }
+    if ((!CALM && truth.spanChangedAt >= (truth.activityAt ?? Infinity)) || modelMaybeLost()) { keepSince = null; return; }
     const recentDrops = drops.filter((t) => now - t < 60000).length;
     const keep = shouldKeep();
     if (keep && keepSince === null) keepSince = now;
@@ -205,9 +218,13 @@ async function runSeed(seed) {
     const alive = truth.touched !== null && now < truth.touched + TTL - 10000;
     if (keep && alive && !truth.inflight) {
       if (view.kind !== "On") fail(`该保温时按钮显示 ${view.kind}（${view.stop ?? ""}）`);
-      else if (view.until !== truth.until) fail(`按钮截止 ${(view.until - t0) / 1000}s，实情 ${(truth.until - t0) / 1000}s`);
+      else {
+        // 一轮进行中不倒计时：按钮写「此刻结束的话」保温到几点
+        const until = working() ? now + span() * MIN : truth.until;
+        if (view.until !== until) fail(`按钮截止 ${(view.until - t0) / 1000}s，实情 ${(until - t0) / 1000}s`);
+      }
     }
-    const off = span() === null || truth.until === null || now >= truth.until || truth.last === null ||
+    const off = !covers(now) || truth.last === null ||
       (truth.prompt !== null && truth.prompt < truth.min);
     if (off && view.kind === "On") fail("不该保温时按钮显示保温中");
   }
@@ -217,7 +234,7 @@ async function runSeed(seed) {
   async function startRequest() {
     let resolve; const gate = new Promise((r) => { resolve = r; });
     async function* next() { return await gate; }
-    truth.inflight = { start: now, gen: truth.gen };
+    truth.inflight = { start: now, gen: truth.gen }; truth.inTurn = true; truth.askingAt = null; dropAsk();
     truth.touched = now;
     const it = handlers["turn.step"]($, {}, next);
     step = { resolve, p: it.next() };
@@ -254,7 +271,7 @@ async function runSeed(seed) {
       }
     }
     await drive(handlers["turn.complete"]($, { reason: "answer" }, async () => ({ text: "" })));
-    truth.turnEndAt = now; truth.failed = false; recompute();
+    truth.turnEndAt = now; truth.inTurn = false; truth.askingAt = null; dropAsk(); truth.failed = false; recompute();
     count("turnEnd"); note("一轮结束");
     await settle();
   }
@@ -264,7 +281,7 @@ async function runSeed(seed) {
     // 会话空着时又清空一次：还是空着，用户在按钮上为接下来的会话做的选择不清掉
     cacheReset();
     if (truth.session !== null) sessionReset();
-    truth.session = null; truth.turnEndAt = null;
+    truth.session = null; truth.turnEndAt = null; truth.inTurn = false; truth.askingAt = null; dropAsk(); truth.modelAt = null;
     sessionCounter += 1; currentSession = `S${seed}-${sessionCounter}`;
     count("sessionEnd"); note("换会话");
     await settle();
@@ -279,8 +296,29 @@ async function runSeed(seed) {
   async function modelSwitch() {
     if (step) await turnComplete();
     await drive(handlers["classic.PostModelSwitch"]($, { from_model: "a", to_model: "b" }, async () => ({})));
-    cacheReset(); sessionReset(); truth.stop = { at: now }; truth.spanChangedAt = now; recompute();
+    cacheReset(); sessionReset(); truth.stop = { at: now }; truth.spanChangedAt = now; truth.modelAt = now; recompute();
     count("model"); note("换模型");
+    await settle();
+  }
+  // 停在确认上等人：算人离开，开始倒计时；有人在框上作答（这次派发结束）的那一刻回到楼里。
+  let asking = null;
+  /** 确认被拒绝、一轮结束或换了会话：确认框那次派发也结束了。 */
+  function dropAsk() { if (asking) { asking.ctl.abort(); asking = null; } }
+  async function askPermission() {
+    const ctl = new AbortController();
+    const next = Object.assign(async () => ({}), { signal: ctl.signal });
+    asking = { ctl, done: handlers["classic.PermissionRequest"]($, { tool_name: "Bash", tool_input: { command: "make" } }, next) };
+    asking.done.catch(() => {});
+    truth.askingAt = now; truth.askChangedAt = now; recompute();
+    count("ask"); note("弹出确认");
+    await settle();
+  }
+  async function answerPermission() {
+    const a = asking; asking = null;
+    a.ctl.abort();
+    await drive(a.done);
+    truth.askingAt = null; truth.askChangedAt = now;
+    count("answer"); note("作答了");
     await settle();
   }
   async function subagent() {
@@ -368,6 +406,7 @@ async function runSeed(seed) {
     else if (r < 0.78) await disable();
     else if (r < 0.81) await settings();
     else if (r < 0.83) await subagent();
+    else if (r < 0.87 && truth.inTurn) await (truth.askingAt === null ? askPermission() : answerPermission());
     else if (!CALM && r < 0.93) await release();
     else await advance(Math.floor(R() * 60000));
   }

@@ -130,7 +130,7 @@ internal class CacheKeepaliveService(
  *
  * ```
  * {"instance": "…", "seq": 17, "kind": "state" | "ask", "sessionId": "…" | null, "warmable": true,
- *  "inTurn": true, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "model" | null, "epochAt": 毫秒 | null,
+ *  "inTurn": true, "askingAt": 毫秒 | null, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "model" | null, "epochAt": 毫秒 | null,
  *  "sessionAt": 毫秒 | null,
  *  "last": {"at": 毫秒, "promptTokens": 123456} | null, "busyAt": 毫秒 | null,
  *  "warm": {"at": 毫秒, "outcome": "warmed" | "lost" | "failed", "lostStreak": 0} | null}
@@ -164,6 +164,7 @@ internal fun parseKeepaliveReport(json: JsonObject, tier: KeepaliveTier?): Keepa
         // 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
         warmable = flag("warmable") ?: true,
         inTurn = flag("inTurn") ?: false,
+        askingAt = time("askingAt"),
         turnEndAt = time("turnEndAt"),
         epoch = number("epoch")?.toInt() ?: 0,
         epochReason = text("epochReason"),

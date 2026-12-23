@@ -113,16 +113,21 @@ def run_seed(seed):
     def span():
         return None if truth["closed"] else (truth["chosen"] if truth["chosen"] is not None else truth["auto"])
 
+    # 保安：一轮进行中（人在楼里）一直保温；一轮结束或选时长后倒计时，到点停。
     def recompute():
-        times = [t for t in (truth["turnEndAt"], truth["last"], truth["pickedAt"]) if t is not None]
+        times = [t for t in (truth["turnEndAt"], truth["pickedAt"]) if t is not None]
         if times:
             activity = max(times)
             if truth["activityAt"] is None or activity > truth["activityAt"]:
                 truth["activityAt"] = activity
                 s = span()
                 truth["until"] = None if s is None else activity + s * MIN
-        if truth["stop"] is not None and truth["activityAt"] is not None and truth["activityAt"] > truth["stop"]:
+        used = [t for t in (truth["turnEndAt"], truth["pickedAt"], truth["last"]) if t is not None]
+        if truth["stop"] is not None and used and max(used) > truth["stop"]:
             truth["stop"] = None
+
+    def covers(at):
+        return span() is not None and (truth.get("inTurn") or (truth["until"] is not None and at < truth["until"]))
 
     def session_reset():
         truth.update(pickedAt=None, chosen=None, closed=False, activityAt=None, until=None, stop=None, failed=False, picked=None)
@@ -143,7 +148,7 @@ def run_seed(seed):
             fail("用户已经点了关，还在续")
         if s is None and not (MODE == "faulty" and truth["picked"] is not None):
             fail("没有保温时长（设置里关了默认值、会话也没选），还在续")
-        elif truth["until"] is None or now() > truth["until"]:
+        elif not covers(now()):
             picked_until = truth["activityAt"] + truth["picked"] * MIN if truth["picked"] is not None and truth["activityAt"] is not None else None
             excused = MODE == "faulty" and picked_until is not None and now() <= picked_until
             if not excused and (CALM or truth["spanChangedAt"] < (truth["activityAt"] if truth["activityAt"] is not None else -INF)):
@@ -167,7 +172,7 @@ def run_seed(seed):
 
     def should_keep():
         s = span()
-        return (s is not None and truth["until"] is not None and now() < truth["until"] and truth["last"] is not None
+        return (s is not None and covers(now()) and truth["last"] is not None
                 and truth["stop"] is None and not truth["failed"] and (truth["prompt"] is None or truth["prompt"] >= truth["min"]))
 
     def check():
@@ -194,9 +199,12 @@ def run_seed(seed):
         if keep and alive and truth["inflight"] is None:
             if view.get("kind") != "On":
                 fail(f"该保温时按钮显示 {view.get('kind')}（{view.get('stop') or ''}）")
-            elif view.get("until") != truth["until"]:
-                fail(f"按钮截止 {(view['until'] - t0) / 1000}s，实情 {(truth['until'] - t0) / 1000}s")
-        off = (span() is None or truth["until"] is None or now() >= truth["until"] or truth["last"] is None
+            else:
+                # 一轮进行中不倒计时：按钮写「此刻结束的话」保温到几点
+                until = now() + span() * MIN if truth.get("inTurn") else truth["until"]
+                if view.get("until") != until:
+                    fail(f"按钮截止 {(view['until'] - t0) / 1000}s，实情 {(until - t0) / 1000}s")
+        off = (not covers(now()) or truth["last"] is None
                or (truth["prompt"] is not None and truth["prompt"] < truth["min"]))
         if off and view.get("kind") == "On":
             fail("不该保温时按钮显示保温中")
@@ -208,7 +216,7 @@ def run_seed(seed):
     def start_request():
         if not truth.get("inTurn"):
             warmer.turn_started(); truth["inTurn"] = True
-        step["token"] = warmer.request_started(True, "m")
+        step["token"] = warmer.request_started("m")
         step["start"] = now(); step["gen"] = truth["gen"]
         truth["inflight"] = step["start"]; truth["touched"] = now()
         note("请求开始"); settle()
@@ -230,10 +238,6 @@ def run_seed(seed):
         warmer.turn_ended()
         truth["inTurn"] = False; truth["turnEndAt"] = now(); truth["failed"] = False; recompute()
         count("turnEnd"); note("一轮结束"); settle()
-
-    def summary():
-        token = warmer.request_started(False); warmer.request_finished(token, None)
-        note("写摘要的请求"); settle()
 
     def switch_session(mid_request=False):
         if "token" in step and not mid_request:
@@ -318,8 +322,6 @@ def run_seed(seed):
                 finish_request(None)
             elif r < 0.6:
                 turn_end()
-            elif r < 0.62:
-                summary()
             elif r < 0.63:
                 switch_session(mid_request=True)  # 请求还没做完就换了会话：它做完时属于旧会话
             elif r < 0.64:
@@ -346,8 +348,6 @@ def run_seed(seed):
             settings()
         elif r < 0.81:
             builtin()
-        elif r < 0.83:
-            summary()
         else:
             advance(int(rnd.random() * 60_000))
     pump()

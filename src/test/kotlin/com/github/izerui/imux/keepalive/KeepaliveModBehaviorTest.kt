@@ -208,6 +208,45 @@ true""",
     }
 
     @Test
+    fun `弹出确认时报开始等人的时刻；有人作答的那一刻、手机先答了、下一次请求、一轮结束都清掉；确认本身原样交下去`() {
+        assertEquals(
+            """[5000]
+[null,"passed"]
+[7000,null]
+[9000]
+[null]
+[11000]
+[null]""",
+            run(
+                """
+                // 确认框在等人：派发结束（有人在框上作答）时 next.signal 中止
+                const pending = (result) => { const ctl = new AbortController(); return { ctl, next: Object.assign(async () => result, { signal: ctl.signal }) }; };
+                const ask = (input, next) => handlers["classic.PermissionRequest"](${'$'}, { tool_name: "Bash", tool_input: input }, next);
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300));
+                // 在框上批准：点下的那一刻清掉（命令还没开始跑）
+                now = 5000; const a = pending("passed"); const asked = ask({ command: "make" }, a.next); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                now = 5800; a.ctl.abort(); const answer = await asked; await flush();
+                report([posts[posts.length - 1].askingAt, answer]);
+                // 手机先答了（别的钩子给了决定）：马上清掉
+                now = 7000; await ask({ command: "rm y" }, Object.assign(async () => ({ decision: { behavior: "allow" } }), { signal: new AbortController().signal })); await flush();
+                report(posts.slice(-2).map((p) => p.askingAt));
+                // 下一次请求时清掉
+                now = 9000; ask({ command: "rm z" }, pending({}).next); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                now = 10000; s = await step(); await s.finish(usage(300));
+                report([posts[posts.length - 1].askingAt]);
+                // 一轮结束时清掉
+                now = 11000; ask({ command: "rm w" }, pending({}).next); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                await complete();
+                report([posts[posts.length - 1].askingAt]);
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `主对话在等工具或子代理（子代理请求进行中）时到点照常续`() {
         assertEquals(
             """[370000]""",
@@ -481,6 +520,10 @@ true""",
               clock: {
                 now: async () => now,
                 after: (ms, fn) => { const t = { at: now + ms, fn, cancelled: false, fired: false }; timers.push(t); return { cancel() { t.cancelled = true; } }; },
+                sleep: (ms, o) => new Promise((resolve, reject) => {
+                  const t = { at: now + ms, fn: resolve, cancelled: false, fired: false }; timers.push(t);
+                  o?.signal?.addEventListener("abort", () => { t.cancelled = true; reject(new Error("aborted")); });
+                }),
               },
               http: {
                 fetch: async (url, o) => {

@@ -67,7 +67,8 @@ class KeepaliveFuzzTest {
         File(MOD, "hooks/decide.js").copyTo(File(dir, "decide.js"))
         File(MOD, "hooks/register.ts").copyTo(File(dir, "register.mjs"))
         File(FUZZ, "claude-fuzz.mjs").copyTo(File(dir, "fuzz.mjs"))
-        verdict(simulate(listOf(node!!, File(dir, "fuzz.mjs").absolutePath), mode, seeds, steps))
+        // Claude 另有弹出确认、作答（Freehand 一轮中途不问人）
+        verdict(simulate(listOf(node!!, File(dir, "fuzz.mjs").absolutePath), mode, seeds, steps), extra = listOf("ask", "answer"))
     }
 
     private fun freehand(mode: String, seeds: Int, steps: Int) {
@@ -83,11 +84,11 @@ class KeepaliveFuzzTest {
     }
 
     /** 模拟器最后一行打印的总结：违反了哪些条件，以及各种情形撞到了多少次（撞得太少说明模拟器自己没走到）。 */
-    private fun verdict(summary: JsonObject) {
+    private fun verdict(summary: JsonObject, extra: List<String> = emptyList()) {
         val violations = summary.getAsJsonArray("violations")
         assertEquals("违反硬性条件：\n" + violations.joinToString("\n\n") { it.asString }, 0, violations.size())
         val seen = summary.getAsJsonObject("seen")
-        for (case in listOf("fork", "turnEnd", "sessionEnd", "compact", "enable", "disable")) {
+        for (case in listOf("fork", "turnEnd", "sessionEnd", "compact", "enable", "disable") + extra) {
             assertTrue("模拟器没走到「$case」：${seen}", (seen.get(case)?.asInt ?: 0) > 0)
         }
     }

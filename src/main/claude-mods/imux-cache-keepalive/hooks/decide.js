@@ -34,3 +34,18 @@ export function parseReply(text) {
   const seq = typeof value.seq === "number" && Number.isFinite(value.seq) ? value.seq : null;
   return { seq, wakeAt, warm: value.warm === true };
 }
+
+/**
+ * 一次工具调用的认法：工具名加参数（键名递归排序后的 JSON）。确认弹出时（PermissionRequest）没有调用 id；
+ * 同一次调用的确认只记一次，同时在等的几个确认各记各的。
+ */
+export function toolKey(name, input) {
+  const canonical = (value) => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value === null || typeof value !== "object") return value;
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+    return out;
+  };
+  return String(name) + " " + JSON.stringify(canonical(input ?? null));
+}

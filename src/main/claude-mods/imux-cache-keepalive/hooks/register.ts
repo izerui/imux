@@ -15,7 +15,7 @@
 // IMUX_SESSION_URL、IMUX_SESSION_TOKEN；请求体顶层键 `imux_keepalive`。
 //
 // 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），测试在 Node 里直接加载它（KeepaliveModBehaviorTest、KeepaliveFuzzTest）。
-import { outcomeOf, parseReply, promptTokensOf } from "./decide.js";
+import { outcomeOf, parseReply, promptTokensOf, toolKey } from "./decide.js";
 
 // 一轮进行中续时，模型常想接着干活（调工具被拒、回复是空的、多出不少输出）；按 Claude Code 的说明，在提示里讲明没有工具、
 // 直接作答，不另设思考强度（另设会把整段对话重新写一遍缓存）。
@@ -35,6 +35,19 @@ let sessionAt = null;
 /** 主对话有一轮正在进行；这个会话最近一轮结束的时刻。 */
 let inTurn = false;
 let turnEndAt = null;
+/**
+ * 正在等人作答的确认（权限、提问、计划确认；子代理里的也算）：工具调用的认法（见 toolKey）→ 弹出的时刻。
+ * 有一个在等就算人离开了，imux 从最早那个弹出的时刻起倒计时。有人作答（允许或拒绝）的那一刻去掉（见 onAsk）；
+ * 下一次请求、一轮结束、会话结束时全部清掉。
+ */
+const asks = new Map();
+
+/** 从几点起在等人作答；没在等为 null。 */
+function askingAt() {
+  let at = null;
+  for (const since of asks.values()) at = at === null ? since : Math.min(at, since);
+  return at;
+}
 /** 这次运行里缓存作废了几次（压缩、换模型），最近一次因为什么、在什么时刻。 */
 let epoch = 0;
 let epochReason = null;
@@ -97,6 +110,7 @@ function snapshot(kind) {
     kind,
     sessionId: session,
     inTurn,
+    askingAt: askingAt(),
     turnEndAt,
     epoch,
     epochReason,
@@ -229,6 +243,7 @@ async function ask($) {
 async function* onStep($, e, next) {
   if (e.agentId !== undefined) return yield* next(e);
   inTurn = true;
+  asks.clear();
   // 先记下「在生成」再做别的：这之后到点的来问一律不续。发出时刻取到之前先按最后一次请求算。
   const token = {};
   const gen = cacheGen;
@@ -257,6 +272,26 @@ async function* onStep($, e, next) {
   return result;
 }
 
+/**
+ * 弹出确认（权限、提问、计划确认）：人可能走开了，算离开、开始倒计时。不改确认本身，原样交下去。
+ * 钩子一直等到有人作答：别的钩子先答了（imux 的手机确认），或有人在确认框上作答、这次派发结束（next.signal 中止，
+ * 真机验证过允许、拒绝都在点下的那一刻）。作答那一刻就回到楼里：批准后命令执行期间照常续。等待不占钩子的时限。
+ */
+async function onAsk($, e, next) {
+  const key = toolKey(e.tool_name, e.tool_input);
+  if (!asks.has(key)) {
+    asks.set(key, await $.clock.now());
+    void report($).catch(() => {});
+  }
+  const answer = await next(e);
+  // 别的钩子（如 imux 的手机确认）已经作答：人回来了。否则确认框在等人，等到这次派发结束（有人在确认框上作答）。
+  if (answer?.decision === undefined && !next.signal.aborted) {
+    await $.clock.sleep(86400000, { signal: next.signal }).catch(() => {});
+  }
+  if (asks.delete(key)) void report($).catch(() => {});
+  return answer;
+}
+
 export const register = (on) => {
   on("session.start", async ($, e, next) => {
     const answer = await next(e);
@@ -266,12 +301,14 @@ export const register = (on) => {
     return answer;
   });
   on("turn.step", onStep);
+  on("classic.PermissionRequest", onAsk);
   on("turn.complete", async ($, e, next) => {
     const answer = await next(e);
     if (e.agentId !== undefined) return answer;
     // 一轮结束（含被打断）：主对话没有请求在进行了，还没收尾的一并收尾。
     retireAll();
     inTurn = false;
+    asks.clear();
     turnEndAt = await $.clock.now();
     await report($);
     return answer;
@@ -293,6 +330,7 @@ export const register = (on) => {
     cancel();
     enterSession(null, await $.clock.now());
     inTurn = false;
+    asks.clear();
     retireAll();
     await report($);
     return next(e);

@@ -179,7 +179,7 @@ class Warmer:
         self._epoch = 0                 # 这次运行里缓存作废了几次（压缩、换接口或模型）
         self._epoch_reason = None       # 最近一次作废的原因：compact、model
         self._epoch_at = None           # 最近一次作废的时刻
-        self._inflight = {}             # 正在进行的请求（模型在生成）：记号 → (发出时刻, 代次, 是不是主对话的)
+        self._inflight = {}             # 正在进行的主对话请求（模型在生成）：记号 → (发出时刻, 代次)
         # ---- 定时（只在后台线程里动）
         self._gen = 0
         self._timer = None
@@ -263,15 +263,15 @@ class Warmer:
         with self._lock:
             self._in_turn = True
 
-    def request_started(self, main, model=None):
+    def request_started(self, model=None):
         """
-        一次请求开始，返回的记号交给 request_finished。*main* 为真是主对话的请求，为假是写摘要等别的请求（也算「在生成」，但不是这份缓存的请求）；
-        *model* 是主对话当前的模型：和最后一次请求的不同就是换了模型。
+        主对话的一次请求开始，返回的记号交给 request_finished。只记主对话的：写摘要等别的请求读不到这份缓存，不交给这里
+        （与 mod 不记子代理的请求相同）。*model* 是主对话当前的模型：和最后一次请求的不同就是换了模型。
         """
         token = object()
         with self._lock:
-            changed = main and self._model_changed(model)
-            self._inflight[token] = (self._now(), self._cache_gen, bool(main))
+            changed = self._model_changed(model)
+            self._inflight[token] = (self._now(), self._cache_gen)
         if changed:
             self._changed()
         return token
@@ -295,7 +295,7 @@ class Warmer:
             return
         if anchor is not None:
             self.anchor = anchor
-        elif started[2] and self.anchor is not None and started[0] > self.anchor["at"]:
+        elif self.anchor is not None and started[0] > self.anchor["at"]:
             # 主对话的请求发出去了却没做完（被打断）：照样读写了缓存，也算这份缓存最后被用到、也算一次活动；
             # 重放的仍是上一次做完的那份请求（它的前缀刚被这次请求读过）。其实没到服务时最多多续一次、如实报「已丢失」。
             self.anchor = dict(self.anchor, at=started[0])
@@ -584,11 +584,12 @@ def install(agent_mod, providers_mod, ui_mod, environ=None, make_warmer=None, re
             slot.append((args["body"], args.get("cache_points")))
 
     def send_before(args, ctx):
-        # 只认正式会话：压缩写摘要用的替身对象不是它，那次请求算「在生成」，但不当成主对话的最后一次请求。
+        # 只认正式会话：压缩写摘要用的替身对象不是它，那次请求用另一套系统提示、读不到这份缓存，不交给续问器。
         self, agent = args["self"], args["agent"]
         main = agent is current["agent"] and agent is not None
         model = (getattr(agent, "cfg", None) or {}).get("model") if main else None
-        ctx["mark"] = warmer.request_started(main, model)
+        if main:
+            ctx["mark"] = warmer.request_started(model)
         ctx.update(main=main, model=model, started=int(time.time() * 1000))   # 缓存从请求发出时开始计时
         ctx["slot"] = [] if main and getattr(self, "name", None) == anthropic_name else None
         ctx["previous"] = getattr(local, "slot", None)
