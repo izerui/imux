@@ -263,12 +263,15 @@ class Warmer:
         with self._lock:
             self._in_turn = True
 
-    def request_started(self, model=None):
-        """主对话（或写摘要）的一次请求开始；返回的记号交给 request_finished。*model* 只对主对话给：和最后一次请求的不同就是换了模型。"""
+    def request_started(self, main, model=None):
+        """
+        一次请求开始，返回的记号交给 request_finished。*main* 为真是主对话的请求，为假是写摘要等别的请求（也算「在生成」，但不是这份缓存的请求）；
+        *model* 是主对话当前的模型：和最后一次请求的不同就是换了模型。
+        """
         token = object()
         with self._lock:
-            changed = self._model_changed(model)
-            self._inflight[token] = (self._now(), self._cache_gen, model is not None)
+            changed = main and self._model_changed(model)
+            self._inflight[token] = (self._now(), self._cache_gen, bool(main))
         if changed:
             self._changed()
         return token
@@ -297,11 +300,15 @@ class Warmer:
             # 重放的仍是上一次做完的那份请求（它的前缀刚被这次请求读过）。其实没到服务时最多多续一次、如实报「已丢失」。
             self.anchor = dict(self.anchor, at=started[0])
 
+    def _retire_all(self):
+        """还没收尾的请求一并收尾（一轮结束、退出；调用方持有 _lock）。"""
+        for token in list(self._inflight):
+            self._retire(token)
+
     def turn_ended(self):
         """一轮结束（含被打断）：主对话没有请求在进行了，还没收尾的一并收尾。"""
         with self._lock:
-            for token in list(self._inflight):
-                self._retire(token)
+            self._retire_all()
             self._in_turn = False
             self._turn_end_at = self._now()
         self._changed()
@@ -331,7 +338,7 @@ class Warmer:
             if self.session is None:
                 return
             self._enter_session(None)
-            self._inflight.clear()
+            self._retire_all()
             event = self._snapshot("state")
         self._post_raw(event, timeout=EXIT_TIMEOUT_S)
 
@@ -581,7 +588,7 @@ def install(agent_mod, providers_mod, ui_mod, environ=None, make_warmer=None, re
         self, agent = args["self"], args["agent"]
         main = agent is current["agent"] and agent is not None
         model = (getattr(agent, "cfg", None) or {}).get("model") if main else None
-        ctx["mark"] = warmer.request_started(model)
+        ctx["mark"] = warmer.request_started(main, model)
         ctx.update(main=main, model=model, started=int(time.time() * 1000))   # 缓存从请求发出时开始计时
         ctx["slot"] = [] if main and getattr(self, "name", None) == anthropic_name else None
         ctx["previous"] = getattr(local, "slot", None)

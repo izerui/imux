@@ -368,7 +368,7 @@ def imux(event):
 
 def one_turn(w, at=900_000):
     w.opened("s", True); w.turn_started()
-    t = w.request_started("m"); w.request_finished(t, anchor(at=at)); w.turn_ended()
+    t = w.request_started(True, "m"); w.request_finished(t, anchor(at=at)); w.turn_ended()
 
 out = {}
 
@@ -388,9 +388,9 @@ out["warm"] = {"kinds": kinds(h), "states": [brief(e) for e in h.posted[1:3]], "
 h = Harness(); queued = []
 w = h.warmer(run=queued.append)
 w.opened("A", True); w.turn_started()
-t = w.request_started("m"); w.request_finished(t, anchor(at=900_000, prompt=120_000)); w.turn_ended()
+t = w.request_started(True, "m"); w.request_finished(t, anchor(at=900_000, prompt=120_000)); w.turn_ended()
 w.opened("B", True)
-t = w.request_started("m"); w.request_finished(t, anchor(at=950_000, prompt=3_000))
+t = w.request_started(True, "m"); w.request_finished(t, anchor(at=950_000, prompt=3_000))
 for fn in queued: fn()
 out["queued"] = [[e["seq"], e["sessionId"], (e.get("last") or {}).get("promptTokens")] for e in h.posted]
 
@@ -400,7 +400,7 @@ def busy_reply(event):
     return imux(event)
 h = Harness(reply=busy_reply); w = h.warmer()
 one_turn(w)
-running = w.request_started("m")
+running = w.request_started(True, "m")
 h.fire()
 busy_at = h.posted[-1]["busyAt"]; refreshed_during = len(h.refreshed); live_during = len(h.live())
 w.request_finished(running, None)
@@ -441,8 +441,8 @@ out["modelIdle"] = {"kinds": kinds(h), "last": brief(h.posted[-1]), "refreshed":
 # 下一次请求时发现
 h = Harness(); w = h.warmer()
 w.opened("s", True); w.turn_started()
-t = w.request_started("m"); w.request_finished(t, anchor())
-t = w.request_started("m2")
+t = w.request_started(True, "m"); w.request_finished(t, anchor())
+t = w.request_started(True, "m2")
 out["modelRequest"] = brief(h.posted[-1])
 
 # 联系不上 imux：30 秒后再报一份当时的状态，连续 1 小时后不再报
@@ -458,7 +458,7 @@ out["unreachable"] = {"retry": retry, "seqs": seqs, "afterLimit": h.live()}
 # 压缩、一轮结束、换接口、自带保温、退出
 h = Harness(); w = h.warmer()
 w.opened("s", True); w.turn_started()
-t = w.request_started("m"); w.request_finished(t, anchor())
+t = w.request_started(True, "m"); w.request_finished(t, anchor())
 w.builtin_refreshed(950_000, "warmed")
 w.compacted()
 w.turn_ended()

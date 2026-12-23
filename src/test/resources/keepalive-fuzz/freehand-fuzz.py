@@ -208,7 +208,7 @@ def run_seed(seed):
     def start_request():
         if not truth.get("inTurn"):
             warmer.turn_started(); truth["inTurn"] = True
-        step["token"] = warmer.request_started("m")
+        step["token"] = warmer.request_started(True, "m")
         step["start"] = now(); step["gen"] = truth["gen"]
         truth["inflight"] = step["start"]; truth["touched"] = now()
         note("请求开始"); settle()
@@ -232,7 +232,7 @@ def run_seed(seed):
         count("turnEnd"); note("一轮结束"); settle()
 
     def summary():
-        token = warmer.request_started(None); warmer.request_finished(token, None)
+        token = warmer.request_started(False); warmer.request_finished(token, None)
         note("写摘要的请求"); settle()
 
     def switch_session(mid_request=False):
