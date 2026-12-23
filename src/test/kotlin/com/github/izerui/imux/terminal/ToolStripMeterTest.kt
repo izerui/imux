@@ -67,4 +67,52 @@ class ToolStripMeterTest {
         assertTrue("审查结果在小表前面", order.indexOf(chip) < order.indexOf(meter))
         assertTrue("小表在按钮前面", order.indexOf(meter) < order.indexOf(pill))
     }
+
+    /** 带压缩按钮的图标组：返回 (图标组, 按钮被点了几次)。 */
+    private fun stripWithCompact(sent: Boolean = true): Pair<TerminalToolStrip, IntArray> {
+        val calls = intArrayOf(0)
+        val strip = TerminalToolStrip(ResultChip {}, listOf(ToolPill(tool())), AgentType.CLAUDE, compact = { calls[0]++; sent })
+        strip.refresh()
+        return strip to calls
+    }
+
+    private fun TerminalToolStrip.compactButton() = component.components.filterIsInstance<CompactIconButton>().single()
+
+    @Test fun `压缩上下文按钮紧跟在双轨小表后面、功能按钮前面`() {
+        val (strip, _) = stripWithCompact()
+        val order = strip.component.components.toList()
+        val meter = order.filterIsInstance<StripMeter>().single()
+        val button = strip.compactButton()
+        val pill = order.filterIsInstance<ToolPill>().single()
+        assertEquals("按钮和小表之间只隔一段空白", order.indexOf(meter) + 2, order.indexOf(button))
+        assertTrue("按钮在功能按钮前面", order.indexOf(button) < order.indexOf(pill))
+    }
+
+    @Test fun `压缩按钮跟着小表显示和隐藏`() {
+        val (strip, _) = stripWithCompact()
+        strip.fit(2000)
+        assertFalse("没有读数时不显示", strip.compactButton().isVisible)
+        strip.showMeter(SessionMeter(0.3, null))
+        strip.fit(2000)
+        assertTrue("有读数时显示", strip.compactButton().isVisible)
+        strip.showMeter(null)
+        strip.fit(2000)
+        assertFalse("读数没了（终端退出）又藏起来", strip.compactButton().isVisible)
+    }
+
+    @Test fun `点压缩按钮会发压缩命令，上下文过八成时按钮铺底色`() {
+        val (strip, calls) = stripWithCompact()
+        strip.showMeter(SessionMeter(0.5, null))
+        strip.fit(2000)
+        assertFalse("五成时不铺底色", strip.compactButton().emphasized)
+        strip.compactButton().doClick()
+        assertEquals(1, calls[0])
+        strip.showMeter(SessionMeter(0.85, null))
+        assertTrue("过八成铺底色", strip.compactButton().emphasized)
+    }
+
+    @Test fun `没有压缩命令的智能体不放压缩按钮`() {
+        val strip = TerminalToolStrip(ResultChip {}, listOf(ToolPill(tool())), AgentType.FREEHAND)
+        assertTrue(strip.component.components.none { it is CompactIconButton })
+    }
 }

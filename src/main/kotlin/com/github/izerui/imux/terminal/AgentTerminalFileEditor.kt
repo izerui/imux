@@ -433,7 +433,10 @@ class AgentTerminalFileEditor(
             decorationButtons +
             ToolPill(infoTool) + warning
         // 大按钮跟着图标组一起刷新：图标组什么时候刷新，它就什么时候刷新
-        val toolStrip = TerminalToolStrip(resultChip, toolButtons, virtualFile.agentType, listOfNotNull(hoverShortcut?.let { it::refresh }))
+        val toolStrip = TerminalToolStrip(
+            resultChip, toolButtons, virtualFile.agentType, listOfNotNull(hoverShortcut?.let { it::refresh }),
+            compact = if (virtualFile.agentType.hasCompactCommand) { { sendCompact(virtualFile) } } else null,
+        )
         if (keepaliveButton != null) {
             virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 keepalive.changes.collect { tabId -> if (tabId == virtualFile.tabId && !disposed) toolStrip.refresh() }

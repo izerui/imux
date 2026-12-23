@@ -88,16 +88,26 @@ class SessionInfoToolSourceTest {
         assertEquals("/compact", COMPACT_COMMAND)
         val compact = source.bodyAfter("fun compact(): Boolean", '{')
         source.assertSameCode(
-            "先确认弹窗、会话和终端都还在、这家有压缩命令，再用括号粘贴发出命令，发出后才关弹窗",
+            "先确认弹窗、会话还在，再经共用的发送函数发出，发出后才关弹窗",
             """
             {
-                if (popup.isDisposed || file.sessionKey != key || !file.agentType.hasCompactCommand || !terminalRunning()) return false
-                if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
+                if (popup.isDisposed || file.sessionKey != key || !sendCompact(file)) return false
                 popup.cancel()
                 return true
             }
             """.trimIndent(),
             compact,
+        )
+        source.assertSameCode(
+            "这家有压缩命令、终端在运行，才用括号粘贴发出命令",
+            """
+            {
+                if (!file.agentType.hasCompactCommand) return false
+                if (file.terminalView.sessionState.value !is TerminalViewSessionState.Running) return false
+                return submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)
+            }
+            """.trimIndent(),
+            source.bodyAfter("internal fun sendCompact(file: AgentTerminalVirtualFile): Boolean", '{'),
         )
         assertTrue(code.contains("compactable = file.agentType.hasCompactCommand && terminalRunning()"))
         assertTrue(source.compact(source.bodyAfter("override fun perform(anchor: JComponent)", '{')).contains(

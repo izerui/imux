@@ -14,7 +14,11 @@ class CompactCommandSourceTest {
         val tool = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionInfoTool.kt")
         val code = tool.compact(tool.normalized)
         assertTrue("按钮可用", code.contains(tool.compact("compactable = file.agentType.hasCompactCommand && terminalRunning()")))
-        assertTrue("真正发送前再挡一次", tool.compact(tool.bodyAfter("fun compact(): Boolean", '{')).contains(tool.compact("!file.agentType.hasCompactCommand")))
+        // 弹窗和图标组的按钮都经 sendCompact 发出，挡在那里两处都管得到
+        assertTrue("弹窗经共用的发送函数发出", tool.compact(tool.bodyAfter("fun compact(): Boolean", '{')).contains(tool.compact("!sendCompact(file)")))
+        assertTrue("真正发送前再挡一次", tool.compact(tool.bodyAfter("internal fun sendCompact(file: AgentTerminalVirtualFile): Boolean", '{')).contains(tool.compact("if (!file.agentType.hasCompactCommand) return false")))
+        val editor = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/AgentTerminalFileEditor.kt")
+        assertTrue("图标组的按钮只给有压缩命令的家", editor.compact(editor.normalized).contains(editor.compact("compact = if (virtualFile.agentType.hasCompactCommand) { { sendCompact(virtualFile) } } else null")))
         val panel = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/SessionInfoPanel.kt")
         assertTrue("提示写明原因", panel.normalized.contains("session.info.compact.unsupported"))
     }

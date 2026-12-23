@@ -554,6 +554,11 @@ internal class TerminalToolStrip(
      * 这样什么时候该刷新只有一处说了算，副本不用自己再列一遍要听哪些变化（曾因此漏了切换界面语言）。
      */
     private val followers: List<() -> Unit> = emptyList(),
+    /**
+     * 「压缩上下文」：往这个会话的终端发 `/compact`，发出去了返回 true。只有有这条命令的家（[com.github.izerui.imux.model.AgentType.hasCompactCommand]）
+     * 才传；null 时小表后面不放按钮（Freehand 没有这条命令）。
+     */
+    private val compact: (() -> Boolean)? = null,
 ) {
     private fun separatorLine() =
         JPanel().apply {
@@ -577,6 +582,33 @@ internal class TerminalToolStrip(
         alignmentY = JComponent.CENTER_ALIGNMENT
         isVisible = false
     }
+    /**
+     * 紧跟在双轨小表后面的「压缩上下文」按钮（和会话信息弹窗里那个同一个样子）：小表在它才在，上下文过了建议压缩的门槛铺品牌色底。
+     * 小表只在终端运行、读到用量时出现，所以按钮出现时终端一定在跑；没发出去（终端刚退出、还没就绪）时在按钮下面弹一句说明，可再点。
+     */
+    private val compactButton = if (compact == null || agentType == null) null else CompactIconButton(
+        agentType,
+        com.intellij.util.IconUtil.colorize(AllIcons.General.CollapseComponent, com.github.izerui.imux.icons.AgentBrand.accent(agentType)),
+    ).apply {
+        getAccessibleContext().accessibleName = com.github.izerui.imux.ImuxBundle.message("session.info.compact")
+        toolTipText = com.github.izerui.imux.ImuxBundle.message("session.info.compact.tip", agentType.displayName)
+        alignmentY = JComponent.CENTER_ALIGNMENT
+        isVisible = false
+        addActionListener { if (!compact()) compactFailed(this) }
+    }
+    private val compactGap = javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)).apply { isVisible = false }
+
+    private fun compactFailed(anchor: JComponent) {
+        com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
+            .createHtmlTextBalloonBuilder(
+                com.github.izerui.imux.ImuxBundle.message("session.info.compact.failed"),
+                com.intellij.openapi.ui.MessageType.WARNING,
+                null,
+            )
+            .setFadeoutTime(4000)
+            .createBalloon()
+            .show(com.intellij.ui.awt.RelativePoint.getSouthOf(anchor), com.intellij.openapi.ui.popup.Balloon.Position.below)
+    }
     private val meterSeparator = separatorLine()
     private val meterGaps = listOf(
         javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)),
@@ -588,6 +620,7 @@ internal class TerminalToolStrip(
         if (next == meter) return
         meter = next
         if (stripMeter.show(next)) component.revalidate()
+        compactButton?.emphasized = (next?.context ?: 0.0) >= COMPACT_NEAR_LIMIT
         component.repaint()
     }
 
@@ -595,12 +628,16 @@ internal class TerminalToolStrip(
         TrailSurface().apply {
             layout = BoxLayout(this, BoxLayout.X_AXIS)
             border = JBUI.Borders.empty(PADDING)
-            // 顺序：审查结果（临时弹出的，永远在最左）│ 双轨小表 │ 功能按钮
+            // 顺序：审查结果（临时弹出的，永远在最左）│ 双轨小表 压缩上下文 │ 功能按钮
             add(chip)
             add(chipGap)
             add(separator)
             add(javax.swing.Box.createRigidArea(JBUI.size(GAP, 0)).also { separatorGap = it })
             add(stripMeter)
+            compactButton?.let {
+                add(compactGap)
+                add(it)
+            }
             add(meterGaps[0])
             add(meterSeparator)
             add(meterGaps[1])
@@ -629,7 +666,9 @@ internal class TerminalToolStrip(
         // 双轨小表的宽度排在审查结果和按钮文字之后：最多让审查结果从完整缩成短文案，
         // 再挤就会收掉按钮上的字（如结对伙伴名、手机连接）或让结果只剩图标，这时先藏起小表。
         val current = meter
-        val readoutWidth = if (current == null) 0 else stripMeter.preferredSize.width + gap + separator.preferredSize.width + gap
+        val compactWidth = compactButton?.let { gap + it.preferredSize.width } ?: 0
+        val readoutWidth =
+            if (current == null) 0 else stripMeter.preferredSize.width + compactWidth + gap + separator.preferredSize.width + gap
         val widths = visible.map { PillWidth(it.iconWidth(), it.labelledWidth(), it.pinned) }
         fun fitFor(space: Int) = stripFit(space, insets.left + insets.right, gap, widths, chipWidths)
         val roomy = fitFor(available)
@@ -637,6 +676,8 @@ internal class TerminalToolStrip(
         val showReadouts = readoutWidth > 0 && squeezed.labelled == roomy.labelled &&
             (squeezed.chip == roomy.chip || squeezed.chip.ordinal <= ChipFit.SHORT.ordinal)
         stripMeter.isVisible = showReadouts
+        compactButton?.isVisible = showReadouts
+        compactGap.isVisible = showReadouts && compactButton != null
         meterSeparator.isVisible = showReadouts
         meterGaps.forEach { it.isVisible = showReadouts }
         val fit = if (showReadouts) squeezed else roomy

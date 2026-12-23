@@ -118,8 +118,7 @@ internal class SessionInfoTool(
          * 发出后关掉弹窗，让用户直接看到终端里的压缩过程；没发出去（终端已退出、括号粘贴未开启）返回 false，由面板在底栏说明。
          */
         fun compact(): Boolean {
-            if (popup.isDisposed || file.sessionKey != key || !file.agentType.hasCompactCommand || !terminalRunning()) return false
-            if (!submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)) return false
+            if (popup.isDisposed || file.sessionKey != key || !sendCompact(file)) return false
             popup.cancel()
             return true
         }
@@ -200,6 +199,16 @@ internal class SessionInfoTool(
 
 /** 三个 CLI 共用的上下文压缩命令。 */
 internal const val COMPACT_COMMAND = "/compact"
+
+/**
+ * 往会话终端发 `/compact` 并回车；会话信息弹窗和图标组小表后面的按钮都走这里。
+ * 没有这条命令的家、终端没在运行、括号粘贴还没开（刚启动）时不发，返回 false，由调用处如实说明没发出去。
+ */
+internal fun sendCompact(file: AgentTerminalVirtualFile): Boolean {
+    if (!file.agentType.hasCompactCommand) return false
+    if (file.terminalView.sessionState.value !is TerminalViewSessionState.Running) return false
+    return submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)
+}
 
 /**
  * 启动注入的状态（只有靠注入接进来的家有，现在是 freehand）：四项都生效时亮起；有没生效的写出是哪几项；没读到结果时说明可能的原因。
