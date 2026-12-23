@@ -445,7 +445,7 @@ t = w.request_started(True, "m"); w.request_finished(t, anchor())
 t = w.request_started(True, "m2")
 out["modelRequest"] = brief(h.posted[-1])
 
-# 联系不上 imux：30 秒后再报一份当时的状态，连续 1 小时后不再报
+# 联系不上 imux：5 秒后再报一份当时的状态（头 3 次，之后每 30 秒），连续 1 小时后不再报
 h = Harness(reply=lambda e: None); w = h.warmer()
 w.opened("s", True)
 retry = h.live()
