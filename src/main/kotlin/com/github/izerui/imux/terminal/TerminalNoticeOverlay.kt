@@ -472,16 +472,7 @@ internal class ToolPill(
         val g = graphics.create() as java.awt.Graphics2D
         try {
             g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
-            val arc = JBUI.scale(ARC)
-            val (fill, line) = colors()
-            if (fill != null) {
-                g.color = fill
-                g.fillRoundRect(0, 0, width, height, arc, arc)
-            }
-            if (line != null) {
-                g.color = line
-                g.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
-            }
+            g.paintToolButtonFrame(width, height, colors())
             val icon = if (state.enabled) state.icon else com.intellij.openapi.util.IconLoader.getDisabledIcon(state.icon)
             val iconY = (height - icon.iconHeight) / 2
             if (labelVisible) {
@@ -507,12 +498,7 @@ internal class ToolPill(
             val (fill, line) = tone.pillColors()
             return (if (pressed || hovered) line else fill) to line
         }
-        return when {
-            !state.enabled -> null to null
-            pressed || state.selected -> JBUI.CurrentTheme.ActionButton.pressedBackground() to JBUI.CurrentTheme.ActionButton.pressedBorder()
-            hovered -> JBUI.CurrentTheme.ActionButton.hoverBackground() to JBUI.CurrentTheme.ActionButton.hoverBorder()
-            else -> null to null
-        }
+        return toolButtonColors(state.enabled, pressed || state.selected, hovered)
     }
 
     override fun removeNotify() {
@@ -523,11 +509,39 @@ internal class ToolPill(
     internal val hoverTip get() = tip
 
     private companion object {
-        const val SIZE = 28
+        const val SIZE = TOOL_BUTTON_SIZE
         const val PAD_LEFT = 8
         const val PAD_RIGHT = 10
         const val GAP = 6
-        const val ARC = 12
+    }
+}
+
+/** 图标组按钮的边长与圆角；同样外观的按钮（压缩上下文）共用，免得两边各写一个数、改一边漏一边。 */
+internal const val TOOL_BUTTON_SIZE = 28
+internal const val TOOL_BUTTON_ARC = 12
+
+/**
+ * 没有状态色时，图标组按钮的底色与描边：平时什么都不画，悬停、按下用平台工具栏按钮的颜色，置灰时不画。
+ * 图标组按钮和压缩上下文按钮共用这一份，交互手感保持一致。
+ */
+internal fun toolButtonColors(enabled: Boolean, pressed: Boolean, hovered: Boolean): Pair<java.awt.Color?, java.awt.Color?> = when {
+    !enabled -> null to null
+    pressed -> JBUI.CurrentTheme.ActionButton.pressedBackground() to JBUI.CurrentTheme.ActionButton.pressedBorder()
+    hovered -> JBUI.CurrentTheme.ActionButton.hoverBackground() to JBUI.CurrentTheme.ActionButton.hoverBorder()
+    else -> null to null
+}
+
+/** 按 [toolButtonColors] 或状态色给出的底色与描边画圆角框；两者为 null 时各自不画。 */
+internal fun java.awt.Graphics2D.paintToolButtonFrame(width: Int, height: Int, colors: Pair<java.awt.Color?, java.awt.Color?>) {
+    val arc = JBUI.scale(TOOL_BUTTON_ARC)
+    val (fill, line) = colors
+    if (fill != null) {
+        color = fill
+        fillRoundRect(0, 0, width, height, arc, arc)
+    }
+    if (line != null) {
+        color = line
+        drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
     }
 }
 
@@ -583,7 +597,7 @@ internal class TerminalToolStrip(
         isVisible = false
     }
     /**
-     * 紧跟在双轨小表后面的「压缩上下文」按钮（和会话信息弹窗里那个同一个样子）：小表在它才在，上下文过了建议压缩的门槛铺品牌色底。
+     * 紧跟在双轨小表后面的「压缩上下文」按钮（与会话信息弹窗里那个同一个组件，大小、圆角、悬停底色都和这一排的功能按钮一样）：小表在它才在，上下文过了建议压缩的门槛铺品牌色底。
      * 小表只在终端运行、读到用量时出现，所以按钮出现时终端一定在跑；没发出去（终端刚退出、还没就绪）时在按钮下面弹一句说明，可再点。
      */
     private val compactButton = if (compact == null || agentType == null) null else CompactIconButton(

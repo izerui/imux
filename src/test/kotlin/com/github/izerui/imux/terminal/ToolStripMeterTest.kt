@@ -111,6 +111,20 @@ class ToolStripMeterTest {
         assertTrue("过八成铺底色", strip.compactButton().emphasized)
     }
 
+    @Test fun `右上角的压缩按钮排好后和旁边的功能按钮一样大、在同一条中线上`() {
+        val (strip, _) = stripWithCompact()
+        strip.showMeter(SessionMeter(0.3, null))
+        strip.fit(2000)
+        val c = strip.component
+        c.size = c.preferredSize
+        c.doLayout()
+        val button = strip.compactButton()
+        val pill = c.components.filterIsInstance<ToolPill>().single()
+        assertEquals("宽度和功能按钮一样", pill.width, button.width)
+        assertEquals("高度和功能按钮一样", pill.height, button.height)
+        assertEquals("和功能按钮在同一条中线上", pill.y, button.y)
+    }
+
     @Test fun `没有压缩命令的智能体不放压缩按钮`() {
         val strip = TerminalToolStrip(ResultChip {}, listOf(ToolPill(tool())), AgentType.FREEHAND)
         assertTrue(strip.component.components.none { it is CompactIconButton })

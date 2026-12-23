@@ -336,6 +336,20 @@ class SessionInfoPanelTest {
     }
 
     @Test
+    fun `会话详情页的压缩按钮和右上角功能按钮一样大`() {
+        SwingUtilities.invokeAndWait {
+            val pill = ToolPill(object : SessionTool {
+                override fun state() = ToolState(com.intellij.icons.AllIcons.General.ShowInfos, "t", "d")
+                override fun perform(anchor: javax.swing.JComponent) {}
+            })
+            val button = ContextGauge(AgentType.CODEX).compactButton
+            assertEquals("首选大小与右上角只有图标的功能按钮相同", pill.preferredSize, button.preferredSize)
+            assertEquals("最小大小也不缩", pill.preferredSize, button.minimumSize)
+            assertEquals("最大大小也不撑", pill.preferredSize, button.maximumSize)
+        }
+    }
+
+    @Test
     fun `压缩按钮只有图标、紧跟在用量后面，终端运行时可点、未运行时置灰，快满时铺品牌底色`() {
         SwingUtilities.invokeAndWait {
             val gauge = ContextGauge(AgentType.CODEX)

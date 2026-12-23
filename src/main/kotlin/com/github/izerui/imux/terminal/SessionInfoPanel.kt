@@ -834,8 +834,9 @@ private class LegendSwatch(private val color: Color, private val hollow: Boolean
 }
 
 /**
- * 压缩上下文的图标按钮：28×28 圆角方块，平时描边、悬停加浅底；[emphasized] 时铺品牌主按钮底色、图标改成按钮前景色；
- * 置灰时图标变灰。平台的 ActionButton 画不出品牌色实底，所以按钮自己画，点击、置灰、悬停提示仍用 JButton 的。
+ * 压缩上下文的图标按钮（终端右上角图标组和会话信息弹窗两处共用）：大小与圆角都和右上角图标组按钮 [ToolPill] 一样，
+ * 平时、悬停、按下、置灰的底色与描边也共用 [toolButtonColors]；[emphasized] 时铺品牌主按钮底色、图标改成按钮前景色，
+ * 悬停、按下各再叠一层浅白。平台的 ActionButton 画不出品牌色实底，所以按钮自己画，点击、置灰、悬停提示仍用 JButton 的。
  */
 internal class CompactIconButton(private val agent: AgentType, private val base: Icon) : JButton() {
     var emphasized: Boolean = false
@@ -856,10 +857,14 @@ internal class CompactIconButton(private val agent: AgentType, private val base:
             override fun mouseEntered(e: MouseEvent) { hovered = true; repaint() }
             override fun mouseExited(e: MouseEvent) { hovered = false; repaint() }
         })
+        // 按下、松开的重画由 JButton 的按钮模型触发（改变 armed/pressed 时会 repaint）。
     }
 
+    /** 鼠标按在按钮上还没松开（移出按钮时不算），与图标组按钮的按下判定一致。 */
+    private val pressedDown get() = model.isPressed && model.isArmed
+
     // 平台按钮外观有最小宽度，会把图标按钮撑成长条；这里固定成方块。
-    override fun getPreferredSize(): Dimension = JBUI.size(28, 28)
+    override fun getPreferredSize(): Dimension = JBUI.size(TOOL_BUTTON_SIZE, TOOL_BUTTON_SIZE)
     override fun getMinimumSize(): Dimension = preferredSize
     override fun getMaximumSize(): Dimension = preferredSize
 
@@ -867,25 +872,22 @@ internal class CompactIconButton(private val agent: AgentType, private val base:
         val g2 = g.create() as Graphics2D
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            val arc = JBUI.scale(6)
+            val arc = JBUI.scale(TOOL_BUTTON_ARC)
             val on = emphasized && isEnabled
-            when {
-                on -> {
-                    g2.color = AgentBrand.buttonBackground(agent)
+            if (on) {
+                g2.color = AgentBrand.buttonBackground(agent)
+                g2.fillRoundRect(0, 0, width, height, arc, arc)
+                val overlay = when {
+                    pressedDown -> 0.22
+                    hovered -> 0.12
+                    else -> 0.0
+                }
+                if (overlay > 0) {
+                    g2.color = ColorUtil.withAlpha(Color.WHITE, overlay)
                     g2.fillRoundRect(0, 0, width, height, arc, arc)
-                    if (hovered) {
-                        g2.color = ColorUtil.withAlpha(Color.WHITE, 0.12)
-                        g2.fillRoundRect(0, 0, width, height, arc, arc)
-                    }
                 }
-                else -> {
-                    if (hovered && isEnabled) {
-                        g2.color = JBUI.CurrentTheme.ActionButton.hoverBackground()
-                        g2.fillRoundRect(0, 0, width, height, arc, arc)
-                    }
-                    g2.color = JBColor.border()
-                    g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                }
+            } else {
+                g2.paintToolButtonFrame(width, height, toolButtonColors(isEnabled, pressedDown, hovered))
             }
             val icon = when {
                 !isEnabled -> IconLoader.getDisabledIcon(base)
