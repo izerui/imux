@@ -851,7 +851,7 @@ internal class CompactIconButton(private val agent: AgentType, private val base:
         isContentAreaFilled = false
         isBorderPainted = false
         border = JBUI.Borders.empty()
-        cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+        // 不设手型指针：与图标组里其他按钮、平台工具栏按钮一致，悬停只靠浅底提示可点。
         addMouseListener(object : MouseAdapter() {
             override fun mouseEntered(e: MouseEvent) { hovered = true; repaint() }
             override fun mouseExited(e: MouseEvent) { hovered = false; repaint() }
