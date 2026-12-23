@@ -295,6 +295,28 @@ class ToolFoldHooksTest {
         assertEquals("没有说明", """[72,[[1,"rm -rf build"]]]""", layout("""{ command: "rm -rf build" }"""))
     }
 
+    /**
+     * JetBrains 终端调亮太暗的字时，整段同色文字里有 ├ └ 就整段不调；连线和文字连成一段时，刚画出的最后一行比别的暗。
+     * 连线单独上色，后面的空格不上色，文字那段就和连线断开：中间行（├）和最后一行（└）各查一遍。
+     */
+    @Test
+    fun `连线后面的空格不上色，中间行和最后一行的连线都和文字断开`() {
+        val out = run(
+            """
+            const m = await loadMod();
+            m.world.transcript = [said("go"), ran("first", "A", "B")];
+            await m.start();
+            const rows = [];
+            for (const id of ["A", "B"]) {
+              const lead = (await m.render("ToolUse", bash(id))).children[0].children[0];
+              rows.push([lead.props.color ?? null, lead.children.map((c) => typeof c === "string" ? ["plain", c] : [c.props.color, c.children.join("")])]);
+            }
+            report(rows);
+            """,
+        )
+        assertEquals("""[[null,[["subtle","├"],["plain"," "]]],[null,[["subtle","└"],["plain"," "]]]]""", out)
+    }
+
     /** 没写说明时这一行只写命令，同样是最淡的灰，后面不再跟一遍。 */
     @Test
     fun `没有说明的终端命令只写命令，用最淡的灰`() {

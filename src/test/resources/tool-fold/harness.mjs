@@ -118,7 +118,9 @@ export async function loadMod({ store = createStore(), version = "2.1.352" } = {
     /** 这次调用那一行开头画的：圆点「⏺ 」、「├ 」或「└ 」；照原样画时为 NATIVE。 */
     lead: async (id) => {
       const tree = await m.render("ToolUse", bash(id));
-      return tree === NATIVE ? NATIVE : tree.children[0].children[0].children[0];
+      // 连线和后面的空格分成两层 Text（见 register.ts 的 connector），这里拼回一串文字。
+      const text = (node) => (typeof node === "string" ? node : (node?.children ?? []).map(text).join(""));
+      return tree === NATIVE ? NATIVE : text(tree.children[0].children[0]);
     },
     saved: (sessionId = world.sessionId) => (store.data.has("breaks:" + sessionId) ? store.data.get("breaks:" + sessionId).value : null),
   };

@@ -205,6 +205,17 @@ function layoutOf(line, lead, columns) {
 }
 
 /**
+ * 连线（├ / └）和它后面的空格分开画：连线上色，空格不上色，让连线和后面的文字在终端里断成两段颜色。
+ * JetBrains 终端开着「最低对比度」时会把太暗的字调亮，但一段同色文字里只要有制表符（├ └ 这类，U+2500–U+259F）就整段不调
+ * （终端插件 262 的 `TerminalUiUtils.shouldIgnoreContrastAdjustment`）。连线和文字同色连成一段时，刚画出的那行整行不调、显得很暗；
+ * 下一次调用接上来，Claude Code 只把那一格从 └ 改写成 ├，这一段被切开，后面的文字又被调亮，于是同一串里最后一行总比别的暗。
+ * 中间隔一个不上色的空格，文字那段从一开始就不含制表符，每行都一样调亮。
+ */
+function connector(Text, lead) {
+  return h(Text, {}, h(Text, { color: ROW_COLOR }, lead.trimEnd()), " ");
+}
+
+/**
  * 那一行：开头的圆点或连线、做了什么（终端命令有说明时分成说明和命令两段）、行尾的状态。多宽、带不带命令见 [layoutOf]：
  * 说明不截，命令剩多少地方放多少；行尾的状态总留着。
  * 文字（连线、做了什么、跟在后面的命令、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
@@ -215,7 +226,7 @@ function oneLine(Box, Text, line, lead, columns) {
   const pending = line.state === "pending";
   const layout = layoutOf(line, lead, columns);
   const detail = layout.showDetail ? DETAIL_SEPARATOR + line.detail : "";
-  const bullet = lead ? h(Text, { color: ROW_COLOR }, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
+  const bullet = lead ? connector(Text, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
   const tail =
     line.mark || line.status
       ? h(
