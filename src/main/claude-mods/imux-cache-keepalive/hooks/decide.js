@@ -36,8 +36,8 @@ export function parseReply(text) {
 }
 
 /**
- * 一次工具调用的认法：工具名加参数（键名递归排序后的 JSON）。确认弹出时（PermissionRequest）没有调用 id；
- * 同一次调用的确认只记一次，同时在等的几个确认各记各的。
+ * 一次工具调用的认法：工具名加参数（键名递归排序后的 JSON）。确认弹出时（PermissionRequest）没有调用 id，
+ * 按它把「这次确认」和「那次工具做完」对上：并行的别的工具做完，不会被当成作答了。
  */
 export function toolKey(name, input) {
   const canonical = (value) => {

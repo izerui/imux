@@ -36,16 +36,16 @@ let sessionAt = null;
 let inTurn = false;
 let turnEndAt = null;
 /**
- * 正在等人作答的确认（权限、提问、计划确认；子代理里的也算）：工具调用的认法（见 toolKey）→ 弹出的时刻。
- * 有一个在等就算人离开了，imux 从最早那个弹出的时刻起倒计时。有人作答（允许或拒绝）的那一刻去掉（见 onAsk）；
- * 下一次请求、一轮结束、会话结束时全部清掉。
+ * 正在等人作答的确认（权限、提问、计划确认；子代理里的也算）：工具调用的认法（见 toolKey）→ {at: 弹出的时刻, command: Bash 的命令}。
+ * 有一个在等就算人离开了，imux 从最早那个弹出的时刻起倒计时。作答了就去掉（见 onRunBash、onToolDone）；
+ * 下一次请求、一轮结束、会话结束时全部清掉（被拒绝的确认靠这几处收尾）。
  */
 const asks = new Map();
 
 /** 从几点起在等人作答；没在等为 null。 */
 function askingAt() {
   let at = null;
-  for (const since of asks.values()) at = at === null ? since : Math.min(at, since);
+  for (const ask of asks.values()) at = at === null ? ask.at : Math.min(at, ask.at);
   return at;
 }
 /** 这次运行里缓存作废了几次（压缩、换模型），最近一次因为什么、在什么时刻。 */
@@ -273,23 +273,39 @@ async function* onStep($, e, next) {
 }
 
 /**
- * 弹出确认（权限、提问、计划确认）：人可能走开了，算离开、开始倒计时。不改确认本身，原样交下去。
- * 钩子一直等到有人作答：别的钩子先答了（imux 的手机确认），或有人在确认框上作答、这次派发结束（next.signal 中止，
- * 真机验证过允许、拒绝都在点下的那一刻）。作答那一刻就回到楼里：批准后命令执行期间照常续。等待不占钩子的时限。
+ * 弹出确认（权限、提问、计划确认）：人可能走开了，算离开、开始倒计时。不改确认本身，原样交下去，也不在这里等作答：
+ * 钩子有运行时限（真机 40 秒），等下去会被跳过并记一条错误。
  */
 async function onAsk($, e, next) {
   const key = toolKey(e.tool_name, e.tool_input);
   if (!asks.has(key)) {
-    asks.set(key, await $.clock.now());
+    asks.set(key, { at: await $.clock.now(), command: e.tool_name === "Bash" ? e.tool_input?.command : undefined });
     void report($).catch(() => {});
   }
-  const answer = await next(e);
-  // 别的钩子（如 imux 的手机确认）已经作答：人回来了。否则确认框在等人，等到这次派发结束（有人在确认框上作答）。
-  if (answer?.decision === undefined && !next.signal.aborted) {
-    await $.clock.sleep(86400000, { signal: next.signal }).catch(() => {});
-  }
-  if (asks.delete(key)) void report($).catch(() => {});
-  return answer;
+  return next(e);
+}
+
+/** 作答了：去掉这些确认，有去掉的就报一份。 */
+function answered($, done) {
+  let changed = false;
+  for (const [key, ask] of asks) if (done(key, ask)) changed = asks.delete(key) || changed;
+  if (changed) void report($).catch(() => {});
+}
+
+/**
+ * Bash 命令批准后开始执行（真机验证在点下批准的那一刻）：回到楼里，命令跑多久都照常续。
+ * 只挂 Bash：tool.run 挂在别的工具上会关掉网页抓取转后台等；Bash 上真机对照过，执行中的显示和转后台都不变。
+ */
+async function onRunBash($, e, next) {
+  answered($, (key, ask) => ask.command !== undefined && ask.command === e.command);
+  return next(e);
+}
+
+/** 别的工具（改文件、提问、计划确认……）作答后很快做完：做完时回到楼里。并行的别的工具做完不算。 */
+async function onToolDone($, e, next) {
+  const key = toolKey(e.tool_name, e.tool_input);
+  answered($, (k) => k === key);
+  return next(e);
 }
 
 export const register = (on) => {
@@ -302,6 +318,9 @@ export const register = (on) => {
   });
   on("turn.step", onStep);
   on("classic.PermissionRequest", onAsk);
+  on("tool.run", { tool: "Bash" }, onRunBash);
+  on("classic.PostToolUse", onToolDone);
+  on("classic.PostToolUseFailure", onToolDone);
   on("turn.complete", async ($, e, next) => {
     const answer = await next(e);
     if (e.agentId !== undefined) return answer;

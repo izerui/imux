@@ -131,10 +131,6 @@ async function runSeed(seed) {
     clock: {
       now: async () => now,
       after: (ms, fn) => { const t = { at: now + ms, fn, cancelled: false, fired: false }; timers.push(t); return { cancel() { t.cancelled = true; } }; },
-      sleep: (ms, o) => new Promise((resolve, reject) => {
-        const t = { at: now + ms, fn: resolve, cancelled: false, fired: false }; timers.push(t);
-        o?.signal?.addEventListener("abort", () => { t.cancelled = true; reject(new Error("aborted")); });
-      }),
     },
     http: { fetch: async (url, o) => transport(o) },
     model: {
@@ -165,7 +161,7 @@ async function runSeed(seed) {
     },
   };
   const mod = await import(`./register.mjs?seed=${seed}-${MODE}`);
-  mod.register((name, h) => { handlers[name] = h; });
+  mod.register((name, matcher, hook) => { handlers[name] = hook ?? matcher; });
 
   /** 等一件事做完；网络不可靠时它可能卡在被扣住的报告上，边等边放出扣住的报告。 */
   async function drive(p) {
@@ -234,7 +230,7 @@ async function runSeed(seed) {
   async function startRequest() {
     let resolve; const gate = new Promise((r) => { resolve = r; });
     async function* next() { return await gate; }
-    truth.inflight = { start: now, gen: truth.gen }; truth.inTurn = true; truth.askingAt = null; dropAsk();
+    truth.inflight = { start: now, gen: truth.gen }; truth.inTurn = true; truth.askingAt = null;
     truth.touched = now;
     const it = handlers["turn.step"]($, {}, next);
     step = { resolve, p: it.next() };
@@ -271,7 +267,7 @@ async function runSeed(seed) {
       }
     }
     await drive(handlers["turn.complete"]($, { reason: "answer" }, async () => ({ text: "" })));
-    truth.turnEndAt = now; truth.inTurn = false; truth.askingAt = null; dropAsk(); truth.failed = false; recompute();
+    truth.turnEndAt = now; truth.inTurn = false; truth.askingAt = null; truth.failed = false; recompute();
     count("turnEnd"); note("一轮结束");
     await settle();
   }
@@ -281,7 +277,7 @@ async function runSeed(seed) {
     // 会话空着时又清空一次：还是空着，用户在按钮上为接下来的会话做的选择不清掉
     cacheReset();
     if (truth.session !== null) sessionReset();
-    truth.session = null; truth.turnEndAt = null; truth.inTurn = false; truth.askingAt = null; dropAsk(); truth.modelAt = null;
+    truth.session = null; truth.turnEndAt = null; truth.inTurn = false; truth.askingAt = null; truth.modelAt = null;
     sessionCounter += 1; currentSession = `S${seed}-${sessionCounter}`;
     count("sessionEnd"); note("换会话");
     await settle();
@@ -300,25 +296,17 @@ async function runSeed(seed) {
     count("model"); note("换模型");
     await settle();
   }
-  // 停在确认上等人：算人离开，开始倒计时；有人在框上作答（这次派发结束）的那一刻回到楼里。
-  let asking = null;
-  /** 确认被拒绝、一轮结束或换了会话：确认框那次派发也结束了。 */
-  function dropAsk() { if (asking) { asking.ctl.abort(); asking = null; } }
+  // 停在确认上等人：算人离开，开始倒计时；批准了、命令开始执行的那一刻回到楼里。
   async function askPermission() {
-    const ctl = new AbortController();
-    const next = Object.assign(async () => ({}), { signal: ctl.signal });
-    asking = { ctl, done: handlers["classic.PermissionRequest"]($, { tool_name: "Bash", tool_input: { command: "make" } }, next) };
-    asking.done.catch(() => {});
+    await drive(handlers["classic.PermissionRequest"]($, { tool_name: "Bash", tool_input: { command: "make", description: "build" } }, async () => ({})));
     truth.askingAt = now; truth.askChangedAt = now; recompute();
     count("ask"); note("弹出确认");
     await settle();
   }
   async function answerPermission() {
-    const a = asking; asking = null;
-    a.ctl.abort();
-    await drive(a.done);
+    await drive(handlers["tool.run"]($, { tool: "Bash", command: "make", description: "build", tool_use_id: "t" }, async () => ({})));
     truth.askingAt = null; truth.askChangedAt = now;
-    count("answer"); note("作答了");
+    count("answer"); note("批准，命令开始执行");
     await settle();
   }
   async function subagent() {

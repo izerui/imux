@@ -208,36 +208,42 @@ true""",
     }
 
     @Test
-    fun `弹出确认时报开始等人的时刻；有人作答的那一刻、手机先答了、下一次请求、一轮结束都清掉；确认本身原样交下去`() {
+    fun `弹出确认时报开始等人的时刻；批准的 Bash 开始执行、别的工具做完、下一次请求、一轮结束清掉，并行的别的工具做完不算；确认原样交下去`() {
         assertEquals(
-            """[5000]
-[null,"passed"]
-[7000,null]
+            """[5000,"passed"]
+[5000]
+[null]
+[7000]
+[null]
 [9000]
 [null]
 [11000]
 [null]""",
             run(
                 """
-                // 确认框在等人：派发结束（有人在框上作答）时 next.signal 中止
-                const pending = (result) => { const ctl = new AbortController(); return { ctl, next: Object.assign(async () => result, { signal: ctl.signal }) }; };
-                const ask = (input, next) => handlers["classic.PermissionRequest"](${'$'}, { tool_name: "Bash", tool_input: input }, next);
+                const ask = (name, input) => handlers["classic.PermissionRequest"](${'$'}, { tool_name: name, tool_input: input }, async () => "passed");
+                const done = (name, input) => handlers["classic.PostToolUse"](${'$'}, { tool_name: name, tool_input: input }, async () => ({}));
                 await start(); now = 1000; let s = await step(); await s.finish(usage(300));
-                // 在框上批准：点下的那一刻清掉（命令还没开始跑）
-                now = 5000; const a = pending("passed"); const asked = ask({ command: "make" }, a.next); await flush();
-                report([posts[posts.length - 1].askingAt]);
-                now = 5800; a.ctl.abort(); const answer = await asked; await flush();
+                now = 5000; const answer = await ask("Bash", { command: "make", description: "build" }); await flush();
                 report([posts[posts.length - 1].askingAt, answer]);
-                // 手机先答了（别的钩子给了决定）：马上清掉
-                now = 7000; await ask({ command: "rm y" }, Object.assign(async () => ({ decision: { behavior: "allow" } }), { signal: new AbortController().signal })); await flush();
-                report(posts.slice(-2).map((p) => p.askingAt));
-                // 下一次请求时清掉
-                now = 9000; ask({ command: "rm z" }, pending({}).next); await flush();
+                // 并行的读文件做完了：不是那次确认的工具，仍在等人（不报新的）
+                now = 5500; await done("Read", { file_path: "a" }); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                // 批准了，命令开始执行：这一刻就清掉（不等命令跑完）
+                now = 5800; await handlers["tool.run"](${'$'}, { tool: "Bash", command: "make", description: "build", tool_use_id: "t1" }, async () => ({})); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                // 改文件的确认：做完（参数键名顺序不同也认得出）时清掉
+                now = 7000; await ask("Edit", { file_path: "a", old_string: "x", new_string: "y" }); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                now = 7500; await done("Edit", { new_string: "y", old_string: "x", file_path: "a" }); await flush();
+                report([posts[posts.length - 1].askingAt]);
+                // 被拒绝的：下一次请求时清掉
+                now = 9000; await ask("Bash", { command: "rm z" }); await flush();
                 report([posts[posts.length - 1].askingAt]);
                 now = 10000; s = await step(); await s.finish(usage(300));
                 report([posts[posts.length - 1].askingAt]);
                 // 一轮结束时清掉
-                now = 11000; ask({ command: "rm w" }, pending({}).next); await flush();
+                now = 11000; await ask("Bash", { command: "rm w" }); await flush();
                 report([posts[posts.length - 1].askingAt]);
                 await complete();
                 report([posts[posts.length - 1].askingAt]);
@@ -520,10 +526,6 @@ true""",
               clock: {
                 now: async () => now,
                 after: (ms, fn) => { const t = { at: now + ms, fn, cancelled: false, fired: false }; timers.push(t); return { cancel() { t.cancelled = true; } }; },
-                sleep: (ms, o) => new Promise((resolve, reject) => {
-                  const t = { at: now + ms, fn: resolve, cancelled: false, fired: false }; timers.push(t);
-                  o?.signal?.addEventListener("abort", () => { t.cancelled = true; reject(new Error("aborted")); });
-                }),
               },
               http: {
                 fetch: async (url, o) => {
@@ -538,7 +540,7 @@ true""",
               },
               model: { fork: async () => { forks.push(now); if (globalThis.forkHook) await globalThis.forkHook; return forkResult; } },
             };
-            register((name, h) => { handlers[name] = h; });
+            register((name, matcher, hook) => { handlers[name] = hook ?? matcher; });
             globalThis.report = (v) => console.log(JSON.stringify(v));
             globalThis.brief = (p) => [p.kind, p.seq, p.sessionId, p.inTurn, p.turnEndAt, p.epoch, p.epochReason, p.last ? p.last.at : null, p.last ? p.last.promptTokens : null, p.busyAt];
             // 像 imux 那样排下一次：最后一次请求或续，取晚的，加 4 分 30 秒；没有请求不用再问。
