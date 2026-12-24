@@ -154,6 +154,15 @@ class ClaudeRuntimeIndexTest {
         assertTrue(session.isRunning)
     }
 
+    /** 保温跟着标签图标走：只剩后台命令在跑时算「等后台任务」，一轮进行中、空闲、等确认都不算（那几种另有判断）。 */
+    @Test
+    fun `只有后台 shell 在跑时算等后台任务`() {
+        for ((status, expected) in listOf("shell" to true, "busy" to false, "idle" to false, "waiting" to false)) {
+            writeSession(1001, "s1", status = status)
+            assertEquals(status, expected, index().load()["s1"]!!.isAwaitingBackground)
+        }
+    }
+
     /** 但会话仍被这个进程占着，resume 预检要按占用处理。 */
     @Test
     fun `只剩后台 shell 时仍算被占用`() {

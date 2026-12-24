@@ -238,6 +238,8 @@ class SessionMonitor(
      * 直接写着「在不在跑」的运行态文件，它的执行中状态来自会话文件，
      * 两者必须先合并再渲染。
      */
+    // 在界面线程写；保温服务在后台线程读（见 KeepaliveFormat.awaitingBackground），要保证读到最新的快照。
+    @Volatile
     var runtime: Map<String, ClaudeRuntimeSession> = emptyMap()
         private set
 
