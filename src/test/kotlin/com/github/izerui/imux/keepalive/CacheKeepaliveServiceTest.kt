@@ -313,14 +313,25 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `后台任务只看这个标签当前会话的、且终端在运行时才算`() {
+    fun `后台任务只看这个标签当前会话的：别的会话在跑后台任务，这个标签照常倒计时到点停`() {
         val service = CacheKeepaliveService({ 0L }, { _, session -> session == "other" }) { Duration.ofMinutes(15) }
         service.launched("a", AgentType.CLAUDE, null, t0)
         val asks = warmLoop(service, "a", from = 10, until = 7200, seq = 1)
+        assertTrue("15 分钟内续过：$asks", asks.any { it.second })
         assertTrue("别的会话在跑后台任务不算：$asks", asks.none { it.second && it.first > 10 + 900 })
-        val running = CacheKeepaliveService({ 0L }, { _, _ -> true }) { Duration.ofMinutes(15) }
-        running.launched("a", AgentType.CLAUDE, null, t0)
-        running.onMod("a", report(1, lastAt = 10, prompt = 200_000, turnEnd = 10), at(10))
-        assertTrue("终端没在运行就不算", running.view("a", running = false, now = at(20)) !is KeepaliveView.On)
+    }
+
+    /** 续问器重新启动（实例变了）而会话没变：状态清掉重来，后台任务照样按这个会话算，不会回「不续」。 */
+    @Test
+    fun `状态清掉重来但会话没变时，后台任务照样算人在楼里`() {
+        val span = Duration.ofMinutes(15)
+        val service = CacheKeepaliveService({ 0L }, { _, session -> session == "s" }) { span }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        warmLoop(service, "a", from = 10, until = 1200, seq = 1)
+        // 同一会话、新的续问器实例报来一轮早已结束：后台任务仍在跑，照样算人在楼里，到点就续
+        val text = """{"instance":"j","seq":1,"kind":"ask","sessionId":"s","inTurn":false,"turnEndAt":${at(10).toEpochMilli()},"epoch":0,""" +
+            """"last":{"at":${at(1300).toEpochMilli()},"promptTokens":200000}}"""
+        val reply = service.onMod("a", parseKeepaliveReport(json(text), KeepaliveTier.FIVE_MINUTES)!!, at(1300).plus(KeepaliveTier.FIVE_MINUTES.warmDelay()))
+        assertTrue("新实例来问照常续", reply.warm)
     }
 }

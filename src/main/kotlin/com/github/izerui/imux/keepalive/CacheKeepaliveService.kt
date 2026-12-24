@@ -46,28 +46,23 @@ internal class CacheKeepaliveService(
     private val changed = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val changes: SharedFlow<String> = changed
 
-    private fun env(tabId: String, running: Boolean) =
-        KeepaliveEnv(running, agents[tabId]?.let { idleCompaction[it] } ?: true, autoDuration(), minTokens())
+    /** 判断用的外部条件；后台任务按判断时这个标签的会话现查（终端没在运行时不算）。 */
+    private fun env(tabId: String, running: Boolean): KeepaliveEnv {
+        val agent = agents[tabId]
+        return KeepaliveEnv(
+            running, agent?.let { idleCompaction[it] } ?: true, autoDuration(), minTokens(),
+            background = { sessionId -> running && agent != null && awaitingBackground(agent, sessionId) },
+        )
+    }
 
     /** 只改启动时登记过的标签：关标签之后的刷新和迟到的报告不会把状态重建出来。没登记过的返回 null。 */
     private fun update(tabId: String, running: Boolean, now: Instant, change: (KeepaliveTab, KeepaliveEnv) -> KeepaliveTab): KeepaliveTab? {
         val env = env(tabId, running)
         val before = tabs[tabId] ?: return null
-        val observed = before.observeBackground(tabId, running)
-        val after = keepaliveSettle(change(keepaliveSettle(observed, env, now), env), env, now).let {
-            // 报告换了会话：按新会话再看一次后台任务。
-            if (it.sessionId != observed.sessionId) keepaliveSettle(it.observeBackground(tabId, running), env, now) else it
-        }
+        val after = keepaliveSettle(change(keepaliveSettle(before, env, now), env), env, now)
         tabs[tabId] = after
         if (after != before) changed.tryEmit(tabId)
         return after
-    }
-
-    /** 当前会话此刻的后台任务状态；终端没在运行、还不知道会话时按没有算。 */
-    private fun KeepaliveTab.observeBackground(tabId: String, running: Boolean): KeepaliveTab {
-        val agent = agents[tabId]
-        val session = sessionId
-        return withBackground(running && agent != null && session != null && awaitingBackground(agent, session))
     }
 
     /** imux 启动这个标签的智能体 [agentType]；[warmer] 是这次检测到的别的保温插件（这时没带续问器）。 */
