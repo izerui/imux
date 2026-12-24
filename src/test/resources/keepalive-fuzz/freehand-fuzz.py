@@ -113,9 +113,9 @@ def run_seed(seed):
     def span():
         return None if truth["closed"] else (truth["chosen"] if truth["chosen"] is not None else truth["auto"])
 
-    # 保安：一轮进行中（人在楼里）一直保温；一轮结束或选时长后倒计时，到点停。
+    # 保安：一轮进行中（人在楼里）一直保温，按钮按缓存最后被用到的时刻（请求、续）倒数、到点也不停；一轮结束或选时长后倒计时，到点停。
     def recompute():
-        times = [t for t in (truth["turnEndAt"], truth["pickedAt"]) if t is not None]
+        times = [t for t in (truth["turnEndAt"], truth["pickedAt"], truth["touched"] if truth.get("inTurn") else None) if t is not None]
         if times:
             activity = max(times)
             if truth["activityAt"] is None or activity > truth["activityAt"]:
@@ -163,6 +163,7 @@ def run_seed(seed):
             raise RuntimeError("gateway 529")
         alive = truth["touched"] is not None and now() < truth["touched"] + TTL
         truth["touched"] = now()  # 续的请求发出去了：缓存读到了或重新写了一遍，都算这一刻被用到
+        recompute()
         return {"input_tokens": 10, "input_tokens_details": {"cached_tokens": (truth["prompt"] or 0) if alive else 0}}
 
     warmer = k.Warmer(post, refresh, model=lambda: "m", now_ms=now, schedule=schedule, run=queue.append, instance=f"fh-{seed}")
@@ -200,8 +201,9 @@ def run_seed(seed):
             if view.get("kind") != "On":
                 fail(f"该保温时按钮显示 {view.get('kind')}（{view.get('stop') or ''}）")
             else:
-                # 一轮进行中不倒计时：按钮写「此刻结束的话」保温到几点
-                until = now() + span() * MIN if truth.get("inTurn") else truth["until"]
+                # 一轮进行中也倒数：截止随每次请求、每次续往后挪
+                until = (max(truth["touched"], truth["pickedAt"] if truth["pickedAt"] is not None else -INF) + span() * MIN
+                         if truth.get("inTurn") else truth["until"])
                 if view.get("until") != until:
                     fail(f"按钮截止 {(view['until'] - t0) / 1000}s，实情 {(until - t0) / 1000}s")
         off = (not covers(now()) or truth["last"] is None
@@ -218,7 +220,7 @@ def run_seed(seed):
             warmer.turn_started(); truth["inTurn"] = True
         step["token"] = warmer.request_started("m")
         step["start"] = now(); step["gen"] = truth["gen"]
-        truth["inflight"] = step["start"]; truth["touched"] = now()
+        truth["inflight"] = step["start"]; truth["touched"] = now(); recompute()
         note("请求开始"); settle()
 
     def finish_request(prompt):
@@ -269,6 +271,7 @@ def run_seed(seed):
         alive = truth["touched"] is not None and now() < truth["touched"] + TTL
         warmer.builtin_refreshed(now(), "warmed" if alive else "lost")
         truth["touched"] = now()  # 读到了或重新写了一遍，都算这一刻被用到
+        recompute()
         count("builtin"); note("自带保温续了一次"); settle()
 
     def enable():

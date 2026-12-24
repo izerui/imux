@@ -472,7 +472,7 @@ class KeepaliveRulesTest {
     // ---- 一轮还在进行时不按闲置停
 
     @Test
-    fun `一轮还在进行时一直保温，过了上一轮结束后的时长也不停；这一轮结束后才开始倒计时`() {
+    fun `一轮还在进行时一直保温，过了上一轮结束后的时长也不停，按钮按最后一次请求倒数；这一轮结束后从结束起倒计时`() {
         val span = Duration.ofMinutes(30)
         val on = ready.turnEnd(at(0), autoEnv, at(0))
         assertEquals(at(0).plus(span), on.until)
@@ -483,7 +483,8 @@ class KeepaliveRulesTest {
         assertTrue("一轮进行中", tab.inTurn)
         val running = keepaliveSettle(tab, autoEnv, at(37 * 60))
         assertTrue("过了上一轮结束后的 30 分钟仍在保温", keepaliveOn(running, autoEnv, at(37 * 60)))
-        assertTrue("上一轮的截止早已过去", running.until!!.isBefore(past))
+        assertTrue("上一轮的截止早已过去", at(0).plus(span).isBefore(past))
+        assertEquals("按钮按最后一次请求（第 36 分钟）倒数", at(36 * 60).plus(span), running.until)
         assertEquals("到点时还能续", KeepaliveReply(null, warm = true), keepaliveReply(running, autoEnv, at(36 * 60).plus(five.warmDelay()), asking = true))
         // 这一轮结束：从结束时起再保温 30 分钟，之后没人用就停
         val ended = running.turnEnd(at(36 * 60), autoEnv, at(40 * 60))
@@ -554,9 +555,9 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `停在确认上等人：按钮照常倒计时；没在等时剩余时间停在满格`() {
+    fun `停在确认上等人：从弹出起倒计时；没在等时按最后一次请求倒数`() {
         val working = ready.step(at(60), autoEnv, at(61))
-        assertEquals(KeepaliveView.On(at(90).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(working, autoEnv, at(90)))
+        assertEquals(KeepaliveView.On(at(60).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(working, autoEnv, at(90)))
         val waiting = working.asking(at(100), autoEnv, at(101))
         assertEquals(KeepaliveView.On(at(100).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(waiting, autoEnv, at(200)))
     }
@@ -565,7 +566,7 @@ class KeepaliveRulesTest {
     fun `新会话第一轮还没结束：中途请求做完就开始保温，不用等这一轮结束`() {
         val fresh = KeepaliveTab(modLoaded = true, sessionId = "s")
         val tab = fresh.step(at(10), autoEnv, at(11))
-        assertNull("一轮进行中不倒计时", tab.until)
+        assertEquals("一轮进行中从这次请求起倒数", at(10).plus(Duration.ofMinutes(30)), tab.until)
         assertTrue(keepaliveOn(tab, autoEnv, at(11)))
         assertEquals(KeepaliveReply(at(10).plus(five.warmDelay()), false), keepaliveReply(tab, autoEnv, at(11), asking = false))
     }
@@ -800,11 +801,13 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `一轮进行中按钮不倒计时：截止显示为此刻结束的话保温到几点；一轮结束后从结束起倒计时`() {
+    fun `一轮进行中按钮按缓存最后被用到的时刻倒数，续一次就往后挪；一轮结束后从结束起倒计时`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(0))
         assertEquals(at(0).plus(Duration.ofMinutes(30)), on.until)
         val running = on.step(at(1200), env, at(1210))
-        assertEquals(KeepaliveView.On(at(1300).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(running, env, at(1300)))
+        assertEquals("按这次请求倒数", KeepaliveView.On(at(1200).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(running, env, at(1300)))
+        val warmed = keepaliveSettle(running.copy(last = at(1470)), env, at(1471))
+        assertEquals("续了一次，回到满格", KeepaliveView.On(at(1470).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(warmed, env, at(1471)))
         val ended = running.turnEnd(at(1200), env, at(1400))
         assertEquals(KeepaliveView.On(at(1400).plus(Duration.ofMinutes(30)), Duration.ofMinutes(30)), keepaliveView(ended, env, at(1410)))
     }

@@ -99,9 +99,11 @@ async function runSeed(seed) {
     auto: 30, min: 0, spanChangedAt: -Infinity, minChangedAt: -Infinity, stop: null, failed: false, picked: null,
   };
   const span = () => (truth.closed ? null : truth.chosen ?? truth.auto);
-  // 保安：一轮进行中（人在楼里）一直保温；一轮结束、停在确认上等人（人走了）或选时长后倒计时，到点停。
+  // 保安：一轮进行中（人在楼里）一直保温，按钮按缓存最后被用到的时刻（请求、续）倒数、到点也不停；
+  // 一轮结束、停在确认上等人（人走了）或选时长后倒计时，到点停。
   function recompute() {
-    const activity = Math.max(truth.turnEndAt ?? -Infinity, truth.askingAt ?? -Infinity, truth.pickedAt ?? -Infinity);
+    const activity = Math.max(truth.turnEndAt ?? -Infinity, truth.askingAt ?? -Infinity, truth.pickedAt ?? -Infinity,
+      working() ? truth.touched ?? -Infinity : -Infinity);
     if (activity > -Infinity && (truth.activityAt === null || activity > truth.activityAt)) {
       truth.activityAt = activity;
       const s = span();
@@ -155,6 +157,7 @@ async function runSeed(seed) {
         if (MODE === "faulty" && R() < 0.05) { count("forkFailed"); return { isAnswered: false, reason: "api-error", status: 529 }; }
         const alive = truth.touched !== null && now < truth.touched + TTL;
         truth.touched = now; // 续的请求发出去了：缓存读到了或重新写了一遍，都算这一刻被用到
+        recompute();
         const read = alive ? truth.prompt ?? 0 : 0;
         return { isAnswered: true, text: "ok", usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: 0 } };
       },
@@ -215,8 +218,8 @@ async function runSeed(seed) {
     if (keep && alive && !truth.inflight) {
       if (view.kind !== "On") fail(`该保温时按钮显示 ${view.kind}（${view.stop ?? ""}）`);
       else {
-        // 一轮进行中不倒计时：按钮写「此刻结束的话」保温到几点
-        const until = working() ? now + span() * MIN : truth.until;
+        // 一轮进行中也倒数：截止随每次请求、每次续往后挪
+        const until = working() ? Math.max(truth.touched, truth.pickedAt ?? -Infinity) + span() * MIN : truth.until;
         if (view.until !== until) fail(`按钮截止 ${(view.until - t0) / 1000}s，实情 ${(until - t0) / 1000}s`);
       }
     }
@@ -231,7 +234,7 @@ async function runSeed(seed) {
     let resolve; const gate = new Promise((r) => { resolve = r; });
     async function* next() { return await gate; }
     truth.inflight = { start: now, gen: truth.gen }; truth.inTurn = true; truth.askingAt = null;
-    truth.touched = now;
+    truth.touched = now; recompute();
     const it = handlers["turn.step"]($, {}, next);
     step = { resolve, p: it.next() };
     step.p.catch(() => {});
@@ -305,7 +308,7 @@ async function runSeed(seed) {
   }
   async function answerPermission() {
     await drive(handlers["tool.run"]($, { tool: "Bash", command: "make", description: "build", tool_use_id: "t" }, async () => ({})));
-    truth.askingAt = null; truth.askChangedAt = now;
+    truth.askingAt = null; truth.askChangedAt = now; recompute();
     count("answer"); note("批准，命令开始执行");
     await settle();
   }

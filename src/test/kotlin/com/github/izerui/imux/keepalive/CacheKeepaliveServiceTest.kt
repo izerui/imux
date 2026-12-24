@@ -22,11 +22,13 @@ class CacheKeepaliveServiceTest {
     private fun report(
         seq: Long, session: String? = "s", lastAt: Long? = null, prompt: Long? = null, turnEnd: Long? = null, inTurn: Boolean = false,
         kind: String = "state", warmable: Boolean? = null, busyAt: Long? = null, tier: KeepaliveTier? = KeepaliveTier.FIVE_MINUTES,
+        warmedAt: Long? = null,
     ): KeepaliveReport {
         val last = lastAt?.let { """{"at":${at(it).toEpochMilli()}${prompt?.let { p -> ""","promptTokens":$p""" } ?: ""}}""" } ?: "null"
         val text = """{"instance":"i","seq":$seq,"kind":"$kind","sessionId":${session?.let { "\"$it\"" } ?: "null"},""" +
             """"inTurn":$inTurn,"turnEndAt":${turnEnd?.let { at(it).toEpochMilli() } ?: "null"},"epoch":0,"last":$last""" +
-            (warmable?.let { ""","warmable":$it""" } ?: "") + (busyAt?.let { ""","busyAt":${at(it).toEpochMilli()}""" } ?: "") + "}"
+            (warmable?.let { ""","warmable":$it""" } ?: "") + (busyAt?.let { ""","busyAt":${at(it).toEpochMilli()}""" } ?: "") +
+            (warmedAt?.let { ""","warm":{"at":${at(it).toEpochMilli()},"outcome":"warmed","lostStreak":0}""" } ?: "") + "}"
         return parseKeepaliveReport(json(text), tier)!!
     }
 
@@ -249,5 +251,76 @@ class CacheKeepaliveServiceTest {
         service.onMod("claude", report(1, lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
         service.setIdleCompaction(AgentType.CODEX, false)
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view("claude", running = true, now = at(3)))
+    }
+
+    /**
+     * 按 imux 的回复走一遍续问器：每到回复说的时刻来问，说续就报一份续上的结果，直到 [until]（秒）。
+     * 返回每次来问的时刻与续没续；回复说不用再问时停下。
+     */
+    private fun warmLoop(service: CacheKeepaliveService, tab: String, from: Long, until: Long, seq: Long): List<Pair<Long, Boolean>> {
+        val asks = mutableListOf<Pair<Long, Boolean>>()
+        var n = seq
+        var reply = service.onMod(tab, report(n++, lastAt = 10, prompt = 200_000, turnEnd = 10, warmedAt = null), at(from))
+        var lastWarm: Long? = null
+        while (true) {
+            val wake = reply.wakeAt ?: break
+            val second = Duration.between(t0, wake).seconds
+            if (second > until) break
+            val ask = service.onMod(tab, report(n++, lastAt = 10, prompt = 200_000, turnEnd = 10, kind = "ask", warmedAt = lastWarm), wake)
+            asks += second to ask.warm
+            if (!ask.warm) break
+            lastWarm = second
+            reply = service.onMod(tab, report(n++, lastAt = 10, prompt = 200_000, turnEnd = 10, warmedAt = lastWarm), wake)
+        }
+        return asks
+    }
+
+    /**
+     * 用户看到的：Claude 把命令放到后台跑、这一轮先结束了，标签图标还在转；跑多久都一直保温，不会倒数到点停掉，
+     * 按钮照样从最后一次续起倒数（续一次回到满格）；后台任务停下、没开始新的一轮时，接着往下倒，到点停。
+     */
+    @Test
+    fun `一轮结束但后台任务还在跑：超过保温时长也一直续，按钮从最后一次续起倒数；后台任务停下后接着倒数到点停`() {
+        var background = true
+        val span = Duration.ofMinutes(15)
+        val service = CacheKeepaliveService({ 0L }, { agent, session -> agent == AgentType.CLAUDE && session == "s" && background }) { span }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        // 一轮在 10 秒时结束，后台任务一直跑到 2 小时
+        val during = warmLoop(service, "a", from = 10, until = 7200, seq = 1)
+        assertTrue("远超 15 分钟的保温时长仍在续：$during", during.size > 20 && during.all { it.second })
+        val lastWarm = during.last().first
+        val view = service.view("a", running = true, now = at(7200))
+        assertEquals("从最后一次续起倒数", KeepaliveView.On(at(lastWarm).plus(span), span), view)
+        // 后台任务在 7200 秒停下（被杀掉，没有叫醒新的一轮）：截止不跳，接着往下倒
+        background = false
+        assertEquals("停下时截止不变", KeepaliveView.On(at(lastWarm).plus(span), span), service.view("a", running = true, now = at(7200)))
+        val after = warmLoop(service, "a", from = 7200, until = 7200 + 3600, seq = 10_000)
+        val deadline = lastWarm + 900
+        assertTrue("截止之前照常续：$after", after.any { it.second } && after.filter { it.first < deadline }.all { it.second })
+        assertTrue("截止之后不再续：$after", after.none { it.second && it.first > deadline })
+        assertTrue("按钮不再保温", service.view("a", running = true, now = at(deadline + 60)) !is KeepaliveView.On)
+    }
+
+    /** 用户看到的：没有后台任务时还是老样子，一轮结束后倒数保温时长，到点停。 */
+    @Test
+    fun `一轮结束后没有后台任务：照常倒计时，过了保温时长不再续`() {
+        val service = CacheKeepaliveService({ 0L }, { _, _ -> false }) { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        val asks = warmLoop(service, "a", from = 10, until = 7200, seq = 1)
+        assertTrue("15 分钟内续过：$asks", asks.any { it.second })
+        assertTrue("过了截止不续：$asks", asks.none { it.second && it.first > 10 + 900 })
+        assertTrue("按钮不再保温", service.view("a", running = true, now = at(7200)) !is KeepaliveView.On)
+    }
+
+    @Test
+    fun `后台任务只看这个标签当前会话的、且终端在运行时才算`() {
+        val service = CacheKeepaliveService({ 0L }, { _, session -> session == "other" }) { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        val asks = warmLoop(service, "a", from = 10, until = 7200, seq = 1)
+        assertTrue("别的会话在跑后台任务不算：$asks", asks.none { it.second && it.first > 10 + 900 })
+        val running = CacheKeepaliveService({ 0L }, { _, _ -> true }) { Duration.ofMinutes(15) }
+        running.launched("a", AgentType.CLAUDE, null, t0)
+        running.onMod("a", report(1, lastAt = 10, prompt = 200_000, turnEnd = 10), at(10))
+        assertTrue("终端没在运行就不算", running.view("a", running = false, now = at(20)) !is KeepaliveView.On)
     }
 }

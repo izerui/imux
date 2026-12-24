@@ -11,8 +11,8 @@ import java.time.Instant
  * 两条设计约束，新增规则时照着守：
  * - 报的是状态、不是事件。报告会乱序、会丢：每份带续问器的编号，只认更新的；丢了的由下一份补上。「发生过什么」（换了会话、缓存作废、
  *   续过一次）都以状态里的字段表达（会话 id、作废次数、最近一次续的结果），不靠哪一份报告送到。
- * - 续不续由当下的状态算出来，不靠「某件事发生的那一刻」去设：一轮进行中（人还在楼里）一直保温；一轮结束、停下来等人确认或用户选时长后
- *   倒计时，截止 = 那一刻 + 保温时长（[keepaliveSettle]）；现在续不续 = 人在楼里或截止之前、没停、能续（[keepaliveOn]）。条件晚一步满足（档位读到、上下文长到起步值）也照样生效。
+ * - 续不续由当下的状态算出来，不靠「某件事发生的那一刻」去设：一轮进行中、或一轮结束但后台任务还在跑（人还在楼里）一直保温，按钮照样按缓存最后被用到的时刻倒数；
+ *   一轮结束、停下来等人确认或用户选时长后倒计时，截止 = 那一刻 + 保温时长（[keepaliveSettle]）；现在续不续 = 人在楼里或截止之前、没停、能续（[keepaliveOn]）。条件晚一步满足（档位读到、上下文长到起步值）也照样生效。
  */
 
 /** 一个标签的保温状态。跟着这个标签里的智能体进程走，不存档。 */
@@ -32,7 +32,7 @@ internal data class KeepaliveTab(
     val tier: KeepaliveTier? = null,
     /** 缓存最后被用到的时刻：主对话请求、生成中的请求或续的请求发出的时刻，取最晚。 */
     val last: Instant? = null,
-    /** 倒计时的截止：最近一轮结束或用户选时长那一刻加当时的保温时长（见 [keepaliveSettle]），一轮进行中不看它；可能已经过去。null 是还没有起点或没有时长。 */
+    /** 倒计时的截止：倒计时起点（见 [activity]）加当时的保温时长（见 [keepaliveSettle]），人还在楼里时只用来显示、到了也不停；可能已经过去。null 是还没有起点或没有时长。 */
     val until: Instant? = null,
     /** 这个会话里选的保温时长；没选过为 null，用设置里的默认值（见 [keepaliveSpan]）。 */
     val chosen: Duration? = null,
@@ -63,6 +63,11 @@ internal data class KeepaliveTab(
     val seq: Long = 0,
     /** 主对话有一轮正在进行（续问器报的；含等工具、等子代理）：人还在楼里，一直保温（见 [covers]）。 */
     val inTurn: Boolean = false,
+    /**
+     * 一轮的回答打完了，但后台任务还在跑、跑完会自动开始新的一轮（imux 从智能体自己的运行状态读，和标签图标转圈同一个来源，
+     * 见 [withBackground]）：和一轮进行中一样，人还在楼里，一直保温。
+     */
+    val awaitingBackground: Boolean = false,
     /** 这一轮停在确认、提问、计划确认上等人作答，从几点起（续问器报的）；没在等为 null。等人算人离开了：从这一刻起倒计时。 */
     val askingAt: Instant? = null,
     /** 续问器这次运行里缓存作废了几次（压缩、换模型）：下一份报告里变大了，就是这期间作废了。 */
@@ -159,7 +164,7 @@ internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean)
 
 /** 按钮看到的状态。 */
 internal sealed interface KeepaliveView {
-    /** 保温中：到 [until]（一轮进行中为「此刻结束的话」保温到几点），每轮结束后保温 [span]。 */
+    /** 保温中：到 [until]（运行中为缓存最后被用到的时刻加 [span]，每续一次往后挪），每轮结束后保温 [span]。 */
     data class On(val until: Instant, val span: Duration) : KeepaliveView
     /**
      * 关着（含暂时没有可续的缓存）。[resumeSpan]：这个会话的保温时长，条件满足后按它开始或恢复（还没开始过、闲置到点暂停、
@@ -188,10 +193,11 @@ private fun KeepaliveTab.expiresAt(): Instant? = last?.plus((tier ?: KeepaliveTi
 private fun KeepaliveTab.touched(at: Instant?): KeepaliveTab = if (at == null || last?.isAfter(at) == true) this else copy(last = at)
 
 /**
- * 倒计时从哪一刻起：最近一轮结束（人出了大门）、开始等人确认（也算人离开了）、用户选时长，取最晚。
- * 一轮进行中的请求不算：人还在楼里，不倒计时。
+ * 倒计时从哪一刻起：最近一轮结束（人出了大门）、开始等人确认（也算人离开了）、用户选时长，以及人还在楼里（[working]）时缓存
+ * 最后被用到的时刻（一次请求、一次续），取最晚。所以运行中按钮也在倒数：每续一次（或发一次请求）回到满格，再往下走；
+ * 运行中到了截止也不停（见 [covers]）。一轮结束从结束那一刻重新算；后台任务停下、没开始新的一轮时，接着最后一次续的时刻往下倒。
  */
-private fun KeepaliveTab.activity(): Instant? = listOfNotNull(turnEndAt, askingAt, pickedAt).maxOrNull()
+private fun KeepaliveTab.activity(): Instant? = listOfNotNull(turnEndAt, askingAt, pickedAt, last?.takeIf { working() }).maxOrNull()
 
 /** 最近一次有动静：倒计时的起点，或主对话的一次请求做完（停下之后有了它就解除，见 [keepaliveSettle]）。 */
 private fun KeepaliveTab.lastUsed(): Instant? = listOfNotNull(turnEndAt, pickedAt, requestAt).maxOrNull()
@@ -231,8 +237,12 @@ private fun KeepaliveBlock.persistent(): Boolean =
     this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.Unsupported ||
         this == KeepaliveBlock.IdleCompaction
 
-/** 人还在楼里：一轮正在进行，且没停在确认、提问上等人。 */
-private fun KeepaliveTab.working(): Boolean = inTurn && askingAt == null
+/** 人还在楼里：一轮正在进行、或回答打完了但后台任务还在跑，且没停在确认、提问上等人。 */
+private fun KeepaliveTab.working(): Boolean = (inTurn || awaitingBackground) && askingAt == null
+
+/** 此刻看到的后台任务状态 [running]（每次读写状态前由服务按当前会话取，见 [KeepaliveFormat.awaitingBackground]）。 */
+internal fun KeepaliveTab.withBackground(running: Boolean): KeepaliveTab =
+    if (running == awaitingBackground) this else copy(awaitingBackground = running)
 
 /**
  * [at] 这一刻该保温：有保温时长，并且人还在楼里（[working]，多久都一直续），或人走了（一轮结束、等人确认）之后的倒计时还没到。
@@ -245,8 +255,8 @@ internal fun keepaliveOn(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): Bo
 
 /**
  * 按当下的状态收尾，每次读写状态前后都调用：
- * - 一轮结束或用户选时长，倒计时的截止重算为那一刻加当时的保温时长；没有新的起点不改截止，
- *   所以改了设置里的默认时长，从下一次起点才按新的算。一轮进行中不看截止（见 [covers]）。
+ * - 一轮结束或用户选时长，倒计时的截止重算为那一刻加当时的保温时长；人不在楼里时没有新的起点不改截止，
+ *   所以改了设置里的默认时长，从下一次起点才按新的算（人在楼里时截止随时按当下的时长算）。人还在楼里时到了截止也不停（见 [covers]）。
  * - 停下之后有了新的动静（一次请求做完、一轮结束、选时长）就解除；中转站不留缓存而停的，要等一轮结束（或用户重新选时长）：一轮里再续还是白续。
  * 缓存过期不在这里记：过期了就没有可续的缓存（[KeepaliveBlock.NoCache]），显示的原因由 [shownStop] 按状态算。
  */
@@ -256,6 +266,12 @@ internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant)
     val activity = t.activity()
     if (activity != null && (t.activityAt == null || activity.isAfter(t.activityAt))) {
         t = t.copy(activityAt = activity, until = span?.let { activity.plus(it) })
+    }
+    if (t.working()) {
+        // 人还在楼里时截止只用来显示：缓存最后被用到（或用户选时长）那一刻加当下的时长，每续一次往后挪，运行中改了默认时长也立刻反映出来。
+        // 后台任务停下、没开始新的一轮时，接着这个截止往下倒。
+        val anchor = listOfNotNull(t.last, t.pickedAt).maxOrNull()
+        if (anchor != null) t = t.copy(until = span?.let { anchor.plus(it) })
     }
     val stoppedAt = t.stoppedAt
     if (t.stopReason != null && stoppedAt != null) {
@@ -413,8 +429,8 @@ internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, 
 /** 按钮看到的状态（[tab] 已收尾）。 */
 internal fun keepaliveView(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveView {
     val span = keepaliveSpan(tab, env)
-    // 一轮进行中不倒计时：显示「这一轮此刻结束的话保温到几点」，剩余时间停在满格，一轮结束后才开始往下走。
-    val until = if (tab.working()) span?.let { now.plus(it) } else tab.until
+    // 运行中也倒数：截止随每次请求、每次续往后挪（见 [activity]），看得到离缓存失效还有多久、保温确实在续。
+    val until = tab.until
     if (keepaliveOn(tab, env, now) && span != null && until != null) return KeepaliveView.On(until, span)
     // 暂时的原因（没有可续的缓存、内容还少）不妨碍选时长，按关着显示；只有持久的原因和终端没运行才不能选。
     val block = keepaliveBlock(tab, env, now)

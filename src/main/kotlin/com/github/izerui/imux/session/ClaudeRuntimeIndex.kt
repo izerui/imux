@@ -54,6 +54,9 @@ data class ClaudeRuntimeSession(
     /** 标签与窗口运行数：后台命令尚未结束时仍显示执行中。 */
     val isRunning: Boolean get() = isBusy || status == SHELL
 
+    /** 这一轮的回答已打完，但后台命令还在跑（跑完会自动开始新的一轮）：标签图标仍在转、保温照常持续的就是这种状态。 */
+    val isAwaitingBackground: Boolean get() = status == SHELL
+
     /** 会话被这个进程占着。resume 一个未空闲的后台会话会被 CLI 拒绝。 */
     val isOccupied: Boolean get() = status != null && status != "idle"
 

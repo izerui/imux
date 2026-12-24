@@ -24,11 +24,17 @@ import java.time.Instant
 internal class CacheKeepaliveService(
     /** 设置里的起步上下文（见 [KeepaliveEnv.minTokens]）；放在前面，测试里 `CacheKeepaliveService { null }` 的尾随 lambda 仍是自动时长。 */
     private val minTokens: () -> Long = { 0 },
+    /** 这家智能体的这个会话此刻是否回答已打完、后台任务还在跑（见 [KeepaliveFormat.awaitingBackground]）。 */
+    private val awaitingBackground: (AgentType, String) -> Boolean = { _, _ -> false },
     private val autoDuration: () -> Duration?,
 ) {
-    /** 平台创建服务时用这个：自动保温时长、起步上下文取自设置。 */
+    /** 平台创建服务时用这个：自动保温时长、起步上下文取自设置，后台任务状态取自这个工程的会话监控。 */
     @Suppress("unused")
-    constructor() : this({ keepaliveMinTokens() }, { keepaliveAutoDuration() })
+    constructor(project: Project) : this(
+        { keepaliveMinTokens() },
+        { agent, sessionId -> KeepaliveFormat.forAgent(agent)?.awaitingBackground(project, sessionId) == true },
+        { keepaliveAutoDuration() },
+    )
 
     private val tabs = HashMap<String, KeepaliveTab>()
 
@@ -47,10 +53,21 @@ internal class CacheKeepaliveService(
     private fun update(tabId: String, running: Boolean, now: Instant, change: (KeepaliveTab, KeepaliveEnv) -> KeepaliveTab): KeepaliveTab? {
         val env = env(tabId, running)
         val before = tabs[tabId] ?: return null
-        val after = keepaliveSettle(change(keepaliveSettle(before, env, now), env), env, now)
+        val observed = before.observeBackground(tabId, running)
+        val after = keepaliveSettle(change(keepaliveSettle(observed, env, now), env), env, now).let {
+            // 报告换了会话：按新会话再看一次后台任务。
+            if (it.sessionId != observed.sessionId) keepaliveSettle(it.observeBackground(tabId, running), env, now) else it
+        }
         tabs[tabId] = after
         if (after != before) changed.tryEmit(tabId)
         return after
+    }
+
+    /** 当前会话此刻的后台任务状态；终端没在运行、还不知道会话时按没有算。 */
+    private fun KeepaliveTab.observeBackground(tabId: String, running: Boolean): KeepaliveTab {
+        val agent = agents[tabId]
+        val session = sessionId
+        return withBackground(running && agent != null && session != null && awaitingBackground(agent, session))
     }
 
     /** imux 启动这个标签的智能体 [agentType]；[warmer] 是这次检测到的别的保温插件（这时没带续问器）。 */
