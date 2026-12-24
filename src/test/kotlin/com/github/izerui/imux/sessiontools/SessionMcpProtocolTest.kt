@@ -39,6 +39,9 @@ class SessionMcpProtocolTest {
             return JsonObject().apply { addProperty("wakeAt", 1797400000000L); addProperty("warm", false) }
         }
         override suspend fun reportStarting() { calls += "reportStarting" }
+        override suspend fun listSessions() = result("list")
+        override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
+        override suspend fun sendToSession(sessionId: String, text: String) = result("send:$sessionId:$text")
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -150,13 +153,14 @@ class SessionMcpProtocolTest {
             listOf(
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
-                "continuous_dictation",
+                "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session",
             ),
             tools.map { it["name"].asString },
         )
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
         assertEquals(
-            listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled")),
+            listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
+                emptySet(), setOf("session_id", "limit"), setOf("session_id", "text")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -165,6 +169,43 @@ class SessionMcpProtocolTest {
         assertFalse(progressDescription.contains("stale", true))
         assertFalse(progressDescription.contains("observed foreground turn", true))
         assertTrue(tools[4]["description"].asString.contains("explicitly asks"))
+    }
+
+    @Test fun `会话之间的三个工具各自分派到后端：看其他会话、读对话、发给对方`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        protocol.receive(call("list_project_sessions")).body!!.await()
+        protocol.receive(call("read_session_messages", """{"session_id":"s1"}""")).body!!.await()
+        protocol.receive(call("read_session_messages", """{"session_id":"s1","limit":20}""")).body!!.await()
+        protocol.receive(call("send_to_session", """{"session_id":"s2","text":"别动 Login.kt"}""")).body!!.await()
+        assertEquals(listOf("list", "read:s1:null", "read:s1:20", "send:s2:别动 Login.kt"), backend.calls)
+    }
+
+    @Test fun `会话之间的工具坏参数不进后端：缺会话编号、条数越界或非整数、缺正文、多余字段`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        fun rejected(name: String, args: String) = runBlocking {
+            val reply = protocol.receive(call(name, args)).body!!.await().asJsonObject
+            assertEquals("$name $args", -32602, reply.getAsJsonObject("error")["code"].asInt)
+        }
+        rejected("read_session_messages", "{}")
+        rejected("read_session_messages", """{"session_id":"s1","limit":0}""")
+        rejected("read_session_messages", """{"session_id":"s1","limit":51}""")
+        rejected("read_session_messages", """{"session_id":"s1","limit":2.5}""")
+        rejected("send_to_session", """{"session_id":"s1"}""")
+        rejected("send_to_session", """{"text":"hi"}""")
+        rejected("list_project_sessions", """{"x":1}""")
+        assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test fun `发给对方标为会改变状态且不可重复，看和读标为只读`() = runBlocking {
+        val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
+        val tools = reply.getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject }.associateBy { it["name"].asString }
+        fun hint(name: String, key: String) = tools.getValue(name).getAsJsonObject("annotations")[key].asBoolean
+        assertTrue(hint("list_project_sessions", "readOnlyHint"))
+        assertTrue(hint("read_session_messages", "readOnlyHint"))
+        assertFalse(hint("send_to_session", "readOnlyHint"))
+        assertFalse(hint("send_to_session", "idempotentHint"))
     }
 
     @Test fun `朗读的三个工具各自分派到对应动作且不收参数`() = runBlocking {

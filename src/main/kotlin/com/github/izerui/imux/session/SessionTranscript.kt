@@ -101,6 +101,8 @@ internal fun transcriptMessage(
     navigatorVisibleTextOnly: Boolean = false,
     includeToolContent: Boolean = false,
     firstTextSegmentOnly: Boolean = false,
+    /** 保留换行（只压行内空白）；默认压成一行，供悬停卡片、标题等单行展示。 */
+    keepLineBreaks: Boolean = false,
 ): SessionTranscriptMessage? {
     if (line.length > MAX_JSON_LINE_CHARS) return null
     val root = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
@@ -122,12 +124,15 @@ internal fun transcriptMessage(
     if (role == "user" && text.startsWith("<") && text.endsWith(">")) return null
     // CLI 注入的 user 消息（如 Codex 开头的 AGENTS.md）不是用户说的话
     if (role == "user" && format.isInjectedUserText(text)) return null
+    val source = if (firstTextSegmentOnly) stripMarkdownForMatching(text) else text
     val normalized =
-        (if (firstTextSegmentOnly) stripMarkdownForMatching(text) else text)
-            .replace('\n', ' ')
-            .replace('\t', ' ')
-            .replace(Regex("\\s+"), " ")
-            .take(maxMessageChars)
+        if (keepLineBreaks) {
+            // 给模型读的整段正文（会话之间读对话）：保留分段与列表，只压每行里的连续空白和多余空行。
+            source.lineSequence().map { it.replace(Regex("[ \\t\u00A0]+"), " ").trimEnd() }
+                .joinToString("\n").replace(Regex("\n{3,}"), "\n\n").take(maxMessageChars)
+        } else {
+            source.replace('\n', ' ').replace('\t', ' ').replace(Regex("\\s+"), " ").take(maxMessageChars)
+        }
     return SessionTranscriptMessage(
         role,
         normalized,

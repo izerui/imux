@@ -532,6 +532,9 @@ class TerminalHost(
         return true
     }
 
+    /** 此刻开着的所有会话标签（快照）；供会话之间互相查看、发消息（[com.github.izerui.imux.sessionlink.SessionLinkTools]）。 */
+    internal fun openTerminalFiles(): List<AgentTerminalVirtualFile> = files.values.toList()
+
     /** 打开着的标签的标题；标签已关闭时为 null。 */
     fun tabTitleOf(tabId: String): String? = files.values.firstOrNull { it.tabId == tabId }?.tabTitle
 

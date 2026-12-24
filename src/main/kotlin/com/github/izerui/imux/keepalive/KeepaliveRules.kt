@@ -96,6 +96,11 @@ internal data class KeepaliveEnv(
      * 是外部条件、不存进标签状态：每次判断都按当时的会话现查，状态清掉重来、换会话都不会漏看。
      */
     val background: (sessionId: String) -> Boolean = { false },
+    /**
+     * 保温到期前的最后一次改为压缩对话：设置里开着、且这家的续问器做得到（[KeepaliveFormat.compactsAtEnd]）。
+     * 压缩会丢细节，默认关；开着时回来只需重建一份摘要，不用重建整段长对话。
+     */
+    val compactAtEnd: Boolean = false,
 )
 
 /** 不能开的原因，按判断先后排列。 */
@@ -160,13 +165,19 @@ internal data class KeepaliveReport(
     enum class Kind { STATE, ASK }
 }
 
-/** 回给续问器的：几点再来问（null 是不用再问，等下一份报告），以及现在续不续。 */
-internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean)
+/**
+ * 回给续问器的：几点再来问（null 是不用再问，等下一份报告），以及现在续不续；[compact] 只在续时为真：
+ * 这是保温到期前的最后一次，用压缩对话代替这次续（续问器压缩不成时照常续）。
+ */
+internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean, val compact: Boolean = false)
 
 /** 按钮看到的状态。 */
 internal sealed interface KeepaliveView {
-    /** 保温中：到 [until]（运行中为缓存最后被用到的时刻加 [span]，每续一次往后挪），每轮结束后保温 [span]。 */
-    data class On(val until: Instant, val span: Duration) : KeepaliveView
+    /**
+     * 保温中：到 [until]（运行中为缓存最后被用到的时刻加 [span]，每续一次往后挪），每轮结束后保温 [span]；
+     * [compactAtEnd]：到期前最后一次改为压缩对话（见 [KeepaliveEnv.compactAtEnd]）。
+     */
+    data class On(val until: Instant, val span: Duration, val compactAtEnd: Boolean = false) : KeepaliveView
     /**
      * 关着（含暂时没有可续的缓存）。[resumeSpan]：这个会话的保温时长，条件满足后按它开始或恢复（还没开始过、闲置到点暂停、
      * 因故停止的都一样）；没有时长时为 null。[smallBelow]：上下文还不到这个起步值，不值得续（见 [KeepaliveBlock.Small]）；够大时为 null。
@@ -374,7 +385,7 @@ internal fun KeepaliveTab.onReport(report: KeepaliveReport, env: KeepaliveEnv, n
         val at = report.epochAt ?: now
         t = if (report.epochReason == "model") {
             t.sessionReset().copy(sessionId = t.sessionId, stopReason = "model", stoppedAt = at).keepChoicesAfter(t, at)
-        } else t.copy(stopReason = "compact", stoppedAt = at, last = null, carried = null, warmAt = null)
+        } else t.copy(stopReason = report.epochReason.takeIf { it == "endCompact" } ?: "compact", stoppedAt = at, last = null, carried = null, warmAt = null)
     }
     t = t.copy(
         instance = report.instance, seq = report.seq, modLoaded = true, unwarmable = !report.warmable,
@@ -420,7 +431,8 @@ internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, 
     val last = tab.last
     if (keepaliveOn(tab, env, now) && tier != null && last != null) {
         val warmAt = last.plus(tier.warmDelay())
-        return if (asking && !now.isBefore(warmAt)) KeepaliveReply(null, warm = true) else KeepaliveReply(warmAt, warm = false)
+        return if (asking && !now.isBefore(warmAt)) KeepaliveReply(null, warm = true, compact = tab.lastWarmBeforeDeadline(tier, env, now))
+        else KeepaliveReply(warmAt, warm = false)
     }
     if (block != null && (block.persistent() || block == KeepaliveBlock.NotRunning)) return KeepaliveReply(null, false)
     // 档位暂时读不到时按 1 小时为限接着问：读到是 1 小时档时，用户点开还来得及被问到。
@@ -430,12 +442,21 @@ internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, 
     return KeepaliveReply(next.takeIf { it.isAfter(now) }, false)
 }
 
+/**
+ * 现在这次续是保温到期前的最后一次、且要改为压缩（[KeepaliveEnv.compactAtEnd]）：人已离开（一轮已结束、没有后台任务；
+ * 停在确认上时一轮还在进行，压缩不了，照常续），续完到下一次该续的时刻已过了截止。
+ */
+private fun KeepaliveTab.lastWarmBeforeDeadline(tier: KeepaliveTier, env: KeepaliveEnv, now: Instant): Boolean {
+    val deadline = until ?: return false
+    return env.compactAtEnd && !inTurn && !working(env) && !now.plus(tier.warmDelay()).isBefore(deadline)
+}
+
 /** 按钮看到的状态（[tab] 已收尾）。 */
 internal fun keepaliveView(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): KeepaliveView {
     val span = keepaliveSpan(tab, env)
     // 运行中也倒数：截止随每次请求、每次续往后挪（见 [activity]），看得到离缓存失效还有多久、保温确实在续。
     val until = tab.until
-    if (keepaliveOn(tab, env, now) && span != null && until != null) return KeepaliveView.On(until, span)
+    if (keepaliveOn(tab, env, now) && span != null && until != null) return KeepaliveView.On(until, span, env.compactAtEnd)
     // 暂时的原因（没有可续的缓存、内容还少）不妨碍选时长，按关着显示；只有持久的原因和终端没运行才不能选。
     val block = keepaliveBlock(tab, env, now)
     val stop = tab.shownStop(env, now)

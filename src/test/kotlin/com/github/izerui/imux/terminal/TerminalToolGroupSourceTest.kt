@@ -125,6 +125,21 @@ class TerminalToolGroupSourceTest {
     }
 
     @Test
+    fun `会话互通的说明气泡：至少两个会话才出，一个编辑器只建一次，图标组说明没看过时先让它，显示和切回标签时都会再试，指向本会话的编辑器标签`() {
+        val gotIt = editor.bodyAfter("private fun showSessionLinkGotIt()", '{')
+        assertTrue(gotIt.contains("if (disposed || sessionLinkGotItCreated || !target.isShowing) return"))
+        assertTrue(gotIt.contains("openTerminalFiles().size < 2) return"))
+        assertTrue(gotIt.contains("if (toolsPending) return"))
+        assertTrue(gotIt.indexOf("sessionLinkGotItCreated = true") in 0 until gotIt.indexOf("GotItTooltip(SESSION_LINK_GOT_IT_ID"))
+        assertTrue("指向标签", gotIt.contains("tooltip.show(tabLabel)"))
+        val label = editor.bodyAfter("private fun editorTabLabel(", '{')
+        assertTrue("从终端往上找标签栏，取本页的标签", label.contains("parent.findInfo(child)") && label.contains("parent.getTabLabel(info)"))
+        assertTrue("显示时试一次", editor.normalized.contains("invokeLater({ showToolsGotIt(); showSessionLinkGotIt() }, project.disposed)"))
+        val create = editor.bodyAfter("private fun createEditorComponent()", '{')
+        assertTrue("切回标签时再试", create.contains("if (showingChanged && terminalLayer.isShowing && !disposed) showSessionLinkGotIt()"))
+    }
+
+    @Test
     fun `单次审查失败后重试带上原来的审查要求`() {
         assertTrue(editor.normalized.contains("coordinator.reviewOnce(virtualFile.sessionKey, outcome.targetAgentType, outcome.instruction)"))
     }

@@ -30,6 +30,12 @@ interface SessionToolsBackend {
     suspend fun reportStarting() = Unit
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    /** 会话之间：列出本工程其他会话（见 [com.github.izerui.imux.sessionlink.SessionLinkTools]）。 */
+    suspend fun listSessions(): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    /** 会话之间：读某个会话最近 [limit] 轮的用户输入与最终回复；null 为默认条数。 */
+    suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    /** 会话之间：把一段话送进另一个会话。 */
+    suspend fun sendToSession(sessionId: String, text: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
 }
@@ -46,7 +52,7 @@ internal fun closedKeepalive(event: JsonObject? = null): JsonObject = JsonObject
 }
 
 
-/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写。 */
+/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写，以及与本工程其他会话之间的查看、读对话、传话。 */
 class SessionMcpProtocol(private val backend: SessionToolsBackend, private val scope: CoroutineScope) {
     fun receive(root: JsonObject): McpRpcReply {
         // Claude Code 会话保温 mod 直接用 HTTP 发来的报到与问询（mod 是沙箱，只能 $.http.fetch）。共用这个会话的地址与令牌，
@@ -118,6 +124,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
+        if (name in LINK_TOOLS) return linkCall(id, name, args)
         SPEECH_TOOLS[name]?.let { action ->
             if (args.keySet().isNotEmpty()) return error(-32602, "Unsupported argument")
             return McpRpcReply(200, scope.async {
@@ -145,7 +152,38 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         })
     }
 
+    /** 会话之间的三个工具：参数先在这里验过，坏参数不进后端。 */
+    private fun linkCall(id: JsonElement, name: String, args: JsonObject): McpRpcReply {
+        fun error(text: String) = McpJsonRpc.reply(rpcError(id, -32602, text))
+        val allowed = when (name) {
+            READ_SESSION -> setOf("session_id", "limit")
+            SEND_TO_SESSION -> setOf("session_id", "text")
+            else -> emptySet()
+        }
+        if (args.keySet().any { it !in allowed }) return error("Unsupported argument")
+        val sessionId = if (name == LIST_SESSIONS) null else args.text("session_id")?.takeIf { it.isNotBlank() } ?: return error("session_id must be a non-empty string")
+        val limit = args.get("limit")?.let {
+            if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return error("limit must be an integer")
+            val value = runCatching { it.asBigDecimal.intValueExact() }.getOrNull() ?: return error("limit must be an integer")
+            if (value !in 1..com.github.izerui.imux.sessionlink.SessionLinkTools.MAX_TURNS) return error("limit must be between 1 and ${com.github.izerui.imux.sessionlink.SessionLinkTools.MAX_TURNS}")
+            value
+        }
+        val text = if (name == SEND_TO_SESSION) args.text("text") ?: return error("text must be a string") else null
+        return McpRpcReply(200, scope.async {
+            val result = when (name) {
+                LIST_SESSIONS -> backend.listSessions()
+                READ_SESSION -> backend.readSession(sessionId!!, limit)
+                else -> backend.sendToSession(sessionId!!, text!!)
+            }
+            rpcResult(id, toolResult(result.value, result.failed))
+        })
+    }
+
     companion object {
+        private const val LIST_SESSIONS = "list_project_sessions"
+        private const val READ_SESSION = "read_session_messages"
+        private const val SEND_TO_SESSION = "send_to_session"
+        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val CONTINUOUS_DICTATION = "continuous_dictation"
@@ -188,6 +226,18 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Whether to keep listening after sending. Omit to query without changing.")
                 })
             })
+            add(tool(LIST_SESSIONS, "List the other agent sessions open in this IDE project (Claude Code, Codex, Pi and Freehand tabs opened by imux): CLI, session_id, title, state (starting, working, waiting_for_user, idle, exited), the latest progress report, the files each has edited, which of those overlap with files you edited, and the transcript path. Terminals started outside imux are not included. Your own session_id is under you.", readOnly = true))
+            add(tool(READ_SESSION, "Read another session's recent conversation in this project: what the user said and the final reply of each turn, oldest first; tool calls and intermediate text are left out, and very long text is cut. ongoing marks a turn still in progress. For full detail, read the transcript file at transcript_path yourself.", readOnly = true) {
+                add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
+                add("limit", JsonObject().apply {
+                    addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", com.github.izerui.imux.sessionlink.SessionLinkTools.MAX_TURNS)
+                    addProperty("description", "Number of most recent turns to read; default ${com.github.izerui.imux.sessionlink.SessionLinkTools.DEFAULT_TURNS}.")
+                })
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
+            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user; whether it waits or interrupts is up to that CLI. It does not wait for an answer: if the other session replies, the reply arrives here as a new message the same way. Fails when that session is not running, is waiting for its user to confirm or answer something, or has a menu open (reason says which). Sending between the same two sessions is rate-limited.", readOnly = false, idempotent = false) {
+                add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
+                add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1); addProperty("maxLength", com.github.izerui.imux.sessionlink.SessionLinkTools.MAX_TEXT_CHARS) })
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id"); add("text") }) })
         }
 
         private fun JsonObject.agentProperty() = add("agent", JsonObject().apply {
@@ -196,7 +246,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             addProperty("description", "Partner agent CLI name; must be enabled in imux.")
         })
 
-        private fun tool(name: String, description: String, readOnly: Boolean, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
+        private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
             addProperty("name", name)
             addProperty("description", "$description The session is determined by the plugin, not arguments.")
             add("inputSchema", JsonObject().apply {
@@ -205,7 +255,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             })
             add("annotations", JsonObject().apply {
                 addProperty("readOnlyHint", readOnly); addProperty("destructiveHint", false)
-                addProperty("idempotentHint", true); addProperty("openWorldHint", false)
+                addProperty("idempotentHint", idempotent); addProperty("openWorldHint", false)
             })
         }
     }

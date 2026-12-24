@@ -43,8 +43,8 @@ class SessionToolLabelsTest {
     @Test
     fun `逐语言核对独立资源与查询结果避免缺失时回退英文`() {
         val keys = resources(PluginLanguage.ENGLISH).keySet()
-        assertEquals(75, keys.count { it.startsWith("mcp__") })
-        assertEquals(89, keys.size)
+        assertEquals(78, keys.count { it.startsWith("mcp__") })
+        assertEquals(92, keys.size)
         for (language in PluginLanguage.entries) {
             val bundle = resources(language)
             assertEquals(language.id, keys, bundle.keySet())

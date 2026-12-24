@@ -3,6 +3,8 @@
 // 规则全在 imux（keepalive/KeepaliveRules.kt，设计见 docs/superpowers/specs/2026-12-16-cache-keepalive-redesign.md）。
 // mod 只做三件事：把自己眼下的完整状态报给 imux（状态一变就报一份）；按 imux 回复里的「几点再来问」定时来问；imux 说续时用
 // `$.model.fork` 重放主对话最后一次请求（工具全部拒绝、不进对话）。自己只守一条：主对话有请求正在进行（模型在生成）时不续。
+// imux 说续、同时说压缩（设置里开了「保温到期前压缩对话」，这是到期前最后一次）时，两轮之间改用 `$.session.compact` 压缩对话，
+// 做不成（一轮还在进行、被否决、出错）照常续。
 //
 // 报的是状态、不是事件（报文见 CacheKeepaliveService.kt 的 parseKeepaliveReport）：报告不等回复就发，会乱序、会丢。每份报告在取状态的
 // 那一刻编号（只增不减），imux 只认更新的；回复带着编号，mod 只认对它最后发出的那份报告的回复，晚到的旧回复不覆盖新的安排；
@@ -58,6 +60,8 @@ let last = null;
 let warm = null;
 /** 缓存代次：换会话、压缩、换模型时加一（见文件开头）。 */
 let cacheGen = 0;
+/** 正在做 imux 要的到期压缩（见 [compactAtEnd]）：这期间的压缩报成 endCompact，imux 据此写明是保温到期压缩的。 */
+let compactingAtEnd = false;
 /**
  * 正在进行的主对话请求（模型在生成）：记号 → {at: 发出时刻, gen: 发出时的缓存代次}。每次请求都经 [retire] 收尾：自己做完（或没做完就停了）时，
  * 或一轮结束时还没收尾（被打断的请求，Claude Code 不一定再让它走完）——两条路记法一样，不会有一条漏记。
@@ -218,6 +222,9 @@ async function ask($) {
   if (!latest(event)) return;
   const current = last;
   if (!reply || !reply.warm || inflight.size > 0 || !current) return arm($, reply);
+  // 保温到期前的最后一次、imux 说压缩：压缩本身读一遍缓存，回来只需重建摘要，不另续。压缩做完由 session.compact 报状态、重新安排。
+  if (reply.compact && !inTurn && (await compactAtEnd($))) return;
+  if (!latest(event)) return;
   const gen = cacheGen;
   const sentAt = await $.clock.now();
   if (!latest(event) || inflight.size > 0 || gen !== cacheGen) return;
@@ -238,6 +245,23 @@ async function ask($) {
   const streak = warm?.lostStreak ?? 0;
   warm = { at: sentAt, outcome, lostStreak: outcome === "lost" ? streak + 1 : outcome === "warmed" ? 0 : streak };
   await report($);
+}
+
+/**
+ * 用压缩代替保温到期前的最后一次续（和 `/compact` 同一个调用，只能在两轮之间）。压缩生效返回 true；
+ * 被别的钩子否决、一轮已开始（Claude Code 拒绝）、出错返回 false，调用方照常续。
+ */
+async function compactAtEnd($) {
+  const gen = cacheGen;
+  compactingAtEnd = true;
+  try {
+    const answer = await $.session.compact();
+    return !answer?.skip && gen !== cacheGen;
+  } catch {
+    return false;
+  } finally {
+    compactingAtEnd = false;
+  }
 }
 
 async function* onStep($, e, next) {
@@ -338,7 +362,8 @@ export const register = (on) => {
     if (e.agentId === undefined && e.trigger !== "precompute" && !answer?.skip) {
       cacheReset();
       epoch += 1;
-      epochReason = "compact";
+      // 自己按 imux 的话做的到期压缩报 endCompact（trigger 为 plugin），用户的 /compact、自动压缩报 compact。
+      epochReason = compactingAtEnd && e.trigger === "plugin" ? "endCompact" : "compact";
       epochAt = await $.clock.now();
       await report($);
     }

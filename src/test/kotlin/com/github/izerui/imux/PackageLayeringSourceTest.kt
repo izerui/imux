@@ -26,6 +26,8 @@ class PackageLayeringSourceTest {
         "terminal" to 4,
         "agent" to 5, "code" to 5, "lsp" to 5, "speech" to 5, "voice" to 5, "peer" to 5, "overview" to 5,
         "clarification" to 5, "toolwindow" to 5, "frame" to 5, "update" to 5, "bridge" to 5, "desktop" to 5, "keepalive" to 5, "fold" to 5,
+        // 会话之间查看、读对话、传话：读终端标签、会话列表、进度与会话报告的改动文件，只被会话工具（sessiontools）调用。
+        "sessionlink" to 5,
         "sessiontools" to 6, "settings.ui" to 6,
     )
 

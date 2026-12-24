@@ -49,7 +49,12 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             },
             control = com.github.izerui.imux.speech.SpeechService.getInstance(),
         )
+        val linkTools = com.github.izerui.imux.sessionlink.ideSessionLinkTools(project, tabId)
         return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
+            override suspend fun listSessions() = linkTools.list()
+            override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
+            override suspend fun sendToSession(sessionId: String, text: String) = linkTools.send(sessionId, text)
+
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
             override suspend fun lifecycle(event: String, sessionId: String, modelEnv: Map<String, String>?) {

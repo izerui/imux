@@ -245,6 +245,7 @@ class AgentTerminalFileEditor(
             if (!disposed && terminalLayer?.isShowing == true) refreshPeer()
         }
     private var toolsGotItCreated = false
+    private var sessionLinkGotItCreated = false
     /** 结果 chip 上次的内容；没变就不重新布局图标组（审查进行时每秒都会走到这里）。 */
     private var chipShown: List<Any?>? = null
 
@@ -500,7 +501,7 @@ class AgentTerminalFileEditor(
                 override fun addNotify() {
                     super.addNotify()
                     scheduleScrollButtonRefresh()
-                    ApplicationManager.getApplication().invokeLater({ showToolsGotIt() }, project.disposed)
+                    ApplicationManager.getApplication().invokeLater({ showToolsGotIt(); showSessionLinkGotIt() }, project.disposed)
                 }
 
                 override fun doLayout() {
@@ -600,6 +601,7 @@ class AgentTerminalFileEditor(
         terminalLayer.addHierarchyListener { event ->
             val showingChanged = event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L
             if (showingChanged && terminalLayer.isShowing && !disposed) refreshPeer()
+            if (showingChanged && terminalLayer.isShowing && !disposed) showSessionLinkGotIt()
         }
         return terminalLayer
     }
@@ -614,6 +616,46 @@ class AgentTerminalFileEditor(
             .withHeader(ImuxBundle.message("terminal.tools.gotit.header"))
             // 平台的 BOTTOM_MIDDLE 挂在 @ApiStatus.Internal 的 Companion 上，这里自己算锚点
             .show(target) { component, _ -> Point(component.width / 2, component.height) }
+    }
+
+    /**
+     * 工程里第一次同时开着两个以上会话时，在正看着的会话里说明一次：会话之间能互相查看、读对话、传话，对会话说就行
+     * （imux_session 的三个会话间工具，没有按钮，不说就不知道有）。气泡指向这个会话的编辑器标签；
+     * 不指输入行：刚打开时 CLI 还没画出界面，光标停在第一行，指过去就落在终端顶上。
+     * 平台按 id 记住已看过，之后不再出现。右上角图标组的说明还没看过时先让它，免得两个气泡叠在一起，下次显示或切回标签时再出。
+     */
+    private fun showSessionLinkGotIt() {
+        val target = terminalLayer ?: return
+        if (disposed || sessionLinkGotItCreated || !target.isShowing) return
+        if (TerminalHost.getInstance(project).openTerminalFiles().size < 2) return
+        val probe = Disposer.newDisposable()
+        val toolsPending = try { GotItTooltip(TOOLS_GOT_IT_ID, "", probe).canShow() } finally { Disposer.dispose(probe) }
+        if (toolsPending) return
+        sessionLinkGotItCreated = true
+        val tooltip = GotItTooltip(SESSION_LINK_GOT_IT_ID, ImuxBundle.message("terminal.sessionlink.gotit.text"), this)
+            .withHeader(ImuxBundle.message("terminal.sessionlink.gotit.header"))
+        val tabLabel = editorTabLabel(target)
+        if (tabLabel != null) {
+            tooltip.show(tabLabel) { component, _ -> Point(component.width / 2, component.height) }
+        } else {
+            // 标签栏隐藏（标签位置设为无）或标签滚出可见区时，指向终端顶边中间
+            tooltip.show(target) { component, _ -> Point(component.width / 2, 0) }
+        }
+    }
+
+    /** 从终端往上找所在的编辑器标签栏，取本会话那一页的标签；标签栏隐藏或标签不可见时返回 null。 */
+    private fun editorTabLabel(from: JComponent): JComponent? {
+        var child: java.awt.Component = from
+        var parent = from.parent
+        while (parent != null) {
+            if (parent is com.intellij.ui.tabs.JBTabs) {
+                val info = parent.findInfo(child) ?: return null
+                return (parent.getTabLabel(info) as? JComponent)?.takeIf { it.isShowing && it.width > 0 }
+            }
+            child = parent
+            parent = parent.parent
+        }
+        return null
     }
 
     private fun onNoticesChanged() {
@@ -1051,6 +1093,7 @@ class AgentTerminalFileEditor(
         const val MAX_FAILURE_CHARS = 160
         const val TOOL_STRIP_MARGIN = 8
         const val TOOLS_GOT_IT_ID = "imux.terminal.tools"
+        const val SESSION_LINK_GOT_IT_ID = "imux.terminal.sessionLink"
         const val NAVIGATOR_RIGHT_INSET = 14
         const val SCROLL_ACTION_PLACE = "imuxTerminalEditor"
         const val SCROLL_ROW_HORIZONTAL_INSET = 30

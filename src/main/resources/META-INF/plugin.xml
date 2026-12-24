@@ -40,6 +40,7 @@
         <li><b>Notifications</b> when a turn finishes or needs your input, with duration and session title</li>
         <li><b>Message navigation</b>: jump to any earlier prompt in a long session</li>
         <li><b>Transfer Session</b>: continue a session in another agent (Claude Code, Codex, Pi, or Freehand), with a prompt that carries over the context</li>
+        <li><b>Sessions that see and talk to each other</b>: sessions in the same project can list what the others are doing and which files they edited, read another session's recent requests and final replies, and pass it a message, when you ask or when the AI needs to</li>
         <li><b>Plain-language replies</b>: sessions report finished work in everyday words, with fewer class names and jargon, and still state what failed or is risky; can be turned off in Settings</li>
         <li><b>Context and cache meter</b>: a small two-row meter beside each session's floating buttons shows how full the context is (turning orange past half and red past 80%, split by the whole session's prompt-cache hit rate, with cached, new and output tokens on hover) and roughly how long the model's prompt cache will last (an estimate), so you can tell whether to keep going or start a new session</li>
         <li><b>Session keepalive (Claude Code, Freehand)</b>: a session's prompt cache is kept warm for a set time after each turn (30 minutes by default; pick another duration per session at any time), counted again from every turn, and refreshed inside the CLI shortly before it expires without adding anything to the conversation (Freehand: on the Anthropic API only)</li>
@@ -73,6 +74,7 @@
         <li><b>所有语言查引用和调用链</b>：AI 只要想知道谁调用了某个方法、它又依赖什么、谁重写或实现了它，不管手头在做什么，都用 IDE 自己的「查找用法」引擎查清，IDE 能解析的语言（Java、Kotlin、Go、Python、JS/TS……）都能用；文件大纲先给出文件的总览（声明和所在行），帮 AI 决定从哪下手，要改的代码照样完整读</li>
         <li><b>会话面板</b>：按智能体分组，运行中转圈、有新回复加粗；双击接着聊；跑完或需要输入时提醒；长会话内消息导航</li>
         <li><b>会话转移</b>：把一个智能体的工作带着前情交给另一个（Claude Code、Codex、Pi、Freehand）接着干</li>
+        <li><b>会话之间互相看见、互相传话</b>：同一工程里的会话能查看彼此在干啥、改了哪些文件，读对方最近的提问和最终回复，还能把话递给对方</li>
         <li><b>回复说人话</b>：做完事用大白话汇报，少用类名术语，失败和风险照实说；可在设置里关闭</li>
         <li><b>上下文与缓存表</b>：每个会话的浮动按钮旁一个上下两行的小表，显示上下文用了多少、模型的上下文缓存大约还能撑多久（估算），方便判断接着聊还是开新会话</li>
         <li><b>结对编程与审查一次</b>：另一个智能体当副驾驶，审查每一轮并把意见发回主会话</li>

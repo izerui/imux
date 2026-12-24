@@ -1,0 +1,121 @@
+package com.github.izerui.imux.sessionlink
+
+import com.github.izerui.imux.model.AgentType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+import java.time.Duration
+
+class SessionLinkTest {
+    @Test
+    fun `最终回复只取最后一次工具调用之后的正文，过程说明不算`() {
+        val turns = linkedExchanges(sequenceOf(
+            LinkLine.User("修一下登录"),
+            LinkLine.Reply("我先看看代码"),
+            LinkLine.Tool,
+            LinkLine.Reply("改好了"),
+        ), lastOngoing = false)
+        assertEquals(listOf(LinkedExchange("修一下登录", "改好了", ongoing = false)), turns)
+    }
+
+    @Test
+    fun `只有最后一轮可能标进行中，由会话此刻是否在干活决定`() {
+        val lines = sequenceOf(LinkLine.User("第一件"), LinkLine.Reply("做完了"), LinkLine.User("第二件"), LinkLine.Tool)
+        val working = linkedExchanges(lines, lastOngoing = true)
+        assertEquals(LinkedExchange("第一件", "做完了", ongoing = false), working[0])
+        assertEquals("最后一次是工具调用，还没有回复", LinkedExchange("第二件", null, ongoing = true), working[1])
+        assertEquals(listOf(false, false), linkedExchanges(lines, lastOngoing = false).map { it.ongoing })
+    }
+
+    @Test
+    fun `记录从中间读起时，开头没有用户输入的回复单独算一轮`() {
+        val turns = linkedExchanges(sequenceOf(LinkLine.Reply("上一轮的结论"), LinkLine.User("新问题"), LinkLine.Reply("新回答")), lastOngoing = false)
+        assertEquals(LinkedExchange(null, "上一轮的结论", false), turns[0])
+        assertEquals(LinkedExchange("新问题", "新回答", false), turns[1])
+    }
+
+    @Test
+    fun `Claude 记录逐行认：用户输入、正文、带说明的工具调用整行算工具调用、元消息与工具结果不算`() {
+        assertEquals(LinkLine.User("你好"), linkLine("""{"type":"user","message":{"role":"user","content":"你好"}}""", AgentType.CLAUDE))
+        assertEquals(LinkLine.Reply("好的"), linkLine("""{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"好的"}]}}""", AgentType.CLAUDE))
+        assertEquals(LinkLine.Tool, linkLine("""{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"我先看看"},{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}""", AgentType.CLAUDE))
+        assertEquals(null, linkLine("""{"type":"user","isMeta":true,"message":{"role":"user","content":"元消息"}}""", AgentType.CLAUDE))
+        assertEquals(null, linkLine("""{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}""", AgentType.CLAUDE))
+    }
+
+    @Test
+    fun `读对方对话保留分段与列表，只压行内空白和多余空行`() {
+        val line = """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"改好了：\n\n- 第一处   修了\n- 第二处\n\n\n\n完"}]}}"""
+        assertEquals(LinkLine.Reply("改好了：\n\n- 第一处 修了\n- 第二处\n\n完"), linkLine(line, AgentType.CLAUDE))
+    }
+
+    @Test
+    fun `Codex 的审查菜单开着认得出来：两种底栏都算，带颜色也算，菜单不在最底下不算`() {
+        assertTrue(reviewMenuOpen("Select a review preset\n› 1. Review against a base branch\n\n  enter select · esc back\n\n"))
+        assertTrue(reviewMenuOpen("Custom review instructions\n\u001b[2menter submit · esc back\u001b[0m"))
+        assertFalse(reviewMenuOpen("enter select · esc back\n› 继续写代码"))
+        assertFalse(reviewMenuOpen(""))
+    }
+
+    @Test
+    fun `读 Claude 会话记录取最近几轮，记录太长时只读末尾并标明不全`() {
+        val file = Files.createTempFile("link", ".jsonl")
+        try {
+            val lines = (1..5).flatMap { i ->
+                listOf(
+                    """{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"问题 $i"}}""",
+                    """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t$i","name":"Bash","input":{}}],"stop_reason":"tool_use"}}""",
+                    """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"回答 $i"}],"stop_reason":"end_turn"}}""",
+                )
+            }
+            Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
+            val whole = readLinkedHistory(AgentType.CLAUDE, file, limit = 2)
+            assertEquals(listOf(LinkedExchange("问题 4", "回答 4", false), LinkedExchange("问题 5", "回答 5", false)), whole.exchanges)
+            assertFalse(whole.partial)
+
+            val tail = readLinkedHistory(AgentType.CLAUDE, file, limit = 50, tailBytes = (lines.takeLast(4).sumOf { it.toByteArray().size + 1 } + 10).toLong())
+            assertTrue(tail.partial)
+            assertEquals("截断处的半行丢掉，只剩完整的最后一轮", listOf(LinkedExchange("问题 5", "回答 5", false)), tail.exchanges.filter { it.user != null })
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun `过长的话只保留开头`() {
+        val file = Files.createTempFile("link", ".jsonl")
+        try {
+            val long = "长".repeat(EXCHANGE_TEXT_CHARS + 100)
+            Files.writeString(file, """{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"$long"}}""" + "\n")
+            val user = readLinkedHistory(AgentType.CLAUDE, file, limit = 1).exchanges.single().user!!
+            assertEquals(EXCHANGE_TEXT_CHARS + 1, user.length)
+            assertTrue(user.endsWith("…"))
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun `送进对方的话开头写明来自哪家、哪个标题的会话，结尾写明回话用哪个会话编号`() {
+        val seen = mutableListOf<Pair<String, List<Any>>>()
+        val text = linkedMessage("abc", AgentType.CODEX, "改登录页", "  你那边别动 Login.kt  ", { key, args -> seen += key to args; "<$key>" })
+        assertEquals("<sessionlink.message.header>\n\n你那边别动 Login.kt\n\n<sessionlink.message.footer>", text)
+        assertEquals(listOf("Codex", "改登录页"), seen[0].second)
+        assertEquals(listOf("abc"), seen[1].second)
+    }
+
+    @Test
+    fun `同一对会话到上限就拒发，过了时间窗又能发，别的会话对不受影响`() {
+        var now = 0L
+        val limit = LinkRateLimit(max = 2, window = Duration.ofMinutes(10), clock = { now })
+        assertTrue(limit.tryAcquire("a", "b"))
+        assertTrue(limit.tryAcquire("a", "b"))
+        assertFalse("满了", limit.tryAcquire("a", "b"))
+        assertTrue("反方向另算", limit.tryAcquire("b", "a"))
+        assertTrue("别的会话对另算", limit.tryAcquire("a", "c"))
+        now = Duration.ofMinutes(10).toMillis()
+        assertTrue("时间窗过了", limit.tryAcquire("a", "b"))
+    }
+}

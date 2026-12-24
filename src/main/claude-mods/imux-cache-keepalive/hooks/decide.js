@@ -17,7 +17,8 @@ export function outcomeOf({ cacheRead, promptTokens, responded }) {
 }
 
 /**
- * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false}`。
+ * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false, "compact": true/false}`。
+ * `compact` 只在 `warm` 为真时有意义：这是保温到期前的最后一次，用压缩代替这次续（没有或不是 true 按不压缩算）。
  * 读不到、不是 JSON、字段不对，一律返回 null（算联系不上，过一会儿再报）。
  */
 export function parseReply(text) {
@@ -32,7 +33,8 @@ export function parseReply(text) {
   const wakeAt = typeof value.wakeAt === "number" && Number.isFinite(value.wakeAt) ? value.wakeAt : null;
   if (value.wakeAt !== null && wakeAt === null) return null;
   const seq = typeof value.seq === "number" && Number.isFinite(value.seq) ? value.seq : null;
-  return { seq, wakeAt, warm: value.warm === true };
+  const warm = value.warm === true;
+  return { seq, wakeAt, warm, compact: warm && value.compact === true };
 }
 
 /**
