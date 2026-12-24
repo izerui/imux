@@ -226,8 +226,10 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
     !tab.modLoaded -> if (tab.sawRequest) KeepaliveBlock.NotLoaded else KeepaliveBlock.NoCache
     tab.unwarmable -> KeepaliveBlock.Unsupported
     tab.tier == KeepaliveTier.ONE_HOUR && env.idleCompaction -> KeepaliveBlock.IdleCompaction
-    tab.tier == null || tab.last == null || !now.isBefore(tab.expiresAt()) -> KeepaliveBlock.NoCache
+    // 上下文不够排在「缓存过期」前：不够就不续，缓存必然随后过期；排在后面的话过期一到就被盖住，按钮退回写所选时长，看着像保温失效。
+    // 没发过消息时 prompt 为 null（见 [onReport]），仍归没有缓存。
     tab.prompt != null && tab.prompt < env.minTokens -> KeepaliveBlock.Small
+    tab.tier == null || tab.last == null || !now.isBefore(tab.expiresAt()) -> KeepaliveBlock.NoCache
     else -> null
 }
 
@@ -289,6 +291,8 @@ internal fun keepaliveSettle(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant)
  */
 private fun KeepaliveTab.shownStop(env: KeepaliveEnv, now: Instant): String? {
     stopReason?.let { return it }
+    // 上下文不够本就不续，过期是意料之中，不说成「保温停了：缓存已过期」；按钮和悬停说明只讲还不够。
+    if (prompt != null && prompt < env.minTokens) return null
     val expires = expiresAt() ?: return null
     return "expired".takeIf { tier != null && !now.isBefore(expires) && covers(keepaliveSpan(this, env), expires, env) }
 }

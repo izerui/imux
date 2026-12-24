@@ -100,6 +100,13 @@ class KeepaliveRulesTest {
     }
 
     @Test
+    fun `上下文不到起步值、缓存随后过期：按钮仍写明还不够，不退回显示所选时长`() {
+        val tab = ready.turnEnd(at(60), minEnv, at(61), prompt = 80_000)
+        val expired = keepaliveSettle(tab, minEnv, at(400))
+        assertEquals(KeepaliveView.Off(null, false, Duration.ofMinutes(30), smallBelow = 100_000), keepaliveView(expired, minEnv, at(400)))
+    }
+
+    @Test
     fun `上下文不够时手动选时长只记下，达到起步值的那一轮结束按它开始`() {
         val small = ready.turnEnd(at(60), minEnv.copy(auto = null), at(61), prompt = 40_000)
         val chosen = small.enabled(Duration.ofMinutes(15), minEnv.copy(auto = null), at(62))
