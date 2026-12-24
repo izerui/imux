@@ -78,7 +78,11 @@ internal fun keepaliveToolState(
             AllIcons.General.RefreshAuto,
             title,
             keepaliveStatusLine(view, zone, message) ?: message(texts.description, emptyList()),
-            label = view.resumeSpan?.let { message("keepalive.menu.start", listOf(spanText(it, message))) },
+            // 上下文不到设置里的起步值：选了时长也不续，按钮上直接写明，免得看着「保温 30 分钟」以为保温失效（重启后的说法优先，与悬停说明一致）。
+            label = view.resumeSpan?.let {
+                if (view.smallBelow != null && view.carriedUntil == null) message("keepalive.tool.small", listOf(view.smallBelow / 1000))
+                else message("keepalive.menu.start", listOf(spanText(it, message)))
+            },
         )
     }
 }

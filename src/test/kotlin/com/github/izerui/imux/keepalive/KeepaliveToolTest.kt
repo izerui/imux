@@ -87,6 +87,18 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `上下文不到起步值：按钮写明不足多少未保温，不写保温时长；重启后还没发消息时仍写时长`() {
+        val small = keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30), smallBelow = 100_000), now, claude, ZoneOffset.UTC, messages)
+        assertEquals("keepalive.tool.small(100)", small.label)
+        assertEquals("keepalive.status.small(keepalive.duration.minutes(30),100)", small.description)
+        assertNull(small.tone)
+        assertFalse(small.selected)
+        val restarted = KeepaliveView.Off(null, false, Duration.ofMinutes(30), smallBelow = 100_000, carriedUntil = now.plusSeconds(60))
+        assertEquals("keepalive.menu.start(keepalive.duration.minutes(30))", keepaliveToolState(restarted, now, claude, ZoneOffset.UTC, messages).label)
+        assertNull("手动关了没有时长，仍只有图标", keepaliveToolState(KeepaliveView.Off(null, true, null, smallBelow = 100_000), now, claude, ZoneOffset.UTC, messages).label)
+    }
+
+    @Test
     fun `不能开：灰色，悬停写各自的原因`() {
         for ((block, text) in listOf(
             KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
