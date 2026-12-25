@@ -207,11 +207,12 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 工具调用退到背景里：一行的文字（连线、说明、命令开头、用时）不论做没做完一律主题里次要文字的灰（明暗主题各一种），
-     * 只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明后面必须跟着命令开头：只看说明会让人看不到要跑的是什么（比如删东西）。
+     * 工具调用退到背景里：文字（连线、说明、命令、用时）不论做没做完一律主题里次要文字的灰（明暗主题各一种），
+     * 只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明下面必须跟着命令：只看说明会让人看不到要跑的是什么（比如删东西）。
+     * 一串的第一行后面还有调用，命令那行用 │ 接下去；最后一行（└）后面没有，命令那行不画连线。
      */
     @Test
-    fun `一行的文字在做完、在跑、失败三种状态下都用次要文字的灰，圆点和记号留颜色，失败的退出码红色；说明后跟命令开头`() {
+    fun `文字在做完、在跑、失败三种状态下都用次要文字的灰，圆点和记号留颜色，失败的退出码红色；说明下面一行是小圆点加命令`() {
         val segments = { props: String ->
             run(
                 """
@@ -234,8 +235,11 @@ class ToolFoldHooksTest {
                 """,
             )
         }
-        val text = """"inactive:Clean build output","inactive:· rm -rf build""""
-        val rows = { bullet: String, tail: String -> """[["$bullet",$text,$tail],["inactive:└",$text,$tail]]""" }
+        val label = """"inactive:Clean build output""""
+        val command = """"inactive:·","inactive:rm -rf build""""
+        val rows = { bullet: String, tail: String ->
+            """[["$bullet",$label,$tail,"inactive:│",$command],["inactive:└",$label,$tail,$command]]"""
+        }
         assertEquals("做完", rows("success:⏺", """"success:✓""""), segments("{}"))
         assertEquals("在跑", rows("dim:⏺", """"dim:…""""), segments("{ isRunning: true, output: undefined }"))
         assertEquals("失败", rows("error:⏺", """"error:✗","error:exit 1""""), segments("""{ isErrored: true, output: "Error: Exit code 1" }"""))
@@ -262,37 +266,66 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 有说明时说明不截，命令跟在后面剩多少地方放多少：说明一段不收缩、命令一段收缩，整行仍是终端宽度的八成。
-     * 说明自己就放不下（按显示宽度算，一个汉字两格）时不带命令，这时说明才可截；没有说明时只有一段。
+     * 有说明时画两行：说明一行（行尾留状态），下一行缩进、小圆点开头写命令，放不下的部分截掉；两行都不超过终端宽度的八成。
+     * 说明很长时（35 个汉字）照样只在第一行截，命令仍单独一行。没有说明时只有命令那一行。
      * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定。
      */
     @Test
-    fun `说明不截命令剩多少放多少，说明放不下时不带命令，汉字按两格算，整行不超过八成，没有说明时只有一段`() {
+    fun `有说明时说明一行、命令缩进到下一行，两行都不超过八成；说明很长也不挤掉命令；没有说明时只有命令一行`() {
         val layout = { input: String ->
             run(
                 """
                 const m = await loadMod();
                 await m.start();
                 const tree = await m.render("ToolUse", { ...bash("A"), input: $input }, { viewport: { columns: 91, rows: 40 } });
-                // 整行宽度，加上圆点和行尾之间的那几段：[收缩权重, 文字]
-                report([tree.props.width, tree.children.slice(1).filter((box) => box && box.children[0].props.wrap === "truncate-end")
-                  .map((box) => [box.props.flexShrink, box.children[0].children.join("")])]);
+                const text = (node) => (typeof node === "string" ? node : (node?.children ?? []).map(text).join(""));
+                // 每一行：[宽度, 各段 [收缩权重, 文字]]
+                const row = (box) => [box.props.width, box.children.filter(Boolean).map((part) => [part.props.flexShrink, text(part)])];
+                report(tree.props.flexDirection === "column" ? tree.children.map(row) : [row(tree)]);
                 """,
             )
         }
         val long = "y".repeat(100)
+        val done = """[0,"  ✓"]"""
         assertEquals(
-            "说明短、命令长：说明不截，命令收缩",
-            """[72,[[0,"Clean build output"],[1," · $long"]]]""",
+            "说明短、命令长",
+            """[[72,[[0,"⏺ "],[1,"Clean build output"],$done]],[72,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
             layout("""{ command: "$long", description: "Clean build output" }"""),
         )
-        // 60 个字母放得下（2 + 60 + 行尾 < 72），命令仍跟在后面，剩几格放几格
-        val sixty = "d".repeat(60)
-        assertEquals("说明长但放得下", """[72,[[0,"$sixty"],[1," · $long"]]]""", layout("""{ command: "$long", description: "$sixty" }"""))
-        // 35 个汉字占 70 格，放不下：不带命令，整行仍是 72 格
         val han = "清".repeat(35)
-        assertEquals("说明放不下", """[72,[[1,"$han"]]]""", layout("""{ command: "$long", description: "$han" }"""))
-        assertEquals("没有说明", """[72,[[1,"rm -rf build"]]]""", layout("""{ command: "rm -rf build" }"""))
+        assertEquals(
+            "说明很长",
+            """[[72,[[0,"⏺ "],[1,"$han"],$done]],[72,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
+            layout("""{ command: "$long", description: "$han" }"""),
+        )
+        assertEquals("没有说明", """[[72,[[0,"⏺ "],[1,"rm -rf build"],$done]]]""", layout("""{ command: "rm -rf build" }"""))
+    }
+
+    /**
+     * 连成一串时命令那行接着画连线：第一行和中间行后面还有调用，命令行开头画 │；最后一行和单独一次调用后面没有，只缩进。
+     * 新的调用接上来时，原来最后一行的命令行补上 │。
+     */
+    @Test
+    fun `命令那行的连线：第一行和中间行画 │ 接下去，最后一行和单独一次只缩进，接上新调用后补上 │`() {
+        val out = run(
+            """
+            const m = await loadMod();
+            m.world.transcript = [said("solo"), ran("S"), said("go"), ran("first", "A", "B")];
+            await m.start();
+            const text = (node) => (typeof node === "string" ? node : (node?.children ?? []).map(text).join(""));
+            const gutter = async (id) => {
+              const tree = await m.render("ToolUse", { ...bash(id), input: { command: "ls", description: "List" } });
+              return text(tree.children[1].children[0]);
+            };
+            const before = [await gutter("S"), await gutter("first"), await gutter("A"), await gutter("B")];
+            m.world.transcript = [said("solo"), ran("S"), said("go"), ran("first", "A", "B", "C")];
+            await m.call("C");
+            await settle();
+            report([before, await gutter("B"), await gutter("C")]);
+            """,
+        )
+        // 单独一次、第一行、中间行、最后一行；接上 C 之后原来的最后一行 B 补上 │，C 成了最后一行
+        assertEquals("""[["  ","│ ","│ ","  "],"│ ","  "]""", out)
     }
 
     /**

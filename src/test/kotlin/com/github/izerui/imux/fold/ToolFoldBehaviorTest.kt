@@ -91,17 +91,6 @@ class ToolFoldBehaviorTest {
         assertEquals("cd 不在开头", both("ls && cd /work/app && ls"), shown("/work/app", "ls && cd /work/app && ls"))
     }
 
-    /** 判断说明放不放得下按终端里的格数算：字母一格，汉字、全角符号、表情两格，组合附加符和零宽记号不占格。 */
-    @Test
-    fun `显示宽度字母一格，汉字全角表情各两格，零宽记号不占格`() {
-        val width = { text: String -> run("""report(displayWidth("$text"))""") }
-        assertEquals("字母", "4", width("ls -"))
-        assertEquals("汉字", "4", width("清理"))
-        assertEquals("全角符号", "2", width("，"))
-        assertEquals("表情", "2", width("\uD83D\uDE80"))
-        assertEquals("零宽记号", "1", width("e\u0301\u200d"))
-    }
-
     /**
      * 表情在程序里占两个单元：按单元数截会切在它中间，剩下半个字画成乱码。按字数、按字切：
      * 只写命令时、说明加命令时、MCP 参数里，三处各一组；连成一个图形的表情切在中间时，不留连到空处的连接符。
@@ -367,7 +356,7 @@ class ToolFoldBehaviorTest {
         val module = tmp.newFile("fold.mjs").apply { writeText(File(FOLD).readText()) }
         val harness = tmp.newFile("run.mjs").apply {
             writeText(
-                "import { createRunLayout, displayWidth, isFoldable, labelOf, phaseOf, summarize, formatDuration, parseTexts } from ${jsString(module.toURI().toString())};\n" +
+                "import { createRunLayout, isFoldable, labelOf, phaseOf, summarize, formatDuration, parseTexts } from ${jsString(module.toURI().toString())};\n" +
                     "const report = (value) => console.log(JSON.stringify(value));\n" + body + "\n",
             )
         }

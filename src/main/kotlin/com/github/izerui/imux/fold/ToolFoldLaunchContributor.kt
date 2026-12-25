@@ -14,7 +14,7 @@ import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
 /**
- * 参照 Freehand 折叠工具调用：每次调用从开始到做完只占一行，连着的几次用树形连线串起来，输出不显示，ctrl+o 看全部。
+ * 参照 Freehand 折叠工具调用：每次调用从开始到做完只占一行（有用途说明的终端命令多一行缩进的命令），连着的几次用树形连线串起来，输出不显示，ctrl+o 看全部。
  * 各家怎么做看 [AgentType.toolFolding]：Claude Code 启动时用 `--plugin-dir` 带上打包的 mod（`src/main/claude-mods/imux-tool-fold`），
  * 文案按 imux 界面语言放进 [TEXTS_ENV]，并要求模型按界面语言写终端命令的用途说明（[GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE]）；
  * CLI 自己会折叠的、没法折叠的什么都不加。

@@ -1,6 +1,7 @@
 // imux 工具折叠 mod：imux 设置里开着「折叠 Claude Code 的工具调用」时，用 `--plugin-dir` 加载进它启动的 Claude Code 会话。
 //
 // 参照 Freehand，工具调用从开始到做完始终只占一行：做了什么，行尾在跑时「…」，做完换成 ✓ / ✗ 加用时（写文件、改文件写改了几行）。
+// 终端命令写了用途说明时占两行：第一行说明，第二行缩进写命令；没写说明时命令占那一行。
 // 同一轮里连着的几次调用（中间没有 Claude 说话）仍各占一行，用树形连线串起来（第一行圆点，后面 ├ / 最后一行 └）；Claude 一说话就另起一串。
 // 连线按会话记录算，会话重新打开后也一样。
 // 输出、出错原因都不显示，按 ctrl+o（Claude Code 的完整记录）或用 `--verbose` 时一律交回 Claude Code 原样画，什么都看得到。
@@ -20,7 +21,7 @@
 // 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX：测试把它原样拷成 .mjs，
 // 在 Node 里用假的 `$` 把每个钩子跑一遍（ToolFoldHooksTest）。Claude Code 要求钩子和用到 `$` 的函数都写在这个入口文件的顶层，
 // 所以状态也放在文件顶层；测试每次加载一份新拷贝，互不影响。
-import { createRunLayout, DETAIL_SEPARATOR, displayWidth, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
+import { createRunLayout, engineSupported, isFoldable, parseTexts, phaseOf, summarize } from "./fold.js";
 
 /** 这个 Claude Code 能不能折叠：第一次问时查版本，之后用记下的结果。查不到（接口没有、出错）按不能，照原样画。 */
 let engine = null;
@@ -149,7 +150,10 @@ async function sync($) {
   return state.syncing;
 }
 
-/** 这次调用那一行开头画什么；记录里还没有它就读一次最近的记录。还是没有（子任务里的调用）按单独一串画（圆点开头）。 */
+/**
+ * 这次调用开头画什么：`lead` 为空画圆点，否则是那段连线；`more` 为这一串里它后面还有调用（它下面的命令行画 │ 接下去）。
+ * 记录里还没有它就读一次最近的记录。还是没有（子任务里的调用）按单独一串画（圆点开头，后面没有）。
+ */
 async function leadOf($, id) {
   const state = await current($);
   let lead = state.layout.lead(id);
@@ -159,12 +163,19 @@ async function leadOf($, id) {
     await sync($);
     lead = state.layout.lead(id);
   }
-  return lead === "middle" ? MIDDLE : lead === "last" ? LAST : "";
+  return { lead: lead === "middle" ? MIDDLE : lead === "last" ? LAST : "", more: state.layout.continues(id) };
 }
 
 const BULLET = "⏺ ";
 const MIDDLE = "├ ";
 const LAST = "└ ";
+/**
+ * 命令那一行开头：这一串后面还有调用时用 │ 把连线接下去，否则空着；再缩进两格（[INDENT]）画一个小圆点（[COMMAND_MARK]），
+ * 比上一行的说明往里一截，命令跟在圆点后面，一眼看出这一行是命令、属于上面那次调用。
+ */
+const THROUGH = "│ ";
+const INDENT = "  ";
+const COMMAND_MARK = "· ";
 const COLORS = { ok: "success", failed: "error", interrupted: "warning", background: "suggestion" };
 /**
  * 整行文字的颜色：主题里次要文字的灰（`inactive`，和 Claude Code 自己「Crunched for 7s」那行同一级），比 Claude 的回复弱一档，
@@ -176,37 +187,23 @@ const ROW_COLOR = "inactive";
 /**
  * 一行最多占终端宽度的几成：放不下时这一行提前截断，右边空出一截，不把文字一直挤到终端的最右边。
  * 按比例而不是固定留几格：窄的终端留得少，宽的留得多。这一行写多长只由它定，文字本身不再按字数截。
- * 终端命令的用途说明优先：先让命令那段截短，说明本身放不下时才截它（见 [layoutOf]）。
+ * 说明一行、命令一行时两行各按它截。
  */
 const ROW_SHARE = 0.8;
 
 /**
- * 终端多宽（`e.viewport.columns`，终端变宽变窄时 Claude Code 会重画）；不知道时为 undefined，不限宽，交给终端自己截。
- * 一行的宽度不给 Box 写 `width: "80%"`：Claude Code 的排版按装这一行的那个框算百分比，那个框又按内容定宽，
- * 结果一行只剩半截（真机：90 格的终端里一行只画到 47 格）。所以按格数算好再写死（见 [layoutOf]）。
+ * 一行几格：终端宽度（`e.viewport.columns`，终端变宽变窄时 Claude Code 会重画）的 [ROW_SHARE]；不知道终端多宽时为 undefined，
+ * 不限宽，交给终端自己截。
+ * 不给 Box 写 `width: "80%"`：Claude Code 的排版按装这一行的那个框算百分比，那个框又按内容定宽，
+ * 结果一行只剩半截（真机：90 格的终端里一行只画到 47 格）。所以按格数算好再写死。
  */
-function terminalColumns(e) {
+function rowWidth(e) {
   const columns = e.viewport?.columns;
-  return typeof columns === "number" && columns > 0 ? columns : undefined;
-}
-/**
- * 这一行怎么排：`width` 整行几格（undefined 不限），`showDetail` 带不带命令那段，`labelShrink` 说明那段能不能被截（1 能、0 不能）。
- * - 有用途说明（[line.detail] 不空）时说明不截，命令跟在后面，剩下多少地方放多少，放不下的部分截掉。
- *   整行总长仍不超过 [ROW_SHARE]：说明加行尾自己就放不下时不带命令（已经没地方了），这时才截说明（极少见，一行只有这么宽）。
- * - 没有说明（文件、MCP、没写说明的命令）时只有一段，超过 [ROW_SHARE] 截掉。
- * 宽度按显示宽度估算（一个汉字两格，见 `displayWidth`），估得不准时也是命令那段先被截，说明不截。
- */
-function layoutOf(line, lead, columns) {
-  if (columns === undefined) return { width: undefined, showDetail: Boolean(line.detail), labelShrink: line.detail ? 0 : 1 };
-  const share = Math.floor(columns * ROW_SHARE);
-  if (!line.detail) return { width: share, showDetail: false, labelShrink: 1 };
-  const tail = line.mark || line.status ? displayWidth("  " + (line.mark || "") + (line.mark && line.status ? " " : "") + (line.status || "")) : 0;
-  if (displayWidth(lead || BULLET) + displayWidth(line.label) + tail < share) return { width: share, showDetail: true, labelShrink: 0 };
-  return { width: share, showDetail: false, labelShrink: 1 };
+  return typeof columns === "number" && columns > 0 ? Math.floor(columns * ROW_SHARE) : undefined;
 }
 
 /**
- * 连线（├ / └）和它后面的空格分开画：连线上色，空格不上色，让连线和后面的文字在终端里断成两段颜色。
+ * 连线（├ / └ / │）和它后面的空格分开画：连线上色，空格不上色，让连线和后面的文字在终端里断成两段颜色。
  * JetBrains 终端开着「最低对比度」时会把太暗的字调亮，但一段同色文字里只要有制表符（├ └ 这类，U+2500–U+259F）就整段不调
  * （终端插件 262 的 `TerminalUiUtils.shouldIgnoreContrastAdjustment`）。连线和文字同色连成一段时，刚画出的那行整行不调、显得很暗；
  * 下一次调用接上来，Claude Code 只把那一格从 └ 改写成 ├，这一段被切开，后面的文字又被调亮，于是同一串里最后一行总比别的暗。
@@ -217,16 +214,17 @@ function connector(Text, lead) {
 }
 
 /**
- * 那一行：开头的圆点或连线、做了什么（终端命令有说明时分成说明和命令两段）、行尾的状态。多宽、带不带命令见 [layoutOf]：
- * 说明不截，命令剩多少地方放多少；行尾的状态总留着。
- * 文字（连线、做了什么、跟在后面的命令、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
+ * 一次调用画成的样子：
+ * - 第一行：开头的圆点或连线、做了什么、行尾的状态。做了什么放不下时截掉，行尾的状态总留着；
+ * - 终端命令写了用途说明时（[line.detail] 不空）第一行写说明，下面再画一行，缩进后小圆点开头写命令，放不下的部分截掉；
+ *   命令那行开头在这一串后面还有调用时画 │ 把连线接下去（[more]），否则空着。没写说明时命令就在第一行，没有第二行。
+ * 每行最多 [width] 格（见 [rowWidth]）。
+ * 文字（连线、做了什么、命令、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
  * 圆点和行尾记号（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），以及失败的退出码红色。
  * [lead] 为空时画圆点（一串的第一行），否则画这段连线。
  */
-function oneLine(Box, Text, line, lead, columns) {
+function callRows(Box, Text, line, { lead, more }, width) {
   const pending = line.state === "pending";
-  const layout = layoutOf(line, lead, columns);
-  const detail = layout.showDetail ? DETAIL_SEPARATOR + line.detail : "";
   const bullet = lead ? connector(Text, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
   const tail =
     line.mark || line.status
@@ -238,20 +236,30 @@ function oneLine(Box, Text, line, lead, columns) {
           line.status ? h(Text, { color: line.state === "failed" ? "error" : ROW_COLOR }, line.status) : "",
         )
       : null;
-  return h(
+  const marginTop = lead ? 0 : 1;
+  const head = h(
     Box,
-    { flexDirection: "row", width: layout.width, marginTop: lead ? 0 : 1 },
+    { flexDirection: "row", width, marginTop: line.detail ? 0 : marginTop },
     h(Box, { flexShrink: 0 }, bullet),
-    h(Box, { flexShrink: layout.labelShrink }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.label)),
-    detail ? h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, detail)) : null,
+    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.label)),
     tail ? h(Box, { flexShrink: 0 }, tail) : null,
   );
+  if (!line.detail) return head;
+  const command = h(
+    Box,
+    { flexDirection: "row", width },
+    h(Box, { flexShrink: 0 }, more ? connector(Text, THROUGH) : h(Text, {}, INDENT)),
+    h(Box, { flexShrink: 0 }, h(Text, {}, INDENT)),
+    h(Box, { flexShrink: 0 }, h(Text, { color: ROW_COLOR }, COMMAND_MARK)),
+    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.detail)),
+  );
+  return h(Box, { flexDirection: "column", marginTop }, head, command);
 }
 
-/** 一次调用一行，开头按在这一串里的位置画圆点、├ 或 └。 */
+/** 一次调用：开头按在这一串里的位置画圆点、├ 或 └；有说明的终端命令多一行命令。 */
 async function draw($, e, id, line) {
   const { Box, Text } = $.ui.resolve(e);
-  return oneLine(Box, Text, line, await leadOf($, id), terminalColumns(e));
+  return callRows(Box, Text, line, await leadOf($, id), rowWidth(e));
 }
 
 /**

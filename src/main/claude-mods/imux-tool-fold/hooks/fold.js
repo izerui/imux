@@ -1,9 +1,10 @@
 // imux 工具折叠 mod 的纯函数：不碰 `$`，在 Node 里也能直接测试（ToolFoldBehaviorTest）。
-// 一次工具调用从开始到做完都只占一行：做了什么、成功与否、用了多久；输出、出错原因按 ctrl+o 看。
+// 一次工具调用从开始到做完都只占一行：做了什么、成功与否、用了多久；终端命令写了用途说明时多一行，缩进写命令。
+// 输出、出错原因按 ctrl+o 看。
 
 /**
  * 「做了什么」最多交给终端多少个字：不是显示的长度。显示多长由终端宽度定（一行最多占终端宽度的几成，见 register.ts 的
- * `layoutOf`），放不下时终端按实际显示宽度截（一个汉字两格）。这里只是不把几万字的 heredoc 整段塞进每一次重画，
+ * `rowWidth`），放不下时终端按实际显示宽度截（一个汉字两格）。这里只是不把几万字的 heredoc 整段塞进每一次重画，
  * 远超任何终端的宽度，平常碰不到。
  */
 const MAX_TEXT_CHARS = 500;
@@ -129,36 +130,6 @@ function lineCount(text) {
   return text.replace(/\r?\n$/, "").split(/\r?\n/).length;
 }
 
-/** 终端里占两格的字：汉字、假名、谚文、全角符号、表情等（东亚宽字符的常用区段）。 */
-const WIDE_RANGES = [
-  [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3],
-  [0x25fd, 0x25fe], [0x2614, 0x2615], [0x2648, 0x2653], [0x267f, 0x267f], [0x2693, 0x2693], [0x26a1, 0x26a1],
-  [0x26aa, 0x26ab], [0x26bd, 0x26be], [0x26c4, 0x26c5], [0x26ce, 0x26ce], [0x26d4, 0x26d4], [0x26ea, 0x26ea],
-  [0x26f2, 0x26f3], [0x26f5, 0x26f5], [0x26fa, 0x26fa], [0x26fd, 0x26fd], [0x2705, 0x2705], [0x270a, 0x270b],
-  [0x2728, 0x2728], [0x274c, 0x274c], [0x274e, 0x274e], [0x2753, 0x2755], [0x2757, 0x2757], [0x2795, 0x2797],
-  [0x27b0, 0x27b0], [0x27bf, 0x27bf], [0x2b1b, 0x2b1c], [0x2b50, 0x2b50], [0x2b55, 0x2b55],
-  [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf], [0xa960, 0xa97f],
-  [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe10, 0xfe19], [0xfe30, 0xfe6f], [0xff00, 0xff60], [0xffe0, 0xffe6],
-  [0x16fe0, 0x16fe4], [0x17000, 0x18cff], [0x1b000, 0x1b2ff], [0x1f004, 0x1f004], [0x1f0cf, 0x1f0cf],
-  [0x1f18e, 0x1f18e], [0x1f191, 0x1f19a], [0x1f200, 0x1f251], [0x1f300, 0x1f64f], [0x1f680, 0x1f6ff],
-  [0x1f7e0, 0x1f7eb], [0x1f90c, 0x1f9ff], [0x1fa70, 0x1faff], [0x20000, 0x3fffd],
-];
-
-/**
- * 在终端里占几格：宽字符（见 [WIDE_RANGES]）两格，零宽的记号（组合附加符、零宽连接符、变体选择符）不占格，其余一格。
- * 只是估算，和终端的算法可能有出入：连成一个图形的组合表情（👨‍👩‍👧）按各个表情分别算，算得偏宽。偏宽只会让命令少显示几个字，
- * 不会让说明被截（见 register.ts 的 `oneLine`）。
- */
-export function displayWidth(text) {
-  let width = 0;
-  for (const ch of text) {
-    const code = ch.codePointAt(0);
-    if (code < 0x20 || /^[\p{Mn}\p{Me}\u200b-\u200f\ufe00-\ufe0f]$/u.test(ch)) continue;
-    width += WIDE_RANGES.some(([from, to]) => code >= from && code <= to) ? 2 : 1;
-  }
-  return width;
-}
-
 /**
  * 超过 [max] 个字时截到 max − 1 个字再加「…」，按字切，不切半个字。
  * 末尾若剩下把前后几个字连成一个图形的记号（零宽连接符、变体选择符），一并去掉：👨‍👩‍👧 切在中间时留下 👨，不留一个连到空处的记号。
@@ -186,7 +157,7 @@ export const LINE_BREAK = " ⏎ ";
  * 这一行写的「做了什么」。
  * - 写文件、改文件：工具名加路径（工程目录里的写相对路径）；
  * - 终端命令：写 Claude 给这条命令写的用途说明（`description`，如「Run full test suite」），一眼看懂；命令另由 [detailOf]
- *   跟在后面，实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]）。终端放不下时截掉多少由画的一侧定。
+ *   缩进写在下一行，实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]），只有这一行。终端放不下时截掉多少由画的一侧定。
  *   Claude 先写命令、再写说明，说明写出来之前的那一瞬先显示命令；
  * - MCP 工具：`服务 · 工具` 加前两个参数（`mcp__idea__search_symbol` → `idea · search_symbol q="Foo"`）。
  */
@@ -210,9 +181,6 @@ export function labelOf(tool, input, cwd) {
     .join(" ");
   return clip(shown ? `${name} ${shown}` : name, MAX_TEXT_CHARS);
 }
-
-/** 命令和说明之间的记号。 */
-export const DETAIL_SEPARATOR = " · ";
 
 /** Claude 给终端命令写的用途说明，空白归成一个空格；没写为空串。 */
 function purposeOf(args) {
@@ -255,8 +223,8 @@ function commandText(args, cwd) {
 }
 
 /**
- * 跟在「做了什么」后面的补充：终端命令有用途说明时，是命令（排成一行，见 [commandText]）。其余情况没有补充，为空串。
- * 说明不截；说明后面剩多少地方放多少命令，放不下的部分截掉（见 register.ts 的 `layoutOf`）。
+ * 「做了什么」下面那一行：终端命令有用途说明时，是命令（排成一行，见 [commandText]）。其余情况没有，为空串。
+ * 命令单独占一行，放不下的部分截掉（见 register.ts 的 `callRows`）。
  */
 export function detailOf(tool, input, cwd = "") {
   if (!SHELL_TOOLS.has(tool)) return "";
@@ -333,7 +301,7 @@ function backgroundOf(output) {
 /**
  * 一次调用画成的那一行：
  * - `state`：`pending` / `ok` / `failed` / `interrupted` / `background`；
- * - `label`：做了什么；`detail`：跟在后面的补充（终端命令有说明时是命令，见 [detailOf]），没有时不带这一项；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
+ * - `label`：做了什么；`detail`：下面那一行（终端命令有说明时是命令，见 [detailOf]），没有时不带这一项；`mark`：行尾的记号，成功 ✓、失败 ✗、没做完 …、转到后台 ↗（被中断为空）；
  *   `status`：记号后面的字（用时、改了几行、退出码、已中断、转到后台）；
  *   失败有退出码时只写退出码（✗ 已经说了失败），没有退出码（MCP 工具出错）时写「失败」。
  */
@@ -443,6 +411,14 @@ export function createRunLayout() {
     lead(id) {
       const run = runs.get(id);
       return run ? leadIn(run, id) : undefined;
+    },
+    /**
+     * 这一串里它后面还有没有调用：有时它下面的命令行要画 │ 把连线接下去。新的调用接上来时 [apply] 总会因为它是新的而返回 true、
+     * 请 Claude Code 重画，前一次调用的命令行跟着补上 │，不用另外比对。
+     */
+    continues(id) {
+      const run = runs.get(id);
+      return run ? run.indexOf(id) < run.length - 1 : false;
     },
   };
 }
