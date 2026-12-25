@@ -105,13 +105,18 @@ internal fun transcriptMessage(
     firstTextSegmentOnly: Boolean = false,
     /** 保留换行（只压行内空白）；默认压成一行，供悬停卡片、标题等单行展示。 */
     keepLineBreaks: Boolean = false,
+    /**
+     * 用户只发了图片、没有可读文字时用这段话顶替正文，而不是把这条消息丢掉。
+     * 按轮读对话时要用：丢掉了，这一轮的回答会被接到上一个问题下面。默认 null：照旧丢掉（标题、导航只要文字）。
+     */
+    imageOnlyPlaceholder: String? = null,
 ): SessionTranscriptMessage? {
     if (line.length > MAX_JSON_LINE_CHARS) return null
     val root = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
     val format = ConversationRecordFormat.forAgent(agentType)
     val message = format.messageOf(root) ?: return null
     val role = message.string("role")?.takeIf { it == "user" || it == "assistant" } ?: return null
-    val text =
+    val extracted =
         (
             if (firstTextSegmentOnly && role == "assistant") {
                 firstSegmentContentText(message.get("content"))
@@ -122,8 +127,15 @@ internal fun transcriptMessage(
             } else {
                 contentText(message.get("content"))
             }
-        )?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    if (role == "user" && text.startsWith("<") && text.endsWith(">")) return null
+        )?.trim()?.takeIf(String::isNotEmpty)
+    val tagOnly = extracted != null && extracted.startsWith("<") && extracted.endsWith(">")
+    val text =
+        if (role == "user" && (extracted == null || tagOnly) && imageOnlyPlaceholder != null && hasImageBlock(message.get("content"))) {
+            imageOnlyPlaceholder
+        } else {
+            extracted ?: return null
+        }
+    if (role == "user" && tagOnly && text != imageOnlyPlaceholder) return null
     // CLI 注入的 user 消息（如 Codex 开头的 AGENTS.md）不是用户说的话
     if (role == "user" && format.isInjectedUserText(text)) return null
     val source = if (firstTextSegmentOnly) stripMarkdownForMatching(text) else text
@@ -145,6 +157,12 @@ internal fun transcriptMessage(
 }
 
 private fun contentText(element: JsonElement?): String? = contentText(element) { true }
+
+/** 内容块里有没有图片：Claude、Pi 记作 `image`，Codex 记作 `input_image`。 */
+private fun hasImageBlock(element: JsonElement?): Boolean =
+    element != null && element.isJsonArray && element.asJsonArray.any {
+        it.isJsonObject && it.asJsonObject.string("type").let { type -> type == "image" || type == "input_image" }
+    }
 
 private fun contentTextWithTools(element: JsonElement?): String? =
     contentTextWithTools(element) { true }

@@ -6,11 +6,10 @@ import com.github.izerui.imux.session.isUserInput
 import com.github.izerui.imux.session.transcriptMessage
 import java.io.RandomAccessFile
 import java.nio.file.Path
-import java.time.Duration
 
 /**
  * 同一工程里会话之间的「看见」与「传话」：查看其他会话、读对方最近的对话、把一段话送进对方会话。
- * 这里只放与 IDE 无关的规则（按轮取对话、传话的开头说明、发送频率），取数和送达见 [SessionLinkTools]。
+ * 这里只放与 IDE 无关的规则（按轮取对话、传话的开头说明），取数和送达见 [SessionLinkTools]。
  */
 
 /** 一轮对话：用户说的话与这一轮的最终回复。[user] 为 null 是没有用户输入就开始的回复（记录从中间读起、CLI 自己开的一轮）；[ongoing] 为这一轮还没结束。 */
@@ -28,9 +27,15 @@ internal sealed interface LinkLine {
  * 标题、消息导航也用它），不借手机桥接的解码器：桥接是旁路扩展，别的功能不能反过来依赖它。
  * 工具调用行（Claude、Pi 同一条记录里工具前面可能带一段说明）整行算工具调用，那段说明是过程，不算回复。
  */
+/**
+ * 用户这一轮只发了图片：内容读不到可以省略，但这一轮本身不能丢，否则它的回答会被接到上一个问题下面。
+ * 给模型读的，用英文，与工具里其他字段一致。
+ */
+internal const val IMAGE_ONLY_INPUT = "[image only; its content is not included]"
+
 internal fun linkLine(line: String, agent: AgentType): LinkLine? {
     if (ConversationRecordFormat.forAgent(agent).isToolCallLine(line)) return LinkLine.Tool
-    val message = transcriptMessage(line, agent, Int.MAX_VALUE, keepLineBreaks = true) ?: return null
+    val message = transcriptMessage(line, agent, Int.MAX_VALUE, keepLineBreaks = true, imageOnlyPlaceholder = IMAGE_ONLY_INPUT) ?: return null
     return when {
         // 记录标明的过程说明（Codex 的 commentary）不是回复，与手机桥接只转最终回复同一口径
         message.role == "assistant" && message.progressNote -> null
@@ -109,28 +114,6 @@ internal fun linkedMessage(fromSession: String, fromAgent: AgentType, fromTitle:
         text.trim(),
         message("sessionlink.message.footer", listOf(fromSession)),
     ).joinToString("\n\n")
-
-/**
- * 同一对会话之间的发送频率上限：两个会话互相回话、可能停不下来，到上限就拒发并说明，免得空转烧 token。
- * 只按发送时刻计，不区分内容；IDE 重启后从零开始。
- */
-internal class LinkRateLimit(
-    private val max: Int = 10,
-    private val window: Duration = Duration.ofMinutes(10),
-    private val clock: () -> Long = System::currentTimeMillis,
-) {
-    private val sent = mutableMapOf<Pair<String, String>, ArrayDeque<Long>>()
-
-    @Synchronized
-    fun tryAcquire(from: String, to: String): Boolean {
-        val now = clock()
-        val times = sent.getOrPut(from to to) { ArrayDeque() }
-        while (times.isNotEmpty() && now - times.first() >= window.toMillis()) times.removeFirst()
-        if (times.size >= max) return false
-        times.addLast(now)
-        return true
-    }
-}
 
 /**
  * 有审查菜单的 CLI（Codex 的 `/review`）菜单此刻开着：屏幕最后一行是菜单的按键提示。开着时送过去的字会落进菜单、可能选中某一项，

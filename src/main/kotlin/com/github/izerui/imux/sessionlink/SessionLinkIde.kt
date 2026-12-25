@@ -16,13 +16,6 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** 同一对会话之间的发送频率在整个工程里共用一份：每个标签各建一份工具，各记各的就拦不住来回空转。 */
-private val projectRateLimits = java.util.WeakHashMap<Project, LinkRateLimit>()
-
-private fun rateLimitOf(project: Project): LinkRateLimit = synchronized(projectRateLimits) {
-    projectRateLimits.getOrPut(project) { LinkRateLimit() }
-}
-
 /**
  * IDE 里的接法：标签、状态、进度在 EDT 上从 [TerminalHost]、[TurnProgressStore] 取快照；
  * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；送文字与手机桥接同一种写法（[submitPromptText]）。
@@ -82,7 +75,6 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
             }
         },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
-        rateLimit = rateLimitOf(project),
     )
 }
 

@@ -12,7 +12,7 @@
 
 | 工具 | 作用 |
 |---|---|
-| `list_project_sessions` | 列出本工程其他会话：哪家、会话编号、标题、状态、最近进度、改过的文件、与自己改过的文件重叠的部分、记录文件位置 |
+| `list_project_sessions` | 列出本工程其他会话：哪家、会话编号、标题、状态、最近进度、改过的文件、记录文件位置 |
 | `read_session_messages` | 读某个会话最近几轮的用户输入与每轮最终回复（`limit` 默认 10，最多 50） |
 | `send_to_session` | 把一段话送进另一个会话，由它的 CLI 当作一条新消息处理 |
 
@@ -26,13 +26,13 @@ Codex 0.179 有 hook，实测能经 `-c hooks.UserPromptSubmit=…` 挂上，但
 
 - 状态：`starting`（CLI 还在启动、没有会话编号）、`working`、`waiting_for_user`、`idle`、`exited`（标签开着但 CLI 已退出）。
 - 会话编号：取标签的真实会话 id；还没有的不给，绝不把 imux 内部临时编号 `pending-…` 当编号。
-- 数据：标签与标题来自 `TerminalHost.openTerminalFiles`，状态与进度来自 `TurnProgressStore`，记录文件来自会话列表 `SessionMonitor.model`，改过的文件复用会话报告的 `transcriptFacts`（Claude、Codex、Pi 认编辑工具；Freehand 只用命令行改文件，读不出，返回空）。每次调用整读一遍记录：只在被问时才读，不做缓存。
+- 数据：标签与标题来自 `TerminalHost.openTerminalFiles`，状态与进度来自 `TurnProgressStore`，记录文件来自会话列表 `SessionMonitor.model`，改过的文件复用会话报告的 `transcriptFacts`（Claude、Codex、Pi 认编辑工具；Freehand 只用命令行改文件，读不出，返回空）。每次调用整读一遍记录：只在被问时才读，不做缓存。不替模型算「和你改的文件重叠」：插件按字面比路径，`./src/a.kt` 与 `src/a.kt` 会被当成两个文件而漏报；两份清单都在模型手里，由它自己比（曾做过 `overlaps_with_you`，已去掉）。
 - 不含调用者自己；自己的会话编号放在 `you` 里，供对方回话。
 
 ## 四、读对方对话
 
 - 插件代读，AI 不用自己去碰工程目录外的记录文件（那多半要授权）。
-- 只读用户输入与每轮最终回复，口径与手机桥接一致：最终回复是最后一次工具调用之后的助手正文，过程说明不算；记录明确标为过程说明的助手消息（Codex 的 `phase: commentary`，由 `ConversationRecordFormat.isProgressNote` 认）不论在哪都不算回复，中断时只有过程说明就没有回复。读法用会话层的 `ConversationRecordFormat` / `transcriptMessage`（四家各一份，标题、消息导航也在用），不借桥接的解码器——桥接是旁路扩展，别的功能不能依赖它（`BridgeIsolationSourceTest`）。记录里看不出一轮是否结束，最后一轮的 `ongoing` 按对方此刻是否在干活给；正文保留分段与列表，只压行内空白和多余空行（`transcriptMessage` 的 `keepLineBreaks`）；Pi 的分支记录按行顺序读，不区分 `/tree` 的分支。
+- 只读用户输入与每轮最终回复，口径与手机桥接一致：最终回复是最后一次工具调用之后的助手正文，过程说明不算；记录明确标为过程说明的助手消息（Codex 的 `phase: commentary`，由 `ConversationRecordFormat.isProgressNote` 认）不论在哪都不算回复，中断时只有过程说明就没有回复。内容可以省略，对话归属不能乱：用户这一轮只发了图片、没有文字时照样单独算一轮，提问处写 `[image only; its content is not included]`（`transcriptMessage` 的 `imageOnlyPlaceholder`；Claude、Pi 的 `image` 块与 Codex 的 `input_image` 块），不丢掉这一轮，免得回答接到上一个问题下面。读法用会话层的 `ConversationRecordFormat` / `transcriptMessage`（四家各一份，标题、消息导航也在用），不借桥接的解码器——桥接是旁路扩展，别的功能不能依赖它（`BridgeIsolationSourceTest`）。记录里看不出一轮是否结束，最后一轮的 `ongoing` 按对方此刻是否在干活给；正文保留分段与列表，只压行内空白和多余空行（`transcriptMessage` 的 `keepLineBreaks`）；Pi 的分支记录按行顺序读，不区分 `/tree` 的分支。
 - 只读记录末尾 8MB，读不全时标 `partial`；单条超过 4000 字只给开头。
 - 结果带 `transcript_path`：真要细节，AI 自己去读整个 JSONL，那时 CLI 要授权就由用户授权。
 - 会话编号按本工程会话列表找，开着的、关了的都能读。
@@ -43,8 +43,8 @@ Codex 0.179 有 hook，实测能经 `-c hooks.UserPromptSubmit=…` 挂上，但
 - 送进去的话：开头「[imux] Codex 会话「标题」发来：」，结尾只附「（回复用 send_to_session，会话 xxx）」。会话 ID 只出现一次，放在结尾，回话要用它。不写「只当商量」：本意是让会话之间分工干活，那样写收到的一方就不会动手；也不写「删除、提交、推送须用户同意」：开头已说明来源，各家 CLI 自己的规矩和权限确认照常生效，加了反而卡住用户经另一个会话转达的正当要求。代价：两边都开完全放开的模式时，中间没有确认环节。文案按插件语言，十种语言齐全。
 - 不送的情形（如实回报原因，不重试、不排队、不等启动）：对方不在线（`offline`，含还在启动、已退出）、没开着（`not_open`）、发给自己（`self`）、自己还没有会话编号（`sender_unknown`，对方没法回话）、空话、超过 8000 字。
 - 输入框还收不了（CLI 刚起来）时隔 0.6 秒再试，共 5 次，仍不行回 `not_ready`。
-- 同一对会话（按方向）10 分钟最多 10 条，整个工程共用一份计数，超了回 `rate_limited`。
-- 对方正等用户确认或回答（`TurnProgressStore` 的等待状态：Claude 的权限确认、Codex 屏幕上的审批与提问等）时不送，回 `target_waiting_for_user`，不占发送次数：送过去会被当成对确认框的回答。等确认与菜单都在每次真正写入终端前当场再看一次（与写入同一次 EDT 调度），重试间隙对方刚弹出确认框也不会送进去。
+- 不限发送次数：两个会话来回说什么都显示在各自终端里，真停不下来用户按 Esc 打断即可；设上限反而会卡住正常的分工往来（曾做过 10 分钟 10 条的限制，已去掉）。
+- 对方正等用户确认或回答（`TurnProgressStore` 的等待状态：Claude 的权限确认、Codex 屏幕上的审批与提问等）时不送，回 `target_waiting_for_user`：送过去会被当成对确认框的回答。等确认与菜单都在每次真正写入终端前当场再看一次（与写入同一次 EDT 调度），重试间隙对方刚弹出确认框也不会送进去。
 - 有审查菜单的 CLI（能力开关 `hasReviewMenu`，现为 Codex 的 `/review`）菜单开着时不送，回 `target_menu_open`：看屏幕最后一行是不是菜单底栏，字面与桥接的 `CodexReviewMenu` 同一份（不能引用桥接，Codex 改底栏两处一起改）。
 
 ## 六、交付检查（按 AGENTS.md）
@@ -60,7 +60,7 @@ Codex 0.179 有 hook，实测能经 `-c hooks.UserPromptSubmit=…` 挂上，但
 
 ## 七、测试
 
-- `SessionLinkTest`：按轮取对话（最终回复口径、进行中、插话、CLI 自开的一轮）、读 Claude 记录的末尾与截断、Codex 过程说明不算回复、消息开头结尾、频率上限。
-- `SessionLinkToolsTest`：列表（不含自己、状态逐一、重叠、启动中不给编号）、读对话（默认、指定、封顶、找不到）、发送（送达内容、各种不送、收不了时重试、限流）。
+- `SessionLinkTest`：按轮取对话（最终回复口径、进行中、插话、CLI 自开的一轮）、读 Claude 记录的末尾与截断、Codex 过程说明不算回复、消息开头结尾。
+- `SessionLinkToolsTest`：列表（不含自己、状态逐一、启动中不给编号）、读对话（默认、指定、封顶、找不到）、发送（送达内容、各种不送、收不了时重试）。
 - `SessionMcpProtocolTest`：三个工具分派、坏参数不进后端、只读与幂等标注。
 - 未做：在真实 IDE 里四家互发的实机验证。

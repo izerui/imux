@@ -47,14 +47,12 @@ internal class SessionLinkTools(
     /** 写入对方终端；写之前当场核对对方没在等确认、没开菜单（见 [LinkSubmit]）。 */
     private val submit: suspend (tabId: String, text: String) -> LinkSubmit,
     private val message: (String, List<Any>) -> String,
-    private val rateLimit: LinkRateLimit = LinkRateLimit(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     suspend fun list(): McpToolResult {
         val all = tabs()
         val self = all.firstOrNull { it.tabId == selfTabId }
-        val mine = self?.let { filesOf(it) }.orEmpty()
         val sessions = JsonArray()
         for (tab in all) {
             if (tab.tabId == selfTabId) continue
@@ -73,8 +71,6 @@ internal class SessionLinkTools(
                 }
                 add("edited_files", strings(files.take(MAX_LISTED_FILES)))
                 if (files.size > MAX_LISTED_FILES) addProperty("edited_files_total", files.size)
-                val overlap = files.filter { it in mine }
-                if (overlap.isNotEmpty()) add("overlaps_with_you", strings(overlap))
                 tab.transcript?.let { addProperty("transcript_path", it.toString()) }
             })
         }
@@ -116,11 +112,10 @@ internal class SessionLinkTools(
         // 按人的直观感受：终端没在运行（还在启动、已结束）一律按不在线，不重试、不排队、不等启动。
         if (!target.running || target.sessionId == null) return failure("offline")
         // 对方正等用户确认（权限确认、提问、审批）：送过去的话会被当成对确认框的回答，不送。
-        // 这里先挡一次，免得白占频率额度；真正把关在 submit 里，每次写入前当场再看。
+        // 这里先挡一次，明显送不了就不必去试；真正把关在 submit 里，每次写入前当场再看。
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边的会话编号；还没有编号时（刚启动）先不发。
         val from = self?.sessionId ?: return failure("sender_unknown")
-        if (!rateLimit.tryAcquire(from, sessionId)) return failure("rate_limited")
         val full = linkedMessage(from, self.agent, self.title, text, message)
         repeat(SUBMIT_ATTEMPTS) { attempt ->
             when (submit(target.tabId, full)) {

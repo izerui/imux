@@ -22,7 +22,7 @@ class SessionLinkToolsTest {
         var pauses = 0
         val historyCalls = mutableListOf<Int>()
         val ongoingFlags = mutableListOf<Boolean>()
-        fun tools(now: Long = 0, rate: LinkRateLimit = LinkRateLimit()) = SessionLinkTools(
+        fun tools(now: Long = 0) = SessionLinkTools(
             selfTabId = "t-me",
             tabs = { tabs },
             transcriptOf = { id -> tabs.firstOrNull { it.sessionId == id }?.let { it.agent to it.transcript!! } },
@@ -30,14 +30,13 @@ class SessionLinkToolsTest {
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
             submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
             message = { key, _ -> "<$key>" },
-            rateLimit = rate,
             clock = { now },
             pause = { pauses++ },
         )
     }
 
     @Test
-    fun `列出其他会话：不含自己，带状态进度改过的文件与重叠部分`() = runBlocking {
+    fun `列出其他会话：不含自己，带状态、进度与改过的文件`() = runBlocking {
         val result = Fake(listOf(me, codex)).tools(now = 5 * 60_000).list()
         assertFalse(result.failed)
         assertEquals("s-me", result.value.getAsJsonObject("you")["session_id"].asString)
@@ -49,7 +48,7 @@ class SessionLinkToolsTest {
         assertEquals("改 Login.kt", other.getAsJsonObject("progress")["message"].asString)
         assertEquals(5, other.getAsJsonObject("progress")["minutes_ago"].asInt)
         assertEquals(listOf("src/Login.kt", "b.kt"), other.getAsJsonArray("edited_files").map { it.asString })
-        assertEquals(listOf("src/Login.kt"), other.getAsJsonArray("overlaps_with_you").map { it.asString })
+        assertFalse("不再给重叠部分，两份文件清单由模型自己比", other.has("overlaps_with_you"))
         assertEquals("/codex.jsonl", other["transcript_path"].asString)
     }
 
@@ -139,13 +138,14 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：对方在等用户确认时不送，也不占发送次数`() = runBlocking {
+    fun `发给对方：对方在等用户确认时不送，对方答完后再发就能送到`() = runBlocking {
         val fake = Fake(listOf(me, codex.copy(waiting = true)))
-        val tools = fake.tools(rate = LinkRateLimit(max = 1))
+        val tools = fake.tools()
         assertEquals("target_waiting_for_user", tools.send("s-codex", "hi").value["reason"].asString)
         assertTrue(fake.submitted.isEmpty())
         fake.tabs = listOf(me, codex)
-        assertFalse("等确认时被拒的那次没占上限", tools.send("s-codex", "hi").failed)
+        assertFalse("对方答完确认后能送到", tools.send("s-codex", "hi").failed)
+        assertEquals(1, fake.submitted.size)
     }
 
     @Test
@@ -165,15 +165,5 @@ class SessionLinkToolsTest {
         assertTrue(result.failed)
         assertEquals("target_waiting_for_user", result.value["reason"].asString)
         assertEquals("第二次写入前当场认出在等确认，不再有第三次", 2, fake.submitted.size)
-    }
-
-    @Test
-    fun `发给对方：同一对会话超过频率上限就拒发`() = runBlocking {
-        val fake = Fake(listOf(me, codex))
-        val tools = fake.tools(rate = LinkRateLimit(max = 1))
-        assertFalse(tools.send("s-codex", "1").failed)
-        val second = tools.send("s-codex", "2")
-        assertEquals("rate_limited", second.value["reason"].asString)
-        assertEquals(1, fake.submitted.size)
     }
 }

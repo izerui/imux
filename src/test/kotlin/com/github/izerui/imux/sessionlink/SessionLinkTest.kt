@@ -6,7 +6,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
-import java.time.Duration
 
 class SessionLinkTest {
     @Test
@@ -88,6 +87,37 @@ class SessionLinkTest {
     }
 
     @Test
+    fun `用户只发图片也单独算一轮，回答不接到上一个问题下面：Claude、Codex、Pi 各一份`() {
+        val claude = listOf(
+            """{"type":"user","message":{"role":"user","content":"登录页报错了"}}""",
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
+            """{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}""",
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
+        )
+        val codex = listOf(
+            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"登录页报错了"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"我看看"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1]>"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"},{"type":"input_text","text":"</image>"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"截图里是空指针"}]}}""",
+        )
+        val pi = listOf(
+            """{"type":"message","message":{"role":"user","content":[{"type":"text","text":"登录页报错了"}]}}""",
+            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
+            """{"type":"message","message":{"role":"user","content":[{"type":"image","data":"AAAA","mimeType":"image/png"}]}}""",
+            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
+        )
+        val expected = listOf(LinkedExchange("登录页报错了", "我看看", false), LinkedExchange(IMAGE_ONLY_INPUT, "截图里是空指针", false))
+        assertEquals("Claude", expected, linkedExchanges(claude.asSequence().mapNotNull { linkLine(it, AgentType.CLAUDE) }, false))
+        assertEquals("Codex", expected, linkedExchanges(codex.asSequence().mapNotNull { linkLine(it, AgentType.CODEX) }, false))
+        assertEquals("Pi", expected, linkedExchanges(pi.asSequence().mapNotNull { linkLine(it, AgentType.PI) }, false))
+        assertEquals(
+            "工具结果里带的截图不是用户输入",
+            null,
+            linkLine("""{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","data":"AAAA"}}]}]}}""", AgentType.CLAUDE),
+        )
+    }
+
+    @Test
     fun `读 Claude 会话记录取最近几轮，记录太长时只读末尾并标明不全`() {
         val file = Files.createTempFile("link", ".jsonl")
         try {
@@ -132,18 +162,5 @@ class SessionLinkTest {
         assertEquals("<sessionlink.message.header>\n\n你那边别动 Login.kt\n\n<sessionlink.message.footer>", text)
         assertEquals(listOf("Codex", "改登录页"), seen[0].second)
         assertEquals(listOf("abc"), seen[1].second)
-    }
-
-    @Test
-    fun `同一对会话到上限就拒发，过了时间窗又能发，别的会话对不受影响`() {
-        var now = 0L
-        val limit = LinkRateLimit(max = 2, window = Duration.ofMinutes(10), clock = { now })
-        assertTrue(limit.tryAcquire("a", "b"))
-        assertTrue(limit.tryAcquire("a", "b"))
-        assertFalse("满了", limit.tryAcquire("a", "b"))
-        assertTrue("反方向另算", limit.tryAcquire("b", "a"))
-        assertTrue("别的会话对另算", limit.tryAcquire("a", "c"))
-        now = Duration.ofMinutes(10).toMillis()
-        assertTrue("时间窗过了", limit.tryAcquire("a", "b"))
     }
 }
