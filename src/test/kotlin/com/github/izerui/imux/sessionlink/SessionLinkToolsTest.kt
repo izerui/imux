@@ -158,6 +158,16 @@ class SessionLinkToolsTest {
     }
 
     @Test
+    fun `发给对方：重试间隙对方弹出确认框，就不再送，如实回报对方在等确认`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.WAITING, LinkSubmit.SUBMITTED))
+        val result = fake.tools().send("s-codex", "hi")
+        assertTrue(result.failed)
+        assertEquals("target_waiting_for_user", result.value["reason"].asString)
+        assertEquals("第二次写入前当场认出在等确认，不再有第三次", 2, fake.submitted.size)
+    }
+
+    @Test
     fun `发给对方：同一对会话超过频率上限就拒发`() = runBlocking {
         val fake = Fake(listOf(me, codex))
         val tools = fake.tools(rate = LinkRateLimit(max = 1))

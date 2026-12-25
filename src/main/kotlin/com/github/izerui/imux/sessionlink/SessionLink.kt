@@ -32,6 +32,8 @@ internal fun linkLine(line: String, agent: AgentType): LinkLine? {
     if (ConversationRecordFormat.forAgent(agent).isToolCallLine(line)) return LinkLine.Tool
     val message = transcriptMessage(line, agent, Int.MAX_VALUE, keepLineBreaks = true) ?: return null
     return when {
+        // 记录标明的过程说明（Codex 的 commentary）不是回复，与手机桥接只转最终回复同一口径
+        message.role == "assistant" && message.progressNote -> null
         message.role == "assistant" -> LinkLine.Reply(message.text)
         message.isUserInput() -> LinkLine.User(message.text)
         else -> null

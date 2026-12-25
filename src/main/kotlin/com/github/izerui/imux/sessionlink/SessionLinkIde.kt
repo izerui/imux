@@ -75,6 +75,8 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                     ?: return@withContext LinkSubmit.OFFLINE
                 val view = file.terminalView
                 if (view.sessionState.value !is TerminalViewSessionState.Running) return@withContext LinkSubmit.OFFLINE
+                // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
+                if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
                 if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
                 if (submitPromptText(view.createSendTextBuilder(), text)) LinkSubmit.SUBMITTED else LinkSubmit.NOT_READY
             }

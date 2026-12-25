@@ -88,6 +88,8 @@ internal object FreehandConversationFormat : ConversationRecordFormat {
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean = false
 
+    override fun isProgressNote(root: JsonObject, role: String): Boolean = false
+
     override val treeKeys: TreeKeys? = null
 
     override fun isLinearRecordType(type: String?): Boolean = false

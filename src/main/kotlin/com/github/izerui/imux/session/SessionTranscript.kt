@@ -13,6 +13,8 @@ internal data class SessionTranscriptMessage(
     val hiddenFromTerminal: Boolean = false,
     /** Claude 压缩上下文后生成的摘要，以 user 身份写入，但不是用户说的话。 */
     val compactSummary: Boolean = false,
+    /** 记录标明的过程说明（Codex 的 commentary），不是这一轮的回复。 */
+    val progressNote: Boolean = false,
 )
 
 /**
@@ -138,6 +140,7 @@ internal fun transcriptMessage(
         normalized,
         hiddenFromTerminal = format.hiddenFromTerminal(root, role),
         compactSummary = format.isCompactSummary(root, role),
+        progressNote = format.isProgressNote(root, role),
     )
 }
 

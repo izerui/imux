@@ -22,6 +22,12 @@ internal interface ConversationRecordFormat {
     /** 压缩上下文后生成的摘要消息（以 user 身份写入，但不是用户说的话）。 */
     fun isCompactSummary(root: JsonObject, role: String): Boolean
 
+    /**
+     * 助手消息被记录明确标为过程说明、不是这一轮的回复（Codex 的 `phase: commentary`）。
+     * 没有这种标注的家一律为否；手机桥接的解码器按同一标记认（TranscriptDecoders）。
+     */
+    fun isProgressNote(root: JsonObject, role: String): Boolean
+
     /** 记录是树（每行有自己的 id 与父 id，`/tree` 分支）时的两个键名；线性记录为 null。 */
     val treeKeys: TreeKeys?
 
@@ -61,6 +67,8 @@ internal object ClaudeConversationFormat : ConversationRecordFormat {
     override fun isCompactSummary(root: JsonObject, role: String): Boolean =
         role == "user" && root.get("isCompactSummary")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
 
+    override fun isProgressNote(root: JsonObject, role: String): Boolean = false
+
     override val treeKeys = TreeKeys("uuid", "parentUuid")
 
     override fun isLinearRecordType(type: String?): Boolean = false
@@ -80,6 +88,9 @@ internal object CodexConversationFormat : ConversationRecordFormat {
     override fun hiddenFromTerminal(root: JsonObject, role: String): Boolean = false
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean = false
+
+    override fun isProgressNote(root: JsonObject, role: String): Boolean =
+        role == "assistant" && messageOf(root)?.stringValue("phase") == "commentary"
 
     /** 线性记录，不建树。 */
     override val treeKeys: TreeKeys? = null
@@ -102,6 +113,8 @@ internal object PiConversationFormat : ConversationRecordFormat {
     override fun hiddenFromTerminal(root: JsonObject, role: String): Boolean = false
 
     override fun isCompactSummary(root: JsonObject, role: String): Boolean = false
+
+    override fun isProgressNote(root: JsonObject, role: String): Boolean = false
 
     override val treeKeys = TreeKeys("id", "parentId")
 

@@ -60,6 +60,34 @@ class SessionLinkTest {
     }
 
     @Test
+    fun `读 Codex 会话记录：工具调用之后的过程说明不算回复，中断时只有过程说明就没有回复`() {
+        fun user(text: String) = """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"$text"}]}}"""
+        fun assistant(text: String, phase: String?) =
+            """{"type":"response_item","payload":{"type":"message","role":"assistant",${phase?.let { "\"phase\":\"$it\"," } ?: ""}"content":[{"type":"output_text","text":"$text"}]}}"""
+        val call = """{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}","call_id":"c1"}}"""
+        val file = Files.createTempFile("link", ".jsonl")
+        try {
+            val lines = listOf(
+                user("改登录页"), assistant("我先看看代码", "commentary"), call,
+                assistant("改完了，跑一下测试", "commentary"), assistant("登录页已改好", "final_answer"),
+                user("再加个记住我"), assistant("我先看看表单", "commentary"), call, assistant("正在改表单", "commentary"),
+                user("旧记录"), assistant("没有标注的回复照常算", null),
+            )
+            Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
+            assertEquals(
+                listOf(
+                    LinkedExchange("改登录页", "登录页已改好", false),
+                    LinkedExchange("再加个记住我", null, false),
+                    LinkedExchange("旧记录", "没有标注的回复照常算", false),
+                ),
+                readLinkedHistory(AgentType.CODEX, file, limit = 10).exchanges,
+            )
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
     fun `读 Claude 会话记录取最近几轮，记录太长时只读末尾并标明不全`() {
         val file = Files.createTempFile("link", ".jsonl")
         try {

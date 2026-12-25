@@ -26,9 +26,11 @@ internal data class LinkedTab(
 
 /**
  * 往对方终端送一次文字的结果。[NOT_READY] 是终端在、但输入框还收不了（CLI 刚启动），稍后可再试；
- * [MENU_OPEN] 是对方开着菜单（Codex 的 `/review`），字会落进菜单，没有送。
+ * [MENU_OPEN] 是对方开着菜单（Codex 的 `/review`），字会落进菜单，没有送；
+ * [WAITING] 是对方正等用户确认或回答，字会被当成对确认框的回答，没有送。
+ * 这两种都在每次真正写入终端前当场看：重试期间对方可能刚弹出确认或打开菜单。
  */
-internal enum class LinkSubmit { SUBMITTED, NOT_READY, OFFLINE, MENU_OPEN }
+internal enum class LinkSubmit { SUBMITTED, NOT_READY, OFFLINE, MENU_OPEN, WAITING }
 
 /**
  * `imux_session` 里会话之间的三个工具：看其他会话、读对方最近的对话、发给对方。
@@ -42,6 +44,7 @@ internal class SessionLinkTools(
     private val editedFiles: suspend (AgentType, Path) -> List<String>,
     /** 读最近几轮；最后一个参数为最后一轮还在进行（对方此刻正在干活）。 */
     private val history: suspend (AgentType, Path, Int, Boolean) -> LinkedHistory,
+    /** 写入对方终端；写之前当场核对对方没在等确认、没开菜单（见 [LinkSubmit]）。 */
     private val submit: suspend (tabId: String, text: String) -> LinkSubmit,
     private val message: (String, List<Any>) -> String,
     private val rateLimit: LinkRateLimit = LinkRateLimit(),
@@ -113,6 +116,7 @@ internal class SessionLinkTools(
         // 按人的直观感受：终端没在运行（还在启动、已结束）一律按不在线，不重试、不排队、不等启动。
         if (!target.running || target.sessionId == null) return failure("offline")
         // 对方正等用户确认（权限确认、提问、审批）：送过去的话会被当成对确认框的回答，不送。
+        // 这里先挡一次，免得白占频率额度；真正把关在 submit 里，每次写入前当场再看。
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边的会话编号；还没有编号时（刚启动）先不发。
         val from = self?.sessionId ?: return failure("sender_unknown")
@@ -126,6 +130,7 @@ internal class SessionLinkTools(
                 })
                 LinkSubmit.OFFLINE -> return failure("offline")
                 LinkSubmit.MENU_OPEN -> return failure("target_menu_open")
+                LinkSubmit.WAITING -> return failure("target_waiting_for_user")
                 LinkSubmit.NOT_READY -> if (attempt < SUBMIT_ATTEMPTS - 1) pause(SUBMIT_RETRY_MILLIS)
             }
         }
