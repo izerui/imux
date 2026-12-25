@@ -150,6 +150,9 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         /** 起步上下文（Token）：会话上下文少于它不保温（自动的和按钮上选的都一样）；可选 0（不限）、3 万、5 万、10 万、20 万。 */
         var cacheKeepaliveMinTokens: Int by property(100_000)
 
+        /** 保温到期时压缩对话（Claude Code、Freehand，见 KeepaliveFormat.compactsAtEnd）；默认关：压缩会丢细节。 */
+        var cacheKeepaliveCompactAtEnd: Boolean by property(false)
+
         /** Agent 开关使用显式字段持久化；枚举名不是配置文件契约。 */
         var claudeEnabled: Boolean by property(true)
         var codexEnabled: Boolean by property(true)

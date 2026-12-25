@@ -26,6 +26,8 @@ internal class CacheKeepaliveService(
     private val minTokens: () -> Long = { 0 },
     /** 这家智能体的这个会话此刻是否回答已打完、后台任务还在跑（见 [KeepaliveFormat.awaitingBackground]）。 */
     private val awaitingBackground: (AgentType, String) -> Boolean = { _, _ -> false },
+    /** 设置里开了「保温到期前压缩对话」（见 [KeepaliveEnv.compactAtEnd]，还要这家做得到）。 */
+    private val compactAtEnd: () -> Boolean = { false },
     private val autoDuration: () -> Duration?,
 ) {
     /** 平台创建服务时用这个：自动保温时长、起步上下文取自设置，后台任务状态取自这个工程的会话监控。 */
@@ -33,6 +35,7 @@ internal class CacheKeepaliveService(
     constructor(project: Project) : this(
         { keepaliveMinTokens() },
         { agent, sessionId -> KeepaliveFormat.forAgent(agent)?.awaitingBackground(project, sessionId) == true },
+        { keepaliveCompactAtEnd() },
         { keepaliveAutoDuration() },
     )
 
@@ -52,6 +55,7 @@ internal class CacheKeepaliveService(
         return KeepaliveEnv(
             running, agent?.let { idleCompaction[it] } ?: true, autoDuration(), minTokens(),
             background = { sessionId -> running && agent != null && awaitingBackground(agent, sessionId) },
+            compactAtEnd = agent?.let { KeepaliveFormat.forAgent(it)?.compactsAtEnd } == true && compactAtEnd(),
         )
     }
 
@@ -142,7 +146,7 @@ internal class CacheKeepaliveService(
  *
  * ```
  * {"instance": "…", "seq": 17, "kind": "state" | "ask", "sessionId": "…" | null, "warmable": true,
- *  "inTurn": true, "askingAt": 毫秒 | null, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "model" | null, "epochAt": 毫秒 | null,
+ *  "inTurn": true, "askingAt": 毫秒 | null, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "endCompact" | "model" | null, "epochAt": 毫秒 | null,
  *  "sessionAt": 毫秒 | null,
  *  "last": {"at": 毫秒, "promptTokens": 123456} | null, "busyAt": 毫秒 | null,
  *  "warm": {"at": 毫秒, "outcome": "warmed" | "lost" | "failed", "lostStreak": 0} | null}
@@ -191,13 +195,14 @@ internal fun parseKeepaliveReport(json: JsonObject, tier: KeepaliveTier?): Keepa
 }
 
 /**
- * 回续问器的正文：`{"seq": 对应那份报告的编号, "wakeAt": 毫秒数或 null, "warm": 续不续}`。
+ * 回续问器的正文：`{"seq": 对应那份报告的编号, "wakeAt": 毫秒数或 null, "warm": 续不续, "compact": 用压缩代替这次续}`。
  * 续问器只认对它最后发出的那份报告的回复（编号对得上），晚到的旧回复不覆盖新的安排。
  */
 internal fun KeepaliveReply.toJson(seq: Long?): JsonObject = JsonObject().apply {
     if (seq == null) add("seq", JsonNull.INSTANCE) else addProperty("seq", seq)
     if (wakeAt == null) add("wakeAt", JsonNull.INSTANCE) else addProperty("wakeAt", wakeAt.toEpochMilli())
     addProperty("warm", warm)
+    addProperty("compact", compact)
 }
 
 /** 不用再问、也不续（IDE 侧出了意外、报告认不出时用）。 */

@@ -71,8 +71,8 @@ def outcome_of(cache_read, prompt_tokens, responded):
 
 def parse_reply(text):
     """
-    imux 的回复 `{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": 真假}`；读不到、字段不对一律返回 None（算联系不上）。
-    与 decide.js 相同。
+    imux 的回复 `{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": 真假, "compact": 真假}`；读不到、字段不对一律返回 None（算联系不上）。
+    `compact` 只在 `warm` 为真时有意义：保温到期了，压缩对话、不续。与 decide.js 相同。
     """
     try:
         value = json.loads(text)
@@ -85,7 +85,8 @@ def parse_reply(text):
         return None
     seq = value.get("seq")
     seq = seq if isinstance(seq, (int, float)) and not isinstance(seq, bool) and math.isfinite(seq) else None
-    return {"seq": seq, "wakeAt": wake, "warm": value.get("warm") is True}
+    warm = value.get("warm") is True
+    return {"seq": seq, "wakeAt": wake, "warm": warm, "compact": warm and value.get("compact") is True}
 
 
 def http_post(url, token):
@@ -185,6 +186,9 @@ class Warmer:
         self._timer = None
         self._failing_since = None      # 从几点起一直联系不上 imux
         self._failures = 0              # 连续没联系上几次
+        # ---- 到期压缩
+        self.compactor = None           # 压缩当前会话、生效返回真（install 装上；没装时 imux 说压缩也只是不续）
+        self._compacting_at_end = False # 正在做 imux 要的到期压缩：这期间的压缩报成 endCompact
 
     def _snapshot(self, kind):
         """取眼下的完整状态、编好号（调用方持有 _lock）。*kind* 是 state 或 ask。"""
@@ -314,8 +318,9 @@ class Warmer:
         self._changed()
 
     def compacted(self):
+        """对话压缩了：缓存作废。imux 要的到期压缩报 endCompact，freehand 自己按上下文快满压缩的报 compact。"""
         with self._lock:
-            self._epoch_reset("compact")
+            self._epoch_reset("endCompact" if self._compacting_at_end else "compact")
         self._changed()
 
     def switched(self, warmable):
@@ -416,6 +421,20 @@ class Warmer:
             busy = bool(self._inflight)
         if reply is None or not reply["warm"] or busy or anchor is None:
             return self._arm(reply)
+        if reply.get("compact"):
+            # 保温到期、imux 说压缩：压缩对话，回来只需重建摘要；不续。压缩生效时 compacted() 报状态、重新安排；
+            # 一轮已开始、会话被占着、压缩失败都算了：保温已到期，不再续，等下一份状态再由 imux 安排。
+            with self._lock:
+                in_turn = self._in_turn
+            if not in_turn and self.compactor is not None:
+                self._compacting_at_end = True
+                try:
+                    self.compactor()
+                except Exception:
+                    pass
+                finally:
+                    self._compacting_at_end = False
+            return
         sent_at = self._now()
         try:
             usage = self._refresh(anchor) or {}
@@ -525,6 +544,28 @@ def install(agent_mod, providers_mod, ui_mod, environ=None, make_warmer=None, re
         def make_warmer(refresh_, model_):
             return Warmer(http_post(url, token), refresh_, model=model_)
     warmer = make_warmer(refresh, model)
+
+    def compact():
+        """
+        到期压缩当前会话，和 freehand 上下文快满时自己压缩是同一个函数（compact_context），强制压缩、不看阈值。
+        先拿 freehand 的会话锁（和一轮开始时同一把，拿不到立刻返回）：一轮正在进行就不压，压缩期间也不会有一轮插进来改对话。
+        压缩会照常经过上面包好的 compact_context，由 compacted() 报给 imux。缺这几样（freehand 改了写法）就不压。
+        """
+        agent = current["agent"]
+        lock = getattr(agent, "_session_lock", None)
+        if agent is None or not callable(lock) or not callable(getattr(agent, "compact_context", None)):
+            return False
+        try:
+            with lock():
+                # 上一轮被打断留下的取消标记会让压缩一开始就停下；一轮开始时 freehand 也是先清掉它。
+                reset = getattr(agent, "reset_cancel", None)
+                if callable(reset):
+                    reset()
+                return bool(agent.compact_context(force=True))
+        except Exception:
+            return False
+
+    warmer.compactor = compact
 
     def flush(agent):
         """把这个会话攒下的续的费用记进它的统计（freehand 自己的线程调用）；记了返回 True。"""

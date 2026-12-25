@@ -974,9 +974,9 @@ class KeepaliveRulesTest {
     fun `续的过程中用户点关：迟到的失败结果不改成停止原因，仍显示手动关过`() {
         val closed = ready.enabled(Duration.ofMinutes(30), env, at(10)).disabled()
         val tab = closed.result("failed", at(270), env, at(271))
-        assertEquals(KeepaliveView.Off(stopReason = null, closedByUser = true), keepaliveView(tab, env, at(272)))
+        assertEquals(KeepaliveView.Off(stopReason = null, closedByUser = true, lastWarm = at(270)), keepaliveView(tab, env, at(272)))
         val twice = closed.result("lost", at(270), env, at(271), lostStreak = 2)
-        assertEquals("第二次缓存已丢失也一样", KeepaliveView.Off(stopReason = null, closedByUser = true), keepaliveView(twice, env, at(272)))
+        assertEquals("第二次缓存已丢失也一样", KeepaliveView.Off(stopReason = null, closedByUser = true, lastWarm = at(270)), keepaliveView(twice, env, at(272)))
     }
 
     @Test
@@ -1103,6 +1103,86 @@ class KeepaliveRulesTest {
     fun `按钮状态：缓存过期停止后按关着显示，写停止原因，仍带着会话的保温时长`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
         assertEquals(KeepaliveView.Off("expired", false, resumeSpan = Duration.ofMinutes(30)), keepaliveView(keepaliveSettle(on, env, at(300)), env, at(300)))
+    }
+
+    /**
+     * 按回复走一遍续问器：先报一份状态，每到回复说的时刻来问，说续就报续上的结果；说压缩就记下后停下；不续、不用再问时停下。
+     * 返回 (离 t0 的秒数, 续/压缩)。
+     */
+    private fun KeepaliveTab.mod(env: KeepaliveEnv, from: Instant): List<Pair<Long, String>> {
+        var tab = this
+        val events = mutableListOf<Pair<Long, String>>()
+        var wake = keepaliveReply(keepaliveSettle(tab, env, from), env, from, asking = false).wakeAt
+        while (wake != null && wake.isBefore(at(7200))) {
+            val now = wake
+            tab = keepaliveSettle(tab, env, now)
+            val reply = keepaliveReply(tab, env, now, asking = true)
+            if (!reply.warm) break
+            if (reply.compact) {
+                events += Duration.between(t0, now).seconds to "compact"
+                break
+            }
+            events += Duration.between(t0, now).seconds to "warm"
+            tab = keepaliveSettle(tab, env, now).result("warmed", now, env, now)
+            wake = keepaliveReply(tab, env, now, asking = false).wakeAt
+        }
+        return events
+    }
+
+    @Test
+    fun `开了到期时压缩：到期之前照常续，到期那一刻压缩；没开时到期只停止续`() {
+        val compactEnv = autoEnv.copy(compactAtEnd = true)
+        // 一轮在第 1 秒结束、最后一次请求在 t0，保温 30 分钟：截止第 1801 秒。
+        val warms = listOf(270L, 540L, 810L, 1080L, 1350L, 1620L).map { it to "warm" }
+        assertEquals(warms + (1801L to "compact"), ready.turnEnd(t0, compactEnv, at(1)).mod(compactEnv, at(1)))
+        assertEquals(warms, ready.turnEnd(t0, autoEnv, at(1)).mod(autoEnv, at(1)))
+        assertEquals(
+            "按钮写明到期时压缩",
+            KeepaliveView.On(at(1801), Duration.ofMinutes(30), compactAtEnd = true),
+            keepaliveView(ready.turnEnd(t0, compactEnv, at(1)), compactEnv, at(2)),
+        )
+    }
+
+    @Test
+    fun `开了到期时压缩、缓存撑得到到期：省掉最后一次续，到期那一刻压缩`() {
+        val compactEnv = autoEnv.copy(compactAtEnd = true)
+        // 最后一次请求在 -100 秒：续在 170 … 1520；1520 续上的缓存活到 1815，撑得到 1801 的截止，1790 那次不续。
+        val base = ready.copy(last = at(-100), requestAt = at(-100))
+        val warms = listOf(170L, 440L, 710L, 980L, 1250L, 1520L).map { it to "warm" }
+        assertEquals(warms + (1801L to "compact"), base.turnEnd(at(-100), compactEnv, at(1)).mod(compactEnv, at(1)))
+        assertEquals("没开时 1790 照常续", warms + (1790L to "warm"), base.turnEnd(at(-100), autoEnv, at(1)).mod(autoEnv, at(1)))
+    }
+
+    @Test
+    fun `开了到期时压缩、停在确认上等人：一轮还在进行压缩不了，到期只停止续`() {
+        val compactEnv = autoEnv.copy(compactAtEnd = true)
+        val waiting = ready.step(at(60), compactEnv, at(61)).asking(at(100), compactEnv, at(101))
+        val events = waiting.mod(compactEnv, at(101))
+        assertTrue("续过：$events", events.isNotEmpty())
+        assertTrue("不压缩：$events", events.none { it.second == "compact" })
+        assertTrue("截止（1900 秒）之后不续：$events", events.all { it.first < 1900 })
+    }
+
+    @Test
+    fun `到期压缩之后不再压第二次：续问器报缓存作废，没有可续的缓存`() {
+        val compactEnv = autoEnv.copy(compactAtEnd = true)
+        val ended = ready.turnEnd(t0, compactEnv, at(1))
+        val compacted = ended.next(compactEnv, at(1802), tier = five) {
+            copy(epoch = epoch + 1, epochReason = "endCompact", epochAt = at(1802), lastAt = null, prompt = null, warm = null)
+        }
+        assertEquals(KeepaliveReply(null, false), keepaliveReply(compacted, compactEnv, at(1803), asking = true))
+    }
+
+    @Test
+    fun `到期压缩做完：停止原因写保温到期、已压缩对话；用户自己压缩仍写对话已压缩`() {
+        val compactEnv = autoEnv.copy(compactAtEnd = true)
+        val ended = ready.turnEnd(t0, compactEnv, at(1))
+        val byKeepalive = ended.next(compactEnv, at(1801), tier = five) {
+            copy(epoch = epoch + 1, epochReason = "endCompact", epochAt = at(1801), lastAt = null, prompt = null, warm = null)
+        }
+        assertEquals("endCompact", (keepaliveView(byKeepalive, compactEnv, at(1900)) as KeepaliveView.Off).stopReason)
+        val byUser = ended.ended("compact", compactEnv, at(1700))
+        assertEquals("compact", (keepaliveView(byUser, compactEnv, at(1900)) as KeepaliveView.Off).stopReason)
     }
 
     @Test

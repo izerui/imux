@@ -40,6 +40,12 @@ internal interface KeepaliveFormat {
     /** 这家的空闲自动压缩开着（开着时长档位的缓存会被它压掉，续了也白续）。没有这项的智能体返回 false。 */
     fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean
 
+    /**
+     * 续问器能在两轮之间压缩对话：设置里开了「保温到期前压缩对话」时，最后一次续改为压缩（见 [KeepaliveEnv.compactAtEnd]）。
+     * 做不到的家为 false，开着设置也照常续到期。
+     */
+    val compactsAtEnd: Boolean
+
     /** 按「工程目录 + 续问器报来的会话 id」直接算出的会话记录位置；还没写出来时为 null，调用方再查会话列表。 */
     fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path?
 
@@ -77,6 +83,9 @@ private object ClaudeKeepalive : KeepaliveFormat {
 
     override fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean = idleCompactionEnabled(homes.claude, projectPath)
 
+    /** mod 用 `$.session.compact` 压缩，和 `/compact` 同一个调用。 */
+    override val compactsAtEnd = true
+
     override fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path? =
         claudeTranscriptOf(homes.claude, projectPath, sessionId)
 
@@ -104,6 +113,12 @@ private object FreehandKeepalive : KeepaliveFormat {
         TerminalLaunchContribution(environment = mapOf(ENABLE_ENV to "1"), release = release)
 
     override fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean = false
+
+    /**
+     * 续问器调 freehand 自己的压缩函数（`compact_context`，上下文快满时它自己也用这个），先拿 freehand 的会话锁：
+     * 一轮正在进行就不压。压缩期间用户发话会被 freehand 拒绝（提示会话被占用），要重发。
+     */
+    override val compactsAtEnd = true
 
     /** 会话 id 是会话文件夹名，记录在 `<FREEHAND_HOME>/sessions/<id>/log/journal.jsonl`；还没写出来为 null。 */
     override fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path? =

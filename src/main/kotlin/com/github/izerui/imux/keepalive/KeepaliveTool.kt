@@ -100,15 +100,25 @@ private fun hintKey(block: KeepaliveBlock, texts: KeepaliveTexts): Pair<String, 
 
 private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
+/** 「上次续缓存：18:04」：这份缓存最近一次续的发出时刻；没续过为 null。 */
+private fun lastWarmLine(at: java.time.Instant?, zone: ZoneId, message: PairMessages): String? =
+    at?.let { message("keepalive.status.lastWarm", listOf(LocalTime.ofInstant(it, zone).format(CLOCK))) }
+
 private fun stoppedLine(reason: String, message: PairMessages): String =
     message("keepalive.status.stopped", listOf(message("keepalive.reason.$reason", emptyList())))
 
 /**
- * 状态说明：保温中「每轮结束后保温 30 分钟，至 18:30」；关着时依次写停止原因「保温已停止：原因」、手动关过「这个会话已手动关闭，
+ * 状态说明：保温中「每轮结束后保温 30 分钟，至 18:30」，续过时下一行「上次续缓存：18:04」（关着时也写在最后一行）；关着时依次写停止原因「保温已停止：原因」、手动关过「这个会话已手动关闭，
  * 不再自动保温」、有保温时长时「每轮结束后保温 30 分钟，下一轮结束后开始」（各占一行）；都没有时 null。小表悬停说明也用它。
  */
 internal fun keepaliveStatusLine(view: KeepaliveView, zone: ZoneId, message: PairMessages = pluginMessages): String? = when (view) {
-    is KeepaliveView.On -> message("keepalive.status.on", listOf(spanText(view.span, message), LocalTime.ofInstant(view.until, zone).format(CLOCK)))
+    is KeepaliveView.On -> listOfNotNull(
+        message(
+            if (view.compactAtEnd) "keepalive.status.on.compact" else "keepalive.status.on",
+            listOf(spanText(view.span, message), LocalTime.ofInstant(view.until, zone).format(CLOCK)),
+        ),
+        lastWarmLine(view.lastWarm, zone, message),
+    ).joinToString("\n")
     is KeepaliveView.Off -> listOfNotNull(
         view.stopReason?.let { stoppedLine(it, message) },
         message("keepalive.status.closedByUser", emptyList()).takeIf { view.closedByUser },
@@ -119,6 +129,7 @@ internal fun keepaliveStatusLine(view: KeepaliveView, zone: ZoneId, message: Pai
             else if (view.smallBelow != null) message("keepalive.status.small", listOf(spanText(it, message), view.smallBelow / 1000))
             else message("keepalive.status.waiting", listOf(spanText(it, message)))
         },
+        lastWarmLine(view.lastWarm, zone, message),
     ).joinToString("\n").ifEmpty { null }
     is KeepaliveView.Blocked -> view.stopReason?.let { stoppedLine(it, message) }
 }

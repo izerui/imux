@@ -18,7 +18,7 @@ export function outcomeOf({ cacheRead, promptTokens, responded }) {
 
 /**
  * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false, "compact": true/false}`。
- * `compact` 只在 `warm` 为真时有意义：这是保温到期前的最后一次，用压缩代替这次续（没有或不是 true 按不压缩算）。
+ * `compact` 只在 `warm` 为真时有意义：保温到期了，压缩对话、不续（没有或不是 true 按不压缩算）。
  * 读不到、不是 JSON、字段不对，一律返回 null（算联系不上，过一会儿再报）。
  */
 export function parseReply(text) {

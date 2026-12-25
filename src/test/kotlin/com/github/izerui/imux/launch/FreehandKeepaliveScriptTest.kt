@@ -133,9 +133,11 @@ class FreehandKeepaliveScriptTest {
     @Test
     fun `回复解析与结果判断与 Claude 的 mod 相同`() {
         val parse = timeline().getAsJsonArray("parse")
-        assertEquals("""{"seq":3,"wakeAt":5,"warm":true}""", parse[0].toString())
-        assertEquals("""{"seq":null,"wakeAt":null,"warm":false}""", parse[1].toString())
+        assertEquals("""{"seq":3,"wakeAt":5,"warm":true,"compact":false}""", parse[0].toString())
+        assertEquals("""{"seq":null,"wakeAt":null,"warm":false,"compact":false}""", parse[1].toString())
         listOf(2, 3, 4, 5).forEach { assertEquals("第 $it 条读不出", JsonNull.INSTANCE, parse[it]) }
+        assertEquals("说续又说压缩才压缩", """{"seq":4,"wakeAt":null,"warm":true,"compact":true}""", parse[6].toString())
+        assertEquals("不续时说压缩按不压缩", """{"seq":4,"wakeAt":null,"warm":false,"compact":false}""", parse[7].toString())
         assertEquals(listOf("warmed", "lost", "failed"), strings(timeline().getAsJsonArray("outcome")))
     }
 
@@ -175,6 +177,40 @@ class FreehandKeepaliveScriptTest {
     }
 
     @Test
+    fun `保温到期 imux 说压缩：调压缩、不续，压缩生效后报到期压缩、不再来问`() {
+        val r = timeline().getAsJsonObject("endCompact")
+        assertEquals("压缩一次", 1, r.get("compacts").asInt)
+        assertEquals("不续", 0, r.get("refreshed").asInt)
+        assertEquals("""["state",5,"s",true,false,1000000,1,"endCompact",null,null,null]""", r.getAsJsonArray("last").toString())
+        assertEquals("压缩后没有可续的缓存，不再排定时", 0, r.getAsJsonArray("next").size())
+    }
+
+    @Test
+    fun `imux 说压缩但一轮在进行、或没装压缩：都不压也不续`() {
+        val inTurn = timeline().getAsJsonObject("endCompactInTurn")
+        assertEquals("一轮进行中不压", 0, inTurn.get("compacts").asInt)
+        assertEquals("一轮进行中也不续", 0, inTurn.get("refreshed").asInt)
+        val missing = timeline().getAsJsonObject("endCompactMissing")
+        assertEquals("没装压缩不续", 0, missing.get("refreshed").asInt)
+        assertEquals("只来问、没有续的结果", listOf("state", "state", "state", "ask"), strings(missing.getAsJsonArray("kinds")))
+    }
+
+    @Test
+    fun `到期压缩走 freehand 的会话锁：拿到锁先清取消标记再强制压缩并报给 imux；会话被占着时不压`() {
+        val e2e = endToEnd()
+        val done = e2e.getAsJsonObject("endCompact")
+        assertTrue("压缩生效", done.get("result").asBoolean)
+        assertEquals("强制压缩（不看阈值）", "[true]", done.getAsJsonArray("forced").toString())
+        assertEquals("拿了会话锁", 1, done.get("locked").asInt)
+        assertEquals("清了取消标记", 1, done.get("reset").asInt)
+        assertTrue("经包装报给 imux", done.get("reported").asBoolean)
+        val busy = e2e.getAsJsonObject("endCompactBusy")
+        assertFalse("会话被占着时返回没压", busy.get("result").asBoolean)
+        assertEquals("没调压缩", "[]", busy.getAsJsonArray("forced").toString())
+        assertEquals("锁没拿到", 1, busy.get("locked").asInt)
+    }
+
+    @Test
     fun `写摘要的替身对象发的请求读不到主对话的缓存，不交给续问器、不报状态`() {
         val e2e = endToEnd()
         assertEquals(0, e2e.getAsJsonArray("summaryPosted").size())
@@ -196,7 +232,7 @@ class FreehandKeepaliveScriptTest {
     @Test
     fun `真发请求：带通行证和入口要求的两种类型，正文顶层是 imux_keepalive，不走用户设的代理；连不上为 null`() {
         val http = endToEnd().getAsJsonObject("http")
-        assertEquals("""{"seq":1,"wakeAt":42,"warm":true}""", http.get("reply").toString())
+        assertEquals("""{"seq":1,"wakeAt":42,"warm":true,"compact":false}""", http.get("reply").toString())
         val headers = http.getAsJsonObject("seen").getAsJsonObject("headers")
         assertEquals("Bearer secret", headers.get("Authorization").asString)
         assertEquals("application/json, text/event-stream", headers.get("Accept").asString)
@@ -466,14 +502,33 @@ out["events"] = {"briefs": [brief(e) for e in h.posted[2:]], "builtin": h.posted
                  "exit": h.posted[-1]}
 
 # 回复解析与结果判断（与 Claude 的 decide.js 一致）
-out["parse"] = [k.parse_reply(x) for x in ['{"seq": 3, "wakeAt": 5, "warm": true}', '{"wakeAt": null}', '{"warm": true}', '{"wakeAt": "x"}', 'nope', None]]
+out["parse"] = [k.parse_reply(x) for x in ['{"seq": 3, "wakeAt": 5, "warm": true}', '{"wakeAt": null}', '{"warm": true}', '{"wakeAt": "x"}', 'nope', None,
+                                           '{"seq": 4, "wakeAt": null, "warm": true, "compact": true}', '{"seq": 4, "wakeAt": null, "warm": false, "compact": true}']]
 out["outcome"] = [k.outcome_of(50, 100, True), k.outcome_of(49, 100, True), k.outcome_of(100, 100, False)]
+
+# 保温到期、imux 说压缩：调压缩、不续，压缩生效报 endCompact；一轮进行中不压也不续；没装压缩时也不续
+def at_end(event):
+    if event["kind"] == "ask": return {"wakeAt": None, "warm": True, "compact": True}
+    return imux(event)
+h = Harness(reply=at_end); w = h.warmer(); compacts = []
+def compactor():
+    compacts.append(h.now); w.compacted(); return True
+w.compactor = compactor
+one_turn(w); h.fire()
+out["endCompact"] = {"compacts": len(compacts), "refreshed": len(h.refreshed), "last": brief(h.posted[-1]), "next": h.live()}
+h = Harness(reply=at_end); w = h.warmer(); in_turn = []
+w.compactor = lambda: in_turn.append(1) or True
+one_turn(w); w.turn_started(); h.fire()
+out["endCompactInTurn"] = {"compacts": len(in_turn), "refreshed": len(h.refreshed)}
+h = Harness(reply=at_end); w = h.warmer()
+one_turn(w); h.fire()
+out["endCompactMissing"] = {"refreshed": len(h.refreshed), "kinds": kinds(h)}
 
 print(json.dumps(out))
 """
 
         val END_TO_END = """
-import json, os, threading, types, http.server
+import contextlib, json, os, threading, types, http.server
 import imux_keepalive as k
 
 class FakeAnthropic:
@@ -525,8 +580,18 @@ class FakeAgent:
         pass
     def switch_api(self, model, provider):
         self.provider = FakeChat()
+    busy = False
     def compact_context(self, force=False):
+        calls["forced"].append(force)
         return True
+    @contextlib.contextmanager
+    def _session_lock(self):
+        if self.busy:
+            raise RuntimeError("session busy")
+        calls["locked"] += 1
+        yield
+    def reset_cancel(self):
+        calls["reset"] += 1
     def _refresh_cache(self, p, deadline):
         self.meta["cache_keepalives"] += 1
         self._last_wire = {"kept": True}
@@ -542,7 +607,7 @@ class Interactive:
     def open(self, session_dir):
         self.agent = FakeAgent(session_dir)
 
-calls = {"keepalive": [], "account": [], "saved": 0}
+calls = {"keepalive": [], "account": [], "saved": 0, "forced": [], "locked": 0, "reset": 0}
 providers = types.SimpleNamespace(ANTHROPIC="anthropic", PROVIDERS={"anthropic": FakeAnthropic, "openai-chat": FakeChat},
                                   mark_cache_points=lambda msgs, pts: [dict(m, marked=True) for m in msgs],
                                   _SocketTracker=lambda agent: types.SimpleNamespace(agent=agent),
@@ -562,7 +627,7 @@ def make_warmer(refresh, model):
     return k.Warmer(post, refresh, model=model, now_ms=lambda: clock[0], schedule=schedule, run=lambda fn: fn())
 
 env = {"IMUX_SESSION_URL": "http://x", "IMUX_SESSION_TOKEN": "t"}
-k.install(types.SimpleNamespace(Agent=FakeAgent), providers, types.SimpleNamespace(Interactive=Interactive), environ=env,
+installed = k.install(types.SimpleNamespace(Agent=FakeAgent), providers, types.SimpleNamespace(Interactive=Interactive), environ=env,
           make_warmer=make_warmer, register_exit=exits.append)
 out = {}
 ui = Interactive()
@@ -590,6 +655,14 @@ agent._refresh_cache(None, 0)
 out["builtin"] = posted[-1]
 agent.compact_context()
 out["compact"] = posted[-1]
+# 到期压缩：拿会话锁、清掉取消标记、强制压缩，经包装报给 imux；会话被占着（一轮在进行）时不压
+forced_before, posted_before = len(calls["forced"]), len(posted)
+done = installed.compactor()
+out["endCompact"] = {"result": done, "forced": calls["forced"][forced_before:], "locked": calls["locked"], "reset": calls["reset"],
+                     "reported": len(posted) > posted_before}
+agent.busy = True
+out["endCompactBusy"] = {"result": installed.compactor(), "forced": calls["forced"][forced_before + 1:], "locked": calls["locked"]}
+agent.busy = False
 agent.switch_api("gpt", "openai-chat")
 out["switch"] = posted[-1]
 ui.open("/home/u/.freehand/sessions/20261217-2")

@@ -107,6 +107,11 @@ internal fun keepaliveMinTokensText(tokens: Int): String =
     if (tokens <= 0) com.github.izerui.imux.ImuxBundle.message("settings.keepalive.minTokens.none")
     else com.github.izerui.imux.ImuxBundle.message("settings.keepalive.minTokens.value", tokens / 1000)
 
+/** 设置里开了「保温到期前压缩对话」（默认关）。 */
+internal fun keepaliveCompactAtEnd(
+    enabled: Boolean = com.github.izerui.imux.settings.ImuxSettings.getInstance().state.cacheKeepaliveCompactAtEnd,
+): Boolean = enabled
+
 /** 自动保温可选的时长（分钟）。 */
 internal val KEEPALIVE_AUTO_MINUTES = listOf(15, 30, 60)
 

@@ -195,6 +195,12 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
                         .bindItem({ settings.state.cacheKeepaliveMinTokens }, { settings.state.cacheKeepaliveMinTokens = it ?: KEEPALIVE_DEFAULT_MIN_TOKENS })
                         .comment(ImuxBundle.message("settings.keepalive.minTokens.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
+                // 保温到期时压缩：回来只需重建摘要；压缩会丢细节，默认关。按钮悬停说明里写明是否会压缩。
+                row {
+                    checkBox(ImuxBundle.message("settings.keepalive.compactAtEnd"))
+                        .bindSelected(settings.state::cacheKeepaliveCompactAtEnd)
+                        .comment(ImuxBundle.message("settings.keepalive.compactAtEnd.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
             }
             group(ImuxBundle.message("settings.group.peer.programming")) {
                 row(ImuxBundle.message("settings.peer.max.rounds")) {

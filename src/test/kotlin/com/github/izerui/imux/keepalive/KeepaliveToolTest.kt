@@ -33,6 +33,20 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `悬停写上次续缓存的时刻：保温中、停下后各在最后一行；开了到期时压缩时保温中那句写明`() {
+        val on = KeepaliveView.On(now.plus(Duration.ofMinutes(20)), Duration.ofMinutes(30), compactAtEnd = true, lastWarm = now.minusSeconds(90))
+        assertEquals(
+            "keepalive.status.on.compact(keepalive.duration.minutes(30),10:20)\nkeepalive.status.lastWarm(09:58)",
+            keepaliveToolState(on, now, claude, ZoneOffset.UTC, messages).description,
+        )
+        val off = KeepaliveView.Off("endCompact", false, Duration.ofMinutes(30), lastWarm = now.minusSeconds(90))
+        assertEquals(
+            "keepalive.status.stopped(keepalive.reason.endCompact)\nkeepalive.status.waiting(keepalive.duration.minutes(30))\nkeepalive.status.lastWarm(09:58)",
+            keepaliveToolState(off, now, claude, ZoneOffset.UTC, messages).description,
+        )
+    }
+
+    @Test
     fun `保温中：一小时以上写时分秒，时长按小时写`() {
         val state = keepaliveToolState(KeepaliveView.On(now.plus(Duration.ofMinutes(123).plusSeconds(4)), Duration.ofHours(3)), now, claude, ZoneOffset.UTC, messages)
         assertEquals("keepalive.tool.remaining(2:03:04)", state.label)

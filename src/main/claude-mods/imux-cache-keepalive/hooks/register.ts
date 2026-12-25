@@ -3,8 +3,8 @@
 // 规则全在 imux（keepalive/KeepaliveRules.kt，设计见 docs/superpowers/specs/2026-12-16-cache-keepalive-redesign.md）。
 // mod 只做三件事：把自己眼下的完整状态报给 imux（状态一变就报一份）；按 imux 回复里的「几点再来问」定时来问；imux 说续时用
 // `$.model.fork` 重放主对话最后一次请求（工具全部拒绝、不进对话）。自己只守一条：主对话有请求正在进行（模型在生成）时不续。
-// imux 说续、同时说压缩（设置里开了「保温到期前压缩对话」，这是到期前最后一次）时，两轮之间改用 `$.session.compact` 压缩对话，
-// 做不成（一轮还在进行、被否决、出错）照常续。
+// imux 说续、同时说压缩（设置里开了「保温到期时压缩对话」，保温到期了）时，两轮之间用 `$.session.compact` 压缩对话，不续；
+// 做不成（一轮已开始、被否决、出错）就算了：保温已到期，不再续。
 //
 // 报的是状态、不是事件（报文见 CacheKeepaliveService.kt 的 parseKeepaliveReport）：报告不等回复就发，会乱序、会丢。每份报告在取状态的
 // 那一刻编号（只增不减），imux 只认更新的；回复带着编号，mod 只认对它最后发出的那份报告的回复，晚到的旧回复不覆盖新的安排；
@@ -222,9 +222,12 @@ async function ask($) {
   if (!latest(event)) return;
   const current = last;
   if (!reply || !reply.warm || inflight.size > 0 || !current) return arm($, reply);
-  // 保温到期前的最后一次、imux 说压缩：压缩本身读一遍缓存，回来只需重建摘要，不另续。压缩做完由 session.compact 报状态、重新安排。
-  if (reply.compact && !inTurn && (await compactAtEnd($))) return;
-  if (!latest(event)) return;
+  // 保温到期、imux 说压缩：压缩对话，回来只需重建摘要；不续。压缩做完由 session.compact 报状态、重新安排；
+  // 做不成时保温已到期，也不续，等下一份状态（新的一轮、作答……）再由 imux 安排。
+  if (reply.compact) {
+    if (!inTurn) await compactAtEnd($);
+    return;
+  }
   const gen = cacheGen;
   const sentAt = await $.clock.now();
   if (!latest(event) || inflight.size > 0 || gen !== cacheGen) return;
@@ -248,8 +251,8 @@ async function ask($) {
 }
 
 /**
- * 用压缩代替保温到期前的最后一次续（和 `/compact` 同一个调用，只能在两轮之间）。压缩生效返回 true；
- * 被别的钩子否决、一轮已开始（Claude Code 拒绝）、出错返回 false，调用方照常续。
+ * 保温到期时压缩对话（和 `/compact` 同一个调用，只能在两轮之间）。压缩生效返回 true；
+ * 被别的钩子否决、一轮已开始（Claude Code 拒绝）、出错返回 false。
  */
 async function compactAtEnd($) {
   const gen = cacheGen;

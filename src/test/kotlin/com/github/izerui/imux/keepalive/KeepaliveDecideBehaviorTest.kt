@@ -28,8 +28,15 @@ class KeepaliveDecideBehaviorTest {
 
     @Test
     fun `imux 的回复：编号、时刻和续不续照读，没有时刻、没有编号为 null`() {
-        assertEquals("""{"seq":3,"wakeAt":5,"warm":false}""", run("""report(parseReply('{"seq":3,"wakeAt":5,"warm":false}'))"""))
-        assertEquals("""{"seq":null,"wakeAt":null,"warm":true}""", run("""report(parseReply('{"wakeAt":null,"warm":true}'))"""))
+        assertEquals("""{"seq":3,"wakeAt":5,"warm":false,"compact":false}""", run("""report(parseReply('{"seq":3,"wakeAt":5,"warm":false}'))"""))
+        assertEquals("""{"seq":null,"wakeAt":null,"warm":true,"compact":false}""", run("""report(parseReply('{"wakeAt":null,"warm":true}'))"""))
+    }
+
+    @Test
+    fun `imux 的回复：说续又说压缩才压缩；不续时说压缩、压缩不是 true 都按不压缩`() {
+        assertEquals("""{"seq":4,"wakeAt":null,"warm":true,"compact":true}""", run("""report(parseReply('{"seq":4,"wakeAt":null,"warm":true,"compact":true}'))"""))
+        assertEquals("""{"seq":4,"wakeAt":null,"warm":false,"compact":false}""", run("""report(parseReply('{"seq":4,"wakeAt":null,"warm":false,"compact":true}'))"""))
+        assertEquals("""{"seq":4,"wakeAt":null,"warm":true,"compact":false}""", run("""report(parseReply('{"seq":4,"wakeAt":null,"warm":true,"compact":"yes"}'))"""))
     }
 
     @Test

@@ -347,6 +347,57 @@ true""",
     }
 
     @Test
+    fun `imux 说续又说压缩：两轮之间压缩、不 fork，报的作废原因是到期压缩；用户自己的压缩仍报压缩`() {
+        assertEquals(
+            """[271000]
+[]
+[["state",5,"s1",false,1000,1,"endCompact",null,null,null]]
+[]""",
+            run(
+                """
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true, compact: true } : { wakeAt: wakeFor(ev), warm: false };
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                await advanceTo(271000);
+                report(compacts); report(forks);
+                report(posts.slice(4).map(brief));
+                report(pendingDelays());
+                """,
+            ),
+        )
+        assertEquals(
+            """[["state",4,"s1",false,1000,1,"compact",null,null,null]]""",
+            run(
+                """
+                await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+                await compact({ trigger: "plugin" }, {});
+                report(posts.slice(3).map(brief));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `imux 说压缩但压缩做不成（被否决、一轮进行中拒绝）：保温已到期，也不 fork；只说续不说压缩时照常 fork、不压缩`() {
+        fun warmWith(setup: String) = run(
+            """
+            $setup
+            forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+            await start(); now = 1000; const s = await step(); await s.finish(usage(300)); await complete();
+            await advanceTo(271000);
+            report([compacts, forks, results().map((w) => w.outcome)]);
+            """,
+        )
+        val askCompact = """reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true, compact: true } : { wakeAt: wakeFor(ev), warm: false };"""
+        assertEquals("被否决", """[[271000],[],[]]""", warmWith("$askCompact compactResult = { skip: true };"))
+        assertEquals("被拒绝", """[[271000],[],[]]""", warmWith("""$askCompact compactResult = new Error("turn running");"""))
+        assertEquals(
+            "只说续",
+            """[[],[271000],["warmed"]]""",
+            warmWith("""reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: true } : { wakeAt: wakeFor(ev), warm: false };"""),
+        )
+    }
+
+    @Test
     fun `压缩：作废次数加一、原因是压缩、没有请求了；后台预算摘要、被否决的、子代理的压缩不算`() {
         assertEquals(
             """[["state",3,"s1",true,null,1,"compact",null,null,null]]""",
@@ -539,6 +590,14 @@ true""",
                 },
               },
               model: { fork: async () => { forks.push(now); if (globalThis.forkHook) await globalThis.forkHook; return forkResult; } },
+            };
+            // 和真的一样：压缩先过挂在 session.compact 上的钩子（mod 自己的那个也在内），一轮进行中拒绝。
+            globalThis.compacts = [];
+            globalThis.compactResult = {};
+            ${'$'}.session.compact = async () => {
+              compacts.push(now);
+              if (compactResult instanceof Error) throw compactResult;
+              return await handlers["session.compact"](${'$'}, { trigger: "plugin" }, async () => compactResult);
             };
             register((name, matcher, hook) => { handlers[name] = hook ?? matcher; });
             globalThis.report = (v) => console.log(JSON.stringify(v));

@@ -126,11 +126,76 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `回复续问器的正文：对应报告的编号、几点再来问和续不续`() {
-        assertEquals(json("""{"seq":7,"wakeAt":1797400000000,"warm":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson(7))
-        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true}"""), KeepaliveReply(null, true).toJson(8))
-        assertEquals(json("""{"seq":null,"wakeAt":null,"warm":false}"""), idleKeepaliveReply())
-        assertEquals("兜底回复也带上报告的编号", json("""{"seq":9,"wakeAt":null,"warm":false}"""), idleKeepaliveReply(9))
+    fun `回复续问器的正文：对应报告的编号、几点再来问、续不续和是否改为压缩`() {
+        assertEquals(json("""{"seq":7,"wakeAt":1797400000000,"warm":false,"compact":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson(7))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":false}"""), KeepaliveReply(null, true).toJson(8))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":true}"""), KeepaliveReply(null, true, compact = true).toJson(8))
+        assertEquals(json("""{"seq":null,"wakeAt":null,"warm":false,"compact":false}"""), idleKeepaliveReply())
+        assertEquals("兜底回复也带上报告的编号", json("""{"seq":9,"wakeAt":null,"warm":false,"compact":false}"""), idleKeepaliveReply(9))
+    }
+
+    /**
+     * 按回复走一遍续问器（这一轮在第 2 秒结束、最后一次请求在第 1 秒）：每到回复说的时刻来问，说续就报续上的结果；
+     * 说压缩就记下、报一份压缩后的状态（作废次数加一、没有请求）后停下；回复说不用再问、或不续时停下。返回 (秒, 续/压缩)。
+     */
+    private fun compactLoop(service: CacheKeepaliveService, tab: String): List<Pair<Long, String>> {
+        val events = mutableListOf<Pair<Long, String>>()
+        var n = 1L
+        var warmedAt: Long? = null
+        var reply = service.onMod(tab, report(n++, lastAt = 1, turnEnd = 2), at(2))
+        while (true) {
+            val wake = reply.wakeAt ?: break
+            val second = Duration.between(t0, wake).seconds
+            if (second > 7200) break
+            val ask = service.onMod(tab, report(n++, lastAt = 1, turnEnd = 2, kind = "ask", warmedAt = warmedAt), wake)
+            if (!ask.warm) break
+            if (ask.compact) {
+                events += second to "compact"
+                break
+            }
+            events += second to "warm"
+            warmedAt = second
+            reply = service.onMod(tab, report(n++, lastAt = 1, turnEnd = 2, warmedAt = warmedAt), wake)
+        }
+        return events
+    }
+
+    /** 用户看到的：开了「保温到期时压缩对话」，Claude 与 Freehand 会话都是到期之前照常续，到期那一刻（第 902 秒）压缩，按钮悬停写明。 */
+    @Test
+    fun `开了到期时压缩：Claude 与 Freehand 标签各自到期前照常续、到期那一刻压缩，按钮都写明`() {
+        val service = CacheKeepaliveService({ 0L }, { _, _ -> false }, { true }) { Duration.ofMinutes(15) }
+        service.launched("claude", AgentType.CLAUDE, null, t0)
+        service.launched("freehand", AgentType.FREEHAND, null, t0)
+        val claude = compactLoop(service, "claude")
+        val freehand = compactLoop(service, "freehand")
+        assertEquals(listOf(271L to "warm", 541L to "warm", 811L to "warm", 902L to "compact"), claude)
+        assertEquals(listOf(271L to "warm", 541L to "warm", 811L to "warm", 902L to "compact"), freehand)
+        val deadline = at(2).plus(Duration.ofMinutes(15))
+        val fresh = CacheKeepaliveService({ 0L }, { _, _ -> false }, { true }) { Duration.ofMinutes(15) }
+        fresh.launched("claude", AgentType.CLAUDE, null, t0)
+        fresh.launched("freehand", AgentType.FREEHAND, null, t0)
+        fresh.onMod("claude", report(1, lastAt = 1, turnEnd = 2), at(2))
+        fresh.onMod("freehand", report(1, lastAt = 1, turnEnd = 2), at(2))
+        assertEquals(KeepaliveView.On(deadline, Duration.ofMinutes(15), compactAtEnd = true), fresh.view("claude", running = true, now = at(3)))
+        assertEquals(KeepaliveView.On(deadline, Duration.ofMinutes(15), compactAtEnd = true), fresh.view("freehand", running = true, now = at(3)))
+    }
+
+    @Test
+    fun `没开到期时压缩：Claude 标签到期只停止续，不压缩`() {
+        val service = CacheKeepaliveService({ 0L }, { _, _ -> false }, { false }) { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        assertEquals(listOf(271L to "warm", 541L to "warm", 811L to "warm"), compactLoop(service, "a"))
+    }
+
+    @Test
+    fun `按钮记着上次续缓存的时刻：续过之前没有，续上之后保温中和停下后都带着它`() {
+        val service = CacheKeepaliveService({ 0L }, { _, _ -> false }) { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        service.onMod("a", report(1, lastAt = 1, turnEnd = 2), at(2))
+        assertNull("还没续过", (service.view("a", running = true, now = at(3)) as KeepaliveView.On).lastWarm)
+        service.onMod("a", report(2, lastAt = 1, turnEnd = 2, warmedAt = 271), at(272))
+        assertEquals("保温中", at(271), (service.view("a", running = true, now = at(300)) as KeepaliveView.On).lastWarm)
+        assertEquals("到期停下后", at(271), (service.view("a", running = true, now = at(1000)) as KeepaliveView.Off).lastWarm)
     }
 
     @Test
@@ -290,10 +355,10 @@ class CacheKeepaliveServiceTest {
         assertTrue("远超 15 分钟的保温时长仍在续：$during", during.size > 20 && during.all { it.second })
         val lastWarm = during.last().first
         val view = service.view("a", running = true, now = at(7200))
-        assertEquals("从最后一次续起倒数", KeepaliveView.On(at(lastWarm).plus(span), span), view)
+        assertEquals("从最后一次续起倒数，悬停写上次续的时刻", KeepaliveView.On(at(lastWarm).plus(span), span, lastWarm = at(lastWarm)), view)
         // 后台任务在 7200 秒停下（被杀掉，没有叫醒新的一轮）：截止不跳，接着往下倒
         background = false
-        assertEquals("停下时截止不变", KeepaliveView.On(at(lastWarm).plus(span), span), service.view("a", running = true, now = at(7200)))
+        assertEquals("停下时截止不变", KeepaliveView.On(at(lastWarm).plus(span), span, lastWarm = at(lastWarm)), service.view("a", running = true, now = at(7200)))
         val after = warmLoop(service, "a", from = 7200, until = 7200 + 3600, seq = 10_000)
         val deadline = lastWarm + 900
         assertTrue("截止之前照常续：$after", after.any { it.second } && after.filter { it.first < deadline }.all { it.second })
