@@ -191,7 +191,7 @@ class KeepaliveRulesTest {
         val read = restored.withTier(five, at(-60), transcriptSession = "s")
         assertNull(read.last)
         val view = keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, now)
-        assertEquals("如实说重启前的缓存约几点过期、续不了", KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = at(240)), view)
+        assertEquals("如实说重启前的缓存约几点过期、续不了", KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = at(240), noCache = true), view)
         assertNull("过期之后不再提", keepaliveView(read.enabled(Duration.ofMinutes(30), env, now), env, at(240)).let { (it as KeepaliveView.Off).carriedUntil })
     }
 
@@ -317,7 +317,7 @@ class KeepaliveRulesTest {
         val chosen = firstTurn.enabled(Duration.ofHours(1), env, at(10))
         assertFalse("现在还不能续，先不开", keepaliveOn(chosen, env, at(10)))
         assertEquals(Duration.ofHours(1), chosen.chosen)
-        assertEquals("悬停可知下一次请求后开始", KeepaliveView.Off(null, false, resumeSpan = Duration.ofHours(1)), keepaliveView(chosen, env, at(11)))
+        assertEquals("悬停可知下一次请求后开始", KeepaliveView.Off(null, false, resumeSpan = Duration.ofHours(1), noCache = true), keepaliveView(chosen, env, at(11)))
         val ended = chosen.turnEnd(at(600), env, at(601))
         assertEquals(at(601).plus(Duration.ofHours(1)), ended.until)
     }
@@ -840,7 +840,7 @@ class KeepaliveRulesTest {
     @Test
     fun `还没开始或暂停着时点关：下一轮结束不再开，按钮显示手动关过`() {
         val waiting = ready.copy(last = null, tier = null).enabled(Duration.ofHours(1), env, at(10)).disabled()
-        assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), keepaliveView(waiting, autoEnv, at(11)))
+        assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null, noCache = true), keepaliveView(waiting, autoEnv, at(11)))
         assertNull("第一轮结束也不开", waiting.turnEnd(at(600), autoEnv, at(601)).until)
         val paused = keepaliveSettle(ready.enabled(Duration.ofMinutes(15), env, at(10)).copy(last = at(890)), env, at(910)).disabled()
         assertEquals(KeepaliveView.Off(null, closedByUser = true, resumeSpan = null), keepaliveView(paused, autoEnv, at(911)))
@@ -863,6 +863,29 @@ class KeepaliveRulesTest {
     fun `1 小时档在第 54 分钟续`() {
         val on = ready.copy(tier = hour).enabled(Duration.ofHours(2), env.copy(idleCompaction = false), at(10))
         assertEquals(at(3240), keepaliveReply(on, env.copy(idleCompaction = false), at(100), asking = true).wakeAt)
+    }
+
+    @Test
+    fun `1 小时档没选更长时长：一轮进行中、后台任务在跑时都在第 54 分钟续，人走后不续`() {
+        val hourAuto = autoEnv.copy(idleCompaction = false)
+        val base = ready.copy(tier = hour, last = at(0))
+        val inTurn = base.copy(inTurn = true)
+        assertEquals("一轮进行中：第 54 分钟来问时续", KeepaliveReply(null, warm = true), keepaliveReply(inTurn, hourAuto, at(3240), asking = true))
+        val bg = hourAuto.copy(background = { it == "s" })
+        val ended = base.copy(turnEndAt = at(0))
+        assertEquals("后台任务在跑：第 54 分钟来问时续", KeepaliveReply(null, warm = true), keepaliveReply(ended, bg, at(3240), asking = true))
+        assertFalse("一轮结束、没有后台任务：不续", keepaliveReply(ended, hourAuto, at(3240), asking = true).warm)
+        assertFalse("手动关过：任务在跑也不续", keepaliveReply(inTurn.copy(closedByUser = true), hourAuto, at(3240), asking = true).warm)
+        assertFalse("设置里没有默认时长、也没选过：任务在跑也不续", keepaliveReply(inTurn, hourAuto.copy(auto = null), at(3240), asking = true).warm)
+        assertFalse("空闲压缩开着：以 Claude Code 为准，不续", keepaliveReply(inTurn, hourAuto.copy(idleCompaction = true), at(3240), asking = true).warm)
+    }
+
+    @Test
+    fun `1 小时档只在任务中续时按钮显示保温中、倒数到缓存过期，一轮结束后回到关着`() {
+        val hourAuto = autoEnv.copy(idleCompaction = false)
+        val inTurn = ready.copy(tier = hour, last = at(0), inTurn = true)
+        assertEquals(KeepaliveView.On(at(3595), null), keepaliveView(inTurn, hourAuto, at(100)))
+        assertEquals(KeepaliveView.Off(null, false), keepaliveView(inTurn.copy(inTurn = false, turnEndAt = at(50)), hourAuto, at(100)))
     }
 
     @Test
@@ -1007,7 +1030,7 @@ class KeepaliveRulesTest {
         assertTrue("其实没过期，照常保温", keepaliveOn(keepaliveSettle(late, env, at(300)), env, at(300)))
         // 截止在缓存过期之前：保温到截止就停，缓存比截止活得久，不算过期
         val ended = on.copy(until = at(100))
-        assertEquals(KeepaliveView.Off(null, false, resumeSpan = Duration.ofMinutes(30)), keepaliveView(ended, env, at(300)))
+        assertEquals(KeepaliveView.Off(null, false, resumeSpan = Duration.ofMinutes(30), noCache = true), keepaliveView(ended, env, at(300)))
     }
 
     @Test
@@ -1102,7 +1125,7 @@ class KeepaliveRulesTest {
     @Test
     fun `按钮状态：缓存过期停止后按关着显示，写停止原因，仍带着会话的保温时长`() {
         val on = ready.enabled(Duration.ofMinutes(30), env, at(10))
-        assertEquals(KeepaliveView.Off("expired", false, resumeSpan = Duration.ofMinutes(30)), keepaliveView(keepaliveSettle(on, env, at(300)), env, at(300)))
+        assertEquals(KeepaliveView.Off("expired", false, resumeSpan = Duration.ofMinutes(30), noCache = true), keepaliveView(keepaliveSettle(on, env, at(300)), env, at(300)))
     }
 
     /**

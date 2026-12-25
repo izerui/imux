@@ -175,18 +175,20 @@ internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean, val 
 internal sealed interface KeepaliveView {
     /**
      * 保温中：到 [until]（运行中为缓存最后被用到的时刻加 [span]，每续一次往后挪），每轮结束后保温 [span]；
+     * [span] 为 null 时只在一轮或后台任务进行中续（1 小时档没选比档位更长的时长），[until] 是缓存约几点过期，一轮结束后不再续；
      * [compactAtEnd]：到期时压缩对话（见 [KeepaliveEnv.compactAtEnd]）；[lastWarm]：最近一次续的发出时刻，这份缓存还没续过为 null。
      */
-    data class On(val until: Instant, val span: Duration, val compactAtEnd: Boolean = false, val lastWarm: Instant? = null) : KeepaliveView
+    data class On(val until: Instant, val span: Duration?, val compactAtEnd: Boolean = false, val lastWarm: Instant? = null) : KeepaliveView
     /**
      * 关着（含暂时没有可续的缓存）。[resumeSpan]：这个会话的保温时长，条件满足后按它开始或恢复（还没开始过、闲置到点暂停、
      * 因故停止的都一样）；没有时长时为 null。[smallBelow]：上下文还不到这个起步值，不值得续（见 [KeepaliveBlock.Small]）；够大时为 null。
      * [carriedUntil]：重启后这次进程还没发过消息，重启前的缓存还活着、却续不了，它约几点过期（见 [KeepaliveTab.carried]）。
      * [lastWarm]：这份缓存最近一次续的发出时刻（停下之后也看得到最后一次是几点）；没续过、缓存已作废为 null。
+     * [noCache]：眼下没有可续的缓存（新会话还没发过消息、已过期、刚压缩或换了模型），按钮不写时长（见 [KeepaliveBlock.NoCache]）。
      */
     data class Off(
         val stopReason: String?, val closedByUser: Boolean, val resumeSpan: Duration? = null, val smallBelow: Long? = null,
-        val carriedUntil: Instant? = null, val lastWarm: Instant? = null,
+        val carriedUntil: Instant? = null, val lastWarm: Instant? = null, val noCache: Boolean = false,
     ) : KeepaliveView
     data class Blocked(val block: KeepaliveBlock, val stopReason: String?) : KeepaliveView
 }
@@ -258,14 +260,20 @@ private fun KeepaliveTab.working(env: KeepaliveEnv): Boolean =
     (inTurn || sessionId?.let(env.background) == true) && askingAt == null
 
 /**
- * [at] 这一刻该保温：有保温时长，并且人还在楼里（[working]，多久都一直续），或人走了（一轮结束、等人确认）之后的倒计时还没到。
+ * 想要保温：没手动关，会话里选过时长或设置里有默认时长。人还在楼里时只看这个、不看时长比不比档位长：
+ * 1 小时档默认 30 分钟时人走后不保温（[keepaliveSpan] 为 null），但一轮或后台任务跑过 1 小时、中间没有请求时缓存照样会过期，照常续。
  */
-private fun KeepaliveTab.covers(span: Duration?, at: Instant, env: KeepaliveEnv): Boolean =
-    span != null && (working(env) || (until != null && at.isBefore(until)))
+private fun KeepaliveTab.wanted(env: KeepaliveEnv): Boolean = !closedByUser && (chosen ?: env.auto) != null
+
+/**
+ * [at] 这一刻该保温：想要保温且人还在楼里（[working]，多久都一直续），或有保温时长、人走了（一轮结束、等人确认）之后的倒计时还没到。
+ */
+private fun KeepaliveTab.covers(at: Instant, env: KeepaliveEnv): Boolean =
+    (working(env) && wanted(env)) || (keepaliveSpan(this, env) != null && until != null && at.isBefore(until))
 
 /** 现在在保温：该保温、没停下、能续。 */
 internal fun keepaliveOn(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): Boolean =
-    tab.covers(keepaliveSpan(tab, env), now, env) && tab.stopReason == null && keepaliveBlock(tab, env, now) == null
+    tab.covers(now, env) && tab.stopReason == null && keepaliveBlock(tab, env, now) == null
 
 /**
  * 按当下的状态收尾，每次读写状态前后都调用：
@@ -306,7 +314,7 @@ private fun KeepaliveTab.shownStop(env: KeepaliveEnv, now: Instant): String? {
     // 上下文不够本就不续，过期是意料之中，不说成「保温停了：缓存已过期」；按钮和悬停说明只讲还不够。
     if (prompt != null && prompt < env.minTokens) return null
     val expires = expiresAt() ?: return null
-    return "expired".takeIf { tier != null && !now.isBefore(expires) && covers(keepaliveSpan(this, env), expires, env) }
+    return "expired".takeIf { tier != null && !now.isBefore(expires) && covers(expires, env) }
 }
 
 /** 启动智能体：状态全部重置。 */
@@ -399,7 +407,7 @@ internal fun KeepaliveTab.onReport(report: KeepaliveReport, env: KeepaliveEnv, n
     val warm = report.warm?.takeIf { t.isNewWarm(it) }
     if (warm != null) t = t.copy(warmAt = warm.at).let { if (warm.outcome == "failed") it else it.touched(warm.at) }
     t = keepaliveSettle(t, env, now)
-    if (warm != null && t.covers(keepaliveSpan(t, env), now, env)) {
+    if (warm != null && t.covers(now, env)) {
         // 已经不在保温（例如续的过程中用户点了关）时不写停止原因。
         if (warm.outcome == "failed") t = t.copy(stopReason = "failed", stoppedAt = warm.at)
         if (warm.outcome == "lost" && warm.lostStreak >= 2) t = t.copy(stopReason = "relay", stoppedAt = warm.at)
@@ -467,7 +475,11 @@ internal fun keepaliveView(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): 
     val span = keepaliveSpan(tab, env)
     // 运行中也倒数：截止随每次请求、每次续往后挪（见 [activity]），看得到离缓存失效还有多久、保温确实在续。
     val until = tab.until
-    if (keepaliveOn(tab, env, now) && span != null && until != null) return KeepaliveView.On(until, span, env.compactAtEnd, tab.warmAt)
+    if (keepaliveOn(tab, env, now)) {
+        if (span != null && until != null) return KeepaliveView.On(until, span, env.compactAtEnd, tab.warmAt)
+        // 没有人走后的时长、只在人还在楼里时续（1 小时档没选更长的时长）：倒数到缓存过期，每续一次回到满格；人走后不压缩。
+        tab.expiresAt()?.let { return KeepaliveView.On(it, null, false, tab.warmAt) }
+    }
     // 暂时的原因（没有可续的缓存、内容还少）不妨碍选时长，按关着显示；只有持久的原因和终端没运行才不能选。
     val block = keepaliveBlock(tab, env, now)
     val stop = tab.shownStop(env, now)
@@ -476,6 +488,6 @@ internal fun keepaliveView(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): 
     val carriedUntil = tab.carried?.takeIf { tab.last == null }?.plus((tab.tier ?: KeepaliveTier.FIVE_MINUTES).ttl)?.takeIf { now.isBefore(it) }
     return KeepaliveView.Off(
         stop, tab.closedByUser, resumeSpan = span, smallBelow = env.minTokens.takeIf { block == KeepaliveBlock.Small }, carriedUntil = carriedUntil,
-        lastWarm = tab.warmAt,
+        lastWarm = tab.warmAt, noCache = block == KeepaliveBlock.NoCache,
     )
 }

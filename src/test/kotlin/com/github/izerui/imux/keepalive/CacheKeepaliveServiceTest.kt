@@ -41,7 +41,7 @@ class CacheKeepaliveServiceTest {
         service.onMod("a", report(2, lastAt = 2, turnEnd = 2), at(2))
         service.enable("a", Duration.ofMinutes(30), running = true, now = at(3))
         assertTrue(service.view("a", running = true, now = at(4)) is KeepaliveView.On)
-        assertEquals(KeepaliveView.Off(null, false), service.view("b", running = true, now = at(4)))
+        assertEquals(KeepaliveView.Off(null, false, noCache = true), service.view("b", running = true, now = at(4)))
     }
 
     @Test
@@ -63,7 +63,7 @@ class CacheKeepaliveServiceTest {
         service.launched("a", AgentType.CLAUDE, "cache-warmer", t0)
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.OtherWarmer("cache-warmer"), null), service.view("a", running = true, now = t0))
         service.closed("a")
-        assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = t0))
+        assertEquals(KeepaliveView.Off(null, false, noCache = true), service.view("a", running = true, now = t0))
     }
 
     @Test
@@ -101,7 +101,7 @@ class CacheKeepaliveServiceTest {
         assertNull("每秒刷新读到档位也不记", service.tier("a"))
         assertEquals("迟到的报告回不用再问", KeepaliveReply(null, false), service.onMod("a", report(1, lastAt = 1, turnEnd = 2), at(2)))
         assertTrue("没有重建", service.needsTier("a", "s"))
-        assertEquals(KeepaliveView.Off(null, false), service.view("a", running = true, now = at(3)))
+        assertEquals(KeepaliveView.Off(null, false, noCache = true), service.view("a", running = true, now = at(3)))
     }
 
     @Test
@@ -109,7 +109,7 @@ class CacheKeepaliveServiceTest {
         val service = CacheKeepaliveService { null }
         service.launched("a", AgentType.CLAUDE, null, t0)
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, t0.minusSeconds(60), now = at(1))
-        assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Off(null, false), service.view("a", running = true, now = at(2)))
+        assertEquals("恢复的标签刚启动：只说先发消息", KeepaliveView.Off(null, false, noCache = true), service.view("a", running = true, now = at(2)))
         service.setTier("a", KeepaliveTier.FIVE_MINUTES, at(3), now = at(4))
         assertEquals("发过消息、插件却没报到", KeepaliveView.Blocked(KeepaliveBlock.NotLoaded, null), service.view("a", running = true, now = at(5)))
     }

@@ -44,7 +44,8 @@ internal fun keepaliveMenuItems(view: KeepaliveView, tier: KeepaliveTier?): List
         is KeepaliveView.Off -> view.resumeSpan
     }
     val choices = options.map { KeepaliveMenuItem.Choose(it, checked = it == current) }
-    return if (current != null) choices + KeepaliveMenuItem.Off else choices
+    // 保温中都能关，包括只在任务进行中续、没有时长的（1 小时档）。
+    return if (current != null || view is KeepaliveView.On) choices + KeepaliveMenuItem.Off else choices
 }
 
 /**
@@ -73,13 +74,15 @@ internal fun keepaliveToolState(
             val stopped = view.stopReason?.let { stoppedLine(it, message) }
             ToolState(AllIcons.General.RefreshAuto, title, listOfNotNull(message(key, args), stopped).joinToString("\n"), enabled = false)
         }
-        // 选了时长、缓存暂时不能续（还没开始、已过期、闲置到点暂停）：没有倒计时，写出选的时长，看得出选了什么。
+        // 选了时长、缓存暂时不能续（停下、闲置到点暂停）：没有倒计时，写出选的时长，看得出选了什么。
         is KeepaliveView.Off -> ToolState(
             AllIcons.General.RefreshAuto,
             title,
             keepaliveStatusLine(view, zone, message) ?: message(texts.description, emptyList()),
             // 上下文不到设置里的起步值：选了时长也不续，按钮上直接写明，免得看着「保温 30 分钟」以为保温失效（重启后的说法优先，与悬停说明一致）。
-            label = view.resumeSpan?.let {
+            // 没有可续的缓存（新会话还没发过消息、已过期）时只有图标：写着「保温 30 分钟」像是在保温；悬停说明仍写下一次请求后开始。
+            // 重启后旧缓存还活着（carriedUntil）的照常写选的时长。
+            label = view.resumeSpan?.takeUnless { view.noCache && view.carriedUntil == null }?.let {
                 if (view.smallBelow != null && view.carriedUntil == null) message("keepalive.tool.small", listOf(view.smallBelow / 1000))
                 else message("keepalive.menu.start", listOf(spanText(it, message)))
             },
@@ -113,10 +116,12 @@ private fun stoppedLine(reason: String, message: PairMessages): String =
  */
 internal fun keepaliveStatusLine(view: KeepaliveView, zone: ZoneId, message: PairMessages = pluginMessages): String? = when (view) {
     is KeepaliveView.On -> listOfNotNull(
-        message(
-            if (view.compactAtEnd) "keepalive.status.on.compact" else "keepalive.status.on",
-            listOf(spanText(view.span, message), LocalTime.ofInstant(view.until, zone).format(CLOCK)),
-        ),
+        view.span?.let {
+            message(
+                if (view.compactAtEnd) "keepalive.status.on.compact" else "keepalive.status.on",
+                listOf(spanText(it, message), LocalTime.ofInstant(view.until, zone).format(CLOCK)),
+            )
+        } ?: message("keepalive.status.working", listOf(LocalTime.ofInstant(view.until, zone).format(CLOCK))),
         lastWarmLine(view.lastWarm, zone, message),
     ).joinToString("\n")
     is KeepaliveView.Off -> listOfNotNull(

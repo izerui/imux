@@ -113,6 +113,17 @@ class KeepaliveToolTest {
     }
 
     @Test
+    fun `没有可续的缓存（新会话还没发过消息、已过期）：按钮只有图标不写时长，悬停仍写下一次请求后开始；重启后旧缓存还在时照常写时长`() {
+        val fresh = keepaliveToolState(KeepaliveView.Off(null, false, Duration.ofMinutes(30), noCache = true), now, claude, ZoneOffset.UTC, messages)
+        assertNull(fresh.label)
+        assertEquals("keepalive.status.waiting(keepalive.duration.minutes(30))", fresh.description)
+        val restarted = KeepaliveView.Off(null, false, Duration.ofMinutes(30), carriedUntil = now.plusSeconds(60), noCache = true)
+        assertEquals("keepalive.menu.start(keepalive.duration.minutes(30))", keepaliveToolState(restarted, now, claude, ZoneOffset.UTC, messages).label)
+        val warmable = KeepaliveView.Off(null, false, Duration.ofMinutes(30))
+        assertEquals("有缓存、只是暂停着：照常写时长", "keepalive.menu.start(keepalive.duration.minutes(30))", keepaliveToolState(warmable, now, claude, ZoneOffset.UTC, messages).label)
+    }
+
+    @Test
     fun `不能开：灰色，悬停写各自的原因`() {
         for ((block, text) in listOf(
             KeepaliveBlock.NotRunning to "keepalive.hint.notRunning",
@@ -177,6 +188,18 @@ class KeepaliveToolTest {
             listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)).map { KeepaliveMenuItem.Choose(it, false) },
             keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.ONE_HOUR),
         )
+    }
+
+    @Test
+    fun `1 小时档只在任务中续：按钮绿色倒数到缓存过期，悬停写一轮结束后不再续，下拉没有打勾项、末尾有关闭`() {
+        val view = KeepaliveView.On(now.plus(Duration.ofMinutes(50)), null)
+        val state = keepaliveToolState(view, now, claude, ZoneOffset.UTC, messages)
+        assertEquals("keepalive.tool.remaining(50:00)", state.label)
+        assertEquals(NoticeTone.SUCCESS, state.tone)
+        assertEquals("keepalive.status.working(10:50)", state.description)
+        val items = keepaliveMenuItems(view, KeepaliveTier.ONE_HOUR)
+        assertTrue(items.none { it is KeepaliveMenuItem.Choose && it.checked })
+        assertEquals(KeepaliveMenuItem.Off, items.last())
     }
 
     @Test
