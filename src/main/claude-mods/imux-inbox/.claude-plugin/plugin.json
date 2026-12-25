@@ -1,0 +1,5 @@
+{
+  "name": "imux-inbox",
+  "version": "1.0.0",
+  "description": "Loaded by imux into the Claude Code sessions it starts. Hands messages imux sends to this session (copilot review feedback, messages from other sessions or the phone) to Claude Code as prompts of their own, leaving whatever the person has typed in the prompt box untouched."
+}

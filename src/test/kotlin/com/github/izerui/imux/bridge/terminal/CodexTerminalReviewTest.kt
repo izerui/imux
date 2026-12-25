@@ -79,7 +79,11 @@ class CodexTerminalReviewTest {
             }
         }
         return kotlinx.coroutines.runBlocking {
-            ImuxTerminalSessionPort(viewAt = { _, _ -> view }, bindings = { bindings }, projectAt = { project }, pickerEntries = entries)
+            ImuxTerminalSessionPort(
+                viewAt = { _, _ -> view }, bindings = { bindings }, projectAt = { project }, pickerEntries = entries,
+                // 这里只看审查菜单的拦截；收件接口接不上时退回的粘贴就是这一步
+                deliver = { _, v, text -> com.github.izerui.imux.terminal.submitPromptText(v.createSendTextBuilder(), text) },
+            )
                 .submitOnce(binding.target, "hello")
         }
     }

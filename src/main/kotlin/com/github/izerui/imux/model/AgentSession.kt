@@ -86,6 +86,8 @@ enum class AgentType(
     val mcpToolListing: McpToolListing,
     /** 工具调用（终端命令、MCP 工具）在终端里怎样折叠成一行，见 [ToolFolding]。 */
     val toolFolding: ToolFolding,
+    /** imux 往会话里送一条消息（结对意见、会话传话、手机发来的话……）时，怎样不经过输入框直接交给 CLI，见 [MessageDelivery]。 */
+    val messageDelivery: MessageDelivery,
 ) {
     CLAUDE(
         "Claude Code",
@@ -108,6 +110,8 @@ enum class AgentType(
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
         // imux 打包的 mod（imux-tool-fold）改画工具调用的那一行，设置里可关
         toolFolding = ToolFolding.CLAUDE_MOD,
+        // imux 打包的 mod（imux-inbox）用插件接口提交消息
+        messageDelivery = MessageDelivery.CLAUDE_MOD,
     ),
     CODEX(
         "Codex",
@@ -131,6 +135,7 @@ enum class AgentType(
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
         // 没有改界面的扩展机制
         toolFolding = ToolFolding.NONE,
+        messageDelivery = MessageDelivery.CODEX_QUEUE,
     ),
     PI(
         "Pi",
@@ -155,6 +160,7 @@ enum class AgentType(
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
         // 扩展能重画内置工具（官方示例 minimal-mode.ts），imux 尚未接
         toolFolding = ToolFolding.NONE,
+        messageDelivery = MessageDelivery.PI_EXTENSION,
     ),
     /**
      * Microsoft 的 freehand（Python 写的 CLI）。只支持 macOS、Linux；imux 不写它的全局配置，提示语、工具服务、显示模式都在启动时
@@ -186,6 +192,7 @@ enum class AgentType(
         mcpToolListing = McpToolListing.COMMON_THEN_COMMAND,
         // 自己的界面本来就把连续的命令收成一行摘要、失败的露出末尾，ctrl+o 展开
         toolFolding = ToolFolding.BUILT_IN,
+        messageDelivery = MessageDelivery.FREEHAND_INJECTION,
     ),
 }
 
@@ -219,6 +226,22 @@ enum class ToolFolding {
     BUILT_IN,
     /** 不折叠：没有能改画工具调用的扩展机制，或 imux 还没接。 */
     NONE,
+}
+
+/**
+ * imux 往会话里送一条消息时，怎样直接交给 CLI、不经过用户的输入框（经输入框粘贴再回车，会把用户没发出去的草稿一起提交）。
+ * 新增智能体时 [AgentType.messageDelivery] 逼着表态。不管哪种，这次会话的 CLI 接不上（版本旧、注入失效、会话还没有编号）
+ * 时都照旧粘贴到输入框再回车，见 `com.github.izerui.imux.terminal.deliverMessage`。
+ */
+enum class MessageDelivery {
+    /** 打包的 Claude Code mod（`src/main/claude-mods/imux-inbox`）向 imux 取信，用 `$.prompt.submit` 提交。 */
+    CLAUDE_MOD,
+    /** Pi 的会话工具扩展（`src/main/js/pi-imux-mcp.js`）向 imux 取信，用 `pi.sendUserMessage` 提交。 */
+    PI_EXTENSION,
+    /** Freehand 的注入脚本（`src/main/freehand/imux_inbox.py`）向 imux 取信，照它处理一次回车的流程交给它。 */
+    FREEHAND_INJECTION,
+    /** Codex 自带的 `codex queue --thread <会话> --message <正文>`，imux 起一个进程送进去。 */
+    CODEX_QUEUE,
 }
 
 const val IDEA_MORE_SERVER = "idea_more"

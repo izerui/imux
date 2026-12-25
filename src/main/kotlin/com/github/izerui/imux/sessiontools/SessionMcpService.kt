@@ -143,6 +143,15 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun keepaliveMod(event: com.google.gson.JsonObject): com.google.gson.JsonObject =
                 if (!agentType.supportsCacheKeepalive || project.isDisposed) closedKeepalive(event)
                 else com.github.izerui.imux.keepalive.keepaliveModReply(project, tabId, agentType, event)
+
+            // 收件端取信：等到有信或到时为止（见 SessionInbox）。工程关了叫它别再来，CLI 也快退出了。
+            override suspend fun inbox(): com.google.gson.JsonObject =
+                if (project.isDisposed) closedInbox()
+                else com.google.gson.JsonObject().apply {
+                    add("messages", com.google.gson.JsonArray().apply {
+                        com.github.izerui.imux.terminal.SessionInbox.shared.poll(tabId).forEach(::add)
+                    })
+                }
         }, scope))
     }
 

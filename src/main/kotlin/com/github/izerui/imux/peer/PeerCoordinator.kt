@@ -21,7 +21,7 @@ import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.isChinese
-import com.github.izerui.imux.terminal.submitPromptText
+import com.github.izerui.imux.terminal.deliverMessage
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -889,7 +889,7 @@ class PeerCoordinator internal constructor(
                     val outputModel = view.outputModels.active.value
                     val sendOffset = outputModel.endOffset.toAbsolute()
                     val screenTop = screenTopOffset(outputModel, view.gridSize?.rows)
-                    submitPromptText(view.createSendTextBuilder(), prompt).also { accepted ->
+                    deliverMessage(project, view, prompt).also { accepted ->
                         if (accepted) hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
                     }
                 }

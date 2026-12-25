@@ -5,7 +5,7 @@ import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.submitPromptText
+import com.github.izerui.imux.terminal.deliverMessage
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
@@ -18,7 +18,7 @@ import java.nio.file.Path
 
 /**
  * IDE 里的接法：标签、状态、进度在 EDT 上从 [TerminalHost]、[TurnProgressStore] 取快照；
- * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；送文字与手机桥接同一种写法（[submitPromptText]）。
+ * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；送文字与手机桥接同一种写法（[deliverMessage]：先走 CLI 自己的收件接口，不碰对方输入框里的草稿）。
  * 服务协程里没有模态上下文，EDT 一律带 `ModalityState.any()`，设置页开着也能及时回话（同 SessionMcpService）。
  */
 internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTools {
@@ -71,7 +71,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
                 if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
                 if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
-                if (submitPromptText(view.createSendTextBuilder(), text)) LinkSubmit.SUBMITTED else LinkSubmit.NOT_READY
+                if (deliverMessage(project, view, text)) LinkSubmit.SUBMITTED else LinkSubmit.NOT_READY
             }
         },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },

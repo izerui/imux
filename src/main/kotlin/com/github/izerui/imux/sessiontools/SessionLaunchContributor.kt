@@ -27,7 +27,11 @@ class SessionLaunchContributor : CatalogLaunchContributor {
             listOfNotNull(script),
             claudeSettings = if (agentType.hooksViaSettings) progressHookSettings(url) else null,
             guidance = setOf(com.github.izerui.imux.settings.GuidanceCapability.TURN_PROGRESS),
-        ) { service.revoke(token) }
+        ) {
+            service.revoke(token)
+            // 终端结束：这个标签的收件箱一起清掉，之后的消息照旧走输入框（终端没在运行时调用方本来就按离线处理）。
+            com.github.izerui.imux.terminal.releaseMessageDelivery(tabId)
+        }
     }
 }
 

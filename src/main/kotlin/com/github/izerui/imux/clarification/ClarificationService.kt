@@ -10,7 +10,7 @@ import com.github.izerui.imux.process.UnexitedProcesses
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.submitPromptText
+import com.github.izerui.imux.terminal.deliverMessage
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -211,7 +211,7 @@ class ClarificationService(
                         notifyUndelivered(text)
                         return@launch
                     }
-                    if (submitPromptText(view.createSendTextBuilder(), text)) {
+                    if (deliverMessage(project, view, text)) {
                         discard(key)
                         return@launch
                     }

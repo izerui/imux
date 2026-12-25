@@ -63,6 +63,26 @@ class TranscriptDecodersTest {
     }
 
     @Test
+    fun `Claude imux 收件 mod 交进来的消息与输入框提交的一样算输入，新开一轮与并入这一轮两种都认`() {
+        // 实测 Claude Code 2.1.352 的记录：$.prompt.submit({asUser: true}) 写成 origin {kind: plugin, name: imux-inbox, asUser: true}
+        val newTurn =
+            """{"type":"user","origin":{"kind":"plugin","name":"imux-inbox","asUser":true},"promptSource":"system",""" +
+                """"message":{"role":"user","content":"【副驾驶审查意见】看一下"}}"""
+        val midTurn =
+            """{"type":"attachment","attachment":{"type":"queued_command","prompt":"手机上插一句","commandMode":"prompt",""" +
+                """"origin":{"kind":"plugin","name":"imux-inbox","asUser":true}}}"""
+        assertEquals(listOf(SessionEvent.UserText("【副驾驶审查意见】看一下")), ClaudeTranscriptDecoder.decode(newTurn))
+        assertEquals(listOf(SessionEvent.MidTurnUserText("手机上插一句")), ClaudeTranscriptDecoder.decode(midTurn))
+    }
+
+    @Test
+    fun `Claude 别的插件交进来的消息不算输入`() {
+        val other =
+            """{"type":"user","origin":{"kind":"plugin","name":"some-other-mod","asUser":true},"message":{"role":"user","content":"插件自己的话"}}"""
+        assertEquals(listOf(SessionEvent.TurnStarted), ClaudeTranscriptDecoder.decode(other))
+    }
+
+    @Test
     fun `Claude 后台任务通知与其它代理消息的 queued_command 附件都不算输入`() {
         val notification =
             """{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>b1</task-id>",""" +

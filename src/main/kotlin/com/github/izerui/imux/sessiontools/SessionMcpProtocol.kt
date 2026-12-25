@@ -38,6 +38,14 @@ interface SessionToolsBackend {
     suspend fun sendToSession(sessionId: String, text: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
+    /** 收件端（Claude 的 mod、Pi 的扩展、Freehand 的注入脚本）来取信；回 `{"messages": [...]}`，默认没有信、叫它别再来（`stop`）。 */
+    suspend fun inbox(): JsonObject = closedInbox()
+}
+
+/** 给收件端的「不用再来取信」：这个标签不走收件箱、工程已关、请求坏掉时用。 */
+internal fun closedInbox(): JsonObject = JsonObject().apply {
+    add("messages", JsonArray())
+    addProperty("stop", true)
 }
 
 /**
@@ -61,6 +69,10 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             val event = root.get(KEEPALIVE_KEY)?.takeIf { it.isJsonObject }?.asJsonObject
                 ?: return McpRpcReply(200, scope.async { closedKeepalive() })
             return McpRpcReply(200, scope.async { runCatching { backend.keepaliveMod(event) }.getOrElse { closedKeepalive(event) } })
+        }
+        // 收件端来取信：与保温同样共用这个会话的地址与令牌，不是 MCP 请求，模型看不到（见 com.github.izerui.imux.terminal.SessionInbox）。
+        if (root.has(INBOX_KEY)) {
+            return McpRpcReply(200, scope.async { runCatching { backend.inbox() }.getOrElse { closedInbox() } })
         }
         // Passive Claude HTTP hooks share the terminal credential, but are not model-facing tools.
         if (root.has("hook_event_name")) {
@@ -186,6 +198,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
+        private const val INBOX_KEY = "imux_inbox"
         private const val CONTINUOUS_DICTATION = "continuous_dictation"
         private const val STATUS = "get_pair_status"
         private const val ENABLE = "enable_pair_programming"

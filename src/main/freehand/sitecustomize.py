@@ -1,6 +1,6 @@
 """imux 给 freehand 的启动注入（只对 imux 开的标签生效，不写 freehand 的任何配置文件）。
 
-imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改七处，每处单独 try，
+imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改八处，每处单独 try，
 失败只少这一项、freehand 照常运行。包装 freehand 的函数一律经过同目录 imux_wrap.around：装的时候签名对不上就不装；
 用的时候参数原样交给原函数，imux 加的部分出错只跳过这部分、交回原结果，并把这一项改记为没生效（保温那项在 imux_keepalive.py，
 同样经过它）：
@@ -18,6 +18,9 @@ imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动�
    （与 Claude 的 mod 同一套报文，只有 anthropic 接口续得了）。没要求的（后台调用、模型调工具的子进程）不装，也不记这一项。
 7. 全局技能：session.skill_dirs 在最前面补上 `~/.agents/skills`（freehand 个人的技能只认自己目录下的 skills），
    freehand 自己的、工程里的同名技能照旧优先。
+8. 收件：imux 启动标签时带了 IMUX_FREEHAND_INBOX=1 才装，挂上同目录 imux_inbox.py：向 imux 取信，照 freehand 处理一次回车的流程交给它，
+   不经输入框（粘贴再回车会把用户没发出去的草稿一起提交）。没要求的（后台调用、模型调工具的子进程）不装。
+   这一项不记进生效结果：装不上时 imux 照旧粘贴，用户照样能用，不必提示。
 
 不碰它的上下文压缩：它的开关默认关，但关着时上下文快满也会自动压缩（与 Pi 同一套，开关只在另设更早的阈值时才起作用），
 与另外三家一样交给它自己。
@@ -70,6 +73,13 @@ try:
     _KEEPALIVE = _keepalive.requested() and not _MCP_CHILD
 except Exception:
     _keepalive, _KEEPALIVE = None, os.environ.pop("IMUX_FREEHAND_KEEPALIVE", None) == "1" and not _MCP_CHILD
+
+# 要不要装收件，同样读完就拿掉
+try:
+    import imux_inbox as _inbox
+    _INBOX = _inbox.requested() and not _MCP_CHILD
+except Exception:
+    _inbox, _INBOX = None, os.environ.pop("IMUX_FREEHAND_INBOX", None) == "1" and not _MCP_CHILD
 
 # 用户原来的 PYTHONPATH：启动命令只放了本目录，原来的条目补到 sys.path 末尾；子进程（模型执行的命令）还给它原来的值
 if _ORIGINAL_PYTHONPATH:
@@ -343,6 +353,21 @@ if _KEEPALIVE:
         _mark("keepalive", True)
     except Exception:
         _mark("keepalive", False)
+
+
+def _install_inbox():
+    if _inbox is None:
+        raise ImportError("imux_inbox")
+    from freehand import ui
+
+    _inbox.install(ui)
+
+
+if _INBOX:
+    try:
+        _install_inbox()
+    except Exception:
+        pass
 
 
 def _write_status():

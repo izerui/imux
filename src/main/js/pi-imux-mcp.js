@@ -49,7 +49,59 @@ export default function (pi) {
     });
   }
   if (state.imux_session && typeof pi.on === "function") registerProgressNudge(pi, state);
+  if (state.imux_session && typeof pi.sendUserMessage === "function") startInbox(pi, state);
 }
+
+/**
+ * 收件：imux 往这个会话送一条消息（结对审查意见、别的会话传来的话、手机发来的话、先聊再做的结论）时，不再粘贴进输入框再回车——
+ * 那样会把用户写了一半、还没发出去的话一起提交。改由这里向 imux 取信（POST `{"imux_inbox": {}}`，imux 有信马上回、没信最多等
+ * 20 秒回空，见 MessageDelivery.kt 的 SessionInbox），用 `pi.sendUserMessage` 作为一条独立的用户消息交给 Pi，编辑器里的草稿不动。
+ * 正忙时按 `steer` 交（与用户正忙时按回车一样：这一步的工具做完后并入）；空闲时 Pi 不看这一项，直接开一轮。
+ * imux 只在这里正等着、或刚取过信时才把消息放进来，否则照旧粘贴；没有 sendUserMessage 的旧版本不取信，也照样送得到。
+ * 扩展重载时 Pi 会再调一次本文件：取信循环按代次只留最新的那一个，旧的取完手上这一次就停。
+ */
+function startInbox(pi, state) {
+  const generation = (state.inboxGeneration = (state.inboxGeneration ?? 0) + 1);
+  const { url, token } = state.imux_session;
+  void (async () => {
+    while (state.inboxGeneration === generation) {
+      let messages = null;
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ imux_inbox: {} }),
+          signal: AbortSignal.timeout(INBOX_TIMEOUT_MS),
+        });
+        const reply = response.ok ? await response.json() : null;
+        if (reply?.stop === true) return;
+        if (Array.isArray(reply?.messages)) messages = reply.messages.filter((m) => typeof m === "string" && m.length > 0);
+      } catch {
+        messages = null;
+      }
+      if (messages === null) {
+        await new Promise((resolve) => setTimeout(resolve, INBOX_RETRY_MS).unref?.());
+        continue;
+      }
+      for (const text of messages) {
+        try {
+          pi.sendUserMessage(text, { deliverAs: "steer" });
+        } catch {
+          // 交不进去（正在压缩、扩展已卸载）：这一条就算了，与用户那一刻按回车被拒一样
+        }
+      }
+    }
+  })();
+}
+
+/** 一次取信的请求超时：要比 imux 那边最多等的 20 秒长。 */
+const INBOX_TIMEOUT_MS = 60000;
+/** 联系不上、回复坏掉时过多久再来。 */
+const INBOX_RETRY_MS = 3000;
 
 /**
  * README 明确没有内置独立子代理；parentToolCallId 是 executeTool 的嵌套调用标记，不是子代理身份。

@@ -11,7 +11,7 @@ class SessionLinkIdeSourceTest {
     @Test
     fun `每次写入对方终端之前当场核对：对方在等确认、开着菜单都不写`() {
         val submit = ide.substringAfter("submit = { target, text ->").substringBefore("message = {")
-        val write = submit.indexOf("submitPromptText(")
+        val write = submit.indexOf("deliverMessage(project, view, text)")
         assertTrue("写入就在这一段里", write > 0)
         val waiting = submit.indexOf(".snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING")
         assertTrue("等确认在写入之前当场看", waiting in 0 until write)
