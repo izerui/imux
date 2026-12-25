@@ -23,19 +23,19 @@ internal sealed interface LinkLine {
 }
 
 /**
+ * 用户这一轮只发了附件（图片、文件、音频等）：内容读不到可以省略，但这一轮本身不能丢，否则它的回答会被接到上一个问题下面。
+ * 给模型读的，用英文，与工具里其他字段一致。
+ */
+internal const val ATTACHMENT_ONLY_INPUT = "[attachment only (image, file or audio); its content is not included]"
+
+/**
  * 把一行会话记录认成 [LinkLine]；与对话无关的行为 null。读法沿用会话层的 [ConversationRecordFormat]（四家各一份，
  * 标题、消息导航也用它），不借手机桥接的解码器：桥接是旁路扩展，别的功能不能反过来依赖它。
  * 工具调用行（Claude、Pi 同一条记录里工具前面可能带一段说明）整行算工具调用，那段说明是过程，不算回复。
  */
-/**
- * 用户这一轮只发了图片：内容读不到可以省略，但这一轮本身不能丢，否则它的回答会被接到上一个问题下面。
- * 给模型读的，用英文，与工具里其他字段一致。
- */
-internal const val IMAGE_ONLY_INPUT = "[image only; its content is not included]"
-
 internal fun linkLine(line: String, agent: AgentType): LinkLine? {
     if (ConversationRecordFormat.forAgent(agent).isToolCallLine(line)) return LinkLine.Tool
-    val message = transcriptMessage(line, agent, Int.MAX_VALUE, keepLineBreaks = true, imageOnlyPlaceholder = IMAGE_ONLY_INPUT) ?: return null
+    val message = transcriptMessage(line, agent, Int.MAX_VALUE, keepLineBreaks = true, attachmentOnlyPlaceholder = ATTACHMENT_ONLY_INPUT) ?: return null
     return when {
         // 记录标明的过程说明（Codex 的 commentary）不是回复，与手机桥接只转最终回复同一口径
         message.role == "assistant" && message.progressNote -> null

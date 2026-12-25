@@ -28,6 +28,12 @@ internal interface ConversationRecordFormat {
      */
     fun isProgressNote(root: JsonObject, role: String): Boolean
 
+    /**
+     * 用户消息里带着读不出文字的附件（图片、文件等），不算工具结果。只有附件没有文字时，这条消息仍是用户发的一轮，
+     * 读对话时用占位顶替正文（见 [transcriptMessage] 的 `attachmentOnlyPlaceholder`），不能丢。
+     */
+    fun hasUserAttachment(message: JsonObject): Boolean
+
     /** 记录是树（每行有自己的 id 与父 id，`/tree` 分支）时的两个键名；线性记录为 null。 */
     val treeKeys: TreeKeys?
 
@@ -69,6 +75,9 @@ internal object ClaudeConversationFormat : ConversationRecordFormat {
 
     override fun isProgressNote(root: JsonObject, role: String): Boolean = false
 
+    /** 用户内容块里除了文字和工具结果（`tool_result`，工具回给模型的，不是用户发的）之外的，如 `image`、`document`。 */
+    override fun hasUserAttachment(message: JsonObject): Boolean = message.hasBlockOutside("text", "tool_result")
+
     override val treeKeys = TreeKeys("uuid", "parentUuid")
 
     override fun isLinearRecordType(type: String?): Boolean = false
@@ -91,6 +100,9 @@ internal object CodexConversationFormat : ConversationRecordFormat {
 
     override fun isProgressNote(root: JsonObject, role: String): Boolean =
         role == "assistant" && messageOf(root)?.stringValue("phase") == "commentary"
+
+    /** 用户消息只有 `input_text` 是文字，`input_image` 等都算附件；工具输出是单独的记录，不在用户消息里。 */
+    override fun hasUserAttachment(message: JsonObject): Boolean = message.hasBlockOutside("input_text")
 
     /** 线性记录，不建树。 */
     override val treeKeys: TreeKeys? = null
@@ -116,12 +128,21 @@ internal object PiConversationFormat : ConversationRecordFormat {
 
     override fun isProgressNote(root: JsonObject, role: String): Boolean = false
 
+    /** 用户内容块除 `text` 外都算附件（如 `image`）；工具结果另记为 `toolResult` 角色，不在用户消息里。 */
+    override fun hasUserAttachment(message: JsonObject): Boolean = message.hasBlockOutside("text")
+
     override val treeKeys = TreeKeys("id", "parentId")
 
     /** 会话头那一行（`type=session`）不是树节点。 */
     override fun isLinearRecordType(type: String?): Boolean = type == "session"
 
     override fun isToolCallLine(line: String): Boolean = line.contains("\"type\":\"toolCall\"")
+}
+
+/** 内容是块数组，且有类型不在 [textTypes] 里的块。 */
+private fun JsonObject.hasBlockOutside(vararg textTypes: String): Boolean {
+    val content = get("content")?.takeIf { it.isJsonArray }?.asJsonArray ?: return false
+    return content.any { block -> block.isJsonObject && block.asJsonObject.stringValue("type").let { it != null && it !in textTypes } }
 }
 
 /** 树形会话记录里每行自己的 id 与父 id 的键名。 */

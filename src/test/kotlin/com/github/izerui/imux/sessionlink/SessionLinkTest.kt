@@ -87,34 +87,55 @@ class SessionLinkTest {
     }
 
     @Test
-    fun `用户只发图片也单独算一轮，回答不接到上一个问题下面：Claude、Codex、Pi 各一份`() {
-        val claude = listOf(
-            """{"type":"user","message":{"role":"user","content":"登录页报错了"}}""",
-            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
-            """{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}""",
-            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
-        )
-        val codex = listOf(
-            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"登录页报错了"}]}}""",
-            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"我看看"}]}}""",
-            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1]>"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"},{"type":"input_text","text":"</image>"}]}}""",
-            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"截图里是空指针"}]}}""",
-        )
-        val pi = listOf(
-            """{"type":"message","message":{"role":"user","content":[{"type":"text","text":"登录页报错了"}]}}""",
-            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
-            """{"type":"message","message":{"role":"user","content":[{"type":"image","data":"AAAA","mimeType":"image/png"}]}}""",
-            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
-        )
-        val expected = listOf(LinkedExchange("登录页报错了", "我看看", false), LinkedExchange(IMAGE_ONLY_INPUT, "截图里是空指针", false))
-        assertEquals("Claude", expected, linkedExchanges(claude.asSequence().mapNotNull { linkLine(it, AgentType.CLAUDE) }, false))
-        assertEquals("Codex", expected, linkedExchanges(codex.asSequence().mapNotNull { linkLine(it, AgentType.CODEX) }, false))
-        assertEquals("Pi", expected, linkedExchanges(pi.asSequence().mapNotNull { linkLine(it, AgentType.PI) }, false))
+    fun `用户只发图片也单独算一轮，回答不接到上一个问题下面：Claude、Codex、Pi 各一份，小图和真实大小的截图都算`() {
+        for (data in listOf("AAAA", "A".repeat(200_000))) assertImageTurn(data)
         assertEquals(
             "工具结果里带的截图不是用户输入",
             null,
             linkLine("""{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","data":"AAAA"}}]}]}}""", AgentType.CLAUDE),
         )
+    }
+
+    @Test
+    fun `用户只发图片以外的附件也单独算一轮：Claude 的 PDF、Codex 的音频（大的也算）`() {
+        assertEquals(
+            LinkLine.User(ATTACHMENT_ONLY_INPUT),
+            linkLine("""{"type":"user","message":{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0x"}}]}}""", AgentType.CLAUDE),
+        )
+        assertEquals(
+            LinkLine.User(ATTACHMENT_ONLY_INPUT),
+            linkLine("""{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_audio","audio_url":"data:audio/wav;base64,${"U".repeat(200_000)}"}]}}""", AgentType.CODEX),
+        )
+        assertEquals(
+            "有文字时照常用文字，不写占位",
+            LinkLine.User("看看这份文档"),
+            linkLine("""{"type":"user","message":{"role":"user","content":[{"type":"text","text":"看看这份文档"},{"type":"document","source":{"type":"base64","data":"JVBERi0x"}}]}}""", AgentType.CLAUDE),
+        )
+    }
+
+    private fun assertImageTurn(data: String) {
+        val claude = listOf(
+            """{"type":"user","message":{"role":"user","content":"登录页报错了"}}""",
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
+            """{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$data"}}]}}""",
+            """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
+        )
+        val codex = listOf(
+            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"登录页报错了"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"我看看"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1]>"},{"type":"input_image","image_url":"data:image/png;base64,$data"},{"type":"input_text","text":"</image>"}]}}""",
+            """{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"截图里是空指针"}]}}""",
+        )
+        val pi = listOf(
+            """{"type":"message","message":{"role":"user","content":[{"type":"text","text":"登录页报错了"}]}}""",
+            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"我看看"}]}}""",
+            """{"type":"message","message":{"role":"user","content":[{"type":"image","data":"$data","mimeType":"image/png"}]}}""",
+            """{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"截图里是空指针"}]}}""",
+        )
+        val expected = listOf(LinkedExchange("登录页报错了", "我看看", false), LinkedExchange(ATTACHMENT_ONLY_INPUT, "截图里是空指针", false))
+        assertEquals("Claude ${data.length}", expected, linkedExchanges(claude.asSequence().mapNotNull { linkLine(it, AgentType.CLAUDE) }, false))
+        assertEquals("Codex ${data.length}", expected, linkedExchanges(codex.asSequence().mapNotNull { linkLine(it, AgentType.CODEX) }, false))
+        assertEquals("Pi ${data.length}", expected, linkedExchanges(pi.asSequence().mapNotNull { linkLine(it, AgentType.PI) }, false))
     }
 
     @Test

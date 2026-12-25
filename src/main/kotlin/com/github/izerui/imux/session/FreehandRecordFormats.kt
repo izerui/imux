@@ -90,6 +90,9 @@ internal object FreehandConversationFormat : ConversationRecordFormat {
 
     override fun isProgressNote(root: JsonObject, role: String): Boolean = false
 
+    /** 记录里用户的话只有文字，没有附件。 */
+    override fun hasUserAttachment(message: JsonObject): Boolean = false
+
     override val treeKeys: TreeKeys? = null
 
     override fun isLinearRecordType(type: String?): Boolean = false

@@ -71,30 +71,18 @@ internal fun pairExchanges(messages: List<SessionTranscriptMessage>): List<Sessi
     return exchanges
 }
 
-/**
- * 导航器允许图片记录本身超过普通 JSON 行上限，但不会把 Base64 交给 Gson。
- *
- * Claude 的图片数据在 `source.data`，Codex 在 `image_url`。先线性替换这些字符串载荷，
- * 替换后仍超过上限说明大的不是图片而是正文或未知结构，继续按普通保护规则丢弃。
- */
+/** 消息导航用的解析：助手回复只取第一段连续文本（附件数据的省略在 [transcriptMessage] 里，各处共用）。 */
 internal fun parseNavigatorTranscriptMessage(
     line: String,
     agentType: AgentType,
     maxMessageChars: Int,
-): SessionTranscriptMessage? {
-    val parseableLine =
-        if (line.length <= MAX_JSON_LINE_CHARS) {
-            line
-        } else {
-            redactNavigatorImagePayloads(line).takeIf { it.length <= MAX_JSON_LINE_CHARS } ?: return null
-        }
-    return transcriptMessage(
-        parseableLine,
+): SessionTranscriptMessage? =
+    transcriptMessage(
+        line,
         agentType,
         maxMessageChars,
         firstTextSegmentOnly = true,
     )
-}
 
 internal fun transcriptMessage(
     line: String,
@@ -106,13 +94,19 @@ internal fun transcriptMessage(
     /** 保留换行（只压行内空白）；默认压成一行，供悬停卡片、标题等单行展示。 */
     keepLineBreaks: Boolean = false,
     /**
-     * 用户只发了图片、没有可读文字时用这段话顶替正文，而不是把这条消息丢掉。
-     * 按轮读对话时要用：丢掉了，这一轮的回答会被接到上一个问题下面。默认 null：照旧丢掉（标题、导航只要文字）。
+     * 用户只发了附件（图片、文件等）、没有可读文字时用这段话顶替正文，而不是把这条消息丢掉；哪些算附件由各家
+     * [ConversationRecordFormat.hasUserAttachment] 认。按轮读对话时要用：丢掉了，这一轮的回答会被接到上一个问题下面。
+     * 默认 null：照旧丢掉（标题、导航只要文字）。
      */
-    imageOnlyPlaceholder: String? = null,
+    attachmentOnlyPlaceholder: String? = null,
 ): SessionTranscriptMessage? {
-    if (line.length > MAX_JSON_LINE_CHARS) return null
-    val root = runCatching { JsonParser.parseString(line).asJsonObject }.getOrNull() ?: return null
+    // 带附件的记录本身常超过行上限（一张截图的 Base64 就有几十万字）：先把附件数据换成占位再判断，
+    // 文字和这一条消息都留下，不把 Base64 交给 Gson（字段见 ATTACHMENT_PAYLOAD_KEYS）。
+    // 换完仍超过上限，说明大的不是附件而是正文或未知结构，照旧丢弃。
+    val parseable =
+        if (line.length <= MAX_JSON_LINE_CHARS) line
+        else redactAttachmentPayloads(line).takeIf { it.length <= MAX_JSON_LINE_CHARS } ?: return null
+    val root = runCatching { JsonParser.parseString(parseable).asJsonObject }.getOrNull() ?: return null
     val format = ConversationRecordFormat.forAgent(agentType)
     val message = format.messageOf(root) ?: return null
     val role = message.string("role")?.takeIf { it == "user" || it == "assistant" } ?: return null
@@ -130,12 +124,12 @@ internal fun transcriptMessage(
         )?.trim()?.takeIf(String::isNotEmpty)
     val tagOnly = extracted != null && extracted.startsWith("<") && extracted.endsWith(">")
     val text =
-        if (role == "user" && (extracted == null || tagOnly) && imageOnlyPlaceholder != null && hasImageBlock(message.get("content"))) {
-            imageOnlyPlaceholder
+        if (role == "user" && (extracted == null || tagOnly) && attachmentOnlyPlaceholder != null && format.hasUserAttachment(message)) {
+            attachmentOnlyPlaceholder
         } else {
             extracted ?: return null
         }
-    if (role == "user" && tagOnly && text != imageOnlyPlaceholder) return null
+    if (role == "user" && tagOnly && text != attachmentOnlyPlaceholder) return null
     // CLI 注入的 user 消息（如 Codex 开头的 AGENTS.md）不是用户说的话
     if (role == "user" && format.isInjectedUserText(text)) return null
     val source = if (firstTextSegmentOnly) stripMarkdownForMatching(text) else text
@@ -157,12 +151,6 @@ internal fun transcriptMessage(
 }
 
 private fun contentText(element: JsonElement?): String? = contentText(element) { true }
-
-/** 内容块里有没有图片：Claude、Pi 记作 `image`，Codex 记作 `input_image`。 */
-private fun hasImageBlock(element: JsonElement?): Boolean =
-    element != null && element.isJsonArray && element.asJsonArray.any {
-        it.isJsonObject && it.asJsonObject.string("type").let { type -> type == "image" || type == "input_image" }
-    }
 
 private fun contentTextWithTools(element: JsonElement?): String? =
     contentTextWithTools(element) { true }
@@ -311,7 +299,7 @@ internal fun stripMarkdownForMatching(text: String): String =
         .replace(Regex("!\\[([^]]*)]\\([^)]*\\)"), "$1")
         .replace(Regex("\\[([^]]*)]\\([^)]*\\)"), "$1")
 
-private fun redactNavigatorImagePayloads(line: String): String {
+private fun redactAttachmentPayloads(line: String): String {
     val result = StringBuilder(minOf(line.length, MAX_JSON_LINE_CHARS))
     var copiedUntil = 0
     var cursor = 0
@@ -322,12 +310,7 @@ private fun redactNavigatorImagePayloads(line: String): String {
             continue
         }
         val keyEnd = jsonStringEnd(line, cursor) ?: return line
-        val key =
-            when {
-                line.regionMatches(cursor, DATA_KEY, 0, DATA_KEY.length) -> DATA_KEY
-                line.regionMatches(cursor, IMAGE_URL_KEY, 0, IMAGE_URL_KEY.length) -> IMAGE_URL_KEY
-                else -> null
-            }
+        val key = ATTACHMENT_PAYLOAD_KEYS.firstOrNull { line.regionMatches(cursor, it, 0, it.length) }
         if (key == null || keyEnd != cursor + key.length) {
             cursor = keyEnd
             continue
@@ -348,7 +331,7 @@ private fun redactNavigatorImagePayloads(line: String): String {
 
         val valueEnd = jsonStringEnd(line, valueStart) ?: return line
         result.append(line, copiedUntil, valueStart + 1)
-        result.append(REDACTED_IMAGE_PAYLOAD)
+        result.append(REDACTED_ATTACHMENT_PAYLOAD)
         result.append('"')
         copiedUntil = valueEnd
         cursor = valueEnd
@@ -381,9 +364,12 @@ private fun JsonObject.string(key: String): String? =
         ?.asString
 
 private const val MAX_JSON_LINE_CHARS = 128_000
-private const val DATA_KEY = "\"data\""
-private const val IMAGE_URL_KEY = "\"image_url\""
-private const val REDACTED_IMAGE_PAYLOAD = "<image-payload>"
+/**
+ * 附件的原始数据所在的字段：Claude、Pi 的图片与 Claude 的文档在 `data`；Codex 用户消息只有文字、图片、音频三种内容
+ * （0.179 的 ContentItem：input_text、input_image、input_audio），图片在 `image_url`、音频在 `audio_url`，没有文件附件。
+ */
+private val ATTACHMENT_PAYLOAD_KEYS = listOf("\"data\"", "\"image_url\"", "\"audio_url\"")
+private const val REDACTED_ATTACHMENT_PAYLOAD = "<attachment-payload>"
 private const val IMAGE_OPEN_TAG_PREFIX = "<image "
 private const val IMAGE_CLOSE_TAG = "</image>"
 private const val CLAUDE_INTERRUPTED_PREFIX = "[Request interrupted by user"
