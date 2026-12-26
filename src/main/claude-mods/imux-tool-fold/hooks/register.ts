@@ -170,12 +170,14 @@ const BULLET = "⏺ ";
 const MIDDLE = "├ ";
 const LAST = "└ ";
 /**
- * 命令那一行开头：这一串后面还有调用时用 │ 把连线接下去，否则空着；再缩进两格（[INDENT]）画一个小圆点（[COMMAND_MARK]），
- * 比上一行的说明往里一截，命令跟在圆点后面，一眼看出这一行是命令、属于上面那次调用。
+ * 命令那一行开头：这一串后面还有调用时用 │ 把连线接下去，否则空着（[INDENT]）；再画一个小圆点（[COMMAND_MARK]），
+ * 命令比上一行的说明往里三格，一眼看出这一行是命令、属于上面那次调用。
+ * 占的格数照着 Claude Code 自己的附属行（`  ⎿  Loaded CLAUDE.md`，记号在第 3 格、文字在第 6 格）：这种行会夹在一串调用中间，
+ * mod 没有能改它的部件（`RenderComponent` 里没有），画不了也补不上 │，只能让自己的命令行和它对齐。真机 2.1.352 量的。
  */
 const THROUGH = "│ ";
 const INDENT = "  ";
-const COMMAND_MARK = "· ";
+const COMMAND_MARK = "·  ";
 const COLORS = { ok: "success", failed: "error", interrupted: "warning", background: "suggestion" };
 /**
  * 整行文字的颜色：主题里次要文字的灰（`inactive`，和 Claude Code 自己「Crunched for 7s」那行同一级），比 Claude 的回复弱一档，
@@ -223,7 +225,7 @@ function connector(Text, lead) {
 /**
  * 一次调用画成的样子：
  * - 第一行：开头的圆点或连线、做了什么、行尾的状态。做了什么放不下时截掉，行尾的状态总留着；
- * - 终端命令写了用途说明时（[line.detail] 不空）第一行写说明，下面再画一行，缩进后小圆点开头写命令，放不下的部分截掉；
+ * - 终端命令写了用途说明时（[line.detail] 不空）第一行写说明，下面再画一行，小圆点开头、缩进写命令，放不下的部分截掉；
  *   命令那行开头在这一串后面还有调用时画 │ 把连线接下去（[more]），否则空着。没写说明时命令就在第一行，没有第二行。
  * 每行最多 [width] 格（见 [rowWidth]）。
  * 文字（连线、做了什么、行尾用时和状态）不论做没做完一律 [ROW_COLOR]，命令那行再淡一档（[COMMAND_STYLE]）；只留两处颜色报信：
@@ -256,7 +258,6 @@ function callRows(Box, Text, line, { lead, more }, width) {
     Box,
     { flexDirection: "row", width },
     h(Box, { flexShrink: 0 }, more ? connector(Text, THROUGH) : h(Text, {}, INDENT)),
-    h(Box, { flexShrink: 0 }, h(Text, {}, INDENT)),
     h(Box, { flexShrink: 0 }, h(Text, COMMAND_STYLE, COMMAND_MARK)),
     h(Box, { flexShrink: 1 }, h(Text, { ...COMMAND_STYLE, wrap: "truncate-end" }, line.detail)),
   );

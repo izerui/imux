@@ -268,6 +268,7 @@ class ToolFoldHooksTest {
     /**
      * 有说明时画两行：说明一行（行尾留状态），下一行缩进、小圆点开头写命令，放不下的部分截掉；两行都不超过终端宽度的九成五。
      * 说明很长时（35 个汉字）照样只在第一行截，命令仍单独一行。没有说明时只有命令那一行。
+     * 命令行开头占的格数和 Claude Code 自己插进来的附属行（`  ⎿  Loaded CLAUDE.md`）一样：记号在第 3 格、文字在第 6 格，上下才对齐。
      * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定。
      */
     @Test
@@ -289,13 +290,13 @@ class ToolFoldHooksTest {
         val done = """[0,"  ✓"]"""
         assertEquals(
             "说明短、命令长",
-            """[[86,[[0,"⏺ "],[1,"Clean build output"],$done]],[86,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
+            """[[86,[[0,"⏺ "],[1,"Clean build output"],$done]],[86,[[0,"  "],[0,"·  "],[1,"$long"]]]]""",
             layout("""{ command: "$long", description: "Clean build output" }"""),
         )
         val han = "清".repeat(35)
         assertEquals(
             "说明很长",
-            """[[86,[[0,"⏺ "],[1,"$han"],$done]],[86,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
+            """[[86,[[0,"⏺ "],[1,"$han"],$done]],[86,[[0,"  "],[0,"·  "],[1,"$long"]]]]""",
             layout("""{ command: "$long", description: "$han" }"""),
         )
         assertEquals("没有说明", """[[86,[[0,"⏺ "],[1,"rm -rf build"],$done]]]""", layout("""{ command: "rm -rf build" }"""))
