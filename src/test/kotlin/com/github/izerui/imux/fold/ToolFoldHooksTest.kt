@@ -246,11 +246,11 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 终端窄时这一行提前截断、右边空出一截：最多占终端宽度的八成，按 Claude Code 给的终端宽度算成格数。
+     * 终端窄时这一行提前截断、右边空出一截：最多占终端宽度的九成五，按 Claude Code 给的终端宽度算成格数。
      * 单独画的调用和 Claude Code 合成一组拆开的调用，两处各一组；不知道终端多宽时不限。
      */
     @Test
-    fun `一行最多占终端宽度的八成，单独的调用和合成一组拆开的调用各一组，不知道终端多宽时不限`() {
+    fun `一行最多占终端宽度的九成五，单独的调用和合成一组拆开的调用各一组，不知道终端多宽时不限`() {
         val out = run(
             """
             const m = await loadMod();
@@ -262,16 +262,16 @@ class ToolFoldHooksTest {
             report([single.props.width, group.children.map((row) => row.props.width), unknown.props.width ?? "none"]);
             """,
         )
-        assertEquals("""[72,[72,72],"none"]""", out)
+        assertEquals("""[86,[86,86],"none"]""", out)
     }
 
     /**
-     * 有说明时画两行：说明一行（行尾留状态），下一行缩进、小圆点开头写命令，放不下的部分截掉；两行都不超过终端宽度的八成。
+     * 有说明时画两行：说明一行（行尾留状态），下一行缩进、小圆点开头写命令，放不下的部分截掉；两行都不超过终端宽度的九成五。
      * 说明很长时（35 个汉字）照样只在第一行截，命令仍单独一行。没有说明时只有命令那一行。
      * 只断言交给终端排版的参数；实际截成什么样由 Claude Code 的排版定。
      */
     @Test
-    fun `有说明时说明一行、命令缩进到下一行，两行都不超过八成；说明很长也不挤掉命令；没有说明时只有命令一行`() {
+    fun `有说明时说明一行、命令缩进到下一行，两行都不超过九成五；说明很长也不挤掉命令；没有说明时只有命令一行`() {
         val layout = { input: String ->
             run(
                 """
@@ -289,16 +289,16 @@ class ToolFoldHooksTest {
         val done = """[0,"  ✓"]"""
         assertEquals(
             "说明短、命令长",
-            """[[72,[[0,"⏺ "],[1,"Clean build output"],$done]],[72,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
+            """[[86,[[0,"⏺ "],[1,"Clean build output"],$done]],[86,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
             layout("""{ command: "$long", description: "Clean build output" }"""),
         )
         val han = "清".repeat(35)
         assertEquals(
             "说明很长",
-            """[[72,[[0,"⏺ "],[1,"$han"],$done]],[72,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
+            """[[86,[[0,"⏺ "],[1,"$han"],$done]],[86,[[0,"  "],[0,"  "],[0,"· "],[1,"$long"]]]]""",
             layout("""{ command: "$long", description: "$han" }"""),
         )
-        assertEquals("没有说明", """[[72,[[0,"⏺ "],[1,"rm -rf build"],$done]]]""", layout("""{ command: "rm -rf build" }"""))
+        assertEquals("没有说明", """[[86,[[0,"⏺ "],[1,"rm -rf build"],$done]]]""", layout("""{ command: "rm -rf build" }"""))
     }
 
     /**
