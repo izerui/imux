@@ -180,7 +180,7 @@ const COLORS = { ok: "success", failed: "error", interrupted: "warning", backgro
 /**
  * 整行文字的颜色：主题里次要文字的灰（`inactive`，和 Claude Code 自己「Crunched for 7s」那行同一级），比 Claude 的回复弱一档，
  * 工具调用退到背景里，不和回复抢眼。用主题的名字而不写死颜色：Claude Code 按用户选的明暗主题各给一种，切换主题跟着变。
- * 不用更淡的 `subtle`：它在暗色主题里接近背景，普通终端（zsh 等，不调对比度）里几乎看不见；
+ * 整行不用更淡的 `subtle`（只给命令那行用，见 [COMMAND_STYLE]）：它在暗色主题里接近背景，普通终端（zsh 等，不调对比度）里几乎看不见；
  * JetBrains 终端开着「最低对比度」会把它调亮，才显得看得清，两边观感差很多。
  */
 const ROW_COLOR = "inactive";
@@ -190,6 +190,13 @@ const ROW_COLOR = "inactive";
  * 说明一行、命令一行时两行各按它截。
  */
 const ROW_SHARE = 0.8;
+/**
+ * 命令那一行（小圆点和命令）的颜色：主题里更淡的灰（`subtle`），比上面说明的 [ROW_COLOR] 弱一档，让说明那行更醒目。
+ * 它跟着明暗主题走：暗色主题里更暗，浅色主题里更浅，两种主题都是对比度更低。mod 读不到当前是哪种主题，主题里两档灰之间也没有别的名字，
+ * 所以只能用这一档；普通终端里它偏淡，JetBrains 终端开着「最低对比度」时会把它调到门槛，仍比说明那行淡。
+ * 不用 `dimColor`：Claude Code 画 Text 时把它换成 `inactive`，和说明同色，看不出差别（真机 2.1.352）。行头的 │ 不跟着变淡，和整串的连线一样。
+ */
+const COMMAND_STYLE = { color: "subtle" };
 
 /**
  * 一行几格：终端宽度（`e.viewport.columns`，终端变宽变窄时 Claude Code 会重画）的 [ROW_SHARE]；不知道终端多宽时为 undefined，
@@ -219,7 +226,7 @@ function connector(Text, lead) {
  * - 终端命令写了用途说明时（[line.detail] 不空）第一行写说明，下面再画一行，缩进后小圆点开头写命令，放不下的部分截掉；
  *   命令那行开头在这一串后面还有调用时画 │ 把连线接下去（[more]），否则空着。没写说明时命令就在第一行，没有第二行。
  * 每行最多 [width] 格（见 [rowWidth]）。
- * 文字（连线、做了什么、命令、行尾用时和状态）不论做没做完一律 [ROW_COLOR]；只留两处颜色报信：
+ * 文字（连线、做了什么、行尾用时和状态）不论做没做完一律 [ROW_COLOR]，命令那行再淡一档（[COMMAND_STYLE]）；只留两处颜色报信：
  * 圆点和行尾记号（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），以及失败的退出码红色。
  * [lead] 为空时画圆点（一串的第一行），否则画这段连线。
  */
@@ -250,8 +257,8 @@ function callRows(Box, Text, line, { lead, more }, width) {
     { flexDirection: "row", width },
     h(Box, { flexShrink: 0 }, more ? connector(Text, THROUGH) : h(Text, {}, INDENT)),
     h(Box, { flexShrink: 0 }, h(Text, {}, INDENT)),
-    h(Box, { flexShrink: 0 }, h(Text, { color: ROW_COLOR }, COMMAND_MARK)),
-    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.detail)),
+    h(Box, { flexShrink: 0 }, h(Text, COMMAND_STYLE, COMMAND_MARK)),
+    h(Box, { flexShrink: 1 }, h(Text, { ...COMMAND_STYLE, wrap: "truncate-end" }, line.detail)),
   );
   return h(Box, { flexDirection: "column", marginTop }, head, command);
 }

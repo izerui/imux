@@ -207,12 +207,12 @@ class ToolFoldHooksTest {
     }
 
     /**
-     * 工具调用退到背景里：文字（连线、说明、命令、用时）不论做没做完一律主题里次要文字的灰（明暗主题各一种），
-     * 只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明下面必须跟着命令：只看说明会让人看不到要跑的是什么（比如删东西）。
+     * 工具调用退到背景里：文字（连线、说明、用时）不论做没做完一律主题里次要文字的灰（明暗主题各一种），
+     * 命令那行（小圆点和命令）用主题里更淡的一档灰，让说明那行更醒目；只有圆点、✓ ✗ 和失败的退出码留颜色报信。说明下面必须跟着命令：只看说明会让人看不到要跑的是什么（比如删东西）。
      * 一串的第一行后面还有调用，命令那行用 │ 接下去；最后一行（└）后面没有，命令那行不画连线。
      */
     @Test
-    fun `文字在做完、在跑、失败三种状态下都用次要文字的灰，圆点和记号留颜色，失败的退出码红色；说明下面一行是小圆点加命令`() {
+    fun `文字在做完、在跑、失败三种状态下都用次要文字的灰，圆点和记号留颜色，失败的退出码红色；说明下面一行是小圆点加命令，比说明淡一档`() {
         val segments = { props: String ->
             run(
                 """
@@ -236,7 +236,7 @@ class ToolFoldHooksTest {
             )
         }
         val label = """"inactive:Clean build output""""
-        val command = """"inactive:·","inactive:rm -rf build""""
+        val command = """"subtle:·","subtle:rm -rf build""""
         val rows = { bullet: String, tail: String ->
             """[["$bullet",$label,$tail,"inactive:│",$command],["inactive:└",$label,$tail,$command]]"""
         }
