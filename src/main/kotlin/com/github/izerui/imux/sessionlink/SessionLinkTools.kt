@@ -59,6 +59,8 @@ internal class SessionLinkTools(
     private val history: suspend (AgentType, Path, Int, Boolean) -> LinkedHistory,
     /** 写入对方终端；写之前当场核对对方没在等确认、没开菜单（见 [LinkSubmit]）。 */
     private val submit: suspend (tabId: String, text: String) -> LinkSubmit,
+    /** 把一段长内容存成对方读得到的文件，返回完整路径；存不了就抛出。 */
+    private val saveText: suspend (String) -> Path,
     private val message: (String, List<Any>) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
@@ -127,7 +129,6 @@ internal class SessionLinkTools(
 
     suspend fun send(sessionId: String, text: String): McpToolResult {
         if (text.isBlank()) return failure("empty_text")
-        if (text.length > MAX_TEXT_CHARS) return failure("text_too_long")
         val all = tabs()
         val self = all.firstOrNull { it.tabId == selfTabId }
         val target = all.firstOrNull { it.isAddressedBy(sessionId) } ?: return failure("not_open")
@@ -140,12 +141,17 @@ internal class SessionLinkTools(
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边是哪个会话；自己的标签已经关了就不发。
         if (self == null) return failure("sender_unknown")
-        val full = linkedMessage(self.address, self.agent, self.title, text, message)
+        // 太长的不整段发：各家收消息都有自己的上限（Codex 的命令行在 Windows 上最紧，Claude Code 的 mod 一次最多取 4 MiB，超了会悄悄丢掉），
+        // 对方的上下文也会一下子被占满。存成文件、发路径，长短都送得到，发送方不用管。
+        val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return failure("file_write_failed")
+        val body = if (saved == null) text else linkedFileText(text, saved, message)
+        val full = linkedMessage(self.address, self.agent, self.title, body, message)
         repeat(SUBMIT_ATTEMPTS) { attempt ->
             when (submit(target.tabId, full)) {
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
                     addProperty("delivered", true)
                     addProperty("session_id", target.address)
+                    saved?.let { addProperty("sent_as_file", it.toString()) }
                 })
                 LinkSubmit.OFFLINE -> return failure("offline")
                 LinkSubmit.MENU_OPEN -> return failure("target_menu_open")
@@ -167,7 +173,7 @@ internal class SessionLinkTools(
         else -> "idle"
     }
 
-    /** 读文件出错只当读不到；协程取消照常往外抛，不能被当成「读不到」吞掉。 */
+    /** 读写文件出错只当没读到、没存成；协程取消照常往外抛，不能被当成出错吞掉。 */
     private inline fun <T> orNull(block: () -> T): T? =
         try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
@@ -178,7 +184,6 @@ internal class SessionLinkTools(
     companion object {
         const val DEFAULT_TURNS = 10
         const val MAX_TURNS = 50
-        const val MAX_TEXT_CHARS = 8000
         private const val MAX_LISTED_FILES = 100
         /** 输入框刚启动收不了字时再试几次（约 3 秒），仍不行就如实回报，不排队。 */
         private const val SUBMIT_ATTEMPTS = 5

@@ -53,7 +53,7 @@ internal object ClaudeHookJson {
         return if (json.string("hook_event_name") in TOOL_DONE_EVENTS) Body.Parsed(json) else Body.Reply(200)
     }
 
-    /** 计划全文可能较长，上限比 MCP 入口的 64 KB 宽。 */
+    /** 计划全文可能较长，上限比 MCP 入口默认的 64 KB 宽。 */
     private const val MAX_BODY_BYTES = 1024 * 1024
 
     /** PostToolUse / PostToolUseFailure / SubagentStop 的上限。 */

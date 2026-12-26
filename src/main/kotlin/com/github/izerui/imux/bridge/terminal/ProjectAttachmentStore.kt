@@ -8,6 +8,8 @@ import com.github.izerui.imux.bridge.core.FetchedFile
 import com.github.izerui.imux.bridge.core.InboundAttachment
 import com.github.izerui.imux.bridge.core.PlaceResult
 import com.github.izerui.imux.bridge.core.SessionTarget
+import com.github.izerui.imux.project.IMUX_KEEP_DAYS
+import com.github.izerui.imux.project.cleanupDatedDirectories
 import com.github.izerui.imux.project.ensureImuxIgnored
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.Dispatchers
@@ -19,9 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeParseException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -31,7 +31,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class ProjectAttachmentStore(
     private val clock: () -> LocalDateTime = LocalDateTime::now,
-    private val keepDays: Long = 7,
+    private val keepDays: Long = IMUX_KEEP_DAYS,
     /** 文件名后缀，测试可固定。 */
     private val suffix: () -> String = { AttachmentNames.randomSuffix() },
 ) : AttachmentStore {
@@ -82,7 +82,7 @@ class ProjectAttachmentStore(
             throw e
         }
         ensureGitExclude(root)
-        cleanup(base, now.toLocalDate())
+        cleanupDatedDirectories(base, now.toLocalDate(), keepDays)
         return PlaceResult.Saved(root.relativize(dest).joinToString("/"))
     }
 
@@ -168,39 +168,12 @@ class ProjectAttachmentStore(
         }
     }
 
-    /** 尽力清理：失败只记日志，不影响本次保存。 */
-    private fun cleanup(
-        base: Path,
-        today: LocalDate,
-    ) {
-        val cutoff = today.minusDays(keepDays)
-        try {
-            Files.list(base).use { entries ->
-                entries.filter(Files::isDirectory).forEach { dir ->
-                    val date =
-                        try {
-                            LocalDate.parse(dir.fileName.toString())
-                        } catch (_: DateTimeParseException) {
-                            null
-                        }
-                    if (date != null && date.isBefore(cutoff)) deleteRecursively(dir)
-                }
-            }
-        } catch (e: IOException) {
-            LOG.warn("清理过期附件失败：${e.javaClass.simpleName}")
-        }
-    }
-
     private fun deleteQuietly(path: Path) {
         try {
             Files.deleteIfExists(path)
         } catch (e: IOException) {
             LOG.warn("删除附件临时文件失败：${e.javaClass.simpleName}")
         }
-    }
-
-    private fun deleteRecursively(dir: Path) {
-        Files.walk(dir).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 
     private companion object {

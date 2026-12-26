@@ -21,6 +21,8 @@ class SessionLinkToolsTest {
         val submitted = mutableListOf<Pair<String, String>>()
         var outcomes = ArrayDeque<LinkSubmit>()
         var pauses = 0
+        val saved = mutableListOf<String>()
+        var saveError: Exception? = null
         val historyCalls = mutableListOf<Int>()
         val ongoingFlags = mutableListOf<Boolean>()
         fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null) = SessionLinkTools(
@@ -30,6 +32,7 @@ class SessionLinkToolsTest {
             editedFiles = { _, file -> if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt") },
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
             submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
+            saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             message = { key, args -> record?.put(key, args); "<$key>" },
             clock = { now },
             pause = { pauses++ },
@@ -50,7 +53,7 @@ class SessionLinkToolsTest {
         assertEquals(5, other.getAsJsonObject("progress")["minutes_ago"].asInt)
         assertEquals(listOf("src/Login.kt", "b.kt"), other.getAsJsonArray("edited_files").map { it.asString })
         assertFalse("不再给重叠部分，两份文件清单由模型自己比", other.has("overlaps_with_you"))
-        assertEquals("/codex.jsonl", other["transcript_path"].asString)
+        assertEquals(codex.transcript.toString(), other["transcript_path"].asString)
     }
 
     @Test
@@ -83,7 +86,7 @@ class SessionLinkToolsTest {
         assertEquals("列出来的也换成真正的会话编号", "s-new", tools.list().value.getAsJsonArray("sessions").single().asJsonObject["session_id"].asString)
         assertFalse("新编号", tools.send("s-new", "跑一下测试").failed)
         assertEquals(listOf("t-fresh", "t-fresh", "t-fresh"), fake.submitted.map { it.first })
-        assertEquals("原来的编号也读得到对话", "/new.jsonl", tools.read(id, null).value["transcript_path"].asString)
+        assertEquals("原来的编号也读得到对话", Path.of("/new.jsonl").toString(), tools.read(id, null).value["transcript_path"].asString)
     }
 
     @Test
@@ -109,7 +112,7 @@ class SessionLinkToolsTest {
         tools.read("s-codex", 3)
         tools.read("s-codex", 500)
         assertEquals(listOf(10, 3, 50), fake.historyCalls)
-        assertEquals("/codex.jsonl", read.value["transcript_path"].asString)
+        assertEquals(codex.transcript.toString(), read.value["transcript_path"].asString)
         val turn = read.value.getAsJsonArray("turns").single().asJsonObject
         assertEquals("问" to "答", turn["user"].asString to turn["reply"].asString)
     }
@@ -160,6 +163,43 @@ class SessionLinkToolsTest {
     }
 
     @Test
+    fun `发给对方：正好 8000 字照旧整段发，不存文件`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        val text = "字".repeat(8000)
+        val result = fake.tools().send("s-codex", text)
+        assertFalse(result.value.has("sent_as_file"))
+        assertEquals("<sessionlink.message.header>\n\n$text\n\n<sessionlink.message.footer>", fake.submitted.single().second)
+        assertTrue(fake.saved.isEmpty())
+    }
+
+    @Test
+    fun `发给对方：超过 8000 字存成文件，送过去的是字数、路径和开头，来源与回话方式照旧；输入框要重试也只存一份`() = runBlocking {
+        val args = mutableMapOf<String, List<Any>>()
+        val fake = Fake(listOf(me, codex))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
+        val text = "先改登录页" + "字".repeat(300_000)
+        val result = fake.tools(record = args).send("s-codex", text)
+        assertFalse(result.failed)
+        assertEquals("存的是全文，一份", listOf(text), fake.saved)
+        assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
+        assertEquals("<sessionlink.message.header>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
+        val (length, path, preview) = args.getValue("sessionlink.message.file")
+        assertEquals("300005" to LONG_FILE.toString(), length to path)
+        assertTrue((preview as String).startsWith("先改登录页字") && preview.length <= FILE_PREVIEW_CHARS + 1)
+    }
+
+    @Test
+    fun `发给对方：长内容存不了文件时如实回报，不送半截；对方不在线时不存`() = runBlocking {
+        val long = "字".repeat(8001)
+        val broken = Fake(listOf(me, codex)).apply { saveError = java.io.IOException("disk full") }
+        assertEquals("file_write_failed", broken.tools().send("s-codex", long).value["reason"].asString)
+        assertTrue(broken.submitted.isEmpty())
+        val offline = Fake(listOf(me, codex.copy(running = false)))
+        assertEquals("offline", offline.tools().send("s-codex", long).value["reason"].asString)
+        assertTrue(offline.saved.isEmpty())
+    }
+
+    @Test
     fun `发给对方：输入框还收不了时稍后再试，送到即止；一直收不了如实回报`() = runBlocking {
         val fake = Fake(listOf(me, codex))
         fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
@@ -201,5 +241,10 @@ class SessionLinkToolsTest {
         assertTrue(result.failed)
         assertEquals("target_waiting_for_user", result.value["reason"].asString)
         assertEquals("第二次写入前当场认出在等确认，不再有第三次", 2, fake.submitted.size)
+    }
+
+    private companion object {
+        /** 期望值都由路径自己转成文字：Windows 上是反斜杠。 */
+        val LONG_FILE: Path = Path.of("/p/.imux/messages/long.md")
     }
 }

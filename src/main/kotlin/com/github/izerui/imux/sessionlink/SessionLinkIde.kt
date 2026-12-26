@@ -75,6 +75,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 if (deliverMessage(project, view, text)) LinkSubmit.SUBMITTED else LinkSubmit.NOT_READY
             }
         },
+        saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
     )
 }

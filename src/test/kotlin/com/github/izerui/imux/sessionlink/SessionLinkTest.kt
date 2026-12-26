@@ -184,4 +184,51 @@ class SessionLinkTest {
         assertEquals(listOf("Codex", "改登录页"), seen[0].second)
         assertEquals(listOf("abc"), seen[1].second)
     }
+
+    @Test
+    fun `长内容存进工程的 imux 目录：全文原样、不进 Git，两份不互相覆盖，过期的日期目录清掉、没过期的留着`() {
+        val root = Files.createTempDirectory("project")
+        val messages = root.resolve(".imux/messages")
+        for (day in listOf("2026-12-18", "2026-12-19")) Files.writeString(Files.createDirectories(messages.resolve(day)).resolve("old.md"), "旧")
+        val now = java.time.LocalDateTime.of(2026, 12, 26, 15, 30, 12)
+        val text = "第一行\n\"引号\"与 {0} 花括号\n" + "字".repeat(20_000)
+
+        val first = saveLinkedText(root, text, now)
+        val second = saveLinkedText(root, "另一条", now)
+
+        assertTrue(first.toString(), first.isAbsolute && first.startsWith(messages.resolve("2026-12-26")))
+        assertEquals(text, Files.readString(first))
+        assertEquals("另一条", Files.readString(second))
+        assertEquals("*\n", Files.readString(root.resolve(".imux/.gitignore")))
+        assertFalse("超过 7 天的清掉", Files.exists(messages.resolve("2026-12-18")))
+        assertTrue("刚好 7 天的留着", Files.exists(messages.resolve("2026-12-19")))
+    }
+
+    @Test
+    fun `长内容的正文在每种语言里都带上字数、路径和开头`() {
+        for (language in com.github.izerui.imux.settings.PluginLanguage.entries) {
+            val body = linkedFileText("先改{登录}页" + "字".repeat(9_000), java.nio.file.Path.of("/p/it's/long.md")) { key, args ->
+                com.github.izerui.imux.ImuxBundle.message(language, key, *args.toTypedArray())
+            }
+            assertTrue("$language 字数：$body", body.contains("9007"))
+            assertTrue("$language 路径：$body", body.contains(java.nio.file.Path.of("/p/it's/long.md").toString()))
+            assertTrue("$language 开头：$body", body.contains("\n先改{登录}页字") && body.endsWith("字…"))
+        }
+    }
+
+    @Test
+    fun `长内容的开头不把一个表情切成两半`() {
+        // 第 300 个位置正好落在表情中间
+        val text = "字".repeat(FILE_PREVIEW_CHARS - 1) + "😀" + "字".repeat(9_000)
+        linkedFileText(text, java.nio.file.Path.of("/p/long.md")) { _, args ->
+            assertEquals("字".repeat(FILE_PREVIEW_CHARS - 1) + "…", args.last())
+            ""
+        }
+    }
+
+    @Test
+    fun `长内容里混进半个残缺字符也照样存得下，其余原样`() {
+        val file = saveLinkedText(Files.createTempDirectory("project"), "前面\uD83D后面😀")
+        assertEquals("前面?后面😀", Files.readString(file))
+    }
 }

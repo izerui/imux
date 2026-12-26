@@ -1,7 +1,7 @@
 package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.mcp.LocalMcpHandler
-import com.github.izerui.imux.mcp.McpRequestTooLargeException
+import com.github.izerui.imux.mcp.McpRpcReply
 import com.google.gson.JsonObject
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
@@ -11,16 +11,20 @@ import java.io.Reader
 
 const val SESSION_MCP_PATH = "/imux/session-mcp"
 
-class SessionMcpHandler : LocalMcpHandler(SESSION_MCP_PATH) {
+open class SessionMcpHandler : LocalMcpHandler(SESSION_MCP_PATH) {
     private val service get() = SessionMcpService.getInstance()
     override val scope get() = service.scope
-    override fun receiver(token: String) = service.protocol(token)?.let { it::receive }
+    override fun receiver(token: String): ((JsonObject) -> McpRpcReply)? = service.protocol(token)?.let { it::receive }
+
+    /**
+     * 比其他入口宽：Claude 的钩子会带上提问与回答全文；会话之间传话没有字数上限，太长的收下后由 imux 存成文件（INLINE_TEXT_CHARS），
+     * 不能在这里先被一个看不懂的 413 挡掉。
+     */
+    override val maxBodyBytes: Int get() = 16 * 1024 * 1024
 
     override fun readBody(request: FullHttpRequest) =
         if (request.uri() == "$SESSION_MCP_PATH?progress-hook") {
             // Claude attaches prompt/answer text. Skip it without building a second in-memory JSON tree.
-            // The higher bound applies only to this authenticated metadata-only endpoint.
-            if (request.content().readableBytes() > 16 * 1024 * 1024) throw McpRequestTooLargeException()
             ByteBufInputStream(request.content().duplicate()).reader(Charsets.UTF_8).use(::readProgressHook).apply {
                 val env = modelEnvironment(request.headers()::get)
                 if (env != null) add("model_environment", env)

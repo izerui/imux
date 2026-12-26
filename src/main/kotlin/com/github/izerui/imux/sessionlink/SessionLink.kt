@@ -1,11 +1,16 @@
 package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.project.cleanupDatedDirectories
+import com.github.izerui.imux.project.ensureImuxIgnored
 import com.github.izerui.imux.session.ConversationRecordFormat
 import com.github.izerui.imux.session.isUserInput
 import com.github.izerui.imux.session.transcriptMessage
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * 同一工程里会话之间的「看见」与「传话」：查看其他会话、读对方最近的对话、把一段话送进对方会话。
@@ -114,6 +119,36 @@ internal fun linkedMessage(fromSession: String, fromAgent: AgentType, fromTitle:
         text.trim(),
         message("sessionlink.message.footer", listOf(fromSession)),
     ).joinToString("\n\n")
+
+/** 传话超过这么多字就不整段发，改为存成文件、发路径（见 [linkedFileText]）。 */
+internal const val INLINE_TEXT_CHARS = 8000
+
+/** 存成文件时，消息里照样带上开头这么多字：对方、终端里和手机上看一眼就知道说的是什么。 */
+internal const val FILE_PREVIEW_CHARS = 300
+
+/** 长内容存成文件后发给对方的正文：多少字、存在哪、先读全文再处理，再附上开头一段。 */
+internal fun linkedFileText(text: String, file: Path, message: (String, List<Any>) -> String): String {
+    // 表情占两个位置，正好切在中间时把剩下的半个也去掉
+    val preview = text.trim().take(FILE_PREVIEW_CHARS).dropLastWhile(Char::isHighSurrogate).trimEnd()
+    return message("sessionlink.message.file", listOf(text.length.toString(), file.toString(), "$preview…"))
+}
+
+/**
+ * 把一段长内容存到工程的 `.imux/messages/<日期>/<时分秒>-<随机>.md`，返回完整路径。放在工程里，对方读它不会触发权限确认；
+ * `.imux/` 不进 Git，过期的日期目录顺手清掉（与手机附件同一套规则）。写不进去就抛出，由调用方如实报告没送出。
+ */
+internal fun saveLinkedText(root: Path, text: String, now: LocalDateTime = LocalDateTime.now()): Path {
+    val base = root.resolve(".imux").resolve("messages")
+    val dir = Files.createDirectories(base.resolve(now.toLocalDate().toString()))
+    ensureImuxIgnored(root)
+    val file = Files.createTempFile(dir, now.format(FILE_TIME) + "-", ".md")
+    // 不用 writeString：文字里混进半个残缺字符时它会抛错，整条就发不出去；这样写只把那一个换成问号
+    Files.write(file, text.toByteArray())
+    cleanupDatedDirectories(base, now.toLocalDate())
+    return file.toAbsolutePath()
+}
+
+private val FILE_TIME = DateTimeFormatter.ofPattern("HHmmss")
 
 /**
  * 有审查菜单的 CLI（Codex 的 `/review`）菜单此刻开着：屏幕最后一行是菜单的按键提示。开着时送过去的字会落进菜单、可能选中某一项，
