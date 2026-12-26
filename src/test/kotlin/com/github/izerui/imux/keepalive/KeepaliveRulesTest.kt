@@ -16,7 +16,7 @@ class KeepaliveRulesTest {
     private val t0: Instant = Instant.parse("2026-12-16T10:00:00Z")
     private val five = KeepaliveTier.FIVE_MINUTES
     private val hour = KeepaliveTier.ONE_HOUR
-    private val env = KeepaliveEnv(running = true, idleCompaction = true, auto = null)
+    private val env = KeepaliveEnv(running = true, auto = null)
     private val autoEnv = env.copy(auto = Duration.ofMinutes(30))
 
     /** 这次启动已加载、续问器 i 报过一份：会话 s 在 t0 做完过一次请求、5 分钟档。 */
@@ -242,9 +242,8 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `1 小时档且空闲压缩开着时不能开`() {
-        assertEquals(KeepaliveBlock.IdleCompaction, keepaliveBlock(ready.copy(tier = hour), env, at(10)))
-        assertNull("空闲压缩关着时能开", keepaliveBlock(ready.copy(tier = hour), env.copy(idleCompaction = false), at(10)))
+    fun `1 小时档能开：不看 Claude Code 的空闲自动压缩（缓存续着它就用不上摘要）`() {
+        assertNull(keepaliveBlock(ready.copy(tier = hour), env, at(10)))
     }
 
     @Test
@@ -394,24 +393,41 @@ class KeepaliveRulesTest {
     }
 
     @Test
-    fun `保温时长不比档位长时不保温：1 小时档上默认 30 分钟不开，选 2 小时照常`() {
+    fun `1 小时档没有自己的默认时长时，5 分钟档的默认 30 分钟不拿来用；选 3 小时照常`() {
         val hourReady = ready.copy(tier = hour)
-        val hourEnv = autoEnv.copy(idleCompaction = false)
+        val hourEnv = autoEnv
         assertNull("默认 30 分钟", hourReady.turnEnd(at(60), hourEnv, at(61), tier = hour).until)
-        val chosen = hourReady.enabled(Duration.ofHours(2), hourEnv, at(10))
-        assertEquals("选 2 小时", at(61).plus(Duration.ofHours(2)), chosen.turnEnd(at(60), hourEnv, at(61), tier = hour).until)
+        val chosen = hourReady.enabled(Duration.ofHours(3), hourEnv, at(10))
+        assertEquals("选 3 小时", at(61).plus(Duration.ofHours(3)), chosen.turnEnd(at(60), hourEnv, at(61), tier = hour).until)
+    }
+
+    @Test
+    fun `两档各按设置里自己的默认时长：5 分钟档 30 分钟，1 小时档 3 小时`() {
+        val both = autoEnv.copy(autoHour = Duration.ofHours(3))
+        assertEquals("5 分钟档", at(61).plus(Duration.ofMinutes(30)), ready.turnEnd(at(60), both, at(61)).until)
+        val hourTab = ready.copy(tier = hour).turnEnd(at(60), both, at(61), tier = hour)
+        assertEquals("1 小时档", at(61).plus(Duration.ofHours(3)), hourTab.until)
+        assertEquals("1 小时档按钮写 3 小时", KeepaliveView.On(at(61).plus(Duration.ofHours(3)), Duration.ofHours(3)), keepaliveView(hourTab, both, at(62)))
+    }
+
+    @Test
+    fun `1 小时档点了打勾的默认 3 小时只为重新计时：仍跟着设置走，选 7 小时记为会话自己的`() {
+        val both = autoEnv.copy(autoHour = Duration.ofHours(3))
+        val hourReady = ready.copy(tier = hour)
+        assertNull("默认 3 小时", hourReady.enabled(Duration.ofHours(3), both, at(10)).chosen)
+        assertEquals("7 小时", Duration.ofHours(7), hourReady.enabled(Duration.ofHours(7), both, at(10)).chosen)
     }
 
     @Test
     fun `选了 15 分钟后档位变成 1 小时：不保温`() {
         val chosen = ready.enabled(Duration.ofMinutes(15), env, at(10))
-        val tab = chosen.turnEnd(at(60), env.copy(idleCompaction = false), at(61), tier = hour)
+        val tab = chosen.turnEnd(at(60), env, at(61), tier = hour)
         assertNull(tab.until)
     }
 
     // ---- 档位中途变了（换模型会整个清掉，这里是没换模型档位也变了的情况）：时长按当下这一档的上限收
 
-    private val hourEnv = env.copy(idleCompaction = false)
+    private val hourEnv = env
 
     @Test
     fun `1 小时档选了 5 小时，之后成了 5 分钟档：每轮结束按 2 小时保温，按钮写 2 小时`() {
@@ -473,7 +489,7 @@ class KeepaliveRulesTest {
     @Test
     fun `下拉的选项与生效的时长用同一个上限：选项里最长的那项原样生效`() {
         assertEquals(Duration.ofHours(2), keepaliveEffectiveSpan(keepaliveOptions(five).last(), five))
-        assertEquals(Duration.ofHours(5), keepaliveEffectiveSpan(keepaliveOptions(hour).last(), hour))
+        assertEquals(Duration.ofHours(10), keepaliveEffectiveSpan(keepaliveOptions(hour).last(), hour))
     }
 
     // ---- 一轮还在进行时不按闲置停
@@ -861,14 +877,14 @@ class KeepaliveRulesTest {
 
     @Test
     fun `1 小时档在第 54 分钟续`() {
-        val on = ready.copy(tier = hour).enabled(Duration.ofHours(2), env.copy(idleCompaction = false), at(10))
-        assertEquals(at(3240), keepaliveReply(on, env.copy(idleCompaction = false), at(100), asking = true).wakeAt)
+        val on = ready.copy(tier = hour).enabled(Duration.ofHours(2), env, at(10))
+        assertEquals(at(3240), keepaliveReply(on, env, at(100), asking = true).wakeAt)
     }
 
     @Test
-    fun `1 小时档没选更长时长：一轮进行中、后台任务在跑时都在第 54 分钟续，人走后不续`() {
-        val hourAuto = autoEnv.copy(idleCompaction = false)
-        val base = ready.copy(tier = hour, last = at(0))
+    fun `1 小时档上选的时长不比档位长（5 分钟档上选了 30 分钟后换了档）：一轮进行中、后台任务在跑时都在第 54 分钟续，人走后不续`() {
+        val hourAuto = autoEnv
+        val base = ready.copy(tier = hour, last = at(0), chosen = Duration.ofMinutes(30))
         val inTurn = base.copy(inTurn = true)
         assertEquals("一轮进行中：第 54 分钟来问时续", KeepaliveReply(null, warm = true), keepaliveReply(inTurn, hourAuto, at(3240), asking = true))
         val bg = hourAuto.copy(background = { it == "s" })
@@ -876,14 +892,17 @@ class KeepaliveRulesTest {
         assertEquals("后台任务在跑：第 54 分钟来问时续", KeepaliveReply(null, warm = true), keepaliveReply(ended, bg, at(3240), asking = true))
         assertFalse("一轮结束、没有后台任务：不续", keepaliveReply(ended, hourAuto, at(3240), asking = true).warm)
         assertFalse("手动关过：任务在跑也不续", keepaliveReply(inTurn.copy(closedByUser = true), hourAuto, at(3240), asking = true).warm)
-        assertFalse("设置里没有默认时长、也没选过：任务在跑也不续", keepaliveReply(inTurn, hourAuto.copy(auto = null), at(3240), asking = true).warm)
-        assertFalse("空闲压缩开着：以 Claude Code 为准，不续", keepaliveReply(inTurn, hourAuto.copy(idleCompaction = true), at(3240), asking = true).warm)
+        assertFalse("设置里关着、也没选过：任务在跑也不续", keepaliveReply(inTurn.copy(chosen = null), hourAuto, at(3240), asking = true).warm)
+        assertTrue(
+            "设置里有 1 小时档的默认时长、没选过：任务在跑照常续",
+            keepaliveReply(inTurn.copy(chosen = null), hourAuto.copy(autoHour = Duration.ofHours(3)), at(3240), asking = true).warm,
+        )
     }
 
     @Test
     fun `1 小时档只在任务中续时按钮显示保温中、倒数到缓存过期，一轮结束后回到关着`() {
-        val hourAuto = autoEnv.copy(idleCompaction = false)
-        val inTurn = ready.copy(tier = hour, last = at(0), inTurn = true)
+        val hourAuto = autoEnv
+        val inTurn = ready.copy(tier = hour, last = at(0), inTurn = true, chosen = Duration.ofMinutes(30))
         assertEquals(KeepaliveView.On(at(3595), null), keepaliveView(inTurn, hourAuto, at(100)))
         assertEquals(KeepaliveView.Off(null, false), keepaliveView(inTurn.copy(inTurn = false, turnEndAt = at(50)), hourAuto, at(100)))
     }
@@ -894,7 +913,7 @@ class KeepaliveRulesTest {
         assertEquals("快过期时最后在过期前一刻来问", KeepaliveReply(at(290), false), keepaliveReply(ready, env, at(270), asking = true))
         assertEquals("过了那一刻不再问", KeepaliveReply(null, false), keepaliveReply(ready, env, at(290), asking = true))
         val hourTab = ready.copy(tier = hour)
-        assertEquals("1 小时档 5 分钟", KeepaliveReply(at(400), false), keepaliveReply(hourTab, env.copy(idleCompaction = false), at(100), asking = true))
+        assertEquals("1 小时档 5 分钟", KeepaliveReply(at(400), false), keepaliveReply(hourTab, env, at(100), asking = true))
     }
 
     @Test
@@ -905,7 +924,6 @@ class KeepaliveRulesTest {
     @Test
     fun `mod 来问、持久不能开：不再问`() {
         assertEquals("别的保温插件", KeepaliveReply(null, false), keepaliveReply(ready.copy(warmer = "cache-warmer"), env, at(100), asking = true))
-        assertEquals("空闲压缩", KeepaliveReply(null, false), keepaliveReply(ready.copy(tier = hour), env, at(100), asking = true))
         assertEquals("mod 没加载", KeepaliveReply(null, false), keepaliveReply(ready.copy(modLoaded = false, sawRequest = true), env, at(100), asking = true))
     }
 

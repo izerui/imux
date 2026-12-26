@@ -12,7 +12,7 @@ import java.nio.file.Path
  * 一家智能体怎么接上 imux 的会话保温。
  *
  * 保温的规则各家共用，不在这里：什么时候续、续到几点、按钮、倒计时、截止时间按轮顺延，见 KeepaliveRules.kt 与 [CacheKeepaliveService]。
- * 这里只放各家不同的六件事：启动时怎么带上续问器、怎么认出用户自己装的别的保温插件、有没有会吃掉缓存的空闲压缩、去哪找会话记录、
+ * 这里只放各家不同的几件事：启动时怎么带上续问器、怎么认出用户自己装的别的保温插件、去哪找会话记录、
  * 一轮结束后是不是还有后台任务在跑、按钮上点名这家的两句话（[texts]）。
  *
  * 续问器（Claude 是随 `--plugin-dir` 加载的 mod）各家要做的事一样，接入新智能体时照这个约定写它自己的那一份：
@@ -36,9 +36,6 @@ internal interface KeepaliveFormat {
      * 没开保温时它什么都不做。[otherWarmer] 不为 null 或找不到打包的续问器时不带，只留 [release]。
      */
     fun warmerLaunch(otherWarmer: String?, release: () -> Unit): TerminalLaunchContribution
-
-    /** 这家的空闲自动压缩开着（开着时长档位的缓存会被它压掉，续了也白续）。没有这项的智能体返回 false。 */
-    fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean
 
     /**
      * 续问器能在两轮之间压缩对话：设置里开了「保温到期前压缩对话」时，最后一次续改为压缩（见 [KeepaliveEnv.compactAtEnd]）。
@@ -74,14 +71,12 @@ internal interface KeepaliveFormat {
  */
 internal data class KeepaliveTexts(val description: String, val notLoaded: String)
 
-/** Claude Code：续问器是 imux 打包的 mod，用 `--plugin-dir` 带上；别的保温插件、空闲压缩、会话记录都按 Claude 的配置目录读。 */
+/** Claude Code：续问器是 imux 打包的 mod，用 `--plugin-dir` 带上；别的保温插件、会话记录都按 Claude 的配置目录读。 */
 private object ClaudeKeepalive : KeepaliveFormat {
     override fun otherWarmer(homes: AgentHomes, projectPath: String?): String? = otherWarmer(homes.claude, projectPath)
 
     override fun warmerLaunch(otherWarmer: String?, release: () -> Unit): TerminalLaunchContribution =
         TerminalLaunchContribution(claudePluginDirs = keepaliveModDirs(keepaliveModDir(), otherWarmer), release = release)
-
-    override fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean = idleCompactionEnabled(homes.claude, projectPath)
 
     /** mod 用 `$.session.compact` 压缩，和 `/compact` 同一个调用。 */
     override val compactsAtEnd = true
@@ -100,7 +95,7 @@ private object ClaudeKeepalive : KeepaliveFormat {
 /**
  * Freehand：续问器是注入目录里的 `imux_keepalive.py`，注入脚本本来每次都带（见 FreehandLaunchFormat）；这里只给它一个变量，
  * 让它知道这个标签要装（后台调用不经终端、不带这个变量，就不装）。只有 anthropic 接口续得了，续法与 Claude 的 mod 相同（重放最后一次请求、只让模型回一个词），别的接口它报 `warmable: false`。
- * freehand 没有插件体系，没有别的保温插件可认；它也没有空闲压缩（只在上下文快满时压缩）。
+ * freehand 没有插件体系，没有别的保温插件可认。
  * 它自带的长命令保温照常工作，续问器把它的结果报给 imux，两边不会各续一次。
  */
 private object FreehandKeepalive : KeepaliveFormat {
@@ -111,8 +106,6 @@ private object FreehandKeepalive : KeepaliveFormat {
 
     override fun warmerLaunch(otherWarmer: String?, release: () -> Unit): TerminalLaunchContribution =
         TerminalLaunchContribution(environment = mapOf(ENABLE_ENV to "1"), release = release)
-
-    override fun idleCompaction(homes: AgentHomes, projectPath: String?): Boolean = false
 
     /**
      * 续问器调 freehand 自己的压缩函数（`compact_context`，上下文快满时它自己也用这个），先拿 freehand 的会话锁：

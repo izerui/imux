@@ -35,7 +35,6 @@ class CacheKeepaliveLaunchContributorTest {
         assertTrue(launch.claudePluginDirs.isEmpty())
         val homes = com.github.izerui.imux.session.AgentHomes.defaults(java.nio.file.Files.createTempDirectory("home"))
         assertNull("freehand 没有插件体系，没有别的保温插件", format.otherWarmer(homes, "/p"))
-        assertTrue("freehand 没有空闲压缩", !format.idleCompaction(homes, "/p"))
     }
 
     @Test

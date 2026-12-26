@@ -3,7 +3,9 @@ package com.github.izerui.imux.settings.ui
 import com.github.izerui.imux.NEW_AGENT_SESSION_ACTION_ID
 import com.github.izerui.imux.activeShortcutText
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.keepalive.KEEPALIVE_AUTO_HOURS
 import com.github.izerui.imux.keepalive.KEEPALIVE_AUTO_MINUTES
+import com.github.izerui.imux.keepalive.KEEPALIVE_DEFAULT_AUTO_HOURS
 import com.github.izerui.imux.keepalive.KEEPALIVE_DEFAULT_MIN_TOKENS
 import com.github.izerui.imux.keepalive.KEEPALIVE_MIN_TOKENS
 import com.github.izerui.imux.keepalive.keepaliveMinTokensText
@@ -21,6 +23,7 @@ import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.MutableProperty
 import com.intellij.ui.dsl.builder.bindIntText
@@ -180,14 +183,26 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
             }
             // 缓存保温：花钱续缓存的行为，和上面显示缓存倒计时的小表分开放
             group(ImuxBundle.message("settings.group.keepalive")) {
-                // Claude Code、Freehand 会话每轮做完后自动保温一段时间（默认开）；按钮上手动选的更长时长优先，手动关掉的会话不再自动开。
+                // Claude Code、Freehand 会话每轮做完后自动保温一段时间（默认开）；按缓存档位各有一个默认时长，
+                // 和保温按钮下拉里这一档的时长对应。按钮上手动选的时长优先，手动关掉的会话不再自动开。
+                lateinit var auto: Cell<JBCheckBox>
                 row {
-                    val auto = checkBox(ImuxBundle.message("settings.keepalive.auto"))
+                    auto = checkBox(ImuxBundle.message("settings.keepalive.auto"))
                         .bindSelected(settings.state::cacheKeepaliveAutoEnabled)
-                    comboBox(KEEPALIVE_AUTO_MINUTES, textListCellRenderer("") { durationText(java.time.Duration.ofMinutes(it.toLong())) })
-                        .bindItem({ settings.state.cacheKeepaliveAutoMinutes }, { settings.state.cacheKeepaliveAutoMinutes = it ?: 30 })
-                        .enabledIf(auto.selected)
                         .comment(ImuxBundle.message("settings.keepalive.auto.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
+                }
+                indent {
+                    row(ImuxBundle.message("settings.keepalive.auto.fiveMinutes")) {
+                        comboBox(KEEPALIVE_AUTO_MINUTES, textListCellRenderer("") { durationText(java.time.Duration.ofMinutes(it.toLong())) })
+                            .bindItem({ settings.state.cacheKeepaliveAutoMinutes }, { settings.state.cacheKeepaliveAutoMinutes = it ?: 30 })
+                    }.enabledIf(auto.selected)
+                    row(ImuxBundle.message("settings.keepalive.auto.oneHour")) {
+                        comboBox(KEEPALIVE_AUTO_HOURS, textListCellRenderer("") { durationText(java.time.Duration.ofHours(it.toLong())) })
+                            .bindItem(
+                                { settings.state.cacheKeepaliveAutoHours },
+                                { settings.state.cacheKeepaliveAutoHours = it ?: KEEPALIVE_DEFAULT_AUTO_HOURS },
+                            )
+                    }.enabledIf(auto.selected)
                 }
                 // 上下文小于起步值不保温：自动的和按钮上选的都按它判断，没达到时按钮悬停写明。
                 row(ImuxBundle.message("settings.keepalive.minTokens")) {

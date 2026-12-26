@@ -130,7 +130,6 @@ class KeepaliveToolTest {
             KeepaliveBlock.OtherWarmer("cache-warmer") to "keepalive.hint.otherWarmer(cache-warmer)",
             KeepaliveBlock.NotLoaded to "keepalive.hint.notLoaded",
             KeepaliveBlock.Unsupported to "keepalive.hint.unsupported",
-            KeepaliveBlock.IdleCompaction to "keepalive.hint.idleCompaction",
         )) {
             val state = keepaliveToolState(KeepaliveView.Blocked(block, null), now, claude, ZoneOffset.UTC, messages)
             assertFalse("$block 置灰", state.enabled)
@@ -183,9 +182,9 @@ class KeepaliveToolTest {
     }
 
     @Test
-    fun `下拉：1 小时档只列 2、3、5 小时`() {
+    fun `下拉：1 小时档只列 3、5、7、10 小时`() {
         assertEquals(
-            listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)).map { KeepaliveMenuItem.Choose(it, false) },
+            listOf(Duration.ofHours(3), Duration.ofHours(5), Duration.ofHours(7), Duration.ofHours(10)).map { KeepaliveMenuItem.Choose(it, false) },
             keepaliveMenuItems(KeepaliveView.Off(null, false), KeepaliveTier.ONE_HOUR),
         )
     }

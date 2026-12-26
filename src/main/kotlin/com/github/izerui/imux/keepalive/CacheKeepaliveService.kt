@@ -28,6 +28,8 @@ internal class CacheKeepaliveService(
     private val awaitingBackground: (AgentType, String) -> Boolean = { _, _ -> false },
     /** 设置里开了「保温到期前压缩对话」（见 [KeepaliveEnv.compactAtEnd]，还要这家做得到）。 */
     private val compactAtEnd: () -> Boolean = { false },
+    /** 设置里 1 小时档的自动保温时长（见 [KeepaliveEnv.autoHour]）。 */
+    private val autoHourDuration: () -> Duration? = { null },
     private val autoDuration: () -> Duration?,
 ) {
     /** 平台创建服务时用这个：自动保温时长、起步上下文取自设置，后台任务状态取自这个工程的会话监控。 */
@@ -36,16 +38,15 @@ internal class CacheKeepaliveService(
         { keepaliveMinTokens() },
         { agent, sessionId -> KeepaliveFormat.forAgent(agent)?.awaitingBackground(project, sessionId) == true },
         { keepaliveCompactAtEnd() },
+        { keepaliveAutoHourDuration() },
         { keepaliveAutoDuration() },
     )
 
     private val tabs = HashMap<String, KeepaliveTab>()
 
-    /** 每个标签是哪家智能体：空闲压缩按家记，判断时按标签所属的那家取。 */
+    /** 每个标签是哪家智能体：到期压缩做不做得到按家取（见 [KeepaliveFormat.compactsAtEnd]）。 */
     private val agents = HashMap<String, AgentType>()
 
-    /** 各家的空闲自动压缩开没开，按工程、按家记；续问器报到和每轮结束时读（见 [keepaliveModReply]）。没读到时按开着算。 */
-    private val idleCompaction = HashMap<AgentType, Boolean>()
     private val changed = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val changes: SharedFlow<String> = changed
 
@@ -53,7 +54,7 @@ internal class CacheKeepaliveService(
     private fun env(tabId: String, running: Boolean): KeepaliveEnv {
         val agent = agents[tabId]
         return KeepaliveEnv(
-            running, agent?.let { idleCompaction[it] } ?: true, autoDuration(), minTokens(),
+            running, autoDuration(), minTokens(), autoHourDuration(),
             background = { sessionId -> running && agent != null && awaitingBackground(agent, sessionId) },
             compactAtEnd = agent?.let { KeepaliveFormat.forAgent(it)?.compactsAtEnd } == true && compactAtEnd(),
         )
@@ -106,11 +107,6 @@ internal class CacheKeepaliveService(
     fun needsTier(tabId: String, sessionId: String): Boolean = tabs[tabId].let { it == null || it.sessionId != sessionId || it.tier == null }
 
     @Synchronized
-    fun setIdleCompaction(agentType: AgentType, enabled: Boolean) {
-        idleCompaction[agentType] = enabled
-    }
-
-    @Synchronized
     fun tier(tabId: String): KeepaliveTier? = tabs[tabId]?.tier
 
     /** 缓存最后被用到的时刻（小表倒计时用）。 */
@@ -130,11 +126,6 @@ internal class CacheKeepaliveService(
         val tab = update(tabId, running = true, now) { tab, env -> tab.onReport(report, env, now) } ?: return KeepaliveReply(null, false)
         return keepaliveReply(tab, report, env(tabId, running = true), now)
     }
-
-    /** 这份报告来时要不要重读一次这家的空闲压缩设置：续问器刚报到（新实例）或这期间结束了一轮。 */
-    @Synchronized
-    fun needsCompactionCheck(tabId: String, instance: String?, turnEndAt: Instant?): Boolean =
-        tabs[tabId].let { it == null || it.instance != instance || it.turnEndAt != turnEndAt }
 
     companion object {
         fun getInstance(project: Project): CacheKeepaliveService = project.getService(CacheKeepaliveService::class.java)
@@ -209,8 +200,8 @@ internal fun KeepaliveReply.toJson(seq: Long?): JsonObject = JsonObject().apply 
 internal fun idleKeepaliveReply(seq: Long? = null): JsonObject = KeepaliveReply(null, false).toJson(seq)
 
 /**
- * imux 会话入口收到续问器的报告（[tabId] 是令牌对应的标签，[agentType] 是标签里的智能体）。报到和每轮结束时在后台线程读一次
- * 这家的空闲压缩设置；会话换了或还没读到档位时，按「工程目录 + 会话 id」直接读这家的会话记录，找不到再查会话列表。
+ * imux 会话入口收到续问器的报告（[tabId] 是令牌对应的标签，[agentType] 是标签里的智能体）。会话换了或还没读到档位时，
+ * 在后台线程按「工程目录 + 会话 id」直接读这家的会话记录，找不到再查会话列表。
  * 状态都在内存里，不上界面线程。各家的读法见 [KeepaliveFormat]；不支持保温的智能体直接回「不用再问」。
  */
 internal suspend fun keepaliveModReply(project: Project, tabId: String, agentType: AgentType, json: JsonObject): JsonObject {
@@ -219,12 +210,6 @@ internal suspend fun keepaliveModReply(project: Project, tabId: String, agentTyp
     val service = CacheKeepaliveService.getInstance(project)
     // 先按不带档位解析一遍，认不出就不用读任何东西。
     val bare = parseKeepaliveReport(json, null) ?: return idleKeepaliveReply(seq)
-    if (service.needsCompactionCheck(tabId, bare.instance, bare.turnEndAt)) {
-        val compaction = withContext(Dispatchers.IO) {
-            format.idleCompaction(com.github.izerui.imux.session.AgentHomes.current(), project.basePath)
-        }
-        service.setIdleCompaction(agentType, compaction)
-    }
     val sessionId = bare.sessionId
     val tier = if (sessionId != null && bare.lastAt != null && service.needsTier(tabId, sessionId)) {
         withContext(Dispatchers.IO) {

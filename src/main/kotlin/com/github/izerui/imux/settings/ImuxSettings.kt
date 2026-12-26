@@ -144,8 +144,11 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         /** Claude Code 会话每轮对话结束后自动保温（会话保温）；默认开：常常等缓存失效了才想起来接着做。 */
         var cacheKeepaliveAutoEnabled: Boolean by property(true)
 
-        /** 自动保温的时长（分钟），从每轮结束时算起；可选 15、30、60。 */
+        /** 5 分钟档缓存（档位还没读到时也按它）的自动保温时长（分钟），从每轮结束时算起；可选 15、30、60。 */
         var cacheKeepaliveAutoMinutes: Int by property(30)
+
+        /** 1 小时档缓存的自动保温时长（小时），从每轮结束时算起；可选 3、5、7、10。开关与 5 分钟档共用 [cacheKeepaliveAutoEnabled]。 */
+        var cacheKeepaliveAutoHours: Int by property(3)
 
         /** 起步上下文（Token）：会话上下文少于它不保温（自动的和按钮上选的都一样）；可选 0（不限）、3 万、5 万、10 万、20 万。 */
         var cacheKeepaliveMinTokens: Int by property(100_000)

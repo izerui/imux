@@ -130,8 +130,6 @@ class KeepaliveFuzzTest {
         val port: Int get() = server.address.port
 
         init {
-            service.setIdleCompaction(AgentType.CLAUDE, false)
-            service.setIdleCompaction(AgentType.FREEHAND, false)
             server.createContext("/mcp") { exchange -> answer(exchange) { mcp(it, exchange) } }
             server.createContext("/control") { exchange -> answer(exchange) { control(it) } }
             server.start()

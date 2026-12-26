@@ -20,12 +20,15 @@ class CacheKeepaliveTest {
     private val start: Instant = Instant.parse("2026-12-16T10:00:00Z")
 
     @Test
-    fun `时长选项比档位更长、不超过这一档划算的上限：5 分钟档 15 分钟到 2 小时，1 小时档 2、3、5 小时`() {
+    fun `时长选项每一档一套：5 分钟档 15 分钟到 2 小时，1 小时档 3、5、7、10 小时`() {
         assertEquals(
             listOf(Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofHours(1), Duration.ofHours(2)),
             keepaliveOptions(KeepaliveTier.FIVE_MINUTES),
         )
-        assertEquals(listOf(Duration.ofHours(2), Duration.ofHours(3), Duration.ofHours(5)), keepaliveOptions(KeepaliveTier.ONE_HOUR))
+        assertEquals(
+            listOf(Duration.ofHours(3), Duration.ofHours(5), Duration.ofHours(7), Duration.ofHours(10)),
+            keepaliveOptions(KeepaliveTier.ONE_HOUR),
+        )
     }
 
     @Test
@@ -33,24 +36,6 @@ class CacheKeepaliveTest {
         assertNull(keepaliveTierOf(null))
         assertEquals(KeepaliveTier.ONE_HOUR, keepaliveTierOf(PromptCacheEstimate(start, Duration.ofHours(1))))
         assertEquals(KeepaliveTier.FIVE_MINUTES, keepaliveTierOf(PromptCacheEstimate(start, Duration.ofMinutes(5))))
-    }
-
-    @Test
-    fun `空闲压缩没写时按开着算，用户配置关掉就是关`() {
-        val home = tmp.newFolder("home").toPath()
-        assertTrue(idleCompactionEnabled(home, null))
-        Files.writeString(home.resolve("settings.json"), """{"idleCompaction": false}""")
-        assertFalse(idleCompactionEnabled(home, null))
-    }
-
-    @Test
-    fun `项目配置覆盖用户配置`() {
-        val home = tmp.newFolder("home2").toPath()
-        val project = tmp.newFolder("project").toPath()
-        Files.writeString(home.resolve("settings.json"), """{"idleCompaction": true}""")
-        Files.createDirectories(project.resolve(".claude"))
-        Files.writeString(project.resolve(".claude/settings.local.json"), """{"idleCompaction": false}""")
-        assertFalse(idleCompactionEnabled(home, project.toString()))
     }
 
     @Test
@@ -89,6 +74,16 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `1 小时档自动保温默认 3 小时，可选 3、5、7、10 小时，和 5 分钟档共用开关`() {
+        val defaults = com.github.izerui.imux.settings.ImuxSettings.State()
+        assertEquals(Duration.ofHours(3), keepaliveAutoHourDuration(defaults.cacheKeepaliveAutoEnabled, defaults.cacheKeepaliveAutoHours))
+        assertEquals("设置里的可选项和 1 小时档下拉一致", keepaliveOptions(KeepaliveTier.ONE_HOUR), KEEPALIVE_AUTO_HOURS.map { Duration.ofHours(it.toLong()) })
+        assertEquals(Duration.ofHours(10), keepaliveAutoHourDuration(enabled = true, hours = 10))
+        assertEquals("不在可选范围内按 3 小时", Duration.ofHours(3), keepaliveAutoHourDuration(enabled = true, hours = 2))
+        assertNull("开关关着没有时长", keepaliveAutoHourDuration(enabled = false, hours = 5))
+    }
+
+    @Test
     fun `自动保温关着时没有时长，时长不在可选范围内按 30 分钟`() {
         assertNull(keepaliveAutoDuration(enabled = false, minutes = 30))
         assertEquals(Duration.ofMinutes(15), keepaliveAutoDuration(enabled = true, minutes = 15))
@@ -100,7 +95,9 @@ class CacheKeepaliveTest {
         val page = com.github.izerui.imux.SourceCode("src/main/kotlin/com/github/izerui/imux/settings/ui/ImuxSettingsConfigurable.kt")
         val code = page.compact(page.normalized)
         assertTrue("开关绑定设置", code.contains(page.compact("bindSelected(settings.state::cacheKeepaliveAutoEnabled)")))
-        assertTrue("时长下拉只列可选的几档", code.contains(page.compact("comboBox(KEEPALIVE_AUTO_MINUTES")))
+        assertTrue("5 分钟档时长下拉只列可选的几档", code.contains(page.compact("comboBox(KEEPALIVE_AUTO_MINUTES")))
+        assertTrue("1 小时档时长下拉只列可选的几档", code.contains(page.compact("comboBox(KEEPALIVE_AUTO_HOURS")))
+        assertTrue("1 小时档时长绑定设置", code.contains(page.compact("settings.state.cacheKeepaliveAutoHours = it ?: KEEPALIVE_DEFAULT_AUTO_HOURS")))
     }
 
     @Test

@@ -67,16 +67,15 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `空闲压缩按工程、按智能体记：读到一次，这家的每个标签都按它判断`() {
+    fun `1 小时档的 Claude Code 会话不因空闲自动压缩挡住：没设默认时长时按钮按关着显示、能选，设了就在保温`() {
         val service = CacheKeepaliveService { null }
-        for (tab in listOf("b", "c")) {
-            service.launched(tab, AgentType.CLAUDE, null, t0)
-            service.onMod(tab, report(1, session = tab, lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
-            assertEquals(tab, KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view(tab, running = true, now = at(3)))
-        }
-        service.setIdleCompaction(AgentType.CLAUDE, false)
-        assertEquals("b", KeepaliveView.Off(null, false), service.view("b", running = true, now = at(3)))
-        assertEquals("c", KeepaliveView.Off(null, false), service.view("c", running = true, now = at(3)))
+        service.launched("b", AgentType.CLAUDE, null, t0)
+        service.onMod("b", report(1, session = "b", lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
+        assertEquals(KeepaliveView.Off(null, false), service.view("b", running = true, now = at(3)))
+        val auto = CacheKeepaliveService({ 0L }, { _, _ -> false }, { false }, { Duration.ofHours(3) }) { Duration.ofMinutes(30) }
+        auto.launched("c", AgentType.CLAUDE, null, t0)
+        auto.onMod("c", report(1, session = "c", lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
+        assertEquals(KeepaliveView.On(at(2).plus(Duration.ofHours(3)), Duration.ofHours(3)), auto.view("c", running = true, now = at(3)))
     }
 
     @Test
@@ -251,17 +250,6 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `续问器刚报到或这期间结束了一轮时重读空闲压缩设置，其余报告不读`() {
-        val service = CacheKeepaliveService { null }
-        service.launched("a", AgentType.CLAUDE, null, t0)
-        assertTrue("刚报到", service.needsCompactionCheck("a", "i", null))
-        service.onMod("a", report(1), at(1))
-        assertFalse("同一实例、没有新的一轮结束（一轮中途的请求）", service.needsCompactionCheck("a", "i", null))
-        assertTrue("结束了一轮", service.needsCompactionCheck("a", "i", at(5)))
-        assertTrue("换了实例", service.needsCompactionCheck("a", "j", null))
-    }
-
-    @Test
     fun `起步值取自设置：上下文不够时这个标签不倒计时`() {
         val service = CacheKeepaliveService({ 100_000L }) { Duration.ofMinutes(30) }
         service.launched("a", AgentType.CLAUDE, null, t0)
@@ -281,14 +269,14 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `回复续问器时：认不出的报告和不支持保温的先回不用再问，空闲压缩按需重读，档位先按这家算出的会话记录位置读、找不到再查会话列表`() {
+    fun `回复续问器时：认不出的报告和不支持保温的先回不用再问，不读空闲压缩设置，档位先按这家算出的会话记录位置读、找不到再查会话列表`() {
         val source = SourceCode("src/main/kotlin/com/github/izerui/imux/keepalive/CacheKeepaliveService.kt")
         val body = source.bodyAfter("internal suspend fun keepaliveModReply(project: Project, tabId: String, agentType: AgentType, json: JsonObject): JsonObject", '{')
         val code = source.compact(body)
         val early = code.indexOf(source.compact("val format = KeepaliveFormat.forAgent(agentType) ?: return idleKeepaliveReply(seq)"))
         assertTrue("不支持保温的先回不用再问", early >= 0 && early < code.indexOf("CacheKeepaliveService.getInstance"))
         assertTrue("认不出的回不用再问", code.contains(source.compact("val bare = parseKeepaliveReport(json, null) ?: return idleKeepaliveReply(seq)")))
-        assertTrue("按需重读空闲压缩", code.contains(source.compact("if (service.needsCompactionCheck(tabId, bare.instance, bare.turnEndAt))")) && "format.idleCompaction(" in body)
+        assertFalse("不读空闲压缩设置", "idleCompaction" in body)
         val direct = body.indexOf("format.transcriptOf(")
         val monitor = body.indexOf("sessionOf(")
         assertTrue("先按位置算", direct >= 0)
@@ -307,15 +295,6 @@ class CacheKeepaliveServiceTest {
         service.onMod("freehand", report(1, session = "f", lastAt = 1, turnEnd = 2, warmable = false), at(2))
         assertEquals(KeepaliveView.Blocked(KeepaliveBlock.Unsupported, null), service.view("freehand", running = true, now = at(3)))
         assertEquals(KeepaliveView.Off(null, closedByUser = false), service.view("claude", running = true, now = at(3)))
-    }
-
-    @Test
-    fun `空闲压缩各家分开记：一家关掉不影响另一家的标签`() {
-        val service = CacheKeepaliveService { null }
-        service.launched("claude", AgentType.CLAUDE, null, t0)
-        service.onMod("claude", report(1, lastAt = 1, turnEnd = 2, tier = KeepaliveTier.ONE_HOUR), at(2))
-        service.setIdleCompaction(AgentType.CODEX, false)
-        assertEquals(KeepaliveView.Blocked(KeepaliveBlock.IdleCompaction, null), service.view("claude", running = true, now = at(3)))
     }
 
     /**

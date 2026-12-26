@@ -95,7 +95,6 @@ private fun hintKey(block: KeepaliveBlock, texts: KeepaliveTexts): Pair<String, 
     is KeepaliveBlock.OtherWarmer -> "keepalive.hint.otherWarmer" to listOf(block.name)
     KeepaliveBlock.NotLoaded -> texts.notLoaded to emptyList()
     KeepaliveBlock.Unsupported -> "keepalive.hint.unsupported" to emptyList()
-    KeepaliveBlock.IdleCompaction -> "keepalive.hint.idleCompaction" to emptyList()
     KeepaliveBlock.NoCache -> "keepalive.hint.noCache" to emptyList()
     // 暂时的原因按关着显示（见 keepaliveView），走不到这里；列全是为了 when 穷举。
     KeepaliveBlock.Small -> "keepalive.hint.noCache" to emptyList()

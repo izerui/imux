@@ -84,12 +84,12 @@ internal data class KeepaliveTab(
 internal data class KeepaliveEnv(
     /** 标签里的终端在运行。 */
     val running: Boolean,
-    /** 这家的空闲自动压缩开着（按工程；只有 Claude Code 有，见 [KeepaliveFormat.idleCompaction]）。 */
-    val idleCompaction: Boolean,
-    /** 设置里的默认保温时长（会话里没选过时用它）；设置里关着为 null。 */
+    /** 设置里 5 分钟档的默认保温时长（会话里没选过时用它；档位还没读到时也按它）；设置里关着为 null。 */
     val auto: Duration?,
     /** 设置里的起步上下文：上下文少于这么多 Token 不续（见 [KeepaliveBlock.Small]）；0 为不限。 */
     val minTokens: Long = 0,
+    /** 设置里 1 小时档的默认保温时长（会话里没选过、档位是 1 小时时用它，见 [defaultSpan]）；设置里关着为 null。 */
+    val autoHour: Duration? = null,
     /**
      * 会话此刻回答已打完、但后台任务还在跑，跑完会自动开始新的一轮（智能体自己的运行状态，和标签图标转圈同一个来源，
      * 见 [KeepaliveFormat.awaitingBackground]）：和一轮进行中一样，人还在楼里，一直保温（见 [working]）。
@@ -111,7 +111,6 @@ internal sealed interface KeepaliveBlock {
     data object NotLoaded : KeepaliveBlock
     /** 续问器说当前接口续不了（见 [KeepaliveTab.unwarmable]）。 */
     data object Unsupported : KeepaliveBlock
-    data object IdleCompaction : KeepaliveBlock
     /** 没有可续的缓存：还没发过消息、已过期、刚压缩或换了模型。 */
     data object NoCache : KeepaliveBlock
     /**
@@ -219,11 +218,14 @@ private fun KeepaliveTab.activity(env: KeepaliveEnv): Instant? =
 private fun KeepaliveTab.lastUsed(): Instant? = listOfNotNull(turnEndAt, pickedAt, requestAt).maxOrNull()
 
 /**
- * 这个会话的保温时长：会话里选过的，没选过用设置里的默认值；点了关、或时长不比缓存档位更长（例如默认 30 分钟遇上 1 小时档）时为 null；
+ * 这个会话的保温时长：会话里选过的，没选过用设置里的默认值；点了关、或时长不比缓存档位更长（例如 5 分钟档上选了 30 分钟，后来换成了 1 小时档）时为 null；
  * 超过当下这一档划算上限的按上限算（见 [keepaliveEffectiveSpan]）。每轮结束、选时长后按它算截止。
  */
 internal fun keepaliveSpan(tab: KeepaliveTab, env: KeepaliveEnv): Duration? =
-    if (tab.closedByUser) null else (tab.chosen ?: env.auto)?.let { keepaliveEffectiveSpan(it, tab.tier) }
+    if (tab.closedByUser) null else (tab.chosen ?: tab.defaultSpan(env))?.let { keepaliveEffectiveSpan(it, tab.tier) }
+
+/** 设置里这一档的默认保温时长：1 小时档用 [KeepaliveEnv.autoHour]，5 分钟档和还没读到档位的用 [KeepaliveEnv.auto]。 */
+private fun KeepaliveTab.defaultSpan(env: KeepaliveEnv): Duration? = if (tier == KeepaliveTier.ONE_HOUR) env.autoHour else env.auto
 
 /** 换会话（`/clear`、`/resume`、退出）、换模型：会话里的保温状态全部清掉，只留这次启动的信息和续问器的报告进度。 */
 private fun KeepaliveTab.sessionReset(): KeepaliveTab =
@@ -239,7 +241,6 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
     // mod 还没报到：这次启动后发过消息才说没加载（恢复的标签刚启动、插件还没来得及报到时，只说先发消息）。
     !tab.modLoaded -> if (tab.sawRequest) KeepaliveBlock.NotLoaded else KeepaliveBlock.NoCache
     tab.unwarmable -> KeepaliveBlock.Unsupported
-    tab.tier == KeepaliveTier.ONE_HOUR && env.idleCompaction -> KeepaliveBlock.IdleCompaction
     // 上下文不够排在「缓存过期」前：不够就不续，缓存必然随后过期；排在后面的话过期一到就被盖住，按钮退回写所选时长，看着像保温失效。
     // 没发过消息时 prompt 为 null（见 [onReport]），仍归没有缓存。
     tab.prompt != null && tab.prompt < env.minTokens -> KeepaliveBlock.Small
@@ -252,18 +253,17 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
  * 这时要靠续问器照常来问才续得上，所以和没有缓存一样，缓存没过期就隔一会儿来问。
  */
 private fun KeepaliveBlock.persistent(): Boolean =
-    this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.Unsupported ||
-        this == KeepaliveBlock.IdleCompaction
+    this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.Unsupported
 
 /** 人还在楼里：一轮正在进行、或回答打完了但后台任务还在跑，且没停在确认、提问上等人。 */
 private fun KeepaliveTab.working(env: KeepaliveEnv): Boolean =
     (inTurn || sessionId?.let(env.background) == true) && askingAt == null
 
 /**
- * 想要保温：没手动关，会话里选过时长或设置里有默认时长。人还在楼里时只看这个、不看时长比不比档位长：
- * 1 小时档默认 30 分钟时人走后不保温（[keepaliveSpan] 为 null），但一轮或后台任务跑过 1 小时、中间没有请求时缓存照样会过期，照常续。
+ * 想要保温：没手动关，会话里选过时长或设置里有这一档的默认时长。人还在楼里时只看这个、不看时长比不比档位长：
+ * 1 小时档上会话选的时长不比档位长时（例如 5 分钟档上选了 30 分钟后换成 1 小时档）人走后不保温（[keepaliveSpan] 为 null），但一轮或后台任务跑过 1 小时、中间没有请求时缓存照样会过期，照常续。
  */
-private fun KeepaliveTab.wanted(env: KeepaliveEnv): Boolean = !closedByUser && (chosen ?: env.auto) != null
+private fun KeepaliveTab.wanted(env: KeepaliveEnv): Boolean = !closedByUser && (chosen ?: defaultSpan(env)) != null
 
 /**
  * [at] 这一刻该保温：想要保温且人还在楼里（[working]，多久都一直续），或有保温时长、人走了（一轮结束、等人确认）之后的倒计时还没到。
@@ -340,14 +340,14 @@ internal fun KeepaliveTab.withTier(tier: KeepaliveTier, lastRequest: Instant?, t
 /**
  * 用户选了保温时长 [duration]：成为这个会话的时长（可长可短，选哪个就是哪个），从现在起保温这么久，清掉停止原因。随时能选，
  * 一轮还没结束、暂时没有可续的缓存时也行，条件满足后就在保温（截止照这一刻算）。
- * 持久不能开（终端没运行、别的保温插件、插件没加载、空闲压缩）时不变。
+ * 持久不能开（终端没运行、别的保温插件、插件没加载）时不变。
  * 没另选过、选的又正是设置里的默认值（例如点了打勾的那项，只为从现在起重新计时）时不记为会话自己选的，以后仍跟着设置里的默认值走。
  */
 internal fun KeepaliveTab.enabled(duration: Duration, env: KeepaliveEnv, now: Instant): KeepaliveTab {
     val tab = keepaliveSettle(this, env, now)
     val block = keepaliveBlock(tab, env, now)
     if (block != null && !block.transient()) return tab
-    val pinned = duration.takeUnless { tab.chosen == null && it == env.auto }
+    val pinned = duration.takeUnless { tab.chosen == null && it == tab.defaultSpan(env) }
     // 选时长是倒计时的一个起点：截止交给收尾按「起点 + 保温时长」重算（和一轮结束同一个算法，超过这一档上限的同样按上限）。
     return keepaliveSettle(
         tab.copy(
