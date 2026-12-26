@@ -82,7 +82,7 @@ internal class SessionInfoTool(
             val sections = sessionInfoPages(file.agentType, usage, pi, services, catalogs, descriptions)
             // 占比优先用 CLI 自己报的（Pi）；没报时拿「最近一次请求 ÷ 上下文窗口」算（Claude Code、Codex），直接显示数字。
             val reading = usage.reading(file.agentType).withReport(pi)
-            val context = contextLabel(reading.fraction, reading.used, reading.estimated) ?: msg("session.info.usagePending")
+            val context = contextLabel(reading.fraction, reading.used) ?: msg("session.info.usagePending")
             val header = InfoHeader(
                 cwd = project.basePath ?: System.getProperty("user.home"),
                 branch = branch,
@@ -91,7 +91,7 @@ internal class SessionInfoTool(
                 context = context,
                 contextFraction = reading.fraction,
                 lastRequest = reading.used?.let(number::format),
-                window = reading.window?.let { (if (reading.estimated) "≈" else "") + number.format(it) },
+                window = reading.window?.let(number::format),
                 windowSource = reading.source,
                 statuses = statuses,
                 compactable = file.agentType.hasCompactCommand && terminalRunning(),

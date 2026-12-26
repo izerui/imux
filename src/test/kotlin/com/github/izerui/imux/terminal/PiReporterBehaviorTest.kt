@@ -620,7 +620,7 @@ class PiReporterBehaviorTest {
             strip.show(SessionMeter(reading.fraction, null, used = reading.used, source = reading.source))
             assertTrue(strip.accessibleContext.accessibleName.contains("102%"))
             val gauge = ContextGauge(agent)
-            val label = contextLabel(reading.fraction, reading.used, reading.estimated)!!
+            val label = contextLabel(reading.fraction, reading.used)!!
             gauge.display(InfoHeader("/tmp", null, null, "102000", label, reading.fraction, "102000", "100000", emptyList()))
             assertTrue(gauge.components.any { it.accessibleContext?.accessibleName?.contains("102%") == true })
             assertEquals(1.0, gauge.fraction!!, 1e-9)

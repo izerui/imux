@@ -94,17 +94,16 @@ internal data class SessionMeter(
     val used: Long? = null,
     val source: WindowSource? = null,
 ) {
-    val estimated = source?.estimated == true
-    val label = contextLabel(context, used, estimated)
+    val label = contextLabel(context, used)
 }
 
-internal fun contextLabel(fraction: Double?, used: Long?, estimated: Boolean): String? =
-    if (fraction == null) used?.let(::shortTokens)
-    else (if (estimated) "≈" else "") + "${Math.round(fraction * 100)}%"
+/** 上下文读数：有占比写百分数，没有就写已用 Token 数。容量是推算来的也直接写数字，不加「≈」；来源写在悬停说明里。 */
+internal fun contextLabel(fraction: Double?, used: Long?): String? =
+    if (fraction == null) used?.let(::shortTokens) else "${Math.round(fraction * 100)}%"
 
 /** 图标组里上下文读数的文字和悬停说明。 */
-internal fun contextReadout(fraction: Double, estimated: Boolean = false): Pair<String, String> {
-    val percent = contextLabel(fraction, null, estimated)!!
+internal fun contextReadout(fraction: Double): Pair<String, String> {
+    val percent = contextLabel(fraction, null)!!
     val tip = ImuxBundle.message(if (fraction >= COMPACT_NEAR_LIMIT) "meter.context.tip.near" else "meter.context.tip", percent)
     return percent to tip
 }
@@ -152,7 +151,7 @@ internal fun sessionHitLine(sessionHit: com.github.izerui.imux.session.CacheHit?
 /** 上下文那一行的悬停说明：占比一句，后面接整个会话的累计（有才写）。 */
 internal fun contextTooltip(fraction: Double?, sessionHit: com.github.izerui.imux.session.CacheHit?, used: Long? = null, source: WindowSource? = null): String =
     listOfNotNull(
-        fraction?.let { contextReadout(it, source?.estimated == true).second },
+        fraction?.let { contextReadout(it).second },
         source?.let { ImuxBundle.message(it.tip) },
         if (fraction == null && used != null) ImuxBundle.message("session.info.last") + ": $used / ?" else null,
         sessionHitLine(sessionHit),
@@ -316,7 +315,7 @@ internal class StripMeter(private val agentType: com.github.izerui.imux.model.Ag
     private fun valueWidth(m: SessionMeter?): Int {
         val fm = getFontMetrics(font())
         val cache = m?.cache?.let { maxOf(fm.stringWidth(it.widest), fm.stringWidth(ImuxBundle.message("cache.timer.expired"))) } ?: 0
-        val context = m?.label?.let { maxOf(fm.stringWidth(it), fm.stringWidth(if (m.estimated) "≈100%" else "100%")) } ?: 0
+        val context = m?.label?.let { maxOf(fm.stringWidth(it), fm.stringWidth("100%")) } ?: 0
         return maxOf(cache, context)
     }
 

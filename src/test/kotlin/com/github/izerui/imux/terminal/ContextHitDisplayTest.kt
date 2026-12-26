@@ -108,7 +108,7 @@ class ContextHitDisplayTest {
         assertEquals(contextReadout(0.09).second, contextTooltip(0.09, null))
     }
 
-    @Test fun `小表缺少容量时仍显示用量，补上估算后显示带约等号的占比`() {
+    @Test fun `小表缺少容量时仍显示用量，补上估算后直接显示占比、不带约等号`() {
         SwingUtilities.invokeAndWait {
             val strip = StripMeter(AgentType.FREEHAND)
             val state = PromptCacheWatchState()
@@ -119,8 +119,9 @@ class ContextHitDisplayTest {
             assertTrue(strip.accessibleContext.accessibleName.contains("128K"))
             assertTrue(strip.getToolTipText(hover)!!.contains("128000 / ?"))
             strip.show(state.frame("k", null, 0.128, now, true, true, used = 128000, source = com.github.izerui.imux.session.WindowSource.PROVIDER).meter)
-            assertTrue(strip.accessibleContext.accessibleName.contains("≈13%"))
+            assertTrue(strip.accessibleContext.accessibleName.endsWith(" 13%"))
             assertTrue(strip.getToolTipText(hover)!!.contains("Models.dev"))
+            assertFalse(strip.getToolTipText(hover)!!.contains("≈"))
             strip.show(state.frame("k", null, 0.25, now, true, true, used = 128000).meter)
             assertTrue(strip.accessibleContext.accessibleName.endsWith(" 25%"))
             assertNull(state.frame("k", null, null, now, false, true, used = 128000).meter)
