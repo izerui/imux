@@ -56,6 +56,10 @@ internal val DEFAULT_PLAIN_REPLY_GUIDANCE_ZH =
  * 列出的几个信号（别处也会出、只能靠特例和多处同步来堵、同一块反复返工）都是补丁式修法最常见的样子，
  * 给模型一个能自己对照的判据，比只说「要考虑设计」管用。
  *
+ * 末尾几句管「什么时候可以不修」：审查方总能再挑出一种更偏的情况，干活方条条照改，每次修法又带出新的情况，
+ * 曾为一个估算的缓存倒计时连审连改 29 轮。副驾驶提示词里有对应的两条（极端情况只告知一次、不催着改，连着几轮打转就收手），
+ * 只管住一边，另一边还会把循环续上。可以不改，但必须告诉用户：取舍是智能体做的，用户得知道留下了什么。
+ *
  * 与 [DEFAULT_PLAIN_REPLY_GUIDANCE_ZH] 同一条注入通道，只给 imux 打开的会话终端；副驾驶审查有自己的提示词
  * （见 PeerCoordinator 的默认提示词），在那边从审查者的角度提同一件事。
  */
@@ -65,12 +69,14 @@ internal val DEFAULT_ROOT_CAUSE_GUIDANCE_EN =
         "the fix only works by adding special cases, flags, or keeping several places in sync, or this area keeps needing rework), " +
         "name the design flaw and fix it in the design instead of adding another patch, and say in your reply where the flaw was and how you restructured it. " +
         "If the restructuring is too large, would change behavior the user has settled, or goes beyond this task, first tell the user the root cause and what each option would cost, and let them decide; " +
-        "if they choose a patch, say in your reply that it is a patch and what risk remains."
+        "if they choose a patch, say in your reply that it is a patch and what risk remains. " +
+        "Not every review comment has to be acted on; verify it, then decide for yourself. An extreme case that takes several coincidences and costs the user little is not something you must fix; if fixing it would make the code clearly more complex for little gain, cover it with one simple rule the user can understand, or leave it. Either way, tell the user in your reply when it happens, what they would see, what you did about it, and why; don't quietly drop it. This does not cover a likely data loss, permission bypass, or anything that can't be undone. If the same spot keeps drawing comments round after round about ever rarer cases, stop and collapse it into one simple rule, accepting that extreme cases won't be perfect, instead of patching case by case."
 
 internal val DEFAULT_ROOT_CAUSE_GUIDANCE_ZH =
     "修 bug 或处理审查意见时，先弄清问题为什么会出现，再决定怎么改，不要哪里报错堵哪里。根因就在这一处的，直接修好。" +
         "根子在设计上的（同类问题在别处也会冒出来、只能靠加特例、标志位或多处同步来堵、同一块反复返工），要把设计缺陷说出来，从设计上改掉，而不是再加一个补丁；回复里讲清缺陷在哪、怎么调整的。" +
-        "重构牵涉太大、会改动用户已定的行为、或超出这次要做的事时，先把根因和两种改法的代价告诉用户，由用户定；用户选了打补丁，就在回复里写明这是补丁、还留着什么隐患。"
+        "重构牵涉太大、会改动用户已定的行为、或超出这次要做的事时，先把根因和两种改法的代价告诉用户，由用户定；用户选了打补丁，就在回复里写明这是补丁、还留着什么隐患。" +
+        "审查意见不必条条照改，核实后改不改由你判断：要好几个巧合凑到一起才出现、后果又轻的极端情况，不是非改不可；改起来会让代码明显变复杂、效果却提升不大的，用一条用户能理解的简单规则一刀切，或者不改。但不管改没改，都要在回复里告诉用户：什么情况下会出现、会怎样、你怎么处理的、为什么，不能自己压下不说。可能丢数据、绕过权限或没法挽回的不算在内。同一处被连着提了几轮、越修越偏时，停下来收成一条简单规则，接受极端情况下不完美，不要一种情形一种情形地补。"
 
 /**
  * 插件的全局偏好。

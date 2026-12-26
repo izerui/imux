@@ -435,6 +435,15 @@ class PeerConversationTest {
         assertTrue("应盯住搭档是不是在打补丁", prompt.contains("还是哪里报错堵哪里"))
         assertTrue("应点明设计缺陷并推动从设计上改", prompt.contains("直接点明设计哪里有缺陷") && prompt.contains("从设计上改掉而不是再加一个补丁"))
         assertTrue("改动大时让搭档先问用户", prompt.contains("让搭档先去问用户"))
+        assertTrue("提之前应掂量碰到的机会和损失", prompt.contains("多大机会碰到，碰到了损失什么") && prompt.contains("要好几个巧合凑到一起才出现"))
+        assertTrue("极端情况只告知、不催着改", prompt.contains("发现了就提醒搭档一句") && prompt.contains("改不改由搭档自己判断，不要催着改"))
+        assertTrue("极端情况要让搭档告诉用户", prompt.contains("要让搭档在回复里告诉用户"))
+        assertTrue("变复杂又收益小的应说明并建议一刀切", prompt.contains("代码明显变复杂、效果却提升不大的，把这一点也告诉搭档") && prompt.contains("简单规则一刀切"))
+        assertTrue("同一个极端情况只提醒一次", prompt.contains("同一个极端情况提醒过一次就够了"))
+        assertTrue("用户专门要查极端情况时照查", prompt.contains("用户专门要你查极端情况的，照他说的查"))
+        assertTrue("连着几轮打转应收手", prompt.contains("连着几轮都在同一处打转") && prompt.contains("没有别的要说，直接 PASS"))
+        assertTrue("平时用法仍有问题时应建议改简单", prompt.contains("建议搭档收成一条简单规则"))
+        assertTrue("搭档讲清理由不改的不再追", prompt.contains("搭档讲清理由决定不改的，没有新情况就不再追"))
         assertTrue("应包含 PASS", prompt.contains("PASS"))
     }
 
@@ -464,6 +473,15 @@ class PeerConversationTest {
         assertTrue("应盯住搭档是不是在打补丁", prompt.contains("just plugged the spot that broke"))
         assertTrue("应点明设计缺陷并推动从设计上改", prompt.contains("where the design is flawed") && prompt.contains("fix it in the design rather than add another patch"))
         assertTrue("改动大时让搭档先问用户", prompt.contains("have your partner ask the user first"))
+        assertTrue("提之前应掂量碰到的机会和损失", prompt.contains("how likely are they to hit it, and what does it cost them") && prompt.contains("takes several coincidences"))
+        assertTrue("极端情况只告知、不催着改", prompt.contains("mention it briefly and say that it is an extreme case") && prompt.contains("whether to change anything is your partner's call, so don't push for a fix"))
+        assertTrue("极端情况要让搭档告诉用户", prompt.contains("have them tell the user about it in their reply"))
+        assertTrue("变复杂又收益小的应说明并建议一刀切", prompt.contains("more complex for little gain, tell them that too") && prompt.contains("suggest one simple rule the user can understand"))
+        assertTrue("同一个极端情况只提醒一次", prompt.contains("Mention the same extreme case only once"))
+        assertTrue("用户专门要查极端情况时照查", prompt.contains("If the user specifically asked you to look for edge cases, do as they asked"))
+        assertTrue("连着几轮打转应收手", prompt.contains("several rounds in a row have circled the same spot") && prompt.contains("with nothing else to say, output PASS"))
+        assertTrue("平时用法仍有问题时应建议改简单", prompt.contains("suggest your partner collapse it into one simple rule"))
+        assertTrue("搭档讲清理由不改的不再追", prompt.contains("explained why they won't change something, don't chase it"))
         assertTrue("应包含 PASS", prompt.contains("PASS"))
     }
 

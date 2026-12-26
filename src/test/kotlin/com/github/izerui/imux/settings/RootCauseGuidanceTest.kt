@@ -44,6 +44,25 @@ class RootCauseGuidanceTest {
         ).forEach { assertTrue("英文缺少：$it", DEFAULT_ROOT_CAUSE_GUIDANCE_EN.contains(it)) }
     }
 
+    /** 只管住审查方不够：干活方条条照改，每次修法又带出更偏的情况，审查和修改会一直循环下去。 */
+    @Test
+    fun `中英文文案都让干活方自己判断极端情况改不改、改没改都告诉用户、收益小的一刀切、丢数据等风险除外、反复打转时收成简单规则`() {
+        listOf(
+            "审查意见不必条条照改，核实后改不改由你判断", "不是非改不可",
+            "效果却提升不大的，用一条用户能理解的简单规则一刀切，或者不改",
+            "不管改没改，都要在回复里告诉用户", "不能自己压下不说",
+            "可能丢数据、绕过权限或没法挽回的不算在内",
+            "同一处被连着提了几轮", "停下来收成一条简单规则",
+        ).forEach { assertTrue("中文缺少：$it", DEFAULT_ROOT_CAUSE_GUIDANCE_ZH.contains(it)) }
+        listOf(
+            "Not every review comment has to be acted on; verify it, then decide for yourself", "is not something you must fix",
+            "for little gain, cover it with one simple rule the user can understand, or leave it",
+            "Either way, tell the user in your reply", "don't quietly drop it",
+            "This does not cover a likely data loss, permission bypass, or anything that can't be undone",
+            "keeps drawing comments round after round", "stop and collapse it into one simple rule",
+        ).forEach { assertTrue("英文缺少：$it", DEFAULT_ROOT_CAUSE_GUIDANCE_EN.contains(it)) }
+    }
+
     @Test
     fun `两项都开时根因引导在前、回复引导在后，用空行隔开`() {
         val settings = ImuxSettings().apply { setLanguage(PluginLanguage.SIMPLIFIED_CHINESE) }
