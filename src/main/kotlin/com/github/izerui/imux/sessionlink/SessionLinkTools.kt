@@ -8,7 +8,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.nio.file.Path
 
-/** 工程里一个开着的会话标签此刻的样子（快照）。[sessionId] 为 null 是 CLI 还在启动、没有会话编号。 */
+/**
+ * 工程里一个开着的会话标签此刻的样子（快照）。
+ *
+ * [sessionId] 是 CLI 自己的会话编号。Codex、Freehand 说过第一句话才有编号，刚打开、还没说过话时为 null（Claude、Pi 由 imux 在启动时
+ * 定好，一打开就有）。没有编号不等于没启动：它照样能收消息，所以对外一律用 [address] 找它。
+ */
 internal data class LinkedTab(
     val tabId: String,
     val sessionId: String?,
@@ -16,13 +21,21 @@ internal data class LinkedTab(
     val title: String,
     /** 终端里的 CLI 还在运行（没退出）。 */
     val running: Boolean,
+    /** 终端还没启动起来。 */
+    val starting: Boolean = false,
     val active: Boolean = false,
     val waiting: Boolean = false,
     val progress: String? = null,
     val progressPercent: Int? = null,
     val reportedAt: Long? = null,
     val transcript: Path? = null,
-)
+) {
+    /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
+    val address: String get() = sessionId ?: tabId
+
+    /** [id] 指的是不是这个会话。标签编号一直认：对方说过第一句话、有了会话编号之后，之前拿到的标签编号照样能用。 */
+    fun isAddressedBy(id: String): Boolean = id == tabId || id == sessionId
+}
 
 /**
  * 往对方终端送一次文字的结果。[NOT_READY] 是终端在、但输入框还收不了（CLI 刚启动），稍后可再试；
@@ -58,7 +71,7 @@ internal class SessionLinkTools(
             if (tab.tabId == selfTabId) continue
             val files = filesOf(tab)
             sessions.add(JsonObject().apply {
-                tab.sessionId?.let { addProperty("session_id", it) }
+                addProperty("session_id", tab.address)
                 addProperty("agent", tab.agent.cli)
                 addProperty("title", tab.title)
                 addProperty("state", stateOf(tab))
@@ -75,18 +88,22 @@ internal class SessionLinkTools(
             })
         }
         return McpToolResult(JsonObject().apply {
-            add("you", JsonObject().apply { self?.sessionId?.let { addProperty("session_id", it) } })
+            add("you", JsonObject().apply { self?.let { addProperty("session_id", it.address) } })
             add("sessions", sessions)
         })
     }
 
     suspend fun read(sessionId: String, limit: Int?): McpToolResult {
         val turns = (limit ?: DEFAULT_TURNS).coerceIn(1, MAX_TURNS)
-        val (agent, file) = transcriptOf(sessionId) ?: return failure("unknown_session")
-        val working = tabs().firstOrNull { it.sessionId == sessionId }?.let { it.running && it.active } == true
+        val tab = tabs().firstOrNull { it.isAddressedBy(sessionId) }
+        val (agent, file) = transcriptOf(tab?.sessionId ?: sessionId)
+            // 开着、还没说过话：没有记录可读，是「还没有对话」，不是「没有这个会话」。
+            ?: return if (tab != null) noTurnsYet(tab) else failure("unknown_session")
+        val working = tab != null && tab.running && tab.active
         val read = orNull { history(agent, file, turns, working) } ?: return failure("transcript_unreadable")
         return McpToolResult(JsonObject().apply {
-            addProperty("session_id", sessionId)
+            // 用标签编号来读的，也回它现在的会话编号：模型要深挖记录文件、续聊时用得上，标签编号在 CLI 那边查不到。
+            addProperty("session_id", tab?.address ?: sessionId)
             addProperty("agent", agent.cli)
             addProperty("transcript_path", file.toString())
             add("turns", JsonArray().apply {
@@ -102,26 +119,33 @@ internal class SessionLinkTools(
         })
     }
 
+    private fun noTurnsYet(tab: LinkedTab) = McpToolResult(JsonObject().apply {
+        addProperty("session_id", tab.address)
+        addProperty("agent", tab.agent.cli)
+        add("turns", JsonArray())
+    })
+
     suspend fun send(sessionId: String, text: String): McpToolResult {
         if (text.isBlank()) return failure("empty_text")
         if (text.length > MAX_TEXT_CHARS) return failure("text_too_long")
         val all = tabs()
         val self = all.firstOrNull { it.tabId == selfTabId }
-        val target = all.firstOrNull { it.sessionId == sessionId } ?: return failure("not_open")
+        val target = all.firstOrNull { it.isAddressedBy(sessionId) } ?: return failure("not_open")
         if (target.tabId == selfTabId) return failure("self")
         // 按人的直观感受：终端没在运行（还在启动、已结束）一律按不在线，不重试、不排队、不等启动。
-        if (!target.running || target.sessionId == null) return failure("offline")
+        // 开着、还没说过话的会话是在线的：用户常常只打开标签，由别的会话给它派第一件活。
+        if (!target.running) return failure("offline")
         // 对方正等用户确认（权限确认、提问、审批）：送过去的话会被当成对确认框的回答，不送。
         // 这里先挡一次，明显送不了就不必去试；真正把关在 submit 里，每次写入前当场再看。
         if (target.waiting) return failure("target_waiting_for_user")
-        // 对方要能回话，必须知道这边的会话编号；还没有编号时（刚启动）先不发。
-        val from = self?.sessionId ?: return failure("sender_unknown")
-        val full = linkedMessage(from, self.agent, self.title, text, message)
+        // 对方要能回话，必须知道这边是哪个会话；自己的标签已经关了就不发。
+        if (self == null) return failure("sender_unknown")
+        val full = linkedMessage(self.address, self.agent, self.title, text, message)
         repeat(SUBMIT_ATTEMPTS) { attempt ->
             when (submit(target.tabId, full)) {
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
                     addProperty("delivered", true)
-                    addProperty("session_id", sessionId)
+                    addProperty("session_id", target.address)
                 })
                 LinkSubmit.OFFLINE -> return failure("offline")
                 LinkSubmit.MENU_OPEN -> return failure("target_menu_open")
@@ -136,8 +160,8 @@ internal class SessionLinkTools(
         tab.transcript?.let { orNull { editedFiles(tab.agent, it) } }.orEmpty()
 
     private fun stateOf(tab: LinkedTab): String = when {
+        tab.starting -> "starting"
         !tab.running -> "exited"
-        tab.sessionId == null -> "starting"
         tab.waiting -> "waiting_for_user"
         tab.active -> "working"
         else -> "idle"

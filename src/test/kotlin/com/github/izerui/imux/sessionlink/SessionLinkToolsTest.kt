@@ -4,7 +4,6 @@ import com.github.izerui.imux.model.AgentType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Path
@@ -16,20 +15,22 @@ class SessionLinkToolsTest {
         progress = "改 Login.kt", progressPercent = 40, reportedAt = 0, transcript = Path.of("/codex.jsonl"),
     )
 
+    private val fresh = LinkedTab("t-fresh", null, AgentType.CODEX, "新会话", running = true)
+
     private class Fake(var tabs: List<LinkedTab>) {
         val submitted = mutableListOf<Pair<String, String>>()
         var outcomes = ArrayDeque<LinkSubmit>()
         var pauses = 0
         val historyCalls = mutableListOf<Int>()
         val ongoingFlags = mutableListOf<Boolean>()
-        fun tools(now: Long = 0) = SessionLinkTools(
+        fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null) = SessionLinkTools(
             selfTabId = "t-me",
             tabs = { tabs },
-            transcriptOf = { id -> tabs.firstOrNull { it.sessionId == id }?.let { it.agent to it.transcript!! } },
+            transcriptOf = { id -> tabs.firstOrNull { it.sessionId == id }?.let { tab -> tab.transcript?.let { tab.agent to it } } },
             editedFiles = { _, file -> if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt") },
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
             submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
-            message = { key, _ -> "<$key>" },
+            message = { key, args -> record?.put(key, args); "<$key>" },
             clock = { now },
             pause = { pauses++ },
         )
@@ -53,17 +54,51 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `会话状态逐一对应：已退出、启动中不给编号、等你确认、空闲`() = runBlocking {
+    fun `会话状态逐一对应：已退出、启动中、等你确认、空闲、刚打开还没说过话也是空闲`() = runBlocking {
         val tabs = listOf(
             me,
             LinkedTab("t1", "s1", AgentType.PI, "退出的", running = false),
-            LinkedTab("t2", null, AgentType.FREEHAND, "刚启动", running = true),
+            LinkedTab("t2", null, AgentType.FREEHAND, "刚启动", running = false, starting = true),
             LinkedTab("t3", "s3", AgentType.CODEX, "等确认", running = true, active = true, waiting = true),
             LinkedTab("t4", "s4", AgentType.CLAUDE, "闲着", running = true),
+            fresh,
         )
         val sessions = Fake(tabs).tools().list().value.getAsJsonArray("sessions").map { it.asJsonObject }
-        assertEquals(listOf("exited", "starting", "waiting_for_user", "idle"), sessions.map { it["state"].asString })
-        assertNull("启动中不把临时编号当会话编号", sessions[1]["session_id"])
+        assertEquals(listOf("exited", "starting", "waiting_for_user", "idle", "idle"), sessions.map { it["state"].asString })
+        assertEquals("还没有会话编号的用标签编号", listOf("s1", "t2", "s3", "s4", "t-fresh"), sessions.map { it["session_id"].asString })
+    }
+
+    /** 用户只打开标签、一句话没说，由另一个会话派第一件活：Codex、Freehand 这时还没有会话编号。 */
+    @Test
+    fun `刚打开还没说过话的会话：按列出来的编号能送到；它有了会话编号后，原来的编号和新编号都送得到`() = runBlocking {
+        val fake = Fake(listOf(me, fresh))
+        val tools = fake.tools()
+        val id = tools.list().value.getAsJsonArray("sessions").single().asJsonObject["session_id"].asString
+        assertFalse(tools.send(id, "改登录页").failed)
+        fake.tabs = listOf(me, fresh.copy(sessionId = "s-new", transcript = Path.of("/new.jsonl")))
+        val again = tools.send(id, "再加个记住我")
+        assertFalse("原来的编号", again.failed)
+        assertEquals("用标签编号发，回的是对方真正的会话编号", "s-new", again.value["session_id"].asString)
+        assertEquals("用标签编号读，回的是对方真正的会话编号", "s-new", tools.read(id, null).value["session_id"].asString)
+        assertEquals("列出来的也换成真正的会话编号", "s-new", tools.list().value.getAsJsonArray("sessions").single().asJsonObject["session_id"].asString)
+        assertFalse("新编号", tools.send("s-new", "跑一下测试").failed)
+        assertEquals(listOf("t-fresh", "t-fresh", "t-fresh"), fake.submitted.map { it.first })
+        assertEquals("原来的编号也读得到对话", "/new.jsonl", tools.read(id, null).value["transcript_path"].asString)
+    }
+
+    @Test
+    fun `读刚打开还没说过话的会话：如实给空对话，不说没有这个会话`() = runBlocking {
+        val result = Fake(listOf(me, fresh)).tools().read("t-fresh", null)
+        assertFalse(result.failed)
+        assertEquals(0, result.value.getAsJsonArray("turns").size())
+    }
+
+    @Test
+    fun `自己还没有会话编号时照样能发，回话写自己的标签编号`() = runBlocking {
+        val args = mutableMapOf<String, List<Any>>()
+        val fake = Fake(listOf(me.copy(sessionId = null), codex))
+        assertFalse(fake.tools(record = args).send("s-codex", "hi").failed)
+        assertEquals(listOf<Any>("t-me"), args["sessionlink.message.footer"])
     }
 
     @Test
@@ -108,7 +143,7 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：不在线、发给自己、没开着、自己还没编号、空话都不送`() = runBlocking {
+    fun `发给对方：不在线、还在启动、发给自己、没开着、自己的标签关了、空话都不送`() = runBlocking {
         fun reason(tabs: List<LinkedTab>, id: String, text: String = "hi"): String = runBlocking {
             val fake = Fake(tabs)
             val result = fake.tools().send(id, text)
@@ -117,9 +152,10 @@ class SessionLinkToolsTest {
             result.value["reason"].asString
         }
         assertEquals("offline", reason(listOf(me, codex.copy(running = false)), "s-codex"))
+        assertEquals("offline", reason(listOf(me, fresh.copy(running = false, starting = true)), "t-fresh"))
         assertEquals("self", reason(listOf(me, codex), "s-me"))
         assertEquals("not_open", reason(listOf(me), "s-codex"))
-        assertEquals("sender_unknown", reason(listOf(me.copy(sessionId = null), codex), "s-codex"))
+        assertEquals("sender_unknown", reason(listOf(codex), "s-codex"))
         assertEquals("empty_text", reason(listOf(me, codex), "s-codex", "  "))
     }
 

@@ -141,6 +141,9 @@ internal class SessionInbox(private val now: () -> Long = System::currentTimeMil
  * Codex：`codex queue --thread <会话> --message <正文>`（Codex 0.179 实测：imux 用的 `--no-daemon` 会话也收得到，原终端照常显示，
  * 输入框里的草稿不动）。经登录 shell 起进程，PATH、CODEX_HOME 与终端里一致。退出码为 0 算送进去了。
  * 认不得 `queue` 的旧版本记下来，之后不再起进程、直接粘贴。
+ *
+ * 还没说过话的新会话走不了这条路，第一条只能粘贴：编号其实一启动就有（进程占着 `thread-writer-locks/<编号>.lock`），但会话记录文件要到
+ * 第一轮才写，此前 `codex queue` 报「no rollout found for thread id」（Codex 0.180 实测），所以不必为它提前去认编号。
  */
 internal class CodexQueue(
     private val run: suspend (command: List<String>) -> QueueRun = ::runQueueProcess,

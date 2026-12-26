@@ -38,6 +38,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                         agent = file.agentType,
                         title = file.tabTitle,
                         running = file.terminalView.sessionState.value is TerminalViewSessionState.Running,
+                        starting = file.terminalView.sessionState.value is TerminalViewSessionState.NotStarted,
                         active = snapshot.active,
                         waiting = snapshot.waiting,
                         progress = snapshot.progress?.message,
