@@ -22,6 +22,21 @@
 - [ ] **`docs/task-prototype/`**：一次性交互原型，写着「三个方向等待选择」后没有下文。标注「已搁置」或删除。
 - [ ] **`design-demos/voice-settings/`**：语音设置设计稿，只有它放在根目录，其余设计稿都在 `docs/prototypes/`。建议挪过去。
 
+## 等 CLI 支持后再改
+
+受 CLI 自身限制、现在做不了的事。升级对应 CLI 后按「怎么查」试一次，放开了就改。
+
+- [ ] **新开的 Codex 收第一条消息不走输入框**（记于 2026-12-26，Codex 0.180）
+  - 现状：四家收 imux 送来的消息（结对审查意见、会话之间传话、手机发来的话、先聊再做的结论）都直接交给 CLI。只有 Codex 刚打开、还没说过话时，第一条要贴进输入框再回车，输入框里没发出去的草稿会被一起发走；之后的消息都直接送。
+  - 原因：`codex queue` 要等会话说过第一句话、写出记录文件后才收，此前报 `no rollout found for thread id`。
+  - 怎么查：新开一个 `codex --no-daemon`，不说话，从 `$CODEX_HOME/thread-writer-locks/` 里取出它的编号（锁文件名），运行 `codex queue --thread <编号> --message "Reply with just: pong"`。会话里出现回答就是放开了。
+  - 怎么改：会话还没有编号时，从它的进程占着的锁文件认出编号，再走 `codex queue`（`MessageDelivery.kt` 的 `deliverMessage`、`CodexQueue`，认进程的办法参照 `LiveSessionLookup.kt`；Windows 读不到别的进程占着的文件，要另找办法）。改完同步 `guide.md` 里「Codex 会话还没有编号」那句和 `CodexQueue` 的注释。
+- [ ] **折叠工具调用时，「⎿ Loaded CLAUDE.md」那一行接上连线**（记于 2026-12-26，Claude Code 2.1.352）
+  - 现状：Claude Code 自己插的这一行夹在一串调用中间时，左边的 │ 会断一格；命令行的缩进已照着它对齐。
+  - 原因：这一行没有开放给插件改（mod 接口的 `RenderComponent` 清单里没有）。
+  - 怎么查：看新版 mod 类型定义里 `RenderComponent` 有没有多出对应的部件。
+  - 怎么改：在 `imux-tool-fold` 的 `register.ts` 里接管这一行、补上 │；独立仓库 `izerui/imux-tool-fold` 一起改。
+
 ## 可选优化（代价提醒，不一定要做）
 
 - [ ] **会话工具按需加载**：`imux_session` 的结对、朗读、听写等低频工具每轮都带着说明（约 6700 字符）。可以只让 `report_progress` 一开始就加载，其余用到时再搜索。难点是三个 CLI 做法不同：Claude 可按工具设 `anthropic/alwaysLoad`，Pi 可按工具注册，Codex 的 `omit_tools_from` 只能整组设置。
