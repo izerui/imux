@@ -96,7 +96,7 @@ async function runSeed(seed) {
   const truth = {
     gen: 0, session: null, last: null, prompt: null, touched: null, inflight: null, turnEndAt: null, inTurn: false, askingAt: null, askChangedAt: -Infinity, modelAt: null,
     pickedAt: null, chosen: null, closed: false, closedAt: null, activityAt: null, until: null,
-    auto: 30, min: 0, spanChangedAt: -Infinity, minChangedAt: -Infinity, stop: null, failed: false, picked: null,
+    auto: 30, min: 0, agent: null, spanChangedAt: -Infinity, minChangedAt: -Infinity, stop: null, failed: false, picked: null,
   };
   const span = () => (truth.closed ? null : truth.chosen ?? truth.auto);
   // 保安：一轮进行中（人在楼里）一直保温，按钮按缓存最后被用到的时刻（请求、续）倒数、到点也不停；
@@ -111,8 +111,11 @@ async function runSeed(seed) {
     }
     const used = Math.max(truth.turnEndAt ?? -Infinity, truth.pickedAt ?? -Infinity, truth.last ?? -Infinity);
     if (truth.stop && used > truth.stop.at) truth.stop = null;
+    // 人在楼里时截止跟着缓存最后被用到的时刻走；子代理跑完、没开始新的一轮时，接着它往下倒。
+    if (working() && span() !== null && truth.touched !== null) truth.until = Math.max(truth.touched, truth.pickedAt ?? -Infinity) + span() * MIN;
   }
-  const working = () => truth.inTurn && truth.askingAt === null;
+  // 有子代理在跑（agent：{id, touched: 它的缓存最后被用到的时刻, inflight, prompt}）也算人在楼里：放到后台时主对话这一轮先结束。
+  const working = () => (truth.inTurn || truth.agent !== null) && truth.askingAt === null;
   // 换模型的报告可能没到（紧跟着压缩时，imux 只看到压缩、留着换模型前选的时长）：用户说这种极端情况不处理，
   // 网络不可靠时，换模型之后、用户重新选时长之前，时长相关的检查不按实情查。
   const modelMaybeLost = () => !CALM && truth.modelAt !== null && (truth.pickedAt === null || truth.pickedAt < truth.modelAt) &&
@@ -161,7 +164,23 @@ async function runSeed(seed) {
         const read = alive ? truth.prompt ?? 0 : 0;
         return { isAnswered: true, text: "ok", usage: { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: 0 } };
       },
+      // 续子代理：它在跑、没在生成、缓存没过期，所属会话在保温
+      complete: async ({ from }) => {
+        count("agentWarm");
+        const a = truth.agent;
+        if (!a || a.id !== from.agentId) { fail("子代理已经跑完，还在续"); throw new Error("no such agent"); }
+        if (a.inflight) fail("子代理正在生成时续了它");
+        if (now >= a.touched + TTL) fail("续了子代理已经过期的缓存");
+        if (truth.closed) fail("会话已经点了关，还在续子代理");
+        if (truth.prompt !== null && truth.prompt < truth.min) fail("会话上下文不够、没保温，还在续子代理");
+        if (CALM && !covers(now)) fail("会话过了保温截止，还在续子代理");
+        note("续子代理");
+        if (MODE === "faulty" && R() < 0.05) return { isAnswered: false, reason: "api-error", status: 529 };
+        a.touched = now;
+        return { isAnswered: true, text: "ok", usage: { input_tokens: 10, cache_read_input_tokens: a.prompt, cache_creation_input_tokens: 0 } };
+      },
     },
+    agent: { list: async () => (truth.agent ? [{ id: truth.agent.id, status: "running", lastRequest: { cacheTtl: "5m" } }] : []) },
   };
   const mod = await import(`./register.mjs?seed=${seed}-${MODE}`);
   mod.register((name, matcher, hook) => { handlers[name] = hook ?? matcher; });
@@ -204,6 +223,12 @@ async function runSeed(seed) {
     // 丢过报告、最后一次活动之后又改过时长：截止按 imux 收到报告时的时长算，和实情可能不一样，这段时间不按实情查，等下一次活动。
     if ((!CALM && truth.spanChangedAt >= (truth.activityAt ?? Infinity)) || modelMaybeLost()) { keepSince = null; return; }
     const recentDrops = drops.filter((t) => now - t < 60000).length;
+    // 会话一直在保温、它自己的缓存也活着：在跑的子代理的缓存不该过期
+    const a = truth.agent;
+    if (a && !a.inflight && !a.failed && now >= a.touched + TTL - 5000 && keepSince !== null && keepSince <= a.touched + TTL - 45000 && shouldKeep() && !truth.inflight && now < truth.touched + TTL - 5000) {
+      if (recentDrops < 3) fail("会话在保温，在跑的子代理的缓存却过期了");
+      a.failed = true;
+    }
     const keep = shouldKeep();
     if (keep && keepSince === null) keepSince = now;
     if (!keep) keepSince = null;
@@ -280,7 +305,7 @@ async function runSeed(seed) {
     // 会话空着时又清空一次：还是空着，用户在按钮上为接下来的会话做的选择不清掉
     cacheReset();
     if (truth.session !== null) sessionReset();
-    truth.session = null; truth.turnEndAt = null; truth.inTurn = false; truth.askingAt = null; truth.modelAt = null;
+    truth.session = null; truth.turnEndAt = null; truth.inTurn = false; truth.askingAt = null; truth.modelAt = null; truth.agent = null;
     sessionCounter += 1; currentSession = `S${seed}-${sessionCounter}`;
     count("sessionEnd"); note("换会话");
     await settle();
@@ -312,12 +337,31 @@ async function runSeed(seed) {
     count("answer"); note("批准，命令开始执行");
     await settle();
   }
+  // 子代理：没有就开始一个；有就再发一次请求，或跑完。所属会话在不在保温由主对话决定，它自己的请求不改主对话的缓存。
+  let agentCounter = 0;
   async function subagent() {
+    if (truth.agent && R() < 0.4) return subagentDone();
+    // 会话还空着（刚清空）时没有子代理可派
+    if (truth.session === null) return;
+    const fresh = truth.agent === null;
+    if (fresh) { agentCounter += 1; truth.agent = { id: `a${agentCounter}`, touched: now, inflight: false, prompt: 30000 }; truth.askChangedAt = now; }
+    const a = truth.agent;
+    a.inflight = true; a.touched = now; a.failed = false;
     let resolve; const gate = new Promise((r) => { resolve = r; });
     async function* next() { return await gate; }
-    const p = handlers["turn.step"]($, { agentId: "a1" }, next).next();
-    resolve({ usage: { input_tokens: 5000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
-    await drive(p); note("子代理请求");
+    const p = handlers["turn.step"]($, { agentId: a.id }, next).next();
+    recompute();
+    await settle();
+    resolve({ usage: { input_tokens: a.prompt, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+    await drive(p); a.inflight = false;
+    count("agent"); note(fresh ? "子代理开始" : "子代理又一次请求");
+    await settle();
+  }
+  async function subagentDone() {
+    const id = truth.agent.id;
+    recompute(); truth.agent = null; truth.askChangedAt = now;
+    await drive(handlers["turn.complete"]($, { agentId: id, reason: "answer" }, async () => ({ text: "" })));
+    count("agentDone"); note("子代理跑完");
     await settle();
   }
   async function enable() {

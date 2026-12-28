@@ -68,7 +68,7 @@ class KeepaliveFuzzTest {
         File(MOD, "hooks/register.ts").copyTo(File(dir, "register.mjs"))
         File(FUZZ, "claude-fuzz.mjs").copyTo(File(dir, "fuzz.mjs"))
         // Claude 另有弹出确认、作答（Freehand 一轮中途不问人）
-        verdict(simulate(listOf(node!!, File(dir, "fuzz.mjs").absolutePath), mode, seeds, steps), extra = listOf("ask", "answer"))
+        verdict(simulate(listOf(node!!, File(dir, "fuzz.mjs").absolutePath), mode, seeds, steps), extra = listOf("ask", "answer", "agent", "agentWarm", "agentDone"))
     }
 
     private fun freehand(mode: String, seeds: Int, steps: Int) {

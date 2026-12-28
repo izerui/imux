@@ -17,7 +17,25 @@ export function outcomeOf({ cacheRead, promptTokens, responded }) {
 }
 
 /**
- * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false, "compact": true/false}`。
+ * 一条子代理的缓存能留多久（毫秒），以它最后一次请求实际拿到的为准（`$.agent.list()` 里的一条）；没说的按最短的 5 分钟。
+ */
+export function agentTtl(info) {
+  return info?.lastRequest?.cacheTtl === "1h" ? 3600000 : 300000;
+}
+
+/** 缓存用到之后多久该续：时长的 90%（5 分钟档 4 分 30 秒，1 小时档 54 分钟），与 imux 给主对话算的相同。 */
+export function warmDelay(ttl) {
+  return ttl * 0.9;
+}
+
+/** 这个子代理还没跑完：在跑，或自己这一轮停了、在等它派出去的子代理（之后会接着跑）。 */
+export function isAgentRunning(info) {
+  return info?.status === "running" || info?.status === "waiting";
+}
+
+/**
+ * imux 的回复：`{"seq": 对应那份报告的编号或 null, "wakeAt": 毫秒数或 null, "warm": true/false, "compact": true/false, "agents": true/false}`。
+ * `agents`：现在可以续在跑的子代理的缓存（没有或不是 true 按不可以算）。
  * `compact` 只在 `warm` 为真时有意义：保温到期了，压缩对话、不续（没有或不是 true 按不压缩算）。
  * 读不到、不是 JSON、字段不对，一律返回 null（算联系不上，过一会儿再报）。
  */
@@ -34,7 +52,7 @@ export function parseReply(text) {
   if (value.wakeAt !== null && wakeAt === null) return null;
   const seq = typeof value.seq === "number" && Number.isFinite(value.seq) ? value.seq : null;
   const warm = value.warm === true;
-  return { seq, wakeAt, warm, compact: warm && value.compact === true };
+  return { seq, wakeAt, warm, compact: warm && value.compact === true, agents: value.agents === true };
 }
 
 /**

@@ -34,6 +34,13 @@ class KeepaliveModSourceTest {
     }
 
     @Test
+    fun `mod 只在 imux 说可以时续子代理`() {
+        assertEquals("全文只有一处子代理的保温请求", 1, occurrences(mod.normalized, "\$.model.complete("))
+        val warm = mod.bodyAfter("async function warmAgent(\$, id, agent)", '{')
+        assertTrue("先看回复可不可以", warm.indexOf("if (!reply?.agents) return") in 0 until warm.indexOf("\$.model.complete("))
+    }
+
+    @Test
     fun `mod 只通过 imux 会话地址和令牌通信`() {
         assertEquals("全文只有一处 HTTP 调用", 1, occurrences(mod.normalized, "\$.http.fetch("))
         val post = mod.bodyAfter("async function post(\$, event)", '{')

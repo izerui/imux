@@ -63,6 +63,11 @@ internal data class KeepaliveTab(
     val seq: Long = 0,
     /** 主对话有一轮正在进行（续问器报的；含等工具、等子代理）：人还在楼里，一直保温（见 [covers]）。 */
     val inTurn: Boolean = false,
+    /**
+     * 有子代理在跑（续问器报的）：子代理放到后台时主对话这一轮先结束，它跑完会自动开始新的一轮，所以也算人还在楼里（见 [working]）。
+     * 不能靠 [KeepaliveEnv.background]：后台子代理在跑时 Claude Code 的运行状态仍写 `busy`，和一轮进行中分不开。
+     */
+    val agentsRunning: Boolean = false,
     /** 这一轮停在确认、提问、计划确认上等人作答，从几点起（续问器报的）；没在等为 null。等人算人离开了：从这一刻起倒计时。 */
     val askingAt: Instant? = null,
     /** 续问器这次运行里缓存作废了几次（压缩、换模型）：下一份报告里变大了，就是这期间作废了。 */
@@ -107,7 +112,7 @@ internal data class KeepaliveEnv(
 internal sealed interface KeepaliveBlock {
     data object NotRunning : KeepaliveBlock
     data class OtherWarmer(val name: String) : KeepaliveBlock
-    /** 这次启动的续问器没报到，而会话已经发过消息：Claude Code 低于 2.1.287、Freehand 的写法变了，或在升级 imux 前启动。 */
+    /** 这次启动的续问器没报到，而会话已经发过消息：Claude Code 低于 2.1.326、Freehand 的写法变了，或在升级 imux 前启动。 */
     data object NotLoaded : KeepaliveBlock
     /** 续问器说当前接口续不了（见 [KeepaliveTab.unwarmable]）。 */
     data object Unsupported : KeepaliveBlock
@@ -134,6 +139,7 @@ internal data class KeepaliveWarm(val at: Instant, val outcome: String, val lost
  * - [sessionId]：当前会话；刚清空、切换或退出、新会话还没出现时为 null。
  * - [warmable]：当前接口续得了（Claude 的 mod 不报，按续得了算）。
  * - [inTurn]、[turnEndAt]：主对话有一轮正在进行；这个会话最近一轮结束（含被打断）的时刻。
+ * - [agentsRunning]：有子代理在跑，前台、后台都算（Freehand 没有子代理，不报）。
  * - [askingAt]：停在确认、提问上等人作答，从几点起；没在等为 null（Freehand 一轮中途不问人，不报）。
  * - [epoch]、[epochReason]、[epochAt]：这次运行里缓存作废了几次，最近一次因为什么（compact、model）、在什么时刻。
  * - [sessionAt]：换到当前会话（或会话结束）的时刻。
@@ -149,6 +155,7 @@ internal data class KeepaliveReport(
     val sessionId: String?,
     val warmable: Boolean = true,
     val inTurn: Boolean = false,
+    val agentsRunning: Boolean = false,
     val askingAt: Instant? = null,
     val turnEndAt: Instant? = null,
     val epoch: Int = 0,
@@ -166,9 +173,9 @@ internal data class KeepaliveReport(
 
 /**
  * 回给续问器的：几点再来问（null 是不用再问，等下一份报告），以及现在续不续；[compact] 只在 [warm] 为真时为真：
- * 保温到期了，现在不续、压缩对话（续问器压缩不成就算了，不再续）。
+ * 保温到期了，现在不续、压缩对话（续问器压缩不成就算了，不再续）。[agents]：在跑的子代理现在可以续（见 [keepaliveAgents]）。
  */
-internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean, val compact: Boolean = false)
+internal data class KeepaliveReply(val wakeAt: Instant?, val warm: Boolean, val compact: Boolean = false, val agents: Boolean = false)
 
 /** 按钮看到的状态。 */
 internal sealed interface KeepaliveView {
@@ -255,9 +262,9 @@ internal fun keepaliveBlock(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant):
 private fun KeepaliveBlock.persistent(): Boolean =
     this is KeepaliveBlock.OtherWarmer || this == KeepaliveBlock.NotLoaded || this == KeepaliveBlock.Unsupported
 
-/** 人还在楼里：一轮正在进行、或回答打完了但后台任务还在跑，且没停在确认、提问上等人。 */
+/** 人还在楼里：一轮正在进行、或回答打完了但后台任务或子代理还在跑，且没停在确认、提问上等人。 */
 private fun KeepaliveTab.working(env: KeepaliveEnv): Boolean =
-    (inTurn || sessionId?.let(env.background) == true) && askingAt == null
+    (inTurn || agentsRunning || sessionId?.let(env.background) == true) && askingAt == null
 
 /**
  * 想要保温：没手动关，会话里选过时长或设置里有这一档的默认时长。人还在楼里时只看这个、不看时长比不比档位长：
@@ -398,7 +405,7 @@ internal fun KeepaliveTab.onReport(report: KeepaliveReport, env: KeepaliveEnv, n
     }
     t = t.copy(
         instance = report.instance, seq = report.seq, modLoaded = true, unwarmable = !report.warmable,
-        inTurn = report.inTurn, askingAt = report.askingAt, epoch = report.epoch, turnEndAt = report.turnEndAt,
+        inTurn = report.inTurn, agentsRunning = report.agentsRunning, askingAt = report.askingAt, epoch = report.epoch, turnEndAt = report.turnEndAt,
         requestAt = report.lastAt, prompt = report.prompt?.takeIf { it > 0 && report.lastAt != null },
     ).let { if (report.tier != null) it.copy(tier = report.tier) else it }
     // 当前这份缓存：续问器报的最后一次请求；没有就是没有可续的。模型正在生成时，缓存从那次请求发出时起重新计时（生成中不续）。
@@ -432,6 +439,13 @@ private fun KeepaliveTab.isNewWarm(warm: KeepaliveWarm): Boolean {
 internal fun keepaliveReply(tab: KeepaliveTab, report: KeepaliveReport, env: KeepaliveEnv, now: Instant): KeepaliveReply =
     if (report.instance != tab.instance || report.seq != tab.seq) KeepaliveReply(null, false)
     else keepaliveReply(tab, env, now, asking = report.kind == KeepaliveReport.Kind.ASK && report.busyAt == null)
+        .copy(agents = keepaliveAgents(tab, env, now))
+
+/**
+ * 在跑的子代理现在可不可以续它自己的缓存：跟着它所属的这个会话走（用户定，2026-12-28）——会话在保温（按钮是绿的）才续；会话关了保温、
+ * 到点停了、上下文不够没保温，子代理也不续。几点续、续哪个由续问器按每个子代理自己的请求算（各有各的缓存和时长），跑完就不续。
+ */
+internal fun keepaliveAgents(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant): Boolean = tab.agentsRunning && keepaliveOn(tab, env, now)
 
 /** 回给续问器的话。[asking] 为 true 是续问器到点来问、模型没在生成（只有这时可能回「现在续」）。 */
 internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, asking: Boolean): KeepaliveReply {
@@ -455,11 +469,11 @@ internal fun keepaliveReply(tab: KeepaliveTab, env: KeepaliveEnv, now: Instant, 
 }
 
 /**
- * 到期要压缩时，压缩的时刻（就是截止）；不压缩为 null。只在人已离开时压缩：一轮已结束、没有后台任务。
+ * 到期要压缩时，压缩的时刻（就是截止）；不压缩为 null。只在人已离开时压缩：一轮已结束、没有后台任务和子代理。
  * 停在确认上等人时一轮还在进行，Claude Code 不让压缩，照常保温到期。
  */
 private fun KeepaliveTab.compactAt(env: KeepaliveEnv): Instant? =
-    until?.takeIf { env.compactAtEnd && !inTurn && !working(env) }
+    until?.takeIf { env.compactAtEnd && !inTurn && !agentsRunning && !working(env) }
 
 /**
  * 现在该压缩了：保温到了截止（之前一直在保温：有时长、没停），缓存还活着、能续（压缩读它），人仍不在。

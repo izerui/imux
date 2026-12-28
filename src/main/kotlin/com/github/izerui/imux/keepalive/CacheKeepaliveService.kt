@@ -137,7 +137,7 @@ internal class CacheKeepaliveService(
  *
  * ```
  * {"instance": "…", "seq": 17, "kind": "state" | "ask", "sessionId": "…" | null, "warmable": true,
- *  "inTurn": true, "askingAt": 毫秒 | null, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "endCompact" | "model" | null, "epochAt": 毫秒 | null,
+ *  "inTurn": true, "agentsRunning": false, "askingAt": 毫秒 | null, "turnEndAt": 毫秒 | null, "epoch": 1, "epochReason": "compact" | "endCompact" | "model" | null, "epochAt": 毫秒 | null,
  *  "sessionAt": 毫秒 | null,
  *  "last": {"at": 毫秒, "promptTokens": 123456} | null, "busyAt": 毫秒 | null,
  *  "warm": {"at": 毫秒, "outcome": "warmed" | "lost" | "failed", "lostStreak": 0} | null}
@@ -171,6 +171,7 @@ internal fun parseKeepaliveReport(json: JsonObject, tier: KeepaliveTier?): Keepa
         // 只有 freehand 的续问器报；没有或不是布尔值按续得了算（Claude 的 mod 不报）
         warmable = flag("warmable") ?: true,
         inTurn = flag("inTurn") ?: false,
+        agentsRunning = flag("agentsRunning") ?: false,
         askingAt = time("askingAt"),
         turnEndAt = time("turnEndAt"),
         epoch = number("epoch")?.toInt() ?: 0,
@@ -186,7 +187,7 @@ internal fun parseKeepaliveReport(json: JsonObject, tier: KeepaliveTier?): Keepa
 }
 
 /**
- * 回续问器的正文：`{"seq": 对应那份报告的编号, "wakeAt": 毫秒数或 null, "warm": 续不续, "compact": 用压缩代替这次续}`。
+ * 回续问器的正文：`{"seq": 对应那份报告的编号, "wakeAt": 毫秒数或 null, "warm": 续不续, "compact": 用压缩代替这次续, "agents": 在跑的子代理可不可以续}`。
  * 续问器只认对它最后发出的那份报告的回复（编号对得上），晚到的旧回复不覆盖新的安排。
  */
 internal fun KeepaliveReply.toJson(seq: Long?): JsonObject = JsonObject().apply {
@@ -194,6 +195,7 @@ internal fun KeepaliveReply.toJson(seq: Long?): JsonObject = JsonObject().apply 
     if (wakeAt == null) add("wakeAt", JsonNull.INSTANCE) else addProperty("wakeAt", wakeAt.toEpochMilli())
     addProperty("warm", warm)
     addProperty("compact", compact)
+    addProperty("agents", agents)
 }
 
 /** 不用再问、也不续（IDE 侧出了意外、报告认不出时用）。 */

@@ -22,11 +22,11 @@ class CacheKeepaliveServiceTest {
     private fun report(
         seq: Long, session: String? = "s", lastAt: Long? = null, prompt: Long? = null, turnEnd: Long? = null, inTurn: Boolean = false,
         kind: String = "state", warmable: Boolean? = null, busyAt: Long? = null, tier: KeepaliveTier? = KeepaliveTier.FIVE_MINUTES,
-        warmedAt: Long? = null,
+        warmedAt: Long? = null, agentsRunning: Boolean = false, askingAt: Long? = null,
     ): KeepaliveReport {
         val last = lastAt?.let { """{"at":${at(it).toEpochMilli()}${prompt?.let { p -> ""","promptTokens":$p""" } ?: ""}}""" } ?: "null"
         val text = """{"instance":"i","seq":$seq,"kind":"$kind","sessionId":${session?.let { "\"$it\"" } ?: "null"},""" +
-            """"inTurn":$inTurn,"turnEndAt":${turnEnd?.let { at(it).toEpochMilli() } ?: "null"},"epoch":0,"last":$last""" +
+            """"inTurn":$inTurn,"agentsRunning":$agentsRunning,"askingAt":${askingAt?.let { at(it).toEpochMilli() } ?: "null"},"turnEndAt":${turnEnd?.let { at(it).toEpochMilli() } ?: "null"},"epoch":0,"last":$last""" +
             (warmable?.let { ""","warmable":$it""" } ?: "") + (busyAt?.let { ""","busyAt":${at(it).toEpochMilli()}""" } ?: "") +
             (warmedAt?.let { ""","warm":{"at":${at(it).toEpochMilli()},"outcome":"warmed","lostStreak":0}""" } ?: "") + "}"
         return parseKeepaliveReport(json(text), tier)!!
@@ -125,12 +125,13 @@ class CacheKeepaliveServiceTest {
     }
 
     @Test
-    fun `回复续问器的正文：对应报告的编号、几点再来问、续不续和是否改为压缩`() {
-        assertEquals(json("""{"seq":7,"wakeAt":1797400000000,"warm":false,"compact":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson(7))
-        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":false}"""), KeepaliveReply(null, true).toJson(8))
-        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":true}"""), KeepaliveReply(null, true, compact = true).toJson(8))
-        assertEquals(json("""{"seq":null,"wakeAt":null,"warm":false,"compact":false}"""), idleKeepaliveReply())
-        assertEquals("兜底回复也带上报告的编号", json("""{"seq":9,"wakeAt":null,"warm":false,"compact":false}"""), idleKeepaliveReply(9))
+    fun `回复续问器的正文：对应报告的编号、几点再来问、续不续、是否改为压缩、子代理可不可以续`() {
+        assertEquals(json("""{"seq":7,"wakeAt":1797400000000,"warm":false,"compact":false,"agents":false}"""), KeepaliveReply(Instant.ofEpochMilli(1797400000000), false).toJson(7))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":false,"agents":false}"""), KeepaliveReply(null, true).toJson(8))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":true,"compact":true,"agents":false}"""), KeepaliveReply(null, true, compact = true).toJson(8))
+        assertEquals(json("""{"seq":8,"wakeAt":null,"warm":false,"compact":false,"agents":true}"""), KeepaliveReply(null, false, agents = true).toJson(8))
+        assertEquals(json("""{"seq":null,"wakeAt":null,"warm":false,"compact":false,"agents":false}"""), idleKeepaliveReply())
+        assertEquals("兜底回复也带上报告的编号", json("""{"seq":9,"wakeAt":null,"warm":false,"compact":false,"agents":false}"""), idleKeepaliveReply(9))
     }
 
     /**
@@ -343,6 +344,59 @@ class CacheKeepaliveServiceTest {
         assertTrue("截止之前照常续：$after", after.any { it.second } && after.filter { it.first < deadline }.all { it.second })
         assertTrue("截止之后不再续：$after", after.none { it.second && it.first > deadline })
         assertTrue("按钮不再保温", service.view("a", running = true, now = at(deadline + 60)) !is KeepaliveView.On)
+    }
+
+    /**
+     * 用户看到的：子代理放到后台、这一轮先结束了，它跑多久主对话都一直保温（Claude Code 这时的运行状态写 busy，靠续问器报）；
+     * 它跑完、没开始新的一轮，接着往下倒，到点停。
+     */
+    @Test
+    fun `一轮结束但子代理还在后台跑：过了保温时长仍保温，跑完后到点停`() {
+        val service = CacheKeepaliveService { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        service.onMod("a", report(1, lastAt = 1, prompt = 200_000, turnEnd = 10, agentsRunning = true), at(10))
+        // 每 270 秒续一次，续到 2700 秒（15 分钟的三倍）
+        for (i in 1..10L) {
+            val asked = service.onMod("a", report(2 * i, lastAt = 1, prompt = 200_000, turnEnd = 10, agentsRunning = true, kind = "ask", warmedAt = (270 * (i - 1)).takeIf { it > 0 }), at(270 * i + 1))
+            assertTrue("第 $i 次来问时续", asked.warm)
+            service.onMod("a", report(2 * i + 1, lastAt = 1, prompt = 200_000, turnEnd = 10, agentsRunning = true, warmedAt = 270 * i), at(270 * i + 2))
+        }
+        service.onMod("a", report(100, lastAt = 1, prompt = 200_000, turnEnd = 10, warmedAt = 2700), at(2710))
+        assertTrue("跑完后接着倒数", service.view("a", running = true, now = at(2720)) is KeepaliveView.On)
+        assertFalse("到点停", service.view("a", running = true, now = at(2700 + 900 + 1)) is KeepaliveView.On)
+    }
+
+    /** 用户看到的：会话的保温按钮是绿的，它的子代理才续；关了、不够大、离开太久，子代理也跟着不续。 */
+    @Test
+    fun `子代理跟着所属会话的保温走：会话在保温才可以续，没有子代理在跑、上下文不够、点了关、等人确认过了保温时长都不可以`() {
+        var min = 0L
+        val service = CacheKeepaliveService({ min }) { Duration.ofMinutes(15) }
+        service.launched("a", AgentType.CLAUDE, null, t0)
+        var seq = 0L
+        fun agents(now: Long, running: Boolean = true, asking: Long? = null, last: Long = now - 1) =
+            service.onMod("a", report(++seq, lastAt = last, prompt = 50_000, inTurn = true, agentsRunning = running, askingAt = asking), at(now)).agents
+        assertTrue("会话在保温", agents(10))
+        assertFalse("没有子代理在跑", agents(11, running = false))
+        min = 100_000
+        assertFalse("会话上下文不够、没保温", agents(12))
+        min = 0
+        assertTrue("等人确认，还在保温时长内", agents(500, asking = 13))
+        assertFalse("等人确认过了保温时长", agents(1000, asking = 13))
+        assertTrue("作答后恢复", agents(1001))
+        service.disable("a", at(1002))
+        assertFalse("点了关", agents(1003))
+        service.enable("a", Duration.ofMinutes(30), running = true, now = at(1004))
+        assertTrue("再选时长后恢复", agents(1005))
+    }
+
+    @Test
+    fun `子代理只看自己所属的会话：一个会话关了保温，另一个会话的子代理照常可以续`() {
+        val service = CacheKeepaliveService { Duration.ofMinutes(15) }
+        for (tab in listOf("a", "b")) service.launched(tab, AgentType.CLAUDE, null, t0)
+        for (tab in listOf("a", "b")) service.onMod(tab, report(1, session = tab, lastAt = 1, inTurn = true, agentsRunning = true), at(2))
+        service.disable("a", at(3))
+        assertFalse(service.onMod("a", report(2, session = "a", lastAt = 1, inTurn = true, agentsRunning = true), at(4)).agents)
+        assertTrue(service.onMod("b", report(2, session = "b", lastAt = 1, inTurn = true, agentsRunning = true), at(4)).agents)
     }
 
     /** 用户看到的：没有后台任务时还是老样子，一轮结束后倒数保温时长，到点停。 */

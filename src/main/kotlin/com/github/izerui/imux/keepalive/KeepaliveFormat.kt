@@ -84,7 +84,7 @@ private object ClaudeKeepalive : KeepaliveFormat {
     override fun transcriptOf(homes: AgentHomes, projectPath: String?, sessionId: String): Path? =
         claudeTranscriptOf(homes.claude, projectPath, sessionId)
 
-    /** Claude 的后台命令（run_in_background、按 Ctrl+B 转到后台）跑着时，这一轮先结束，运行状态文件写 `shell`（见 [SessionMonitor.runtime]）。 */
+    /** Claude 的后台命令（run_in_background、按 Ctrl+B 转到后台）跑着时，这一轮先结束，运行状态文件写 `shell`（见 [SessionMonitor.runtime]）。后台子代理由续问器报（见 [KeepaliveTab.agentsRunning]）。 */
     override fun awaitingBackground(project: Project, sessionId: String): Boolean =
         // 工程关闭后迟到的报告：不再取会话监控，按没有后台任务算。
         !project.isDisposed && SessionMonitor.getInstance(project).runtime[sessionId]?.isAwaitingBackground == true

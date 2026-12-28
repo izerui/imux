@@ -558,6 +558,279 @@ true""",
 
     private fun node(): String = File("/opt/homebrew/bin/node").takeIf { it.canExecute() }?.absolutePath ?: "node"
 
+    // ---- 子代理：只在它运行期间续它自己的缓存
+
+    @Test
+    fun `子代理卡在一步上：缓存快过期时续它自己的，一直续到它跑完；跑完后不再续`() {
+        assertEquals(
+            """[["a1",271000],["a1",541000]]
+[]
+true""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1")];
+                await start(); now = 1000; const s = await step("a1"); now = 3000; await s.finish(usage(300));
+                await advanceTo(600000);
+                report(completes);
+                agentList = [{ id: "a1", status: "completed" }]; await agentDone("a1");
+                completes.length = 0; await advanceTo(4000000);
+                report(completes); report(pendingDelays().length === 0);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子代理又发了请求：从这次请求重新计时；正在生成时不续`() {
+        assertEquals(
+            """[]
+[["a1",470000]]""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1")];
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                now = 200000; s = await step("a1");
+                await advanceTo(280000); report(completes);
+                await s.finish(usage(300));
+                await advanceTo(480000); report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子代理的缓存是 1 小时档：第 54 分钟才续`() {
+        assertEquals(
+            """[["a1",3241000]]""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1", "1h")];
+                await start(); now = 1000; const s = await step("a1"); await s.finish(usage(300));
+                await advanceTo(3300000); report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `几个子代理同时在跑：各按各的请求续，跑完一个只停那一个`() {
+        assertEquals(
+            """[["a1",271000],["a2",371000],["a2",641000]]""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1"), running("a2")];
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                now = 101000; s = await step("a2"); await s.finish(usage(300));
+                await advanceTo(400000);
+                agentList = [{ id: "a1", status: "completed" }, running("a2")]; await agentDone("a1");
+                await advanceTo(700000); report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `imux 说不可以就不续；缓存过期前改成可以就续上，过期后不再续、等它下一次请求`() {
+        assertEquals(
+            """[["a1",281000]]
+[["a1",281000]]
+[["a1",281000],["a1",1170000]]""",
+            run(
+                """
+                let allowed = false; reply = (ev) => ({ wakeAt: null, warm: false, agents: allowed }); agentList = [running("a1")];
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                await advanceTo(277000); allowed = true; await advanceTo(290000);
+                report(completes);
+                allowed = false; await advanceTo(600000); allowed = true; await advanceTo(900000);
+                report(completes);
+                s = await step("a1"); await s.finish(usage(300)); await advanceTo(1171000);
+                report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `续失败了隔几秒再试，直到缓存过期；连续两次发现缓存已丢失就不再续，等它下一次请求`() {
+        assertEquals(
+            """[["a1",271000],["a1",276000],["a1",281000],["a1",286000],["a1",291000]]
+[["a1",870000],["a1",1140000]]""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1")]; completeResult = new Error("no such agent");
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                await advanceTo(600000); report(completes);
+                completes.length = 0; completeResult = { isAnswered: true, usage: { cache_read_input_tokens: 10 } };
+                s = await step("a1"); await s.finish(usage(300)); await advanceTo(3000000);
+                report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `有没有子代理在跑写进状态：第一个开始、最后一个跑完时各报一份，不改主对话的最后一次请求`() {
+        assertEquals(
+            """[[true,1000],[false,1000]]""",
+            run(
+                """
+                agentList = [running("a1"), running("a2")];
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300)); await complete();
+                posts.length = 0;
+                now = 2000; s = await step("a1"); await s.finish(usage(9000)); s = await step("a2"); await s.finish(usage(9000));
+                agentList = [running("a2")]; await agentDone("a1");
+                agentList = []; await agentDone("a2");
+                report(posts.map((p) => [p.agentsRunning, p.last.at]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子代理自己停下等它派出去的子代理：还算在跑，照常续`() {
+        assertEquals(
+            """[["a1",271000]]
+true""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1")];
+                await start(); now = 1000; const s = await step("a1"); await s.finish(usage(300));
+                agentList = [{ ...running("a1"), status: "waiting" }]; await agentDone("a1");
+                await advanceTo(272000); report(completes); report(posts.at(-1).agentsRunning);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子代理被停掉、没报一轮结束：到点核对出来，不续，报一份没有子代理在跑`() {
+        assertEquals(
+            """[]
+false""",
+            run(
+                """
+                reply = allowAgents; agentList = [running("a1")];
+                await start(); now = 1000; const s = await step("a1"); await s.finish(usage(300));
+                agentList = [{ id: "a1", status: "killed" }];
+                await advanceTo(600000); report(completes); report(posts.at(-1).agentsRunning);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `名单上没有的（Claude Code 自己的后台请求、工作流里的）、查不到名单时：不续，也不算有子代理在跑`() {
+        assertEquals(
+            """[]
+[false]
+[]
+[false]""",
+            run(
+                """
+                reply = () => ({ wakeAt: null, warm: false, agents: true });
+                await start(); now = 1000; let s = await step("fork"); await s.finish(usage(300));
+                await advanceTo(600000); report(completes); report([...new Set(posts.map((p) => p.agentsRunning))]);
+                agentList = new Error("unsupported");
+                s = await step("a1"); await s.finish(usage(300));
+                await advanceTo(1200000); report(completes); report([...new Set(posts.map((p) => p.agentsRunning))]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `子代理弹出的确认：主对话往下走不清掉它；那个子代理往下走、跑完时清掉`() {
+        assertEquals(
+            """[5000,5000,null,7000,null]""",
+            run(
+                """
+                agentList = [running("a1")]; const seen = [];
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                now = 5000; await askFor("make", "a1"); seen.push(posts.at(-1).askingAt);
+                s = await step(); await s.finish(usage(300)); await complete(); seen.push(posts.at(-1).askingAt);
+                now = 6000; s = await step("a1"); await s.finish(usage(300)); seen.push(posts.at(-1).askingAt);
+                now = 7000; await askFor("make", "a1"); seen.push(posts.at(-1).askingAt);
+                agentList = []; await agentDone("a1"); seen.push(posts.at(-1).askingAt);
+                report(seen);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `主对话正在续、还没续完时，子代理来问可不可以：主对话不会再续第二次，续完照常排下一次`() {
+        assertEquals(
+            """[271000]
+[["a1",273000]]
+[271000,541000]""",
+            run(
+                """
+                // 像 imux 那样：没收到续的结果时，回的时刻早已过了
+                reply = (ev) => ev.kind === "ask" ? { wakeAt: null, warm: now >= wakeFor(ev), agents: ev.agentsRunning }
+                  : { wakeAt: wakeFor(ev), warm: false, agents: ev.agentsRunning };
+                forkResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+                agentList = [running("a1")];
+                let releaseFork; globalThis.forkHook = new Promise((r) => { releaseFork = r; });
+                await start(); now = 1000; let s = await step(); await s.finish(usage(300));
+                now = 3000; s = await step("a1"); await s.finish(usage(300));
+                await advanceTo(280000);
+                report(forks); report(completes);
+                releaseFork(); globalThis.forkHook = null; await flush();
+                await advanceTo(541000); report(forks);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `两个子代理同时要确认同一条命令：答了一个，另一个还在等人`() {
+        assertEquals(
+            """[5000,6000,null]""",
+            run(
+                """
+                agentList = [running("a1"), running("a2")]; const seen = [];
+                const approve = async (agentId) => { await handlers["tool.run"](${'$'}, { tool: "Bash", command: "make", agentId }, async () => ({})); await flush(); seen.push(posts.at(-1).askingAt); };
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300)); s = await step("a2"); await s.finish(usage(300));
+                now = 5000; await askFor("make", "a1"); now = 6000; await askFor("make", "a2"); seen.push(posts.at(-1).askingAt);
+                now = 7000; await approve("a1"); await approve("a2");
+                report(seen);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `没报会话结束就直接换了会话：旧会话的子代理和等人的确认不带过去，也不再续`() {
+        assertEquals(
+            """["s2",false,null]
+[]""",
+            run(
+                """
+                reply = () => ({ wakeAt: null, warm: false, agents: true }); agentList = [running("a1")];
+                await start(); now = 1000; let s = await step("a1"); await s.finish(usage(300));
+                now = 2000; await askFor("make", "a1");
+                now = 3000; globalThis.currentSession = "s2"; s = await step(); await s.finish(usage(300));
+                const p = posts.at(-1); report([p.sessionId, p.agentsRunning, p.askingAt]);
+                await advanceTo(600000); report(completes);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `换会话：旧会话的子代理不再续`() {
+        assertEquals(
+            """[]""",
+            run(
+                """
+                reply = () => ({ wakeAt: null, warm: false, agents: true }); agentList = [running("a1")];
+                await start(); now = 1000; const s = await step("a1"); await s.finish(usage(300));
+                await end("clear", "s1"); await advanceTo(600000); report(completes);
+                """,
+            ),
+        )
+    }
+
     private companion object {
         const val MOD = "src/main/claude-mods/imux-cache-keepalive"
 
@@ -589,8 +862,26 @@ true""",
                   return { ok: true, status: 200, text: typeof r === "string" ? r : JSON.stringify({ seq: ev.seq, ...r }) };
                 },
               },
-              model: { fork: async () => { forks.push(now); if (globalThis.forkHook) await globalThis.forkHook; return forkResult; } },
+              model: {
+                fork: async () => { forks.push(now); if (globalThis.forkHook) await globalThis.forkHook; return forkResult; },
+                complete: async (request) => {
+                  completes.push([request.from.agentId, now]);
+                  if (globalThis.completeHook) await globalThis.completeHook;
+                  if (completeResult instanceof Error) throw completeResult;
+                  return completeResult;
+                },
+              },
+              agent: { list: async () => { if (agentList instanceof Error) throw agentList; return agentList; } },
             };
+            // 子代理：agentList 是 Claude Code 的名单，completes 记下续了哪个子代理、在几点。
+            globalThis.agentList = [];
+            globalThis.completes = [];
+            globalThis.completeResult = { isAnswered: true, usage: { cache_read_input_tokens: 300 } };
+            globalThis.running = (id, ttl) => ({ id, status: "running", lastRequest: { cacheTtl: ttl ?? "5m" } });
+            globalThis.agentDone = async (id) => { await handlers["turn.complete"](${'$'}, { agentId: id, reason: "answer" }, async () => ({ text: "" })); await flush(); };
+            globalThis.askFor = async (command, agentId) => { await handlers["classic.PermissionRequest"](${'$'}, { tool_name: "Bash", tool_input: { command }, agent_id: agentId }, async () => ({})); await flush(); };
+            // 像 imux 那样回：有子代理在跑就可以续它。
+            globalThis.allowAgents = (ev) => ({ wakeAt: null, warm: false, agents: ev.agentsRunning });
             // 和真的一样：压缩先过挂在 session.compact 上的钩子（mod 自己的那个也在内），一轮进行中拒绝。
             globalThis.compacts = [];
             globalThis.compactResult = {};
