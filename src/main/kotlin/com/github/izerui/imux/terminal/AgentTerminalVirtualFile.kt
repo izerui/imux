@@ -33,6 +33,9 @@ class AgentTerminalVirtualFile(
 ) : LightVirtualFile(name, AgentTerminalFileType, "") {
     var tabTitle: String = name
 
+    /** 由另一个会话的 AI 开出来的（`open_session`）：它不能再开新的，免得一个接一个开下去。不存档，IDE 重启后恢复的标签按普通标签算。 */
+    var openedByAgent: Boolean = false
+
     // 新会话的首报可能早于 sessionKey 迁移，旧报告也可能晚到；弹窗按发起查询时的 key 读取。
     private val piReports = java.util.concurrent.ConcurrentHashMap<String, PiSessionReport>()
     internal fun recordPiCapabilities(report: PiSessionReport) {

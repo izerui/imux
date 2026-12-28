@@ -29,6 +29,8 @@ internal data class LinkedTab(
     val progressPercent: Int? = null,
     val reportedAt: Long? = null,
     val transcript: Path? = null,
+    /** 由别的会话的 AI 开出来的：不能再开新的。 */
+    val openedByAgent: Boolean = false,
 ) {
     /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
     val address: String get() = sessionId ?: tabId
@@ -46,7 +48,18 @@ internal data class LinkedTab(
 internal enum class LinkSubmit { SUBMITTED, NOT_READY, OFFLINE, MENU_OPEN, WAITING }
 
 /**
- * `imux_session` 里会话之间的三个工具：看其他会话、读对方最近的对话、发给对方。
+ * 开新标签的结果。[Failed] 是没开成；[Busy] 是 IDE 正开着对话框、没去开；[Preparing] 是已经在开、等了一阵还没开出来
+ * （多半是用户中途打开了对话框），之后仍会开出来，不能再开一次。
+ */
+internal sealed interface LinkOpen {
+    data class Opened(val tabId: String) : LinkOpen
+    data object Preparing : LinkOpen
+    data object Busy : LinkOpen
+    data object Failed : LinkOpen
+}
+
+/**
+ * `imux_session` 里会话之间的四个工具：看其他会话、读对方最近的对话、发给对方、开一个新的。
  * 取数与送达都由外面注入（IDE 里的接法见 [ideSessionLinkTools]），这里只管规则与回给模型的内容。
  */
 internal class SessionLinkTools(
@@ -61,6 +74,10 @@ internal class SessionLinkTools(
     private val submit: suspend (tabId: String, text: String) -> LinkSubmit,
     /** 把一段长内容存成对方读得到的文件，返回完整路径；存不了就抛出。 */
     private val saveText: suspend (String) -> Path,
+    /** 能开哪几家：设置里启用、当前平台能用的。 */
+    private val openable: () -> List<AgentType>,
+    /** 开一个新标签并切过去，第二个参数是随启动带上的第一句话（没有为 null）。 */
+    private val openTab: suspend (AgentType, String?) -> LinkOpen,
     private val message: (String, List<Any>) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
@@ -141,11 +158,7 @@ internal class SessionLinkTools(
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边是哪个会话；自己的标签已经关了就不发。
         if (self == null) return failure("sender_unknown")
-        // 太长的不整段发：各家收消息都有自己的上限（Codex 的命令行在 Windows 上最紧，Claude Code 的 mod 一次最多取 4 MiB，超了会悄悄丢掉），
-        // 对方的上下文也会一下子被占满。存成文件、发路径，长短都送得到，发送方不用管。
-        val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return failure("file_write_failed")
-        val body = if (saved == null) text else linkedFileText(text, saved, message)
-        val full = linkedMessage(self.address, self.agent, self.title, body, message)
+        val (full, saved) = compose(self, text) ?: return failure("file_write_failed")
         repeat(SUBMIT_ATTEMPTS) { attempt ->
             when (submit(target.tabId, full)) {
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
@@ -173,11 +186,64 @@ internal class SessionLinkTools(
         else -> "idle"
     }
 
+    /**
+     * 开一个 [agentCli] 的新会话，[text] 是交代的第一件事（没有就只开标签）。第一件事随启动命令带上，不等它起来再送：
+     * 刚打开的终端收不了消息，等待与重试都省了。开出来的会话不能再开新的，免得一个接一个开下去；要不要开由用户说了算（写在工具说明里）。
+     */
+    suspend fun open(agentCli: String, text: String?): McpToolResult {
+        val self = tabs().firstOrNull { it.tabId == selfTabId } ?: return failure("sender_unknown")
+        if (self.openedByAgent) return failure("opened_by_another_session")
+        val agent = openable().firstOrNull { it.cli == agentCli }
+            ?: return failure("agent_not_enabled") { add("available", strings(openable().map { it.cli })) }
+        val task = text?.takeIf { it.isNotBlank() }
+        val (full, saved) = if (task == null) null to null else compose(self, task) ?: return failure("file_write_failed")
+        val tabId = when (val opened = openTab(agent, full)) {
+            is LinkOpen.Opened -> opened.tabId
+            LinkOpen.Busy -> return failure("ide_busy")
+            LinkOpen.Failed -> return failure("open_failed")
+            LinkOpen.Preparing -> return McpToolResult(JsonObject().apply { addProperty("opened", false); addProperty("still_opening", true) })
+        }
+        // 标签开了不等于 CLI 起来了：没装、配置有误时它马上退出，标签随之关闭。看到它跑起来、过一会儿还在，才算开成。
+        var tab = tabs().firstOrNull { it.tabId == tabId }
+        var checks = 0
+        while (tab != null && !tab.running && checks++ < START_CHECKS) {
+            pause(START_CHECK_MILLIS)
+            tab = tabs().firstOrNull { it.tabId == tabId }
+        }
+        if (tab != null && tab.running) {
+            pause(SETTLE_MILLIS)
+            tab = tabs().firstOrNull { it.tabId == tabId }
+        }
+        // 标签没了：CLI 一起来就退出，或者用户刚好自己关了，这里分不清，不说死是哪一种。
+        if (tab == null) return failure("tab_closed")
+        return McpToolResult(JsonObject().apply {
+            addProperty("opened", true)
+            addProperty("session_id", tab.address)
+            addProperty("agent", agent.cli)
+            // 终端要显示出来才启动：窗口最小化时可能还没跑起来，用户看到这个标签时会照常启动、照常带着第一件事。
+            addProperty("running", tab.running)
+            addProperty("task_given", task != null)
+            saved?.let { addProperty("sent_as_file", it.toString()) }
+        })
+    }
+
+    /**
+     * 送给对方的完整文字，太长时存成文件（第二项是文件路径）；存不了为 null。
+     * 太长的不整段发：各家收消息都有自己的上限（Codex 的命令行在 Windows 上最紧，Claude Code 的 mod 一次最多取 4 MiB，超了会悄悄丢掉），
+     * 对方的上下文也会一下子被占满。存成文件、发路径，长短都送得到，发送方不用管。
+     */
+    private suspend fun compose(self: LinkedTab, text: String): Pair<String, Path?>? {
+        val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return null
+        val body = if (saved == null) text else linkedFileText(text, saved, message)
+        return linkedMessage(self.address, self.agent, self.title, body, message) to saved
+    }
+
     /** 读写文件出错只当没读到、没存成；协程取消照常往外抛，不能被当成出错吞掉。 */
     private inline fun <T> orNull(block: () -> T): T? =
         try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
-    private fun failure(reason: String) = McpToolResult(JsonObject().apply { addProperty("reason", reason) }, failed = true)
+    private fun failure(reason: String, more: JsonObject.() -> Unit = {}) =
+        McpToolResult(JsonObject().apply { addProperty("reason", reason); more() }, failed = true)
 
     private fun strings(values: List<String>) = JsonArray().apply { values.forEach(::add) }
 
@@ -188,5 +254,9 @@ internal class SessionLinkTools(
         /** 输入框刚启动收不了字时再试几次（约 3 秒），仍不行就如实回报，不排队。 */
         private const val SUBMIT_ATTEMPTS = 5
         private const val SUBMIT_RETRY_MILLIS = 600L
+        /** 新标签等它启动最多约 10 秒；跑起来后再看 2 秒，没装、配置有误的 CLI 这时已经退出。 */
+        private const val START_CHECKS = 20
+        private const val START_CHECK_MILLIS = 500L
+        private const val SETTLE_MILLIS = 2_000L
     }
 }

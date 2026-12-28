@@ -53,7 +53,7 @@ class TerminalHostWiringSourceTest {
     @Test
     fun `终端建不起来时撤掉占位与轮次监控，并提示哪个会话没能启动`() {
         val open = host.compact(host.bodyAfter("private fun open(", '{'))
-        assertTrue(open.contains("catch(e:CancellationException){throwe}catch(e:Exception){launchFailed(key,tabTitle,e)return}"))
+        assertTrue(open.contains("catch(e:CancellationException){throwe}catch(e:Exception){launchFailed(key,tabTitle,e)onSettled?.invoke(null)return}"))
 
         val failed = host.compact(host.bodyAfter("private fun launchFailed(", '{'))
         assertTrue(failed, failed.contains("turnWatcher.unwatch(key)"))
@@ -63,6 +63,20 @@ class TerminalHostWiringSourceTest {
 
         val pluginXml = SourceCode("src/main/resources/META-INF/plugin.xml")
         assertTrue(pluginXml.normalized.contains("<notificationGroup id=\"imux.terminal\" displayType=\"BALLOON\"/>"))
+    }
+
+    /**
+     * 对话里让 AI 开新会话（`open_session`）要如实回开没开成：开成时交出标签，准备途中被取消、没建起来都要回一声，
+     * 漏了哪一条，AI 就一直等到超时，说不清到底开没开。
+     */
+    @Test
+    fun `新建会话的结果如实回报：开成交出标签，途中取消与没建起来都回没开成`() {
+        assertTrue(host.compact(host.bodyAfter("fun openNew(", '{')).contains("onSettled=onSettled"))
+        val open = host.compact(host.bodyAfter("private fun open(", '{'))
+        assertTrue("排队准备好之后接着带上", open.contains("open(key,agentType,command,tabTitle,sessionId,select,tabId,onSettled)"))
+        assertTrue("途中取消", open.contains("pending.invokeOnCompletion{onSettled(null)}pending.start()"))
+        assertTrue("没建起来", open.contains("launchFailed(key,tabTitle,e)onSettled?.invoke(null)"))
+        assertTrue("开成，切过去之前就交出标签", open.indexOf("onSettled?.invoke(file)") in 0 until open.indexOf("openSelected(file)"))
     }
 
     /**

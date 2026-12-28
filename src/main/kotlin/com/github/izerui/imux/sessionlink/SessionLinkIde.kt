@@ -4,15 +4,19 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
+import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.deliverMessage
+import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,6 +49,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                         progressPercent = snapshot.progress?.percent,
                         reportedAt = snapshot.reportedAt,
                         transcript = model.sessionOf(file.sessionKey)?.filePath,
+                        openedByAgent = file.openedByAgent,
                     )
                 }
             }
@@ -76,9 +81,45 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
             }
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
+        openable = { ImuxSettings.getInstance().enabledAgentTypes },
+        openTab = { agent, prompt -> openLinkedTab(project, agent, prompt) },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
     )
 }
+
+/**
+ * 开新标签并切过去（终端要显示出来才启动，只在后台打开它不会跑，见 [TerminalHost.restoreTabs]），走与「新建会话」「交接到…」同一条路。
+ * 这里用不带 any() 的 EDT：开着对话框时不在它背后换标签，等不到就如实回「没去开」。
+ */
+private suspend fun openLinkedTab(project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?): LinkOpen {
+    val settled = CompletableDeferred<String?>()
+    // 在 EDT 上置位：超时取消与刚好轮到它执行撞在一起时，以有没有真的去开为准。
+    val started = java.util.concurrent.atomic.AtomicBoolean()
+    withTimeoutOrNull(OPEN_WAIT_MILLIS) {
+        withContext(Dispatchers.EDT) {
+            if (project.isDisposed) {
+                settled.complete(null)
+            } else {
+                started.set(true)
+                startNewSession(project, agent, prompt) { file ->
+                    // CLI 刚开始启动，这时标上，它来得及调用工具之前就认得出
+                    file?.openedByAgent = true
+                    settled.complete(file?.tabId)
+                }
+            }
+        }
+    }
+    if (!started.get() && !settled.isCompleted) return LinkOpen.Busy
+    val tabId = withTimeoutOrNull(OPEN_WAIT_MILLIS) { settled.await() }
+    return when {
+        tabId != null -> LinkOpen.Opened(tabId)
+        settled.isCompleted -> LinkOpen.Failed
+        else -> LinkOpen.Preparing
+    }
+}
+
+/** 等 IDE 空出来、等标签开出来各最多这么久（准备工具时要查 CLI 版本，偶尔要几秒）；加起来仍在各家工具调用的超时之内。 */
+private const val OPEN_WAIT_MILLIS = 15_000L
 
 /** 新建会话落盘前 imux 记账用的临时编号前缀，不是 CLI 的会话编号，不能交给模型（见 AgentTerminalVirtualFile.sessionKey）。 */
 private const val PENDING_PREFIX = "pending-"

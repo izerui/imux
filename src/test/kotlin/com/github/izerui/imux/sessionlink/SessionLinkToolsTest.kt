@@ -21,6 +21,11 @@ class SessionLinkToolsTest {
         val submitted = mutableListOf<Pair<String, String>>()
         var outcomes = ArrayDeque<LinkSubmit>()
         var pauses = 0
+        var enabled = listOf(AgentType.CLAUDE, AgentType.CODEX)
+        val opened = mutableListOf<Pair<AgentType, String?>>()
+        var openResult: LinkOpen = LinkOpen.Opened("t-new")
+        /** 等待期间发生的事（CLI 起来、退出）。 */
+        var onPause: (Int) -> Unit = {}
         val saved = mutableListOf<String>()
         var saveError: Exception? = null
         val historyCalls = mutableListOf<Int>()
@@ -33,9 +38,11 @@ class SessionLinkToolsTest {
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
             submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
+            openable = { enabled },
+            openTab = { agent, prompt -> opened += agent to prompt; openResult },
             message = { key, args -> record?.put(key, args); "<$key>" },
             clock = { now },
-            pause = { pauses++ },
+            pause = { pauses++; onPause(pauses) },
         )
     }
 
@@ -241,6 +248,87 @@ class SessionLinkToolsTest {
         assertTrue(result.failed)
         assertEquals("target_waiting_for_user", result.value["reason"].asString)
         assertEquals("第二次写入前当场认出在等确认，不再有第三次", 2, fake.submitted.size)
+    }
+
+    /** 开出来的标签：刚开始启动，还没有会话编号。 */
+    private val opening = LinkedTab("t-new", null, AgentType.CODEX, "新会话", running = false, starting = true)
+
+    @Test
+    fun `开新会话：第一件事随启动带上，写明谁发来的、怎么回；起来后给出编号，之后能照着发消息`() = runBlocking {
+        val args = mutableMapOf<String, List<Any>>()
+        val fake = Fake(listOf(me, opening))
+        fake.onPause = { if (it == 2) fake.tabs = listOf(me, opening.copy(running = true, starting = false)) }
+        val tools = fake.tools(record = args)
+        val result = tools.open("codex", " 审一下这次改动 ")
+        assertFalse(result.failed)
+        assertEquals(listOf(AgentType.CODEX to "<sessionlink.message.header>\n\n审一下这次改动\n\n<sessionlink.message.footer>"), fake.opened.toList())
+        assertEquals(listOf<Any>("s-me"), args["sessionlink.message.footer"])
+        assertTrue("没有另外往终端里送字", fake.submitted.isEmpty())
+        assertTrue(result.value["opened"].asBoolean && result.value["running"].asBoolean && result.value["task_given"].asBoolean)
+        assertFalse(tools.send(result.value["session_id"].asString, "再看看测试").failed)
+    }
+
+    @Test
+    fun `开新会话不带第一件事：只开标签，空白也按没带算`() = runBlocking {
+        for (text in listOf(null, "  ")) {
+            val fake = Fake(listOf(me, opening.copy(running = true, starting = false)))
+            val result = fake.tools().open("codex", text)
+            assertEquals(listOf(AgentType.CODEX to null), fake.opened.toList())
+            assertFalse(result.value["task_given"].asBoolean)
+        }
+    }
+
+    @Test
+    fun `开新会话的第一件事太长：存成文件、带路径；存不了就不开`() = runBlocking {
+        val long = "长".repeat(INLINE_TEXT_CHARS + 1)
+        val fake = Fake(listOf(me, opening.copy(running = true, starting = false)))
+        val result = fake.tools().open("codex", long)
+        assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
+        assertFalse("启动命令里不带全文", fake.opened.single().second!!.contains(long))
+        val broken = Fake(listOf(me)).apply { saveError = java.io.IOException("满了") }
+        assertEquals("file_write_failed", broken.tools().open("codex", long).value["reason"].asString)
+        assertTrue(broken.opened.isEmpty())
+    }
+
+    @Test
+    fun `不去开的情形：自己是别的会话开出来的、这家没启用、自己的标签已关`() = runBlocking {
+        fun reason(fake: Fake, agent: String = "codex") = runBlocking {
+            val result = fake.tools().open(agent, "hi")
+            assertTrue(result.failed && fake.opened.isEmpty())
+            result.value
+        }
+        assertEquals("opened_by_another_session", reason(Fake(listOf(me.copy(openedByAgent = true))))["reason"].asString)
+        val disabled = reason(Fake(listOf(me)), "pi")
+        assertEquals("agent_not_enabled", disabled["reason"].asString)
+        assertEquals(listOf("claude", "codex"), disabled.getAsJsonArray("available").map { it.asString })
+        assertEquals("sender_unknown", reason(Fake(listOf(codex)))["reason"].asString)
+    }
+
+    @Test
+    fun `没开成如实说：没建起来、IDE 开着对话框、标签刚开就没了；还在开的不算失败，提醒别再开一次`() = runBlocking {
+        fun outcome(result: LinkOpen, tabs: List<LinkedTab> = listOf(me)) = runBlocking { Fake(tabs).apply { openResult = result }.tools().open("codex", "hi") }
+        assertEquals("open_failed", outcome(LinkOpen.Failed).value["reason"].asString)
+        assertEquals("ide_busy", outcome(LinkOpen.Busy).value["reason"].asString)
+        val preparing = outcome(LinkOpen.Preparing)
+        assertFalse(preparing.failed)
+        assertTrue(preparing.value["still_opening"].asBoolean && !preparing.value["opened"].asBoolean)
+        // 没装这个 CLI（终端跑起来又马上退出），或用户刚好自己关了
+        val gone = Fake(listOf(me, opening.copy(running = true, starting = false)))
+        gone.onPause = { gone.tabs = listOf(me) }
+        val exited = gone.tools().open("codex", "hi")
+        assertTrue(exited.failed)
+        assertEquals("tab_closed", exited.value["reason"].asString)
+    }
+
+    @Test
+    fun `标签开了、终端还没启动（窗口最小化）：等约 10 秒后如实回还没跑起来，不算失败`() = runBlocking {
+        val fake = Fake(listOf(me, opening))
+        val result = fake.tools().open("codex", "hi")
+        assertFalse(result.failed)
+        assertTrue(result.value["opened"].asBoolean)
+        assertFalse(result.value["running"].asBoolean)
+        assertEquals("t-new", result.value["session_id"].asString)
+        assertEquals(20, fake.pauses)
     }
 
     private companion object {

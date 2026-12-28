@@ -253,6 +253,9 @@ class TerminalHost(
      * 若两边各生成各的 key，迁移会静默失败，之后点击该会话就会重开一个
      * `--resume` 终端，与仍在运行的原终端抢同一个会话，CLI 会报
      * 「currently running as a background agent」。
+     *
+     * [onSettled] 在标签开出来（此刻 CLI 刚开始启动）或没开成时回调：开成给出标签，没开成给 null。可能不止一次，以第一次为准；
+     * 没开成的那次不一定在 EDT 上。
      */
     fun openNew(
         agentType: AgentType,
@@ -260,6 +263,7 @@ class TerminalHost(
         tabTitle: String,
         sessionId: String? = null,
         initialPrompt: String? = null,
+        onSettled: ((AgentTerminalVirtualFile?) -> Unit)? = null,
     ) {
         open(
             key,
@@ -267,6 +271,7 @@ class TerminalHost(
             { tabId -> newCommand(agentType, sessionId, initialPrompt, tabId) },
             tabTitle,
             sessionId,
+            onSettled = onSettled,
         )
     }
 
@@ -576,6 +581,7 @@ class TerminalHost(
         sessionId: String?,
         selectAsCurrent: Boolean = true,
         preparedTabId: String? = null,
+        onSettled: ((AgentTerminalVirtualFile?) -> Unit)? = null,
     ) {
         discardIfTerminated(key)
         if (preparedTabId == null && !files.containsKey(key) && TerminalLaunchContributions.available()) {
@@ -609,7 +615,7 @@ class TerminalHost(
                             if (project.isDisposed || projectClosing) return@withContext
                             launchContributions[tabId] = contribution
                             toolListings[tabId] = plan
-                            open(key, agentType, command, tabTitle, sessionId, select, tabId)
+                            open(key, agentType, command, tabTitle, sessionId, select, tabId, onSettled)
                             attached = files[key]?.tabId == tabId
                             if (attached) {
                                 val lease = checkNotNull(contribution)
@@ -631,6 +637,8 @@ class TerminalHost(
             }
             pendingOpens[key] = pending
             pendingSelections[key] = selectAsCurrent
+            // 准备途中被取消（工程关闭、会话被删）时走不到下面，在这里兜住；开成的那次已经先回调过。
+            if (onSettled != null) pending.invokeOnCompletion { onSettled(null) }
             pending.start()
             return
         }
@@ -648,8 +656,10 @@ class TerminalHost(
                 throw e
             } catch (e: Exception) {
                 launchFailed(key, tabTitle, e)
+                onSettled?.invoke(null)
                 return
             }
+        onSettled?.invoke(file)
         if (selectAsCurrent) {
             openSelected(file)
         } else {

@@ -65,3 +65,21 @@ Codex 0.179 有 hook，实测能经 `-c hooks.UserPromptSubmit=…` 挂上，但
 - `SessionLinkToolsTest`：列表（不含自己、状态逐一、启动中不给编号）、读对话（默认、指定、封顶、找不到）、发送（送达内容、各种不送、收不了时重试）。
 - `SessionMcpProtocolTest`：三个工具分派、坏参数不进后端、只读与幂等标注。
 - 未做：在真实 IDE 里四家互发的实机验证。
+
+## 八、补充（2026-12-28）：开新会话 `open_session`
+
+**需求**：AI 已能看到其他会话、给它们派活，只差开一个新的，每次都要用户先手动打开。用户定：只做新建，不做关闭；打开后直接切过去。
+
+**规则**
+
+- 参数 `agent`（四家之一，必填）、`text`（第一件事，可省）。能开的取 `ImuxSettings.enabledAgentTypes`。
+- 只在用户要求时开，写在工具说明里；不弹确认。
+- 用现有的还是新开（写在工具说明里，由模型照着判断）：用户说了新开就新开，指明了现有的、或接着用本次对话里用过且还开着的（「再审一下」）就用 `send_to_session` 交给它，不再问；只点名哪家时不替用户选，先看列表再问用开着的哪一个（带标题和忙不忙）还是新开，只开着一个、一个都没开也问（用户定）。
+- 第一件事与 `send_to_session` 同一格式（开头写明来自谁、结尾附回话方式，超过 8000 字存成文件），随启动命令带上（与「交接到…」同一条路 `startNewSession`）：刚打开的终端收不了消息，不用等、不用重试。
+- 切到新标签：平台要等终端组件显示出来才启动进程（`initOnShow`），只在后台打开它不会跑；强制提前启动（`deferSessionStartUntilUiShown(false)`）试过会得到永远空白的标签（见 `ImuxLspConfigurable`）。
+- 开出来的会话不能再开（`AgentTerminalVirtualFile.openedByAgent`，回 `opened_by_another_session`）。不存档，IDE 重启后恢复的标签按普通标签算，后果很轻，不为此存档。
+
+**结果**：`opened`、`session_id`、`running`、`task_given`、`sent_as_file`。标签开出来后等 CLI 跑起来（最多约 10 秒），再过 2 秒还在才算开成：没装、配置有误的 CLI 会马上退出、标签随之关闭，回 `tab_closed`（用户刚好自己关了也是它，分不清就不说死）。10 秒还没跑起来（例如窗口最小化）回 `running: false`，不算失败。其余失败：`agent_not_enabled`（附可开的几家）、`ide_busy`（开着对话框，15 秒内没轮到，没去开）、`open_failed`、`file_write_failed`、`sender_unknown`。已经在开、15 秒还没开出来的回 `still_opening`，说明里写明别再开一次。
+
+**手机**：手机上也能说；新会话不绑定手机，结论要由它发回原会话才看得到。
+**未做**：在真实 IDE 里四家各开一次、窗口最小化时能否启动的实机验证；宣传视频待同步。

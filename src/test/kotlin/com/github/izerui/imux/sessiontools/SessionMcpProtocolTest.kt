@@ -42,6 +42,7 @@ class SessionMcpProtocolTest {
         override suspend fun listSessions() = result("list")
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
         override suspend fun sendToSession(sessionId: String, text: String) = result("send:$sessionId:$text")
+        override suspend fun openSession(agent: String, text: String?) = result("open:$agent:$text")
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -153,14 +154,14 @@ class SessionMcpProtocolTest {
             listOf(
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
-                "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session",
+                "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session",
             ),
             tools.map { it["name"].asString },
         )
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
-                emptySet(), setOf("session_id", "limit"), setOf("session_id", "text")),
+                emptySet(), setOf("session_id", "limit"), setOf("session_id", "text"), setOf("agent", "text")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -179,6 +180,44 @@ class SessionMcpProtocolTest {
         protocol.receive(call("read_session_messages", """{"session_id":"s1","limit":20}""")).body!!.await()
         protocol.receive(call("send_to_session", """{"session_id":"s2","text":"别动 Login.kt"}""")).body!!.await()
         assertEquals(listOf("list", "read:s1:null", "read:s1:20", "send:s2:别动 Login.kt"), backend.calls)
+    }
+
+    @Test fun `开新会话分派到后端：带第一件事、只开标签；不认识的智能体、缺智能体、正文不是文字、多余字段不进后端`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        protocol.receive(call("open_session", """{"agent":"codex","text":"审一下"}""")).body!!.await()
+        protocol.receive(call("open_session", """{"agent":"pi"}""")).body!!.await()
+        assertEquals(listOf("open:codex:审一下", "open:pi:null"), backend.calls)
+        for (args in listOf("""{"agent":"gemini"}""", """{"text":"审一下"}""", """{"agent":"codex","text":1}""", """{"agent":"codex","close":true}""")) {
+            val reply = protocol.receive(call("open_session", args)).body!!.await().asJsonObject
+            assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
+        }
+        assertEquals("坏参数没进后端", 2, backend.calls.size)
+    }
+
+    /** 用户定的：开口才开、不能关、开出来的不能再开。模型只看得到说明，这几条要写在里面。 */
+    @Test fun `开新会话的说明写明只在用户要求时用、没说清用现有的还是新开时先问、开出来的不能再开、标签只由用户关；标为会改变状态且不可重复`() {
+        val tool = SessionMcpProtocol.tools().map { it.asJsonObject }.single { it["name"].asString == "open_session" }
+        val text = tool["description"].asString
+        assertTrue(text.contains("only when the user asks"))
+        assertTrue(text.contains("cannot open others"))
+        // 「再审一下」就是刚才那个，不反复问；问的时候说清对方忙不忙；没开成时告诉用户怎么办
+        assertTrue(text.contains("title and whether it is busy"))
+        assertTrue(text.contains("tell the user in plain words what happened and what they can do"))
+        for (reason in listOf("tab_closed", "ide_busy", "opened_by_another_session")) assertTrue(reason, text.contains("$reason means"))
+        assertTrue(text.contains("Only the user closes tabs"))
+        // 说了新开就开，指明了现有的就用；只说「让 codex 会话审一下」时先问，只开着一个、一个都没开也要问
+        assertTrue(text.contains("if they ask for a new one"))
+        assertTrue(text.contains("If they point to an open one, or go on with one already used in this conversation that is still open"))
+        assertTrue(text.contains("give it the work with send_to_session without asking"))
+        assertTrue(text.contains("do not choose for them: check list_project_sessions, then ask"))
+        assertTrue(text.contains("even when just one or none is open, and wait for the answer"))
+        // 之前那个会话被用户关了，模型还照着记住的编号发：也要先问，不自己另开
+        val send = SessionMcpProtocol.tools().map { it.asJsonObject }.single { it["name"].asString == "send_to_session" }["description"].asString
+        assertTrue(send.contains("not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one"))
+        val hints = tool.getAsJsonObject("annotations")
+        assertFalse(hints["readOnlyHint"].asBoolean)
+        assertFalse(hints["idempotentHint"].asBoolean)
     }
 
     @Test fun `会话之间的工具坏参数不进后端：缺会话编号、条数越界或非整数、缺正文、多余字段`() = runBlocking {

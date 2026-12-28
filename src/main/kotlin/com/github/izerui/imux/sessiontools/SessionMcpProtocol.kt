@@ -36,6 +36,8 @@ interface SessionToolsBackend {
     suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：把一段话送进另一个会话。 */
     suspend fun sendToSession(sessionId: String, text: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    /** 会话之间：开一个 [agent] 的新会话，可带上第一件事 [text]。 */
+    suspend fun openSession(agent: String, text: String?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
     /** 收件端（Claude 的 mod、Pi 的扩展、Freehand 的注入脚本）来取信；回 `{"messages": [...]}`，默认没有信、叫它别再来（`stop`）。 */
@@ -60,7 +62,7 @@ internal fun closedKeepalive(event: JsonObject? = null): JsonObject = JsonObject
 }
 
 
-/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写，以及与本工程其他会话之间的查看、读对话、传话。 */
+/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写，以及与本工程其他会话之间的查看、读对话、传话、开新会话。 */
 class SessionMcpProtocol(private val backend: SessionToolsBackend, private val scope: CoroutineScope) {
     fun receive(root: JsonObject): McpRpcReply {
         // Claude Code 会话保温 mod 直接用 HTTP 发来的报到与问询（mod 是沙箱，只能 $.http.fetch）。共用这个会话的地址与令牌，
@@ -164,15 +166,24 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         })
     }
 
-    /** 会话之间的三个工具：参数先在这里验过，坏参数不进后端。 */
+    /** 会话之间的四个工具：参数先在这里验过，坏参数不进后端。 */
     private fun linkCall(id: JsonElement, name: String, args: JsonObject): McpRpcReply {
         fun error(text: String) = McpJsonRpc.reply(rpcError(id, -32602, text))
         val allowed = when (name) {
             READ_SESSION -> setOf("session_id", "limit")
             SEND_TO_SESSION -> setOf("session_id", "text")
+            OPEN_SESSION -> setOf("agent", "text")
             else -> emptySet()
         }
         if (args.keySet().any { it !in allowed }) return error("Unsupported argument")
+        if (name == OPEN_SESSION) {
+            val agent = args.text("agent")?.takeIf { cli -> AgentType.entries.any { it.cli == cli } } ?: return error("agent must be one of ${AgentType.entries.joinToString { it.cli }}")
+            if (args.has("text") && args.text("text") == null) return error("text must be a string")
+            return McpRpcReply(200, scope.async {
+                val result = backend.openSession(agent, args.text("text"))
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
         val sessionId = if (name == LIST_SESSIONS) null else args.text("session_id")?.takeIf { it.isNotBlank() } ?: return error("session_id must be a non-empty string")
         val limit = args.get("limit")?.let {
             if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return error("limit must be an integer")
@@ -195,7 +206,8 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private const val LIST_SESSIONS = "list_project_sessions"
         private const val READ_SESSION = "read_session_messages"
         private const val SEND_TO_SESSION = "send_to_session"
-        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION)
+        private const val OPEN_SESSION = "open_session"
+        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val INBOX_KEY = "imux_inbox"
@@ -247,10 +259,18 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Number of most recent turns to read; default ${com.github.izerui.imux.sessionlink.SessionLinkTools.DEFAULT_TURNS}.")
                 })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
-            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user; whether it waits or interrupts is up to that CLI. It does not wait for an answer: if the other session replies, the reply arrives here as a new message the same way. A session that has had no conversation yet can be given its first task this way, so the user can open sessions and have you hand out the work; say in text what to report back and when, or it may finish without telling you. Send long text whole, without shortening or splitting it: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). Fails when that session is not running, is waiting for its user to confirm or answer something, or has a menu open (reason says which).", readOnly = false, idempotent = false) {
+            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user; whether it waits or interrupts is up to that CLI. It does not wait for an answer: if the other session replies, the reply arrives here as a new message the same way. A session that has had no conversation yet can be given its first task this way, so the user can open sessions and have you hand out the work; say in text what to report back and when, or it may finish without telling you. Send long text whole, without shortening or splitting it: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). Fails when that session is not running, is waiting for its user to confirm or answer something, or has a menu open (reason says which). not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false) {
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id"); add("text") }) })
+            add(tool(OPEN_SESSION, "Open a new agent session as a tab in this IDE project and switch the user to it. Call it only when the user asks to have a session do something; never decide on your own to open one. New or existing: if they ask for a new one (e.g. \"open a Codex to review this\", \"新开个 Codex 审一下\"), open it. If they point to an open one, or go on with one already used in this conversation that is still open (e.g. \"have it review again\", \"让 codex 再审一下\"), give it the work with $SEND_TO_SESSION without asking. If they only name the CLI (e.g. \"have a Codex session review this\", \"让 codex 会话审一下\"), do not choose for them: check $LIST_SESSIONS, then ask whether to use one of the open sessions of that CLI (give each one's title and whether it is busy; exited ones do not count) or open a new one, even when just one or none is open, and wait for the answer. Pass the first task in text: it goes in at launch, marked as coming from your session, and long text is saved to a file as in $SEND_TO_SESSION. The new session knows nothing of this conversation, so give it what it needs, and say what to report back and when, or it may finish without telling you. Omit text to open an empty session. It runs with the user's own defaults for that CLI. Returns session_id for $SEND_TO_SESSION; running false means the tab is open but its CLI has not started yet. still_opening means it will open by itself: do not call again. On failure reason says why; tell the user in plain words what happened and what they can do: tab_closed means the CLI exited at once (often not installed or not signed in) or the user closed the tab; ide_busy means a dialog is open in the IDE; opened_by_another_session means this session was itself opened by this tool and cannot open others, so the user can open one from the imux panel or ask in the session that opened this one. Only the user closes tabs.", readOnly = false, idempotent = false) {
+                add("agent", JsonObject().apply {
+                    addProperty("type", "string")
+                    add("enum", JsonArray().apply { AgentType.entries.forEach { add(it.cli) } })
+                    addProperty("description", "CLI to open; must be enabled in imux.")
+                })
+                add("text", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The new session's first task.") })
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("agent") }) })
         }
 
         private fun JsonObject.agentProperty() = add("agent", JsonObject().apply {

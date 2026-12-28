@@ -11,18 +11,21 @@ import com.intellij.openapi.project.Project
  *
  * pending 必须先于终端创建登记：CLI 可能启动后立即落下首条会话记录，下一次扫描只有在
  * pending 已存在时才能把该记录绑定到当前终端。
+ *
+ * [onSettled] 见 [TerminalHost.openNew]。
  */
 internal fun startNewSession(
     project: Project,
     agentType: AgentType,
     initialPrompt: String? = null,
     tabTitle: String = ImuxBundle.message("action.new.session.text"),
+    onSettled: ((AgentTerminalVirtualFile?) -> Unit)? = null,
 ) {
     val monitor = SessionMonitor.getInstance(project)
     val sessionId = preassignedSessionId(agentType)
     val pending = monitor.model.registerPending(agentType, sessionId)
     TerminalHost
         .getInstance(project)
-        .openNew(agentType, pending.key, tabTitle, sessionId, initialPrompt)
+        .openNew(agentType, pending.key, tabTitle, sessionId, initialPrompt, onSettled)
     monitor.refresh()
 }
