@@ -1,8 +1,6 @@
 package com.github.izerui.imux.sessionlink
 
-import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.project.cleanupDatedDirectories
 import com.github.izerui.imux.project.ensureImuxIgnored
 import com.github.izerui.imux.session.ConversationRecordFormat
@@ -116,31 +114,16 @@ private fun clip(text: String): String = if (text.length <= EXCHANGE_TEXT_CHARS)
  * 不另加「只当商量」「须用户同意」之类的限制：本意是会话之间分工干活，对方照常按自己 CLI 的规矩和权限处理。
  */
 internal fun linkedMessage(
-    fromSession: String, fromAgent: AgentType, fromTitle: String, text: String,
+    fromSession: String, fromAgent: AgentType, fromTitle: String?, text: String,
     message: (String, List<Any>) -> String, tags: List<String> = emptyList(),
 ): String {
-    val title = if (isLinkedMessageTitle(fromTitle)) fromSession.take(8) else fromTitle
+    val title = fromTitle ?: fromSession.take(8)
     return buildString {
+        if (tags.isNotEmpty()) append(tags.joinToString(",", "[", "]\n"))
         append(message("sessionlink.message.header", listOf(fromAgent.displayName, title)))
-        if (tags.isNotEmpty()) append(tags.joinToString(",", "\n[", "]"))
         append("\n\n").append(text.trim())
         append("\n\n").append(message("sessionlink.message.footer", listOf(fromSession)))
     }
-}
-
-// CLI 可能直接截取第一条传话作为标题。只认消息头的开头，截断或切换语言后也能避免层层引用。
-private val linkedHeaderStarts by lazy {
-    PluginLanguage.entries.flatMap { language ->
-        AgentType.entries.map { agent ->
-            ImuxBundle.message(language, "sessionlink.message.header", agent.displayName, "\u0001").substringBefore('\u0001')
-        }
-    }
-}
-
-private fun isLinkedMessageTitle(title: String): Boolean {
-    val raw = title.trimStart()
-    val withoutOldPrefix = if (raw.startsWith('[')) raw.substringAfter("] ", raw) else raw
-    return linkedHeaderStarts.any(withoutOldPrefix::startsWith)
 }
 
 /** 传话超过这么多字就不整段发，改为存成文件、发路径（见 [linkedFileText]）。 */

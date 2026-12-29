@@ -1,7 +1,7 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.model.AgentType
-import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.TagOperation
 import com.github.izerui.imux.launch.preassignedSessionId
 import com.intellij.util.xmlb.XmlSerializer
@@ -16,7 +16,7 @@ import java.lang.reflect.Proxy
  * 标签页一直挂着最初那个——常常是 `# AGENTS.md instructions for …` 这类注入内容。
  */
 class TabTitleSyncTest {
-    private val tags = SessionTags()
+    private val tags = SessionMetadata()
 
     @Test fun `Claude 和 Pi 预分配编号后在首次扫描前关闭，恢复时标签仍在`() {
         val provider = AgentTerminalTabTitleProvider()
@@ -27,7 +27,7 @@ class TabTitleSyncTest {
             assertEquals(agent.cli, "[后端] 新会话", provider.getEditorTabTitle(proxy(), file))
             tags.closed(file.sessionKey)
             val xml = XmlSerializer.serialize(tags.state)
-            val restored = SessionTags().apply { loadState(XmlSerializer.deserialize(xml, SessionTags.State::class.java)) }
+            val restored = SessionMetadata().apply { loadState(XmlSerializer.deserialize(xml, SessionMetadata.State::class.java)) }
             assertEquals(agent.cli, listOf("后端"), restored[id])
             assertTrue(agent.cli, restored["pending-1"].isEmpty())
         }

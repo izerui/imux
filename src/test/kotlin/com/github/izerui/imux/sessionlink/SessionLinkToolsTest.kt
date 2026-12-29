@@ -25,6 +25,8 @@ class SessionLinkToolsTest {
         var enabled = listOf(AgentType.CLAUDE, AgentType.CODEX)
         val opened = mutableListOf<Pair<AgentType, String?>>()
         var initialTags = emptyList<String>()
+        var openedTitle: String? = null
+        val submittedTitles = mutableListOf<String?>()
         var openResult: LinkOpen = LinkOpen.Opened("t-new")
         /** 等待期间发生的事（CLI 起来、退出）。 */
         var onPause: (Int) -> Unit = {}
@@ -38,10 +40,19 @@ class SessionLinkToolsTest {
             transcriptOf = { id -> tabs.firstOrNull { it.sessionId == id }?.let { tab -> tab.transcript?.let { tab.agent to it } } },
             editedFiles = { _, file -> if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt") },
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
-            submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
+            submit = { tab, text, title ->
+                submitted += tab to text
+                submittedTitles += title
+                outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED
+            },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             openable = { enabled },
-            openTab = { agent, prompt, tags -> opened += agent to prompt; initialTags = tags; openResult },
+            openTab = { agent, prompt, tags, title ->
+                opened += agent to prompt
+                initialTags = tags
+                openedTitle = title
+                openResult
+            },
             storedTags = { emptyList() },
             editTags = { id, op, tags ->
                 val target = tabs.firstOrNull { it.isAddressedBy(id) }
@@ -55,6 +66,45 @@ class SessionLinkToolsTest {
             clock = { now },
             pause = { pauses++; onPause(pauses) },
         )
+    }
+
+    @Test
+    fun `新建时正文与任务名分开，未指定时用长消息转文件前的首行`() = runBlocking {
+        val fake = Fake(listOf(me.copy(tags = listOf("指挥官")), fresh))
+        fake.openResult = LinkOpen.Opened(fresh.tabId)
+        val tools = fake.tools()
+        tools.open("codex", "开始吧", listOf("校对员"), "考研资料校对")
+        assertEquals("考研资料校对", fake.openedTitle)
+        assertFalse(fake.opened.single().second!!.contains("考研资料校对"))
+        tools.open("codex", "\n  核对第三批  \n" + "字".repeat(9000))
+        assertEquals("核对第三批", fake.openedTitle)
+        assertTrue(fake.opened.last().second!!.contains("<sessionlink.message.file>"))
+    }
+
+    @Test
+    fun `只给空会话派第一件事时传递标题，后续回信不改名`() = runBlocking {
+        val fake = Fake(listOf(me, fresh, codex))
+        val tools = fake.tools()
+        tools.send(fresh.address, "开始吧", "资料校对")
+        fake.tabs = listOf(me, fresh.copy(taskTitle = "资料校对"), codex)
+        tools.send(fresh.address, "请继续", "另一个标题")
+        tools.send(codex.address, "原有对话", "另一个标题")
+        assertEquals(listOf("资料校对", null, null), fake.submittedTitles)
+    }
+
+    @Test
+    fun `连续回信只使用独立标题，CLI 取上轮传话作标题也不会嵌套`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        val headers = mutableMapOf<String, List<Any>>()
+        val tools = fake.tools(record = headers)
+        var cliTitle = "[imux] Codex 会话「旧消息」发来：请核查"
+        repeat(12) { turn ->
+            val task = if (turn == 0) null else "资料校对"
+            fake.tabs = listOf(me.copy(title = cliTitle, taskTitle = task), codex)
+            assertFalse(tools.send(codex.address, "第 $turn 轮").failed)
+            assertEquals(if (turn == 0) "s-me" else "资料校对", headers.getValue("sessionlink.message.header")[1])
+            cliTitle = fake.submitted.last().second.take(60)
+        }
     }
 
     @Test
@@ -76,8 +126,8 @@ class SessionLinkToolsTest {
         fake.openResult = LinkOpen.Opened("t-fresh")
         tools.open("codex", "x".repeat(9000), listOf("后端"))
         assertEquals(listOf("后端"), fake.initialTags)
-        assertTrue(fake.opened.single().second!!.startsWith("<sessionlink.message.header>\n[负责人,测试]\n\n<sessionlink.message.file>"))
-        assertTrue(fake.submitted.single().second.startsWith("<sessionlink.message.header>\n[指挥官]\n\n开工"))
+        assertTrue(fake.opened.single().second!!.startsWith("[负责人,测试]\n<sessionlink.message.header>\n\n<sessionlink.message.file>"))
+        assertTrue(fake.submitted.single().second.startsWith("[指挥官]\n<sessionlink.message.header>\n\n开工"))
     }
 
     @Test

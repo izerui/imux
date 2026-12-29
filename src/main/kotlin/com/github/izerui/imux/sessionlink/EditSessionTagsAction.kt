@@ -2,7 +2,7 @@ package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.session.MAX_SESSION_TAGS
-import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.TagOperation
 import com.github.izerui.imux.session.normalizeTags
 import com.github.izerui.imux.terminal.SessionDecorations
@@ -36,7 +36,7 @@ class EditSessionTagsAction : DumbAwareAction() {
 }
 
 internal fun editSessionTags(project: Project, key: String) {
-    val store = SessionTags.getInstance(project)
+    val store = SessionMetadata.getInstance(project)
     val host = TerminalHost.getInstance(project)
     val pending = if (key.startsWith("pending-")) host.openTerminalFiles().firstOrNull { it.sessionKey == key } ?: return else null
     fun parse(text: String) = normalizeTags(text.split(',', '，').filter(String::isNotBlank))

@@ -65,6 +65,15 @@ class FreehandSessionTest {
     }
 
     @Test
+    fun `Freehand 用首条传话作标题时列表仍使用任务名`() {
+        session("20261217-102504-aaaaaa", title = null,
+            journal = listOf(user("""[指挥官]\nCodex 会话「清洗」发来：\n\n核对第三批""", 1797474316.6, 0)))
+        val model = SessionListModel({ reader.read(project) }, Instant::now) { "资料复核" }
+        model.refresh()
+        assertEquals("资料复核", model.sessionOf("20261217-102504-aaaaaa")?.title)
+    }
+
+    @Test
     fun `没有标题时取第一句话，去掉附带的环境信息`() {
         session("20261217-102504-aaaaaa", title = null)
         assertEquals("帮我看看", reader.read(project).single().title)

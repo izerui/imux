@@ -101,6 +101,31 @@ class CodexSessionReaderTest {
     }
 
     @Test
+    fun `独立任务名不改变会话历史里的发送方和标签`() {
+        val message = "[指挥官]\nCodex 会话「考研资料清洗」发来：\n\n核对第三批\n\n（回复用 send_to_session，会话 abc）"
+        writeRollout("uuid-msg", "/Users/demo/proj", userMessage(message.replace("\n", "\\n")))
+        val model = SessionListModel({ reader().read("/Users/demo/proj") }, java.time.Instant::now) { "资料复核" }
+        model.refresh()
+        val session = checkNotNull(model.sessionOf("uuid-msg"))
+        assertEquals("资料复核", session.title)
+        val history = com.github.izerui.imux.sessionlink.readLinkedHistory(AgentType.CODEX, session.filePath, 1)
+        assertEquals(message, history.exchanges.single().user)
+    }
+
+    @Test
+    fun `独立标题按编号生效，不解释数据库里的方括号`() {
+        writeRollout("linked", "/Users/demo/proj", userMessage("""[指挥官]\nCodex 会话「清洗」发来：\n\n核对第三批"""))
+        writeRollout("manual", "/Users/demo/proj", userMessage("检查一下"))
+        createLegacyDb("linked" to "[指挥官]", "manual" to "[待办]")
+        val metadata = SessionMetadata()
+        metadata.setTitle("linked", "第三批复核")
+        val model = SessionListModel({ reader().read("/Users/demo/proj") }, java.time.Instant::now, metadata::title)
+        model.refresh()
+        assertEquals("第三批复核", model.sessionOf("linked")?.title)
+        assertEquals("[待办]", model.sessionOf("manual")?.title)
+    }
+
+    @Test
     fun `标题回退为最后一条用户消息`() {
         writeRollout(
             "uuid-msg",

@@ -33,6 +33,8 @@ internal data class LinkedTab(
     /** 由别的会话的 AI 开出来的：不能再开新的。 */
     val openedByAgent: Boolean = false,
     val tags: List<String> = emptyList(),
+    /** CLI 的显示标题可能来自上一条传话，只有独立保存的名字能用于署名。 */
+    val taskTitle: String? = null,
 ) {
     /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
     val address: String get() = sessionId ?: tabId
@@ -48,6 +50,11 @@ internal data class LinkedTab(
  * 这两种都在每次真正写入终端前当场看：重试期间对方可能刚弹出确认或打开菜单。
  */
 internal enum class LinkSubmit { SUBMITTED, NOT_READY, OFFLINE, MENU_OPEN, WAITING }
+
+/** 在拼接署名和长消息转文件前取名，后续消息不再改名。 */
+internal fun initialTaskTitle(title: String?, text: String?): String? =
+    (title ?: text)?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty)
+        ?.take(60)?.dropLastWhile(Char::isHighSurrogate)?.trimEnd()?.ifEmpty { null }
 
 /**
  * 开新标签的结果。[Failed] 是没开成；[Busy] 是 IDE 正开着对话框、没去开；[Preparing] 是已经在开、等了一阵还没开出来
@@ -73,13 +80,13 @@ internal class SessionLinkTools(
     /** 读最近几轮；最后一个参数为最后一轮还在进行（对方此刻正在干活）。 */
     private val history: suspend (AgentType, Path, Int, Boolean) -> LinkedHistory,
     /** 写入对方终端；写之前当场核对对方没在等确认、没开菜单（见 [LinkSubmit]）。 */
-    private val submit: suspend (tabId: String, text: String) -> LinkSubmit,
+    private val submit: suspend (tabId: String, text: String, title: String?) -> LinkSubmit,
     /** 把一段长内容存成对方读得到的文件，返回完整路径；存不了就抛出。 */
     private val saveText: suspend (String) -> Path,
     /** 能开哪几家：设置里启用、当前平台能用的。 */
     private val openable: () -> List<AgentType>,
     /** 开一个新标签并切过去，第二个参数是随启动带上的第一句话（没有为 null）。 */
-    private val openTab: suspend (AgentType, String?, List<String>) -> LinkOpen,
+    private val openTab: suspend (AgentType, String?, List<String>, String?) -> LinkOpen,
     private val editTags: suspend (String, TagOperation, List<String>) -> Pair<String, List<String>?>?,
     private val storedTags: suspend (String) -> List<String>,
     private val message: (String, List<Any>) -> String,
@@ -163,7 +170,7 @@ internal class SessionLinkTools(
         add("turns", JsonArray())
     })
 
-    suspend fun send(sessionId: String, text: String): McpToolResult {
+    suspend fun send(sessionId: String, text: String, title: String? = null): McpToolResult {
         if (text.isBlank()) return failure("empty_text")
         val all = tabs()
         val self = all.firstOrNull { it.tabId == selfTabId }
@@ -177,9 +184,10 @@ internal class SessionLinkTools(
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边是哪个会话；自己的标签已经关了就不发。
         if (self == null) return failure("sender_unknown")
+        val initialTitle = if (target.transcript == null && target.taskTitle == null) initialTaskTitle(title, text) else null
         val (full, saved) = compose(self, text) ?: return failure("file_write_failed")
         repeat(SUBMIT_ATTEMPTS) { attempt ->
-            when (submit(target.tabId, full)) {
+            when (submit(target.tabId, full, initialTitle)) {
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
                     addProperty("delivered", true)
                     addProperty("session_id", target.address)
@@ -210,14 +218,14 @@ internal class SessionLinkTools(
      * 开一个 [agentCli] 的新会话，[text] 是交代的第一件事（没有就只开标签）。第一件事随启动命令带上，不等它起来再送：
      * 刚打开的终端收不了消息，等待与重试都省了。开出来的会话不能再开新的，免得一个接一个开下去；要不要开由用户说了算（写在工具说明里）。
      */
-    suspend fun open(agentCli: String, text: String?, tags: List<String> = emptyList()): McpToolResult {
+    suspend fun open(agentCli: String, text: String?, tags: List<String> = emptyList(), title: String? = null): McpToolResult {
         val self = tabs().firstOrNull { it.tabId == selfTabId } ?: return failure("sender_unknown")
         if (self.openedByAgent) return failure("opened_by_another_session")
         val agent = openable().firstOrNull { it.cli == agentCli }
             ?: return failure("agent_not_enabled") { add("available", strings(openable().map { it.cli })) }
         val task = text?.takeIf { it.isNotBlank() }
         val (full, saved) = if (task == null) null to null else compose(self, task) ?: return failure("file_write_failed")
-        val tabId = when (val opened = openTab(agent, full, tags)) {
+        val tabId = when (val opened = openTab(agent, full, tags, initialTaskTitle(title, task))) {
             is LinkOpen.Opened -> opened.tabId
             LinkOpen.Busy -> return failure("ide_busy")
             LinkOpen.Failed -> return failure("open_failed")
@@ -238,6 +246,7 @@ internal class SessionLinkTools(
         if (tab == null) return failure("tab_closed")
         return McpToolResult(JsonObject().apply {
             addProperty("opened", true)
+            addProperty("title", tab.title)
             add("tags", strings(tab.tags))
             addProperty("session_id", tab.address)
             addProperty("agent", agent.cli)
@@ -256,7 +265,7 @@ internal class SessionLinkTools(
     private suspend fun compose(self: LinkedTab, text: String): Pair<String, Path?>? {
         val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return null
         val body = if (saved == null) text else linkedFileText(text, saved, message)
-        return linkedMessage(self.address, self.agent, self.title, body, message, self.tags) to saved
+        return linkedMessage(self.address, self.agent, self.taskTitle, body, message, self.tags) to saved
     }
 
     /** 读写文件出错只当没读到、没存成；协程取消照常往外抛，不能被当成出错吞掉。 */

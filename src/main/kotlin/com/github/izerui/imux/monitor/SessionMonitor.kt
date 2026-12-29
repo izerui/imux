@@ -14,6 +14,7 @@ import com.github.izerui.imux.session.PiSessionReport
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.session.SessionRepository
 import com.github.izerui.imux.session.SessionTitleRegenerator
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.driftOf
 import com.github.izerui.imux.session.normalizeManualTitle
 import com.github.izerui.imux.session.sameCodexCwd
@@ -212,11 +213,13 @@ class SessionMonitor(
     private val projectPath = project.basePath ?: System.getProperty("user.home")
     private val agentHomes = AgentHomes.current()
     private val repository = SessionRepository.of(agentHomes)
+    private val metadata by lazy { SessionMetadata.getInstance(project) }
 
     val model =
         SessionListModel(
             scan = { repository.scan(projectPath) },
             clock = { Instant.now() },
+            taskTitle = { metadata.title(it) },
         )
 
     private val runtimeIndex =
@@ -466,6 +469,10 @@ class SessionMonitor(
         session: AgentSession,
         onReady: (String) -> Unit,
     ) {
+        metadata.title(session.id)?.let {
+            onReady(it)
+            return
+        }
         coroutineScope.launch(Dispatchers.IO) {
             val title =
                 runCatching { storedTitle(session, agentHomes) }
@@ -499,6 +506,8 @@ class SessionMonitor(
                 renamingTitles.remove(session.id)
                 if (project.isDisposed) return@withContext
                 if (result.isSuccess) {
+                    metadata.setTitle(session.id, title)
+                    syncOpenTabTitles()
                     refresh()
                 } else {
                     titleNotification(
@@ -527,7 +536,7 @@ class SessionMonitor(
 
     /** 标签关闭后立即撤销运行态，不能让窗口标题再等下一轮文件轮询。 */
     fun sessionClosed(key: String) {
-        com.github.izerui.imux.session.SessionTags.getInstance(project).closed(key)
+        metadata.closed(key)
         peerCoordinator.sessionClosed(key)
         model.cancelPending(key)
         transcriptGenerations.remove(key)
@@ -583,8 +592,7 @@ class SessionMonitor(
             withContext(Dispatchers.EDT) {
                 if (project.isDisposed) return@withContext
                 ioResult.onSuccess {
-                    com.github.izerui.imux.session.SessionTags.getInstance(project)
-                        .edit(session.id, com.github.izerui.imux.session.TagOperation.CLEAR, emptyList())
+                    metadata.delete(session.id)
                 }.onFailure { error ->
                     LOG.warn("删除会话文件失败: ${session.filePath}", error)
                     NotificationGroupManager
@@ -625,7 +633,6 @@ class SessionMonitor(
         if (!started.runOnceResetOnFailure(::startWatching)) return
         clearUnreadOnTabSwitch()
         TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { from, to ->
-            com.github.izerui.imux.session.SessionTags.getInstance(project).bind(from, to)
             peerCoordinator.migrateSessionKey(from, to)
             // 旧编号已不是任何标签的身份，它的记录代数不再有人读
             transcriptGenerations.remove(from)
@@ -691,7 +698,7 @@ class SessionMonitor(
                 )
                 host.restoreTabs(
                     saved = saved,
-                    sessions = sessions.associateBy { it.id },
+                    sessions = model.sessionsById(),
                     runtime = runtimeSnapshot,
                 )
                 applied = true

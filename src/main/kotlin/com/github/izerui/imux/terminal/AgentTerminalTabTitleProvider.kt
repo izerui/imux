@@ -1,6 +1,6 @@
 package com.github.izerui.imux.terminal
 
-import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.SessionMetadata
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.HtmlChunk
@@ -10,7 +10,7 @@ class AgentTerminalTabTitleProvider : EditorTabTitleProvider {
 
     override fun getEditorTabTitle(project: Project, file: VirtualFile): String? =
         (file as? AgentTerminalVirtualFile)?.let {
-            val tags = SessionTags.getInstance(project)[it.tagKey].joinToString(",")
+            val tags = SessionMetadata.getInstance(project)[it.tagKey].joinToString(",")
             fitTaggedTitle(it.tabTitle, tags, MAX_TAB_TITLE_LENGTH, { s -> s.codePointCount(0, s.length) }, ::ellipsizeTabTitle)
         }
 
@@ -19,7 +19,7 @@ class AgentTerminalTabTitleProvider : EditorTabTitleProvider {
         virtualFile: VirtualFile,
     ): HtmlChunk? =
         (virtualFile as? AgentTerminalVirtualFile)?.let {
-            val tags = SessionTags.getInstance(project)[it.tagKey]
+            val tags = SessionMetadata.getInstance(project)[it.tagKey]
             if (tags.isEmpty()) HtmlChunk.text(it.tabTitle)
             else HtmlChunk.text("[${tags.joinToString(",")}] ${it.tabTitle}")
         }

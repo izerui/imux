@@ -55,8 +55,9 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
                 linkTools.setTags(id, operation, tags)
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
-            override suspend fun sendToSession(sessionId: String, text: String) = linkTools.send(sessionId, text)
-            override suspend fun openSession(agent: String, text: String?, tags: List<String>) = linkTools.open(agent, text, tags)
+            override suspend fun sendToSession(sessionId: String, text: String, title: String?) = linkTools.send(sessionId, text, title)
+            override suspend fun openSession(agent: String, text: String?, tags: List<String>, title: String?) =
+                linkTools.open(agent, text, tags, title)
 
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。

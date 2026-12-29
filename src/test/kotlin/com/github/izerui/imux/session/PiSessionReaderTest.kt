@@ -48,6 +48,14 @@ class PiSessionReaderTest {
         """{"type":"message","id":"u1","parentId":null,"timestamp":"$at","message":{"role":"user","content":"$text"}}"""
 
     @Test
+    fun `Pi 用末条传话作标题时列表仍使用任务名`() {
+        writeSession("pi-msg", "/Users/demo/proj", userMessage("""[指挥官]\nCodex 会话「清洗」发来：\n\n核对第三批"""))
+        val model = SessionListModel({ reader().read("/Users/demo/proj") }, Instant::now) { "资料复核" }
+        model.refresh()
+        assertEquals("资料复核", model.sessionOf("pi-msg")?.title)
+    }
+
+    @Test
     fun `自定义会话目录下会话平铺，按首行 cwd 归属`() {
         // PI_CODING_AGENT_SESSION_DIR：pi 不再按 cwd 分子目录，所有项目混在一起
         val flat = File(tmp.root, "custom-sessions").apply { mkdirs() }

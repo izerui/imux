@@ -140,6 +140,16 @@ class ClaudeSessionReaderTest {
     }
 
     @Test
+    fun `Claude 记录第一句为传话时列表使用独立任务名`() {
+        File(projectDir(), "bbbb-2222.jsonl").writeText(
+            """{"type":"user","message":{"content":"[指挥官]\nCodex 会话「清洗」发来：\n\n核对第三批"}}""",
+        )
+        val model = SessionListModel({ reader().read("/Users/demo/proj") }, java.time.Instant::now) { "资料复核" }
+        model.refresh()
+        assertEquals("资料复核", model.sessionOf("bbbb-2222")?.title)
+    }
+
+    @Test
     fun `没有 ai-title 时回退为最后一条用户消息`() {
         File(projectDir(), "bbbb-2222.jsonl").writeText(
             """

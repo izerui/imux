@@ -43,8 +43,10 @@ class SessionMcpProtocolTest {
         override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
             result("tags:$id:$operation:$tags")
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
-        override suspend fun sendToSession(sessionId: String, text: String) = result("send:$sessionId:$text")
-        override suspend fun openSession(agent: String, text: String?, tags: List<String>) = result("open:$agent:$text:$tags")
+        override suspend fun sendToSession(sessionId: String, text: String, title: String?) =
+            result("send:$sessionId:$text" + title?.let { ":$it" }.orEmpty())
+        override suspend fun openSession(agent: String, text: String?, tags: List<String>, title: String?) =
+            result("open:$agent:$text:$tags" + title?.let { ":$it" }.orEmpty())
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -163,7 +165,7 @@ class SessionMcpProtocolTest {
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
-                setOf("tags"), setOf("session_id", "limit"), setOf("session_id", "text"), setOf("agent", "text", "tags"),
+                setOf("tags"), setOf("session_id", "limit"), setOf("session_id", "text", "title"), setOf("agent", "text", "tags", "title"),
                 setOf("operation", "session_id", "tags")),
             properties,
         )
@@ -196,6 +198,18 @@ class SessionMcpProtocolTest {
             assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
         }
         assertEquals("坏参数没进后端", 2, backend.calls.size)
+    }
+
+    @Test fun `新建和首次派活能独立指定任务名，拒绝非文本和多行标题`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        protocol.receive(call("open_session", """{"agent":"pi","title":"核对第三批","tags":["校对员"],"text":"开始吧"}""")).body!!.await()
+        protocol.receive(call("send_to_session", """{"session_id":"s","title":"复核","text":"核对附件"}""")).body!!.await()
+        val badOpen = protocol.receive(call("open_session", """{"agent":"pi","title":3}""")).body!!.await()
+        val badSend = protocol.receive(call("send_to_session", """{"session_id":"s","text":"开始","title":"a\nb"}""")).body!!.await()
+        assertEquals(-32602, badOpen.getAsJsonObject("error")["code"].asInt)
+        assertEquals(-32602, badSend.getAsJsonObject("error")["code"].asInt)
+        assertEquals(listOf("open:pi:开始吧:[校对员]:核对第三批", "send:s:核对附件:复核"), backend.calls)
     }
 
     @Test fun `分工时默认用一个标签，允许主动替换过时的人工标签`() = runBlocking {

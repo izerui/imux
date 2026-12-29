@@ -43,6 +43,7 @@ sealed interface ListEntry {
 class SessionListModel(
     private val scan: () -> List<AgentSession>,
     private val clock: () -> Instant,
+    private val taskTitle: (String) -> String? = { null },
 ) {
     private var sessions: List<AgentSession> = emptyList()
     private val pendings = mutableListOf<PendingSession>()
@@ -204,13 +205,19 @@ class SessionListModel(
         return sessions.none { it.id == bound }
     }
 
-    fun sessionOf(id: String): AgentSession? = sessions.firstOrNull { it.id == id }
+    // 扫描可能先于终端换号完成。展示时取当前绑定的任务标题，下一轮扫描仍可直接比对原始记录。
+    private fun displayed(session: AgentSession): AgentSession =
+        taskTitle(session.id)?.let { session.copy(title = it) } ?: session
+
+    fun sessionOf(id: String): AgentSession? = sessions.firstOrNull { it.id == id }?.let(::displayed)
+
+    internal fun sessionsById(): Map<String, AgentSession> = sessions.associate { it.id to displayed(it) }
 
     fun entries(agentType: AgentType): List<ListEntry> {
         val existing =
             sessions
                 .filter { it.agentType == agentType }
-                .map { ListEntry.Existing(it) }
+                .map { ListEntry.Existing(displayed(it)) }
         // pending 放前面：新建的会话应出现在分组顶部，与「最近活动优先」的排序意图一致
         val stillPending =
             pendings

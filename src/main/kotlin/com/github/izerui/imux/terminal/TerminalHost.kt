@@ -440,7 +440,9 @@ class TerminalHost(
         // 终端正文右键复制则读取真实 sessionId，二者要在同一次迁移中更新。
         file.sessionKey = newKey
         file.sessionId = newKey
-        updateTabTitle(file, newTitle)
+        val metadata = com.github.izerui.imux.session.SessionMetadata.getInstance(project)
+        metadata.bind(oldKey, newKey)
+        updateTabTitle(file, metadata.title(newKey) ?: newTitle)
         persistRestorableTabs()
         if (activateMigrated) openSelected(file)
 
@@ -501,7 +503,7 @@ class TerminalHost(
      * 不再同步窗口标题：[com.github.izerui.imux.frame.AgentFrameTitleBuilder] 把文件名段
      * 整个抹掉了，窗口标题只剩项目名与会话状态，没有可跟的那一段。
      */
-    private fun updateTabTitle(
+    internal fun updateTabTitle(
         file: AgentTerminalVirtualFile,
         newTitle: String,
     ) {

@@ -18,14 +18,30 @@ internal fun normalizeTags(values: List<String>): List<String>? =
         }
     }
 
-/** 在 EDT 上随会话编号更新。pending 编号下次启动会重复使用，只能留在内存。 */
+/** 沿用已有工作区存储名，升级后保留标签。临时编号下次启动会重复使用，只能留在内存。 */
 @Service(Service.Level.PROJECT)
 @State(name = "ImuxSessionTags", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
-class SessionTags : SerializablePersistentStateComponent<SessionTags.State>(State()) {
-    data class State(@JvmField val tags: Map<String, String> = emptyMap())
+class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.State>(State()) {
+    data class State(
+        @JvmField val tags: Map<String, String> = emptyMap(),
+        @JvmField val titles: Map<String, String> = emptyMap(),
+    )
 
     // 编辑器可能在后台线程读取标签页标题，写入仍集中在 EDT。
     private val pending = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val pendingTitles = mutableMapOf<String, String>()
+
+    fun title(key: String): String? = pendingTitles[key] ?: state.titles[key]
+
+    fun setTitle(key: String, title: String) {
+        if (key.startsWith("pending-")) pendingTitles[key] = title
+        else updateState { it.copy(titles = it.titles + (key to title)) }
+    }
+
+    fun delete(key: String) {
+        closed(key)
+        updateState { it.copy(tags = it.tags - key, titles = it.titles - key) }
+    }
 
     operator fun get(key: String): List<String> =
         pending[key] ?: state.tags[key]?.split(',')?.take(MAX_SESSION_TAGS).orEmpty()
@@ -43,7 +59,7 @@ class SessionTags : SerializablePersistentStateComponent<SessionTags.State>(Stat
             if (next.isEmpty()) pending.remove(key) else pending[key] = next
         } else {
             updateState { old ->
-                State(if (next.isEmpty()) old.tags - key else old.tags + (key to next.joinToString(",")))
+                old.copy(tags = if (next.isEmpty()) old.tags - key else old.tags + (key to next.joinToString(",")))
             }
         }
         return next
@@ -52,13 +68,15 @@ class SessionTags : SerializablePersistentStateComponent<SessionTags.State>(Stat
     fun bind(from: String, to: String) {
         // /clear 切到另一段正式会话时，旧记录保留自己的标签。
         pending.remove(from)?.let { edit(to, TagOperation.REPLACE, it) }
+        pendingTitles.remove(from)?.let { setTitle(to, it) }
     }
 
     fun closed(key: String) {
         pending.remove(key)
+        pendingTitles.remove(key)
     }
 
     companion object {
-        fun getInstance(project: Project): SessionTags = project.getService(SessionTags::class.java)
+        fun getInstance(project: Project): SessionMetadata = project.getService(SessionMetadata::class.java)
     }
 }

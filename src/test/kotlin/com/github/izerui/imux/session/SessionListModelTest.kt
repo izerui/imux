@@ -26,9 +26,42 @@ class SessionListModelTest {
         SessionListModel(scan = { scanResult }, clock = { clock.now })
 
     @Test
+    fun `首次扫描先于换号时按新任务名展示，重开和改名后仍按编号取标题`() {
+        val metadata = SessionMetadata()
+        val model = SessionListModel({ scanResult }, { base }, metadata::title)
+        val pending = model.registerPending(AgentType.CODEX)
+        metadata.setTitle(pending.key, "资料复核")
+        metadata.edit(pending.key, TagOperation.ADD, listOf("校对员"))
+        assertTrue(metadata.state.titles.isEmpty())
+        scanResult = listOf(session("s1", AgentType.CODEX, base).copy(title = "[指挥官] 上次传话"))
+        model.refresh()
+        model.claimPending(pending.key, "s1")
+        metadata.bind(pending.key, "s1")
+        assertNull(metadata.title(pending.key))
+        val entry = model.entries(AgentType.CODEX).single() as ListEntry.Existing
+        assertEquals("资料复核", entry.session.title)
+        metadata.closed("s1")
+        val xml = com.intellij.util.xmlb.XmlSerializer.serialize(metadata.state)
+        val restored = SessionMetadata().apply {
+            loadState(com.intellij.util.xmlb.XmlSerializer.deserialize(xml, SessionMetadata.State::class.java))
+        }
+        val reopened = SessionListModel({ scanResult }, { base }, restored::title)
+        reopened.refresh()
+        assertEquals("资料复核", reopened.sessionsById().getValue("s1").title)
+        assertEquals(listOf("校对员"), restored["s1"])
+        restored.setTitle("s1", "人工名称")
+        restored.edit("s1", TagOperation.CLEAR, emptyList())
+        assertEquals("人工名称", reopened.sessionOf("s1")?.title)
+        restored.bind("s1", "s2")
+        assertNull(restored.title("s2"))
+        restored.delete("s1")
+        assertNull(restored.title("s1"))
+    }
+
+    @Test
     fun `终端已换号而列表仍是占位时能看到标签并改到正式会话`() {
         val model = model(FakeClock(base))
-        val tags = SessionTags()
+        val tags = SessionMetadata()
         val pending = model.registerPending(AgentType.CODEX)
         assertNull(model.pendingTarget(pending, emptySet()))
         tags.edit(pending.key, TagOperation.ADD, listOf("后端"))

@@ -192,21 +192,15 @@ class SessionLinkTest {
         fun send(tags: List<String>) = linkedMessage("01234567-abcd", AgentType.CODEX, "考研资料清洗", "核对第三批",
             { key, args -> ImuxBundle.message(zh, key, *args.toTypedArray()) }, tags)
         val body = "核对第三批\n\n（回复用 send_to_session，会话 01234567-abcd）"
-        assertEquals("Codex 会话「考研资料清洗」发来：\n[指挥官,资料组]\n\n$body", send(listOf("指挥官", "资料组")))
+        assertEquals("[指挥官,资料组]\nCodex 会话「考研资料清洗」发来：\n\n$body", send(listOf("指挥官", "资料组")))
         assertEquals("Codex 会话「考研资料清洗」发来：\n\n$body", send(emptyList()))
     }
 
-    @Test fun `上次收到的消息被截成标题时回信不重复引用，切换语言后也能识别`() {
-        fun reply(title: String) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
+    @Test fun `没有独立标题时用短编号，手动指定的方括号标题保留`() {
+        fun reply(title: String?) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
             { key, args -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *args.toTypedArray()) })
         val expected = "Codex 会话「12345678」发来：\n\n已完成\n\n（回复用 send_to_session，会话 12345678-abc）"
-        assertEquals(expected, reply("[imux] Codex 会话「[imux] Codex 会话「考研资料清洗」发来： 你是本次用户…"))
-        assertEquals(expected, reply("[指挥官,资料组] Claude Code 会话「考研资料清洗」发来： 核对…"))
-        for (language in PluginLanguage.entries) {
-            val first = linkedMessage("sender", AgentType.PI, "考研资料清洗", "核对第三批",
-                { key, args -> ImuxBundle.message(language, key, *args.toTypedArray()) }, listOf("指挥官"))
-            assertEquals(language.name, expected, reply(first.take(60).replace('\n', ' ')))
-        }
+        assertEquals(expected, reply(null))
         assertTrue(reply("[资料组] 校对「第三批」").startsWith("Codex 会话「[资料组] 校对「第三批」」发来："))
     }
 

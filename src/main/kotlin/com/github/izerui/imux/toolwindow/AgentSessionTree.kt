@@ -14,7 +14,7 @@ import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.handoffActionGroup
 import com.github.izerui.imux.terminal.promptRenameSessionTitle
 import com.github.izerui.imux.terminal.fitTaggedTitle
-import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.sessionlink.editSessionTags
 import com.github.izerui.imux.terminal.renameSessionTitleAction
 import com.github.izerui.imux.terminal.selectionAfterMigration
@@ -169,9 +169,10 @@ private sealed interface NodeData {
         val pending: com.github.izerui.imux.session.PendingSession,
         val opened: Boolean,
         val tags: List<String> = emptyList(),
+        val taskTitle: String? = null,
     ) : NodeData {
         val key: String get() = pending.key
-        override fun toString(): String = ImuxBundle.message("session.pending")
+        override fun toString(): String = taskTitle ?: ImuxBundle.message("session.pending")
     }
 
     data class ShowMore(
@@ -635,7 +636,7 @@ class AgentSessionTree(
         val entries = model.entries(agentType)
         val limit = limits.getValue(agentType)
         val openTabs = TerminalHost.getInstance(project).openTabKeys()
-        val tags = SessionTags.getInstance(project)
+        val metadata = SessionMetadata.getInstance(project)
 
         // 装饰按标签询问；会话 key → 标签 id 只对已打开的会话成立
         val tabIdBySession = TerminalHost.getInstance(project).openTabsByTabId().entries.associate { (tabId, key) -> key to tabId }
@@ -660,7 +661,7 @@ class AgentSessionTree(
                             running = entry.session.id in monitor.runningIds && entry.session.id in openTabs,
                             unread = monitor.isUnread(entry.session.id),
                             opened = entry.session.id in openTabs,
-                            tags = tags[entry.session.id],
+                            tags = metadata[entry.session.id],
                             phoneConnected =
                                 tabIdBySession[entry.session.id]?.let { SessionDecorations.phoneConnected(project, it) } == true,
                         )
@@ -668,11 +669,13 @@ class AgentSessionTree(
 
                     is ListEntry.Pending -> {
                         val target = model.pendingTarget(entry.pending, openTabs)
+                        val metadataKey = entry.pending.sessionId ?: target
                         NodeData.PendingSession(
                             agentType,
                             entry.pending,
                             opened = target != null && target in openTabs,
-                            tags = target?.let { tags[entry.pending.sessionId ?: it] }.orEmpty(),
+                            tags = metadataKey?.let { metadata[it] }.orEmpty(),
+                            taskTitle = metadataKey?.let(metadata::title),
                         )
                     }
                 }

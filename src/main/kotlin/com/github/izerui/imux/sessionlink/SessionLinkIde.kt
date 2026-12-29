@@ -4,7 +4,7 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
-import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.TagOperation
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
@@ -37,6 +37,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 if (project.isDisposed) return@withContext emptyList()
                 val store = TurnProgressStore.getInstance(project)
                 val model = SessionMonitor.getInstance(project).model
+                val metadata = SessionMetadata.getInstance(project)
                 TerminalHost.getInstance(project).openTerminalFiles().map { file ->
                     val snapshot = store.snapshot(file.sessionKey)
                     LinkedTab(
@@ -53,7 +54,8 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                         reportedAt = snapshot.reportedAt,
                         transcript = model.sessionOf(file.sessionKey)?.filePath,
                         openedByAgent = file.openedByAgent,
-                        tags = SessionTags.getInstance(project)[file.tagKey],
+                        tags = metadata[file.tagKey],
+                        taskTitle = metadata.title(file.tagKey),
                     )
                 }
             }
@@ -71,7 +73,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
             }
         },
         history = { agent, file, limit, ongoing -> withContext(Dispatchers.IO) { readLinkedHistory(agent, file, limit, ongoing) } },
-        submit = { target, text ->
+        submit = { target, text, title ->
             withContext(edt) {
                 if (project.isDisposed) return@withContext LinkSubmit.OFFLINE
                 val file = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tabId == target }
@@ -81,14 +83,24 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
                 if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
                 if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
-                if (deliverMessage(project, view, text)) LinkSubmit.SUBMITTED else LinkSubmit.NOT_READY
+                if (!deliverMessage(project, view, text)) return@withContext LinkSubmit.NOT_READY
+                if (title != null) {
+                    val metadata = SessionMetadata.getInstance(project)
+                    val key = file.tagKey
+                    if (metadata.title(key) == null && SessionMonitor.getInstance(project).model.sessionOf(key) == null) {
+                        metadata.setTitle(key, title)
+                        TerminalHost.getInstance(project).updateTabTitle(file, title)
+                        SessionDecorations.changed()
+                    }
+                }
+                LinkSubmit.SUBMITTED
             }
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
         openable = { ImuxSettings.getInstance().enabledAgentTypes },
-        openTab = { agent, prompt, tags -> openLinkedTab(project, agent, prompt, tags) },
+        openTab = { agent, prompt, tags, title -> openLinkedTab(project, agent, prompt, tags, title) },
         storedTags = { id -> withContext(edt) {
-            if (project.isDisposed) emptyList() else SessionTags.getInstance(project)[id]
+            if (project.isDisposed) emptyList() else SessionMetadata.getInstance(project)[id]
         } },
         editTags = { id, operation, tags ->
             withContext(edt) {
@@ -97,7 +109,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 val key = file?.tagKey ?: id.takeIf {
                     !project.isDisposed && SessionMonitor.getInstance(project).model.sessionOf(id) != null
                 } ?: return@withContext null
-                val updated = SessionTags.getInstance(project).edit(key, operation, tags)
+                val updated = SessionMetadata.getInstance(project).edit(key, operation, tags)
                 if (updated != null) SessionDecorations.changed()
                 (file?.sessionId ?: file?.tabId ?: key) to updated
             }
@@ -111,7 +123,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
  * 这里用不带 any() 的 EDT：开着对话框时不在它背后换标签，等不到就如实回「没去开」。
  */
 private suspend fun openLinkedTab(
-    project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, tags: List<String>,
+    project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, tags: List<String>, title: String?,
 ): LinkOpen {
     val settled = CompletableDeferred<String?>()
     // 在 EDT 上置位：超时取消与刚好轮到它执行撞在一起时，以有没有真的去开为准。
@@ -122,11 +134,13 @@ private suspend fun openLinkedTab(
                 settled.complete(null)
             } else {
                 started.set(true)
-                startNewSession(project, agent, prompt) { file ->
+                startNewSession(project, agent, prompt, title ?: ImuxBundle.message("action.new.session.text")) { file ->
                     // CLI 刚开始启动，这时标上，它来得及调用工具之前就认得出
                     file?.openedByAgent = true
-                    if (file != null && tags.isNotEmpty()) {
-                        SessionTags.getInstance(project).edit(file.tagKey, TagOperation.REPLACE, tags)
+                    if (file != null) {
+                        val metadata = SessionMetadata.getInstance(project)
+                        if (title != null) metadata.setTitle(file.tagKey, title)
+                        if (tags.isNotEmpty()) metadata.edit(file.tagKey, TagOperation.REPLACE, tags)
                         SessionDecorations.changed()
                     }
                     settled.complete(file?.tabId)
