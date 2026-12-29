@@ -39,10 +39,12 @@ class SessionMcpProtocolTest {
             return JsonObject().apply { addProperty("wakeAt", 1797400000000L); addProperty("warm", false) }
         }
         override suspend fun reportStarting() { calls += "reportStarting" }
-        override suspend fun listSessions() = result("list")
+        override suspend fun listSessions(tags: List<String>) = result(if (tags.isEmpty()) "list" else "list:$tags")
+        override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
+            result("tags:$id:$operation:$tags")
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
         override suspend fun sendToSession(sessionId: String, text: String) = result("send:$sessionId:$text")
-        override suspend fun openSession(agent: String, text: String?) = result("open:$agent:$text")
+        override suspend fun openSession(agent: String, text: String?, tags: List<String>) = result("open:$agent:$text:$tags")
         override suspend fun disable() = McpToolResult(JsonObject().apply { addProperty("reason", "session_closed") }, failed = true).also { calls += "disable" }
         private fun result(call: String) = McpToolResult(JsonObject().apply { addProperty("call", call) }).also { calls += call }
     }
@@ -154,14 +156,15 @@ class SessionMcpProtocolTest {
             listOf(
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
-                "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session",
+                "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session", "set_session_tags",
             ),
             tools.map { it["name"].asString },
         )
         val properties = tools.map { it.getAsJsonObject("inputSchema").getAsJsonObject("properties").keySet() }
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
-                emptySet(), setOf("session_id", "limit"), setOf("session_id", "text"), setOf("agent", "text")),
+                setOf("tags"), setOf("session_id", "limit"), setOf("session_id", "text"), setOf("agent", "text", "tags"),
+                setOf("operation", "session_id", "tags")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -187,12 +190,60 @@ class SessionMcpProtocolTest {
         val protocol = SessionMcpProtocol(backend, this)
         protocol.receive(call("open_session", """{"agent":"codex","text":"审一下"}""")).body!!.await()
         protocol.receive(call("open_session", """{"agent":"pi"}""")).body!!.await()
-        assertEquals(listOf("open:codex:审一下", "open:pi:null"), backend.calls)
+        assertEquals(listOf("open:codex:审一下:[]", "open:pi:null:[]"), backend.calls)
         for (args in listOf("""{"agent":"gemini"}""", """{"text":"审一下"}""", """{"agent":"codex","text":1}""", """{"agent":"codex","close":true}""")) {
             val reply = protocol.receive(call("open_session", args)).body!!.await().asJsonObject
             assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
         }
         assertEquals("坏参数没进后端", 2, backend.calls.size)
+    }
+
+    @Test fun `分工时默认用一个标签，允许主动替换过时的人工标签`() = runBlocking {
+        val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
+        val descriptions = reply.getAsJsonObject("result").getAsJsonArray("tools")
+            .associate { it.asJsonObject["name"].asString to it.asJsonObject["description"].asString }
+        for (name in listOf("list_project_sessions", "open_session", "send_to_session", "set_session_tags")) {
+            val text = descriptions.getValue(name)
+            assertTrue(name, text.contains("even without a tagging request"))
+            assertTrue(name, text.contains("Prefer one concise tag per session, at most 3"))
+            assertTrue(name, text.contains("operation replace to overwrite outdated tags, including manual ones, without asking"))
+            assertTrue(name, text.contains("Pass tags in open_session"))
+            assertTrue(name, text.contains("Skip unclear roles"))
+        }
+        assertFalse(descriptions.getValue("read_session_messages").contains("proactively tag"))
+    }
+
+    @Test fun `开会话和替换标签时拒绝四个不同标签，允许三个`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        for ((tool, option) in listOf("open_session" to "\"agent\":\"pi\"", "set_session_tags" to "\"operation\":\"replace\"")) {
+            val reply = protocol.receive(call(tool, """{$option,"tags":["a","b","c","d"]}""")).body!!.await()
+            assertEquals(tool, -32602, reply.getAsJsonObject("error")["code"].asInt)
+            protocol.receive(call(tool, """{$option,"tags":["a","b","c"]}""")).body!!.await()
+        }
+        assertEquals(listOf("open:pi:null:[a, b, c]", "tags:null:REPLACE:[a, b, c]"), backend.calls)
+    }
+
+    @Test fun `默认改自己，指定编号改对方，标签可用于新建和筛选`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        protocol.receive(call("set_session_tags", """{"operation":"add","tags":[" 指挥官 ","指挥官"]}""")).body!!.await()
+        protocol.receive(call("set_session_tags", """{"operation":"clear","session_id":"s"}""")).body!!.await()
+        protocol.receive(call("open_session", """{"agent":"pi","tags":["员工","前端"]}""")).body!!.await()
+        protocol.receive(call("list_project_sessions", """{"tags":["前端"]}""")).body!!.await()
+        assertEquals(listOf("tags:null:ADD:[指挥官]", "tags:s:CLEAR:[]", "open:pi:null:[员工, 前端]", "list:[前端]"), backend.calls)
+    }
+
+    @Test fun `错误的目标或标签不能误清空自己`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        for (args in listOf("""{"operation":"clear","session_id":false}""", """{"operation":"replace"}""",
+            """{"operation":"add","tags":[1]}""", """{"operation":"clear","tags":["x"]}""",
+            """{"operation":"add","tags":["a\nb"]}""", """{"operation":"unknown"}""")) {
+            val reply = protocol.receive(call("set_session_tags", args)).body!!.await()
+            assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
+        }
+        assertTrue(backend.calls.isEmpty())
     }
 
     /** 用户定的：开口才开、不能关、开出来的不能再开。模型只看得到说明，这几条要写在里面。 */
@@ -235,6 +286,14 @@ class SessionMcpProtocolTest {
         rejected("send_to_session", """{"text":"hi"}""")
         rejected("list_project_sessions", """{"x":1}""")
         assertTrue(backend.calls.isEmpty())
+    }
+
+    @Test fun `编辑标签标明可能覆盖数据，查询标签和传话不带此标记`() {
+        val tools = SessionMcpProtocol.tools().map { it.asJsonObject }.associateBy { it["name"].asString }
+        fun destructive(name: String) = tools.getValue(name).getAsJsonObject("annotations")["destructiveHint"].asBoolean
+        assertTrue(destructive("set_session_tags"))
+        assertFalse(destructive("list_project_sessions"))
+        assertFalse(destructive("send_to_session"))
     }
 
     @Test fun `发给对方标为会改变状态且不可重复，看和读标为只读`() = runBlocking {

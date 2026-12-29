@@ -527,6 +527,7 @@ class SessionMonitor(
 
     /** 标签关闭后立即撤销运行态，不能让窗口标题再等下一轮文件轮询。 */
     fun sessionClosed(key: String) {
+        com.github.izerui.imux.session.SessionTags.getInstance(project).closed(key)
         peerCoordinator.sessionClosed(key)
         model.cancelPending(key)
         transcriptGenerations.remove(key)
@@ -581,7 +582,10 @@ class SessionMonitor(
             val ioResult = runCatching { java.nio.file.Files.deleteIfExists(session.filePath) }
             withContext(Dispatchers.EDT) {
                 if (project.isDisposed) return@withContext
-                ioResult.onFailure { error ->
+                ioResult.onSuccess {
+                    com.github.izerui.imux.session.SessionTags.getInstance(project)
+                        .edit(session.id, com.github.izerui.imux.session.TagOperation.CLEAR, emptyList())
+                }.onFailure { error ->
                     LOG.warn("删除会话文件失败: ${session.filePath}", error)
                     NotificationGroupManager
                         .getInstance()
@@ -621,6 +625,7 @@ class SessionMonitor(
         if (!started.runOnceResetOnFailure(::startWatching)) return
         clearUnreadOnTabSwitch()
         TerminalHost.getInstance(project).addSessionKeyMigratedListener(this) { from, to ->
+            com.github.izerui.imux.session.SessionTags.getInstance(project).bind(from, to)
             peerCoordinator.migrateSessionKey(from, to)
             // 旧编号已不是任何标签的身份，它的记录代数不再有人读
             transcriptGenerations.remove(from)

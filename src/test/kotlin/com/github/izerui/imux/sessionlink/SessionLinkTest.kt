@@ -1,6 +1,8 @@
 package com.github.izerui.imux.sessionlink
 
+import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.settings.PluginLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -183,6 +185,29 @@ class SessionLinkTest {
         assertEquals("<sessionlink.message.header>\n\n你那边别动 Login.kt\n\n<sessionlink.message.footer>", text)
         assertEquals(listOf("Codex", "改登录页"), seen[0].second)
         assertEquals(listOf("abc"), seen[1].second)
+    }
+
+    @Test fun `标签独占一行，未打标签时正文前只隔一行，保留完整回信编号`() {
+        val zh = PluginLanguage.SIMPLIFIED_CHINESE
+        fun send(tags: List<String>) = linkedMessage("01234567-abcd", AgentType.CODEX, "考研资料清洗", "核对第三批",
+            { key, args -> ImuxBundle.message(zh, key, *args.toTypedArray()) }, tags)
+        val body = "核对第三批\n\n（回复用 send_to_session，会话 01234567-abcd）"
+        assertEquals("Codex 会话「考研资料清洗」发来：\n[指挥官,资料组]\n\n$body", send(listOf("指挥官", "资料组")))
+        assertEquals("Codex 会话「考研资料清洗」发来：\n\n$body", send(emptyList()))
+    }
+
+    @Test fun `上次收到的消息被截成标题时回信不重复引用，切换语言后也能识别`() {
+        fun reply(title: String) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
+            { key, args -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *args.toTypedArray()) })
+        val expected = "Codex 会话「12345678」发来：\n\n已完成\n\n（回复用 send_to_session，会话 12345678-abc）"
+        assertEquals(expected, reply("[imux] Codex 会话「[imux] Codex 会话「考研资料清洗」发来： 你是本次用户…"))
+        assertEquals(expected, reply("[指挥官,资料组] Claude Code 会话「考研资料清洗」发来： 核对…"))
+        for (language in PluginLanguage.entries) {
+            val first = linkedMessage("sender", AgentType.PI, "考研资料清洗", "核对第三批",
+                { key, args -> ImuxBundle.message(language, key, *args.toTypedArray()) }, listOf("指挥官"))
+            assertEquals(language.name, expected, reply(first.take(60).replace('\n', ' ')))
+        }
+        assertTrue(reply("[资料组] 校对「第三批」").startsWith("Codex 会话「[资料组] 校对「第三批」」发来："))
     }
 
     @Test

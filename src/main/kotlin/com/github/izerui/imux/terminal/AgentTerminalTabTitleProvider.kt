@@ -1,5 +1,6 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.session.SessionTags
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.HtmlChunk
@@ -8,19 +9,39 @@ import com.intellij.openapi.vfs.VirtualFile
 class AgentTerminalTabTitleProvider : EditorTabTitleProvider {
 
     override fun getEditorTabTitle(project: Project, file: VirtualFile): String? =
-        (file as? AgentTerminalVirtualFile)?.let { ellipsizeTabTitle(it.tabTitle) }
+        (file as? AgentTerminalVirtualFile)?.let {
+            val tags = SessionTags.getInstance(project)[it.tagKey].joinToString(",")
+            fitTaggedTitle(it.tabTitle, tags, MAX_TAB_TITLE_LENGTH, { s -> s.codePointCount(0, s.length) }, ::ellipsizeTabTitle)
+        }
 
     override fun getEditorTabTooltipHtml(
         project: Project,
         virtualFile: VirtualFile,
     ): HtmlChunk? =
         (virtualFile as? AgentTerminalVirtualFile)?.let {
-            HtmlChunk.text(it.tabTitle)
+            val tags = SessionTags.getInstance(project)[it.tagKey]
+            if (tags.isEmpty()) HtmlChunk.text(it.tabTitle)
+            else HtmlChunk.text("[${tags.joinToString(",")}] ${it.tabTitle}")
         }
 }
 
 /** 标签页上最多显示多少个字符，超出的截掉。 */
 internal const val MAX_TAB_TITLE_LENGTH = 20
+
+/** 短标题把剩余空间让给标签，长标题至少保留一半空间。列表按像素量，标签页按字符数。 */
+internal fun fitTaggedTitle(
+    title: String,
+    tags: String,
+    budget: Int,
+    width: (String) -> Int,
+    truncate: (String, Int) -> String,
+): String {
+    fun fit(text: String, room: Int) = if (width(text) <= room) text else truncate(text, room)
+    val room = budget - minOf(width(title), budget / 2) - width("[] ")
+    if (tags.isEmpty() || room < width("…")) return fit(title, budget)
+    val prefix = "[${fit(tags, room)}] "
+    return prefix + fit(title, budget - width(prefix))
+}
 
 /**
  * 标签页上要显示的标题：太长的截断补省略号。

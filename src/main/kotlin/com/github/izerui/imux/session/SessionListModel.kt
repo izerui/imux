@@ -98,6 +98,12 @@ class SessionListModel(
 
     fun boundIdFor(key: String): String? = bindings[key]
 
+    /** 占位可能比终端换号晚消失。预分配的编号只有在终端已经使用它时才能用于编辑。 */
+    internal fun pendingTarget(pending: PendingSession, openTabs: Set<String>): String? {
+        if (pending.key in openTabs) return pending.key
+        return bindings[pending.key] ?: pending.sessionId?.takeIf { it in openTabs }
+    }
+
     /**
      * 取消尚未产生可恢复历史的新会话。
      *

@@ -1,5 +1,6 @@
 package com.github.izerui.imux.toolwindow
 
+import com.github.izerui.imux.terminal.fitTaggedTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +12,15 @@ import org.junit.Test
 private val TEN_PER_CHAR: (String) -> Int = { it.length * 10 }
 
 class EllipsizeTest {
+    @Test
+    fun `面板拉宽后展开标签，缩窄时保留会话标题`() {
+        fun render(budget: Int) = fitTaggedTitle("登录接口", "后端,员工", budget, TEN_PER_CHAR) { text, room ->
+            ellipsize(text, room, TEN_PER_CHAR)
+        }
+        assertEquals("[后端,员工] 登录接口", render(120))
+        assertEquals("[后端…] 登录接口", render(100))
+        assertEquals("登录接口", render(40))
+    }
 
     @Test
     fun `预算刚好放得下前缀与省略号`() {

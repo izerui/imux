@@ -1,6 +1,7 @@
 package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.TagOperation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +24,7 @@ class SessionLinkToolsTest {
         var pauses = 0
         var enabled = listOf(AgentType.CLAUDE, AgentType.CODEX)
         val opened = mutableListOf<Pair<AgentType, String?>>()
+        var initialTags = emptyList<String>()
         var openResult: LinkOpen = LinkOpen.Opened("t-new")
         /** 等待期间发生的事（CLI 起来、退出）。 */
         var onPause: (Int) -> Unit = {}
@@ -39,11 +41,43 @@ class SessionLinkToolsTest {
             submit = { tab, text -> submitted += tab to text; outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             openable = { enabled },
-            openTab = { agent, prompt -> opened += agent to prompt; openResult },
+            openTab = { agent, prompt, tags -> opened += agent to prompt; initialTags = tags; openResult },
+            storedTags = { emptyList() },
+            editTags = { id, op, tags ->
+                val target = tabs.firstOrNull { it.isAddressedBy(id) }
+                target?.let {
+                    check(op == TagOperation.REPLACE)
+                    tabs = tabs.map { tab -> if (tab == target) tab.copy(tags = tags) else tab }
+                    target.address to tags
+                }
+            },
             message = { key, args -> record?.put(key, args); "<$key>" },
             clock = { now },
             pause = { pauses++; onPause(pauses) },
         )
+    }
+
+    @Test
+    fun `筛选匹配完整标签组合，传话和新建任务带上当时的发送方标签`() = runBlocking {
+        val fake = Fake(listOf(me, codex, fresh.copy(tags = listOf("后端"))))
+        val tools = fake.tools()
+        assertEquals("s-me", tools.setTags(null, TagOperation.REPLACE, listOf("指挥官")).value["session_id"].asString)
+        assertEquals("s-codex", tools.setTags("t-codex", TagOperation.REPLACE, listOf("员工", "后端")).value["session_id"].asString)
+        assertTrue(tools.setTags("missing", TagOperation.REPLACE, listOf("x")).failed)
+        val list = tools.list(listOf("后端", "员工")).value
+        assertEquals("指挥官", list.getAsJsonObject("you").getAsJsonArray("tags").single().asString)
+        val found = list.getAsJsonArray("sessions").single().asJsonObject
+        assertEquals("s-codex", found["session_id"].asString)
+        assertEquals(listOf("员工", "后端"), found.getAsJsonArray("tags").map { it.asString })
+        assertEquals(found["tags"], tools.read("s-codex", null).value["tags"])
+        assertEquals("后端", tools.read("t-fresh", null).value.getAsJsonArray("tags").single().asString)
+        assertEquals(found["tags"], tools.send("s-codex", "开工").value["tags"])
+        tools.setTags(null, TagOperation.REPLACE, listOf("负责人", "测试"))
+        fake.openResult = LinkOpen.Opened("t-fresh")
+        tools.open("codex", "x".repeat(9000), listOf("后端"))
+        assertEquals(listOf("后端"), fake.initialTags)
+        assertTrue(fake.opened.single().second!!.startsWith("<sessionlink.message.header>\n[负责人,测试]\n\n<sessionlink.message.file>"))
+        assertTrue(fake.submitted.single().second.startsWith("<sessionlink.message.header>\n[指挥官]\n\n开工"))
     }
 
     @Test

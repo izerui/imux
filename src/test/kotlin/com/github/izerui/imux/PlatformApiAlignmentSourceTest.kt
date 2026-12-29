@@ -279,7 +279,8 @@ class PlatformApiAlignmentSourceTest {
             )
 
         assertTrue(tree.contains("data class PendingSession("))
-        assertTrue(tree.contains("opened = entry.pending.key in openTabs"))
+        assertTrue(tree.contains("val target = model.pendingTarget(entry.pending, openTabs)"))
+        assertTrue(tree.contains("opened = target != null && target in openTabs"))
         assertTrue(
             Regex(
                 """is NodeData\.PendingSession ->\s*\{?\s*""" +

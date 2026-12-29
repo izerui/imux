@@ -13,6 +13,9 @@ import com.github.izerui.imux.terminal.SessionDecorationsListener
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.handoffActionGroup
 import com.github.izerui.imux.terminal.promptRenameSessionTitle
+import com.github.izerui.imux.terminal.fitTaggedTitle
+import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.sessionlink.editSessionTags
 import com.github.izerui.imux.terminal.renameSessionTitleAction
 import com.github.izerui.imux.terminal.selectionAfterMigration
 import com.github.izerui.imux.terminal.sessionClipboardText
@@ -156,15 +159,18 @@ private sealed interface NodeData {
         val opened: Boolean,
         /** 是否连着手机（由会话装饰扩展提供） */
         val phoneConnected: Boolean = false,
+        val tags: List<String> = emptyList(),
     ) : NodeData {
         override fun toString(): String = title
     }
 
     data class PendingSession(
         val agentType: AgentType,
-        val key: String,
+        val pending: com.github.izerui.imux.session.PendingSession,
         val opened: Boolean,
+        val tags: List<String> = emptyList(),
     ) : NodeData {
+        val key: String get() = pending.key
         override fun toString(): String = ImuxBundle.message("session.pending")
     }
 
@@ -216,6 +222,7 @@ internal fun ellipsize(
  */
 private class EllipsizingCellRenderer : ColoredTreeCellRenderer() {
     private var title: String = ""
+    private var tagText: String = ""
     private var titleAttributes: SimpleTextAttributes = SimpleTextAttributes.REGULAR_ATTRIBUTES
 
     /** 跟在标题后的灰色「多久以前」，没有时为 null。它比标题短，优先保住。 */
@@ -259,7 +266,12 @@ private class EllipsizingCellRenderer : ColoredTreeCellRenderer() {
                     null
                 }
             }
-        title = data?.toString() ?: ""
+        val tags = session?.tags ?: (data as? NodeData.PendingSession)?.tags.orEmpty()
+        tagText = tags.joinToString(",")
+        title = data?.toString().orEmpty()
+        toolTipText = if (tags.isEmpty()) null else tags.joinToString("<br>", "<html>", "</html>") {
+            com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(it)
+        }
         titleAttributes =
             if (session?.unread == true) {
                 SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
@@ -269,7 +281,7 @@ private class EllipsizingCellRenderer : ColoredTreeCellRenderer() {
         suffix = session?.let { "  ${it.relativeTime}" }
 
         // 先按完整标题铺一遍：行高与首选宽度都由此得出，绘制时再按实际宽度收。
-        layoutFragments(title)
+        layoutFragments(if (tagText.isEmpty()) title else "[$tagText] $title")
     }
 
     override fun paintComponent(g: java.awt.Graphics) {
@@ -296,7 +308,7 @@ private class EllipsizingCellRenderer : ColoredTreeCellRenderer() {
         val budget = width - insets.left - insets.right - ipad.left - ipad.right - iconRoom - suffixWidth
 
         if (budget <= 0) return title
-        return if (titleWidth(title) <= budget) title else ellipsize(title, budget, titleWidth)
+        return fitTaggedTitle(title, tagText, budget, titleWidth) { text, room -> ellipsize(text, room, titleWidth) }
     }
 }
 
@@ -328,6 +340,7 @@ class AgentSessionTree(
             // 而不是把树撑宽、逼用户左右拖着看——工具窗口本就窄，会话标题动辄一整句话。
             putClientProperty(RenderingHelper.SHRINK_LONG_RENDERER, true)
             cellRenderer = EllipsizingCellRenderer()
+            javax.swing.ToolTipManager.sharedInstance().registerComponent(this)
         }
 
     /** 每个分组当前展示的条数上限，点「显示更多」后递增。 */
@@ -371,13 +384,22 @@ class AgentSessionTree(
                     tree.selectionPath = path
 
                     val actions = DefaultActionGroup()
-                    val sessionKey = when (data) {
+                    val host = TerminalHost.getInstance(project)
+                    fun currentKey() = when (data) {
                         is NodeData.Session -> data.id
-                        is NodeData.PendingSession -> data.key
+                        is NodeData.PendingSession -> model.pendingTarget(data.pending, host.openTabKeys())
                     }
-                    val tabId = TerminalHost.getInstance(project).openTabsByTabId()
+                    val sessionKey = currentKey()
+                    val tabId = host.openTabsByTabId()
                         .entries.firstOrNull { it.value == sessionKey }?.key
                     actions.add(com.github.izerui.imux.voice.ui.ContinuousDictationAction(tabId, fromSessionList = true))
+                    if (sessionKey != null) {
+                        actions.add(object : DumbAwareAction(ImuxBundle.message("action.session.tags")) {
+                            override fun actionPerformed(event: AnActionEvent) {
+                                editSessionTags(project, currentKey() ?: return)
+                            }
+                        })
+                    }
                     when (data) {
                         is NodeData.Session -> {
                             actions.add(
@@ -456,6 +478,9 @@ class AgentSessionTree(
         )
 
         monitor.addListener(parentDisposable) { reload() }
+        com.intellij.openapi.util.Disposer.register(parentDisposable) {
+            javax.swing.ToolTipManager.sharedInstance().unregisterComponent(tree)
+        }
         ApplicationManager.getApplication().messageBus.connect(parentDisposable)
             .subscribe(SessionDecorationsListener.TOPIC, SessionDecorationsListener { reload() })
         ImuxSettings.getInstance().addLanguageListener(parentDisposable) {
@@ -610,6 +635,7 @@ class AgentSessionTree(
         val entries = model.entries(agentType)
         val limit = limits.getValue(agentType)
         val openTabs = TerminalHost.getInstance(project).openTabKeys()
+        val tags = SessionTags.getInstance(project)
 
         // 装饰按标签询问；会话 key → 标签 id 只对已打开的会话成立
         val tabIdBySession = TerminalHost.getInstance(project).openTabsByTabId().entries.associate { (tabId, key) -> key to tabId }
@@ -634,16 +660,19 @@ class AgentSessionTree(
                             running = entry.session.id in monitor.runningIds && entry.session.id in openTabs,
                             unread = monitor.isUnread(entry.session.id),
                             opened = entry.session.id in openTabs,
+                            tags = tags[entry.session.id],
                             phoneConnected =
                                 tabIdBySession[entry.session.id]?.let { SessionDecorations.phoneConnected(project, it) } == true,
                         )
                     }
 
                     is ListEntry.Pending -> {
+                        val target = model.pendingTarget(entry.pending, openTabs)
                         NodeData.PendingSession(
                             agentType,
-                            entry.pending.key,
-                            opened = entry.pending.key in openTabs,
+                            entry.pending,
+                            opened = target != null && target in openTabs,
+                            tags = target?.let { tags[entry.pending.sessionId ?: it] }.orEmpty(),
                         )
                     }
                 }

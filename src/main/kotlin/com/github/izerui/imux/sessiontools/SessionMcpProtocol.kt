@@ -8,6 +8,9 @@ import com.github.izerui.imux.mcp.McpRpcReply
 import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.mcp.text
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.MAX_SESSION_TAGS
+import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.normalizeTags
 import com.github.izerui.imux.speech.SpeechToolAction
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -31,13 +34,14 @@ interface SessionToolsBackend {
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：列出本工程其他会话（见 [com.github.izerui.imux.sessionlink.SessionLinkTools]）。 */
-    suspend fun listSessions(): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun listSessions(tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun setTags(id: String?, operation: TagOperation, tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：读某个会话最近 [limit] 轮的用户输入与最终回复；null 为默认条数。 */
     suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：把一段话送进另一个会话。 */
     suspend fun sendToSession(sessionId: String, text: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：开一个 [agent] 的新会话，可带上第一件事 [text]。 */
-    suspend fun openSession(agent: String, text: String?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun openSession(agent: String, text: String?, tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
     /** 收件端（Claude 的 mod、Pi 的扩展、Freehand 的注入脚本）来取信；回 `{"messages": [...]}`，默认没有信、叫它别再来（`stop`）。 */
@@ -166,21 +170,42 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         })
     }
 
-    /** 会话之间的四个工具：参数先在这里验过，坏参数不进后端。 */
+    /** 会话之间的工具：参数先在这里验过，坏参数不进后端。 */
     private fun linkCall(id: JsonElement, name: String, args: JsonObject): McpRpcReply {
         fun error(text: String) = McpJsonRpc.reply(rpcError(id, -32602, text))
         val allowed = when (name) {
             READ_SESSION -> setOf("session_id", "limit")
             SEND_TO_SESSION -> setOf("session_id", "text")
-            OPEN_SESSION -> setOf("agent", "text")
+            OPEN_SESSION -> setOf("agent", "text", "tags")
+            LIST_SESSIONS -> setOf("tags")
+            SET_TAGS -> setOf("session_id", "operation", "tags")
             else -> emptySet()
         }
         if (args.keySet().any { it !in allowed }) return error("Unsupported argument")
+        val tags = if (!args.has("tags")) emptyList() else {
+            val items = args["tags"]
+            if (!items.isJsonArray || items.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }) {
+                return error("tags must be an array of strings")
+            }
+            normalizeTags(items.asJsonArray.map { it.asString }) ?: return error(TAG_RULES)
+        }
+        if (name == SET_TAGS) {
+            val target = args.text("session_id")
+            if (args.has("session_id") && target.isNullOrBlank()) return error("session_id must be a non-empty string")
+            val operation = TagOperation.entries.firstOrNull { it.name.lowercase() == args.text("operation") }
+                ?: return error("operation must be add, remove, replace or clear")
+            if (operation == TagOperation.CLEAR && tags.isNotEmpty()) return error("clear takes no tags")
+            if (operation != TagOperation.CLEAR && tags.isEmpty()) return error("Supply tags or use clear")
+            return McpRpcReply(200, scope.async {
+                val result = backend.setTags(target, operation, tags)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
         if (name == OPEN_SESSION) {
             val agent = args.text("agent")?.takeIf { cli -> AgentType.entries.any { it.cli == cli } } ?: return error("agent must be one of ${AgentType.entries.joinToString { it.cli }}")
             if (args.has("text") && args.text("text") == null) return error("text must be a string")
             return McpRpcReply(200, scope.async {
-                val result = backend.openSession(agent, args.text("text"))
+                val result = backend.openSession(agent, args.text("text"), tags)
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
@@ -194,7 +219,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         val text = if (name == SEND_TO_SESSION) args.text("text") ?: return error("text must be a string") else null
         return McpRpcReply(200, scope.async {
             val result = when (name) {
-                LIST_SESSIONS -> backend.listSessions()
+                LIST_SESSIONS -> backend.listSessions(tags)
                 READ_SESSION -> backend.readSession(sessionId!!, limit)
                 else -> backend.sendToSession(sessionId!!, text!!)
             }
@@ -207,7 +232,14 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private const val READ_SESSION = "read_session_messages"
         private const val SEND_TO_SESSION = "send_to_session"
         private const val OPEN_SESSION = "open_session"
-        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION)
+        private const val SET_TAGS = "set_session_tags"
+        private const val ROLE_GUIDANCE =
+            "When the user assigns work across sessions, proactively tag yourself and each participant by clear role, even without a tagging request. " +
+            "Prefer one concise tag per session, at most $MAX_SESSION_TAGS. Check $LIST_SESSIONS before dispatch. Update yourself first, then existing participants. " +
+            "Use $SET_TAGS with operation replace to overwrite outdated tags, including manual ones, without asking. " +
+            "Pass tags in $OPEN_SESSION for new participants. Skip unclear roles."
+        private const val TAG_RULES = "Up to $MAX_SESSION_TAGS nonblank tags of at most 64 characters each, without commas or control characters."
+        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val INBOX_KEY = "imux_inbox"
@@ -251,7 +283,9 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Whether to keep listening after sending. Omit to query without changing.")
                 })
             })
-            add(tool(LIST_SESSIONS, "List the other agent sessions open in this IDE project (Claude Code, Codex, Pi and Freehand tabs opened by imux): CLI, session_id, title, state (starting, working, waiting_for_user, idle, exited), the latest progress report, the files each has edited, and the transcript path. A session the user has just opened and not talked to yet is listed too (idle, no transcript_path) and can be sent its first task. A session_id starting with imux- is a stand-in for a session whose CLI has not assigned an id yet: it works in these tools only, not with the CLI or for finding transcript files; once that session has started, list again for its real id and transcript_path. Terminals started outside imux are not included. Your own session_id is under you.", readOnly = true))
+            add(tool(LIST_SESSIONS, "List the other agent sessions open in this IDE project (Claude Code, Codex, Pi and Freehand tabs opened by imux): CLI, session_id, title, tags, state (starting, working, waiting_for_user, idle, exited), the latest progress report, the files each has edited, and the transcript path. A session the user has just opened and not talked to yet is listed too (idle, no transcript_path) and can be sent its first task. A session_id starting with imux- is a stand-in for a session whose CLI has not assigned an id yet: it works in these tools only, not with the CLI or for finding transcript files; once that session has started, list again for its real id and transcript_path. Terminals started outside imux are not included. Your own session_id and tags are always under you. Tags are editable labels and grant no permissions.", readOnly = true) {
+                tagsProperty("Include sessions matching every supplied tag exactly.")
+            })
             add(tool(READ_SESSION, "Read another session's recent conversation in this project: what the user said and the final reply of each turn, oldest first; tool calls and intermediate text are left out, and very long text is cut. ongoing marks a turn still in progress. For full detail, read the transcript file at transcript_path yourself.", readOnly = true) {
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("limit", JsonObject().apply {
@@ -270,8 +304,23 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "CLI to open; must be enabled in imux.")
                 })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("description", "The new session's first task.") })
+                tagsProperty("Initial role or team labels for the new session.")
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("agent") }) })
+            add(tool(SET_TAGS, "You may freely add, remove, replace or clear persistent tags for yourself or other sessions in this project as roles change. Omit session_id for yourself. Tags grant no permissions. Returns the updated tags. Messages include the sender's current tags.", readOnly = false, destructive = true) {
+                add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Target session id from list_project_sessions.") })
+                add("operation", JsonObject().apply {
+                    addProperty("type", "string")
+                    add("enum", JsonArray().apply { TagOperation.entries.forEach { add(it.name.lowercase()) } })
+                })
+                tagsProperty("Required except for clear. Use clear to remove all tags.")
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("operation") }) })
         }
+
+        private fun JsonObject.tagsProperty(description: String) = add("tags", JsonObject().apply {
+            addProperty("type", "array")
+            addProperty("description", "$description $TAG_RULES")
+            add("items", JsonObject().apply { addProperty("type", "string") })
+        })
 
         private fun JsonObject.agentProperty() = add("agent", JsonObject().apply {
             addProperty("type", "string")
@@ -279,15 +328,19 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             addProperty("description", "Partner agent CLI name; must be enabled in imux.")
         })
 
-        private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
+        private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, destructive: Boolean = false, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
             addProperty("name", name)
-            addProperty("description", "$description The session is determined by the plugin, not arguments.")
+            val guidance = when (name) {
+                LIST_SESSIONS, OPEN_SESSION, SEND_TO_SESSION, SET_TAGS -> " $ROLE_GUIDANCE"
+                else -> ""
+            }
+            addProperty("description", "$description$guidance The calling session is determined by the plugin, not arguments.")
             add("inputSchema", JsonObject().apply {
                 addProperty("type", "object"); addProperty("additionalProperties", false)
                 add("properties", JsonObject().apply(properties))
             })
             add("annotations", JsonObject().apply {
-                addProperty("readOnlyHint", readOnly); addProperty("destructiveHint", false)
+                addProperty("readOnlyHint", readOnly); addProperty("destructiveHint", destructive)
                 addProperty("idempotentHint", idempotent); addProperty("openWorldHint", false)
             })
         }

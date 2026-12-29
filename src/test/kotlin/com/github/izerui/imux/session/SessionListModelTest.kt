@@ -26,6 +26,35 @@ class SessionListModelTest {
         SessionListModel(scan = { scanResult }, clock = { clock.now })
 
     @Test
+    fun `终端已换号而列表仍是占位时能看到标签并改到正式会话`() {
+        val model = model(FakeClock(base))
+        val tags = SessionTags()
+        val pending = model.registerPending(AgentType.CODEX)
+        assertNull(model.pendingTarget(pending, emptySet()))
+        tags.edit(pending.key, TagOperation.ADD, listOf("后端"))
+        model.claimPending(pending.key, "real")
+        assertEquals(pending.key, model.pendingTarget(pending, setOf(pending.key)))
+        tags.bind(pending.key, "real")
+        val row = model.entries(AgentType.CODEX).single() as ListEntry.Pending
+        val key = checkNotNull(model.pendingTarget(row.pending, setOf("real")))
+        assertEquals(listOf("后端"), tags[key])
+        tags.edit(key, TagOperation.REPLACE, listOf("审查员"))
+        assertEquals(listOf("审查员"), tags["real"])
+        assertTrue(tags[pending.key].isEmpty())
+    }
+
+    @Test
+    fun `预分配编号在终端提前换号后才用于占位行且仍能取消空会话`() {
+        val model = model(FakeClock(base))
+        val pending = model.registerPending(AgentType.PI, sessionId = "pi-1")
+        assertNull(model.pendingTarget(pending, emptySet()))
+        assertEquals(pending.key, model.pendingTarget(pending, setOf(pending.key)))
+        model.claimPending(pending.key, "pi-1")
+        assertEquals("pi-1", model.pendingTarget(pending, setOf("pi-1")))
+        assertTrue(model.cancelPending("pi-1"))
+    }
+
+    @Test
     fun `新建的 pending 立即出现在对应分组中`() {
         val model = model(FakeClock(base))
 

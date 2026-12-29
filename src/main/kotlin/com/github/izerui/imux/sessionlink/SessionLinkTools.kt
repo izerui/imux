@@ -2,6 +2,7 @@ package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.TagOperation
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -31,6 +32,7 @@ internal data class LinkedTab(
     val transcript: Path? = null,
     /** 由别的会话的 AI 开出来的：不能再开新的。 */
     val openedByAgent: Boolean = false,
+    val tags: List<String> = emptyList(),
 ) {
     /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
     val address: String get() = sessionId ?: tabId
@@ -59,7 +61,7 @@ internal sealed interface LinkOpen {
 }
 
 /**
- * `imux_session` 里会话之间的四个工具：看其他会话、读对方最近的对话、发给对方、开一个新的。
+ * `imux_session` 里会话之间的工具。
  * 取数与送达都由外面注入（IDE 里的接法见 [ideSessionLinkTools]），这里只管规则与回给模型的内容。
  */
 internal class SessionLinkTools(
@@ -77,22 +79,34 @@ internal class SessionLinkTools(
     /** 能开哪几家：设置里启用、当前平台能用的。 */
     private val openable: () -> List<AgentType>,
     /** 开一个新标签并切过去，第二个参数是随启动带上的第一句话（没有为 null）。 */
-    private val openTab: suspend (AgentType, String?) -> LinkOpen,
+    private val openTab: suspend (AgentType, String?, List<String>) -> LinkOpen,
+    private val editTags: suspend (String, TagOperation, List<String>) -> Pair<String, List<String>?>?,
+    private val storedTags: suspend (String) -> List<String>,
     private val message: (String, List<Any>) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
-    suspend fun list(): McpToolResult {
+    suspend fun setTags(id: String?, operation: TagOperation, tags: List<String>): McpToolResult {
+        val (address, updated) = editTags(id ?: selfTabId, operation, tags) ?: return failure("unknown_session")
+        if (updated == null) return failure("too_many_tags")
+        return McpToolResult(JsonObject().apply {
+            addProperty("session_id", address)
+            add("tags", strings(updated))
+        })
+    }
+
+    suspend fun list(tags: List<String> = emptyList()): McpToolResult {
         val all = tabs()
         val self = all.firstOrNull { it.tabId == selfTabId }
         val sessions = JsonArray()
         for (tab in all) {
-            if (tab.tabId == selfTabId) continue
+            if (tab.tabId == selfTabId || !tab.tags.containsAll(tags)) continue
             val files = filesOf(tab)
             sessions.add(JsonObject().apply {
                 addProperty("session_id", tab.address)
                 addProperty("agent", tab.agent.cli)
                 addProperty("title", tab.title)
+                add("tags", strings(tab.tags))
                 addProperty("state", stateOf(tab))
                 tab.progress?.let { text ->
                     add("progress", JsonObject().apply {
@@ -107,7 +121,10 @@ internal class SessionLinkTools(
             })
         }
         return McpToolResult(JsonObject().apply {
-            add("you", JsonObject().apply { self?.let { addProperty("session_id", it.address) } })
+            add("you", JsonObject().apply {
+                self?.let { addProperty("session_id", it.address) }
+                add("tags", strings(self?.tags.orEmpty()))
+            })
             add("sessions", sessions)
         })
     }
@@ -123,6 +140,7 @@ internal class SessionLinkTools(
         return McpToolResult(JsonObject().apply {
             // 用标签编号来读的，也回它现在的会话编号：模型要深挖记录文件、续聊时用得上，标签编号在 CLI 那边查不到。
             addProperty("session_id", tab?.address ?: sessionId)
+            add("tags", strings(tab?.tags ?: storedTags(sessionId)))
             addProperty("agent", agent.cli)
             addProperty("transcript_path", file.toString())
             add("turns", JsonArray().apply {
@@ -141,6 +159,7 @@ internal class SessionLinkTools(
     private fun noTurnsYet(tab: LinkedTab) = McpToolResult(JsonObject().apply {
         addProperty("session_id", tab.address)
         addProperty("agent", tab.agent.cli)
+        add("tags", strings(tab.tags))
         add("turns", JsonArray())
     })
 
@@ -164,6 +183,7 @@ internal class SessionLinkTools(
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
                     addProperty("delivered", true)
                     addProperty("session_id", target.address)
+                    add("tags", strings(target.tags))
                     saved?.let { addProperty("sent_as_file", it.toString()) }
                 })
                 LinkSubmit.OFFLINE -> return failure("offline")
@@ -190,14 +210,14 @@ internal class SessionLinkTools(
      * 开一个 [agentCli] 的新会话，[text] 是交代的第一件事（没有就只开标签）。第一件事随启动命令带上，不等它起来再送：
      * 刚打开的终端收不了消息，等待与重试都省了。开出来的会话不能再开新的，免得一个接一个开下去；要不要开由用户说了算（写在工具说明里）。
      */
-    suspend fun open(agentCli: String, text: String?): McpToolResult {
+    suspend fun open(agentCli: String, text: String?, tags: List<String> = emptyList()): McpToolResult {
         val self = tabs().firstOrNull { it.tabId == selfTabId } ?: return failure("sender_unknown")
         if (self.openedByAgent) return failure("opened_by_another_session")
         val agent = openable().firstOrNull { it.cli == agentCli }
             ?: return failure("agent_not_enabled") { add("available", strings(openable().map { it.cli })) }
         val task = text?.takeIf { it.isNotBlank() }
         val (full, saved) = if (task == null) null to null else compose(self, task) ?: return failure("file_write_failed")
-        val tabId = when (val opened = openTab(agent, full)) {
+        val tabId = when (val opened = openTab(agent, full, tags)) {
             is LinkOpen.Opened -> opened.tabId
             LinkOpen.Busy -> return failure("ide_busy")
             LinkOpen.Failed -> return failure("open_failed")
@@ -218,6 +238,7 @@ internal class SessionLinkTools(
         if (tab == null) return failure("tab_closed")
         return McpToolResult(JsonObject().apply {
             addProperty("opened", true)
+            add("tags", strings(tab.tags))
             addProperty("session_id", tab.address)
             addProperty("agent", agent.cli)
             // 终端要显示出来才启动：窗口最小化时可能还没跑起来，用户看到这个标签时会照常启动、照常带着第一件事。
@@ -235,7 +256,7 @@ internal class SessionLinkTools(
     private suspend fun compose(self: LinkedTab, text: String): Pair<String, Path?>? {
         val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return null
         val body = if (saved == null) text else linkedFileText(text, saved, message)
-        return linkedMessage(self.address, self.agent, self.title, body, message) to saved
+        return linkedMessage(self.address, self.agent, self.title, body, message, self.tags) to saved
     }
 
     /** 读写文件出错只当没读到、没存成；协程取消照常往外抛，不能被当成出错吞掉。 */

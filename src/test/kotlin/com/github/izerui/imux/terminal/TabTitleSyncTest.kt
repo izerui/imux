@@ -1,6 +1,10 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.launch.preassignedSessionId
+import com.intellij.util.xmlb.XmlSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +16,36 @@ import java.lang.reflect.Proxy
  * 标签页一直挂着最初那个——常常是 `# AGENTS.md instructions for …` 这类注入内容。
  */
 class TabTitleSyncTest {
+    private val tags = SessionTags()
+
+    @Test fun `Claude 和 Pi 预分配编号后在首次扫描前关闭，恢复时标签仍在`() {
+        val provider = AgentTerminalTabTitleProvider()
+        for (agent in listOf(AgentType.CLAUDE, AgentType.PI)) {
+            val id = checkNotNull(preassignedSessionId(agent))
+            val file = AgentTerminalVirtualFile("新会话", proxy(), "pending-1", agent, "tab-1", id)
+            tags.edit(file.tagKey, TagOperation.REPLACE, listOf("后端"))
+            assertEquals(agent.cli, "[后端] 新会话", provider.getEditorTabTitle(proxy(), file))
+            tags.closed(file.sessionKey)
+            val xml = XmlSerializer.serialize(tags.state)
+            val restored = SessionTags().apply { loadState(XmlSerializer.deserialize(xml, SessionTags.State::class.java)) }
+            assertEquals(agent.cli, listOf("后端"), restored[id])
+            assertTrue(agent.cli, restored["pending-1"].isEmpty())
+        }
+    }
+
+    @Test
+    fun `标签页展开多个标签，过长时保留标题，悬停读全文，清空后复原`() {
+        val file = AgentTerminalVirtualFile(name = "项目调度", terminalView = proxy(), sessionKey = "s1",
+            agentType = AgentType.CLAUDE, tabId = "tab-1")
+        val provider = AgentTerminalTabTitleProvider()
+        tags.edit("s1", TagOperation.ADD, listOf("指挥官", "项目负责人"))
+        assertEquals("[指挥官,项目负责人] 项目调度", provider.getEditorTabTitle(proxy(), file))
+        tags.edit("s1", TagOperation.ADD, listOf("测试组负责人"))
+        assertEquals("[指挥官,项目负责人,测试…] 项目调度", provider.getEditorTabTitle(proxy(), file))
+        assertEquals("[指挥官,项目负责人,测试组负责人] 项目调度", provider.getEditorTabTooltipHtml(proxy(), file).toString())
+        tags.edit("s1", TagOperation.CLEAR, emptyList())
+        assertEquals("项目调度", provider.getEditorTabTitle(proxy(), file))
+    }
 
     @Test
     fun `状态栏使用原始文件名而标签标题与 hover 保持简洁`() {
@@ -107,6 +141,7 @@ class TabTitleSyncTest {
             arrayOf(T::class.java),
         ) { _, method, _ ->
             when (method.name) {
+                "getService" -> tags
                 "toString" -> "test ${T::class.java.simpleName}"
                 "hashCode" -> System.identityHashCode(this)
                 "equals" -> false

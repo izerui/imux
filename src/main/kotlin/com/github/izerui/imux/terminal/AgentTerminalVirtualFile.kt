@@ -33,6 +33,9 @@ class AgentTerminalVirtualFile(
 ) : LightVirtualFile(name, AgentTerminalFileType, "") {
     var tabTitle: String = name
 
+    /** 启动时已分配的正式编号可以直接保存标签，无需等到会话列表扫到记录。 */
+    internal val tagKey: String get() = sessionId ?: sessionKey
+
     /** 由另一个会话的 AI 开出来的（`open_session`）：它不能再开新的，免得一个接一个开下去。不存档，IDE 重启后恢复的标签按普通标签算。 */
     var openedByAgent: Boolean = false
 

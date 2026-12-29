@@ -4,8 +4,11 @@ import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
+import com.github.izerui.imux.session.SessionTags
+import com.github.izerui.imux.session.TagOperation
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.SessionDecorations
 import com.github.izerui.imux.terminal.deliverMessage
 import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.openapi.application.EDT
@@ -50,6 +53,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                         reportedAt = snapshot.reportedAt,
                         transcript = model.sessionOf(file.sessionKey)?.filePath,
                         openedByAgent = file.openedByAgent,
+                        tags = SessionTags.getInstance(project)[file.tagKey],
                     )
                 }
             }
@@ -82,7 +86,22 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
         openable = { ImuxSettings.getInstance().enabledAgentTypes },
-        openTab = { agent, prompt -> openLinkedTab(project, agent, prompt) },
+        openTab = { agent, prompt, tags -> openLinkedTab(project, agent, prompt, tags) },
+        storedTags = { id -> withContext(edt) {
+            if (project.isDisposed) emptyList() else SessionTags.getInstance(project)[id]
+        } },
+        editTags = { id, operation, tags ->
+            withContext(edt) {
+                val file = if (project.isDisposed) null else TerminalHost.getInstance(project).openTerminalFiles()
+                    .firstOrNull { it.tabId == id || it.sessionId == id || (it.sessionKey == id && !id.startsWith(PENDING_PREFIX)) }
+                val key = file?.tagKey ?: id.takeIf {
+                    !project.isDisposed && SessionMonitor.getInstance(project).model.sessionOf(id) != null
+                } ?: return@withContext null
+                val updated = SessionTags.getInstance(project).edit(key, operation, tags)
+                if (updated != null) SessionDecorations.changed()
+                (file?.sessionId ?: file?.tabId ?: key) to updated
+            }
+        },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
     )
 }
@@ -91,7 +110,9 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
  * 开新标签并切过去（终端要显示出来才启动，只在后台打开它不会跑，见 [TerminalHost.restoreTabs]），走与「新建会话」「交接到…」同一条路。
  * 这里用不带 any() 的 EDT：开着对话框时不在它背后换标签，等不到就如实回「没去开」。
  */
-private suspend fun openLinkedTab(project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?): LinkOpen {
+private suspend fun openLinkedTab(
+    project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, tags: List<String>,
+): LinkOpen {
     val settled = CompletableDeferred<String?>()
     // 在 EDT 上置位：超时取消与刚好轮到它执行撞在一起时，以有没有真的去开为准。
     val started = java.util.concurrent.atomic.AtomicBoolean()
@@ -104,6 +125,10 @@ private suspend fun openLinkedTab(project: Project, agent: com.github.izerui.imu
                 startNewSession(project, agent, prompt) { file ->
                     // CLI 刚开始启动，这时标上，它来得及调用工具之前就认得出
                     file?.openedByAgent = true
+                    if (file != null && tags.isNotEmpty()) {
+                        SessionTags.getInstance(project).edit(file.tagKey, TagOperation.REPLACE, tags)
+                        SessionDecorations.changed()
+                    }
                     settled.complete(file?.tabId)
                 }
             }
