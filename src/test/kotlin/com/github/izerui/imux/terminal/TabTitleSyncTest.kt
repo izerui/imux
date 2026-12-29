@@ -2,7 +2,7 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionMetadata
-import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.SessionUpdate
 import com.github.izerui.imux.launch.preassignedSessionId
 import com.intellij.util.xmlb.XmlSerializer
 import org.junit.Assert.assertEquals
@@ -23,7 +23,7 @@ class TabTitleSyncTest {
         for (agent in listOf(AgentType.CLAUDE, AgentType.PI)) {
             val id = checkNotNull(preassignedSessionId(agent))
             val file = AgentTerminalVirtualFile("新会话", proxy(), "pending-1", agent, "tab-1", id)
-            tags.edit(file.tagKey, TagOperation.REPLACE, listOf("后端"))
+            tags.update(file.tagKey, SessionUpdate(tags = listOf("后端")))
             assertEquals(agent.cli, "[后端] 新会话", provider.getEditorTabTitle(proxy(), file))
             tags.closed(file.sessionKey)
             val xml = XmlSerializer.serialize(tags.state)
@@ -38,12 +38,12 @@ class TabTitleSyncTest {
         val file = AgentTerminalVirtualFile(name = "项目调度", terminalView = proxy(), sessionKey = "s1",
             agentType = AgentType.CLAUDE, tabId = "tab-1")
         val provider = AgentTerminalTabTitleProvider()
-        tags.edit("s1", TagOperation.ADD, listOf("指挥官", "项目负责人"))
+        tags.update("s1", SessionUpdate(tags = listOf("指挥官", "项目负责人")))
         assertEquals("[指挥官,项目负责人] 项目调度", provider.getEditorTabTitle(proxy(), file))
-        tags.edit("s1", TagOperation.ADD, listOf("测试组负责人"))
+        tags.update("s1", SessionUpdate(tags = listOf("指挥官", "项目负责人", "测试组负责人")))
         assertEquals("[指挥官,项目负责人,测试…] 项目调度", provider.getEditorTabTitle(proxy(), file))
         assertEquals("[指挥官,项目负责人,测试组负责人] 项目调度", provider.getEditorTabTooltipHtml(proxy(), file).toString())
-        tags.edit("s1", TagOperation.CLEAR, emptyList())
+        tags.update("s1", SessionUpdate(tags = emptyList()))
         assertEquals("项目调度", provider.getEditorTabTitle(proxy(), file))
     }
 

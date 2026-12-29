@@ -72,7 +72,7 @@ class SessionMcpHandlerTest {
             override suspend fun enable(agent: String?) = none()
             override suspend fun disable() = none()
             override suspend fun reviewOnce(agent: String?, instruction: String?) = none()
-            override suspend fun sendToSession(sessionId: String, text: String, title: String?) = none().also { sent = text }
+            override suspend fun sendToSession(sessionId: String, text: String, change: com.github.izerui.imux.session.SessionUpdate) = none().also { sent = text }
         }
         val text = "第一行\n\"引号\"" + "字".repeat(300_000)
         val call = JsonObject().apply {

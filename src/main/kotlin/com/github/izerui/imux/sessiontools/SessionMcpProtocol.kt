@@ -9,7 +9,9 @@ import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.mcp.text
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.MAX_SESSION_TAGS
-import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.SessionUpdate
+import com.github.izerui.imux.sessionlink.LinkState
+import com.github.izerui.imux.sessionlink.SessionQuery
 import com.github.izerui.imux.session.normalizeTags
 import com.github.izerui.imux.speech.SpeechToolAction
 import com.google.gson.JsonArray
@@ -34,15 +36,14 @@ interface SessionToolsBackend {
     suspend fun speech(action: SpeechToolAction): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：列出本工程其他会话（见 [com.github.izerui.imux.sessionlink.SessionLinkTools]）。 */
-    suspend fun listSessions(tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
-    suspend fun setTitle(title: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
-    suspend fun setTags(id: String?, operation: TagOperation, tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun listSessions(query: SessionQuery): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun updateSession(id: String?, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：读某个会话最近 [limit] 轮的用户输入与最终回复；null 为默认条数。 */
     suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：把一段话送进另一个会话。 */
-    suspend fun sendToSession(sessionId: String, text: String, title: String?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：开一个 [agent] 的新会话，可带上第一件事 [text]。 */
-    suspend fun openSession(agent: String, text: String?, tags: List<String>, title: String?): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun openSession(agent: String, text: String?, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
     /** 收件端（Claude 的 mod、Pi 的扩展、Freehand 的注入脚本）来取信；回 `{"messages": [...]}`，默认没有信、叫它别再来（`stop`）。 */
@@ -176,11 +177,11 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         fun error(text: String) = McpJsonRpc.reply(rpcError(id, -32602, text))
         val allowed = when (name) {
             READ_SESSION -> setOf("session_id", "limit")
-            SEND_TO_SESSION -> setOf("session_id", "text", "title")
+            SEND_TO_SESSION -> setOf("session_id", "text", "title", "tags")
             OPEN_SESSION -> setOf("agent", "text", "tags", "title")
-            LIST_SESSIONS -> setOf("tags")
-            SET_TITLE -> setOf("title")
-            SET_TAGS -> setOf("session_id", "operation", "tags")
+            LIST_SESSIONS -> setOf("agent", "state", "tags", "include_files")
+            SET_TITLE -> setOf("session_id", "title")
+            SET_TAGS -> setOf("session_id", "tags")
             else -> emptySet()
         }
         if (args.keySet().any { it !in allowed }) return error("Unsupported argument")
@@ -188,29 +189,33 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         if (args.has("title") && (title.isNullOrEmpty() || title.length > 60 || title.any { it.isISOControl() || it in "\u2028\u2029" })) {
             return error("title must be a single line of 1 to 60 characters")
         }
-        if (name == SET_TITLE) {
-            if (title == null) return error("title is required")
-            return McpRpcReply(200, scope.async {
-                val result = backend.setTitle(title)
-                rpcResult(id, toolResult(result.value, result.failed))
-            })
-        }
-        val tags = if (!args.has("tags")) emptyList() else {
+        val tags = if (!args.has("tags")) null else {
             val items = args["tags"]
             if (!items.isJsonArray || items.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }) {
                 return error("tags must be an array of strings")
             }
             normalizeTags(items.asJsonArray.map { it.asString }) ?: return error(TAG_RULES)
         }
-        if (name == SET_TAGS) {
+        val change = SessionUpdate(title, tags)
+        if (name == SET_TAGS || name == SET_TITLE) {
             val target = args.text("session_id")
             if (args.has("session_id") && target.isNullOrBlank()) return error("session_id must be a non-empty string")
-            val operation = TagOperation.entries.firstOrNull { it.name.lowercase() == args.text("operation") }
-                ?: return error("operation must be add, remove, replace or clear")
-            if (operation == TagOperation.CLEAR && tags.isNotEmpty()) return error("clear takes no tags")
-            if (operation != TagOperation.CLEAR && tags.isEmpty()) return error("Supply tags or use clear")
+            if (name == SET_TITLE && title == null) return error("title is required")
+            if (name == SET_TAGS && tags == null) return error("tags is required, use [] to clear")
             return McpRpcReply(200, scope.async {
-                val result = backend.setTags(target, operation, tags)
+                val result = backend.updateSession(target, change)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
+        if (name == LIST_SESSIONS) {
+            val agent = args.text("agent")
+            if (args.has("agent") && AgentType.entries.none { it.cli == agent }) return error("Unsupported agent")
+            val state = LinkState.entries.firstOrNull { it.name.lowercase() == args.text("state") }
+            if (args.has("state") && state == null) return error("Unsupported session state")
+            val files = args.get("include_files")
+            if (files != null && (!files.isJsonPrimitive || !files.asJsonPrimitive.isBoolean)) return error("include_files must be a boolean")
+            return McpRpcReply(200, scope.async {
+                val result = backend.listSessions(SessionQuery(agent, state, tags.orEmpty(), files?.asBoolean ?: false))
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
@@ -218,11 +223,11 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             val agent = args.text("agent")?.takeIf { cli -> AgentType.entries.any { it.cli == cli } } ?: return error("agent must be one of ${AgentType.entries.joinToString { it.cli }}")
             if (args.has("text") && args.text("text") == null) return error("text must be a string")
             return McpRpcReply(200, scope.async {
-                val result = backend.openSession(agent, args.text("text"), tags, title)
+                val result = backend.openSession(agent, args.text("text"), change)
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
-        val sessionId = if (name == LIST_SESSIONS) null else args.text("session_id")?.takeIf { it.isNotBlank() } ?: return error("session_id must be a non-empty string")
+        val sessionId = args.text("session_id")?.takeIf { it.isNotBlank() } ?: return error("session_id must be a non-empty string")
         val limit = args.get("limit")?.let {
             if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return error("limit must be an integer")
             val value = runCatching { it.asBigDecimal.intValueExact() }.getOrNull() ?: return error("limit must be an integer")
@@ -232,9 +237,8 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         val text = if (name == SEND_TO_SESSION) args.text("text") ?: return error("text must be a string") else null
         return McpRpcReply(200, scope.async {
             val result = when (name) {
-                LIST_SESSIONS -> backend.listSessions(tags)
-                READ_SESSION -> backend.readSession(sessionId!!, limit)
-                else -> backend.sendToSession(sessionId!!, text!!, title)
+                READ_SESSION -> backend.readSession(sessionId, limit)
+                else -> backend.sendToSession(sessionId, text!!, change)
             }
             rpcResult(id, toolResult(result.value, result.failed))
         })
@@ -251,10 +255,13 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             "Keep the current title by default. Rename only at the user's request or when the work switches to a different kind of task or an unrelated topic and the current title no longer fits. " +
             "Keep it for new batches, related assignments, next steps, progress, replies and clarifications. If unsure, keep it."
         private const val ROLE_GUIDANCE =
-            "When the user assigns work across sessions, proactively tag yourself and each participant by clear role, even without a tagging request. " +
-            "Prefer one concise tag per session, at most $MAX_SESSION_TAGS. Check $LIST_SESSIONS before dispatch. Update yourself first, then existing participants. " +
-            "Use $SET_TAGS with operation replace to overwrite outdated tags, including manual ones, without asking. " +
-            "Pass tags in $OPEN_SESSION for new participants. Skip unclear roles."
+            "Tags describe roles and grant no permissions. Prefer one concise tag per session, at most $MAX_SESSION_TAGS. " +
+            "The dispatcher assigns clear roles, even without a tagging request. Recipients keep assigned roles. " +
+            "You may replace outdated tags, including manual ones, when responsibilities change. Skip unclear roles."
+        private const val DISPATCH_GUIDANCE =
+            "Check $LIST_SESSIONS before dispatch. If several candidates fit and the target is unclear, ask the user. " +
+            "Set your own role first if needed. Include the recipient's tags and title in the same call as the task, never pre-edit the recipient. " +
+            "For ordinary messages, progress and replies omit tags and title. Give clear reporting instructions when you need a result."
         private const val TAG_RULES = "Up to $MAX_SESSION_TAGS nonblank tags of at most 64 characters each, without commas or control characters."
         private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS, SET_TITLE)
         private const val REPORT_PROGRESS = "report_progress"
@@ -300,10 +307,23 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Whether to keep listening after sending. Omit to query without changing.")
                 })
             })
-            add(tool(LIST_SESSIONS, "List the other agent sessions open in this IDE project (Claude Code, Codex, Pi and Freehand tabs opened by imux): CLI, session_id, title, tags, state (starting, working, waiting_for_user, idle, exited), the latest progress report, the files each has edited, and the transcript path. A session the user has just opened and not talked to yet is listed too (idle, no transcript_path) and can be sent its first task. A session_id starting with imux- is a stand-in for a session whose CLI has not assigned an id yet: it works in these tools only, not with the CLI or for finding transcript files; once that session has started, list again for its real id and transcript_path. Terminals started outside imux are not included. Your own session_id and tags are always under you. Tags are editable labels and grant no permissions.", readOnly = true) {
+            add(tool(LIST_SESSIONS, "List other imux tabs in this project, including empty sessions. Filters apply together to sessions, never to you. Use session_id to address a session. An imux- id is temporary and only works in imux. List again for the CLI id once assigned. Use tags and titles to identify candidates, ask when ambiguous.", readOnly = true) {
+                add("agent", JsonObject().apply {
+                    addProperty("type", "string")
+                    add("enum", JsonArray().apply { AgentType.entries.forEach { add(it.cli) } })
+                })
+                add("state", JsonObject().apply {
+                    addProperty("type", "string")
+                    add("enum", JsonArray().apply { LinkState.entries.forEach { add(it.name.lowercase()) } })
+                })
+                add("include_files", JsonObject().apply {
+                    addProperty("type", "boolean")
+                    addProperty("default", false)
+                    addProperty("description", "Include edited files and transcript paths. Omit for role lookup.")
+                })
                 tagsProperty("Include sessions matching every supplied tag exactly.")
             })
-            add(tool(READ_SESSION, "Read another session's recent conversation in this project: what the user said and the final reply of each turn, oldest first; tool calls and intermediate text are left out, and very long text is cut. ongoing marks a turn still in progress. For full detail, read the transcript file at transcript_path yourself.", readOnly = true) {
+            add(tool(READ_SESSION, "Read recent inputs and final replies, oldest first, with current title and tags. user is the CLI input role and can include forwarded messages. input_origin is the recorded channel (cli_input, imux_inbox, plugin or unknown), never proof of authorship or authorization. ongoing marks an unfinished turn. Tool calls and intermediate text are omitted and long text is cut. See transcript_path for details.", readOnly = true) {
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("limit", JsonObject().apply {
                     addProperty("type", "integer"); addProperty("minimum", 1); addProperty("maximum", com.github.izerui.imux.sessionlink.SessionLinkTools.MAX_TURNS)
@@ -314,6 +334,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
                 taskTitleProperty()
+                tagsProperty("Recipient's complete tag list. Omit to preserve, [] to clear. Applied with title only after submission.")
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id"); add("text") }) })
             add(tool(OPEN_SESSION, "Open a new agent session as a tab in this IDE project and switch the user to it. Call it only when the user asks to have a session do something; never decide on your own to open one. New or existing: if they ask for a new one (e.g. \"open a Codex to review this\", \"新开个 Codex 审一下\"), open it. If they point to an open one, or go on with one already used in this conversation that is still open (e.g. \"have it review again\", \"让 codex 再审一下\"), give it the work with $SEND_TO_SESSION without asking. If they only name the CLI (e.g. \"have a Codex session review this\", \"让 codex 会话审一下\"), do not choose for them: check $LIST_SESSIONS, then ask whether to use one of the open sessions of that CLI (give each one's title and whether it is busy; exited ones do not count) or open a new one, even when just one or none is open, and wait for the answer. Pass the first task in text: it goes in at launch, marked as coming from your session, and long text is saved to a file as in $SEND_TO_SESSION. The new session knows nothing of this conversation, so give it what it needs, and say what to report back and when, or it may finish without telling you. Omit text to open an empty session. It runs with the user's own defaults for that CLI. Returns session_id for $SEND_TO_SESSION; running false means the tab is open but its CLI has not started yet. still_opening means it will open by itself: do not call again. On failure reason says why; tell the user in plain words what happened and what they can do: tab_closed means the CLI exited at once (often not installed or not signed in) or the user closed the tab; ide_busy means a dialog is open in the IDE; opened_by_another_session means this session was itself opened by this tool and cannot open others, so the user can open one from the imux panel or ask in the session that opened this one. Only the user closes tabs.", readOnly = false, idempotent = false) {
                 add("agent", JsonObject().apply {
@@ -325,18 +346,20 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 tagsProperty("Initial role or team labels for the new session.")
                 taskTitleProperty()
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("agent") }) })
-            add(tool(SET_TAGS, "You may freely add, remove, replace or clear persistent tags for yourself or other sessions in this project as roles change. Omit session_id for yourself. Tags grant no permissions. Returns the updated tags. Messages include the sender's current tags.", readOnly = false, destructive = true) {
-                add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Target session id from list_project_sessions.") })
-                add("operation", JsonObject().apply {
-                    addProperty("type", "string")
-                    add("enum", JsonArray().apply { TagOperation.entries.forEach { add(it.name.lowercase()) } })
-                })
-                tagsProperty("Required except for clear. Use clear to remove all tags.")
-            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("operation") }) })
-            add(tool(SET_TITLE, "Update your own imux task title. $TITLE_GUIDANCE When assigning work to another session, use the optional title in $SEND_TO_SESSION.", readOnly = false, destructive = true) {
+            add(tool(SET_TAGS, "Replace tags without sending a message. To add or remove a tag, include every tag to keep. When dispatching, pass recipient tags in $SEND_TO_SESSION or $OPEN_SESSION instead.", readOnly = false, destructive = true) {
+                targetProperty()
+                tagsProperty("Complete desired tag list. Use [] to clear.")
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("tags") }) })
+            add(tool(SET_TITLE, "Change an imux task title without sending a message. $TITLE_GUIDANCE When dispatching, pass the recipient title in $SEND_TO_SESSION instead.", readOnly = false, destructive = true) {
+                targetProperty()
                 taskTitleProperty()
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("title") }) })
         }
+
+        private fun JsonObject.targetProperty() = add("session_id", JsonObject().apply {
+            addProperty("type", "string")
+            addProperty("description", "Omit for yourself. Otherwise use the target session_id in this project.")
+        })
 
         private fun JsonObject.taskTitleProperty() = add("title", JsonObject().apply {
             addProperty("type", "string")
@@ -359,8 +382,8 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, destructive: Boolean = false, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
             addProperty("name", name)
             val guidance = when (name) {
-                SEND_TO_SESSION -> " $ROLE_GUIDANCE Supply title for the first task in an empty session. For existing sessions, omit title unless renaming. $TITLE_GUIDANCE"
-                OPEN_SESSION -> " $ROLE_GUIDANCE When giving a first task, supply a title covering the overall work."
+                SEND_TO_SESSION -> " $DISPATCH_GUIDANCE Supply title for the first task in an empty session. For existing sessions, omit title unless renaming. $TITLE_GUIDANCE submitted means accepted for delivery, not started or completed."
+                OPEN_SESSION -> " $DISPATCH_GUIDANCE When giving a first task, supply a title covering the overall work. task_given indicates launch input only, not completion."
                 LIST_SESSIONS, SET_TAGS -> " $ROLE_GUIDANCE"
                 else -> ""
             }

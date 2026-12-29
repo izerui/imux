@@ -2,7 +2,7 @@ package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionMetadata
-import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.SessionUpdate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,50 +35,47 @@ class SessionLinkToolsTest {
         val saved = mutableListOf<String>()
         var saveError: Exception? = null
         val historyCalls = mutableListOf<Int>()
+        val fileReads = mutableListOf<Path>()
+        var closedRecord: LinkRecord? = null
         val ongoingFlags = mutableListOf<Boolean>()
         fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null) = SessionLinkTools(
             selfTabId = "t-me",
             tabs = { tabs },
-            transcriptOf = { id -> tabs.firstOrNull { it.sessionId == id }?.let { tab -> tab.transcript?.let { tab.agent to it } } },
-            editedFiles = { _, file -> if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt") },
-            history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
-            submit = { tab, text, title ->
-                submitted += tab to text
-                submittedTitles += title.assigned
-                val outcome = outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED
-                if (outcome == LinkSubmit.SUBMITTED) {
-                    tabs = tabs.map { target ->
-                        if (target.tabId != tab) target else {
-                            val previous = target.title.takeIf { target.transcript != null }
-                            val name = metadata.receiveTask(target.address, title.assigned, previous, title.initial)
-                            target.copy(title = name, taskTitle = metadata.taskTitle(target.address))
-                        }
-                    }
-                }
-                outcome
+            transcriptOf = { id ->
+                tabs.firstOrNull { it.sessionId == id }?.let { tab -> tab.transcript?.let { LinkRecord(tab.identity, it) } }
+                    ?: closedRecord?.takeIf { it.identity.address == id }
             },
-            nameSelf = { title ->
-                tabs.firstOrNull { it.tabId == "t-me" }?.let { self ->
-                    metadata.setTitle(self.address, title)
-                    tabs = tabs.map { if (it == self) it.copy(title = title, taskTitle = title) else it }
-                    self.address
-                }
+            editedFiles = { _, file ->
+                fileReads.add(file)
+                if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt")
+            },
+            history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
+            submit = submit@{ tab, text, assignment ->
+                submitted += tab to text
+                submittedTitles += assignment.change.title
+                outcomes.removeFirstOrNull()?.let { return@submit it }
+                val target = tabs.single { it.tabId == tab }
+                val previous = target.title.takeIf { target.transcript != null }
+                val name = metadata.receiveTask(target.address, assignment.change, previous, assignment.initial)
+                val updated = target.copy(title = name, taskTitle = metadata.taskTitle(target.address), tags = assignment.change.tags ?: target.tags)
+                tabs = tabs.map { if (it == target) updated else it }
+                LinkSubmit.Submitted(updated.identity)
             },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             openable = { enabled },
-            openTab = { agent, prompt, tags, title ->
+            openTab = { agent, prompt, change ->
                 opened += agent to prompt
-                initialTags = tags
-                openedTitle = title
+                initialTags = change.tags.orEmpty()
+                openedTitle = change.title
                 openResult
             },
-            storedTags = { emptyList() },
-            editTags = { id, op, tags ->
-                val target = tabs.firstOrNull { it.isAddressedBy(id) }
-                target?.let {
-                    check(op == TagOperation.REPLACE)
-                    tabs = tabs.map { tab -> if (tab == target) tab.copy(tags = tags) else tab }
-                    target.address to tags
+            edit = { id, change ->
+                tabs.firstOrNull { it.isAddressedBy(id) }?.let { target ->
+                    metadata.update(target.address, change)
+                    val updated = target.copy(title = change.title ?: target.title,
+                        taskTitle = metadata.taskTitle(target.address), tags = change.tags ?: target.tags)
+                    tabs = tabs.map { if (it == target) updated else it }
+                    updated.identity
                 }
             },
             message = { key, args -> record?.put(key, args); "<$key>" },
@@ -92,7 +89,7 @@ class SessionLinkToolsTest {
         val fake = Fake(listOf(me.copy(tags = listOf("指挥官")), fresh))
         fake.openResult = LinkOpen.Opened(fresh.tabId)
         val tools = fake.tools()
-        tools.open("codex", "开始吧", listOf("校对员"), "考研资料校对")
+        tools.open("codex", "开始吧", SessionUpdate("考研资料校对", listOf("校对员")))
         assertEquals("考研资料校对", fake.openedTitle)
         assertFalse(fake.opened.single().second!!.contains("考研资料校对"))
         tools.open("codex", "\n  核对第三批  \n" + "字".repeat(9000))
@@ -104,11 +101,11 @@ class SessionLinkToolsTest {
     fun `派新任务可以更换已有标题，进度和追加说明不主动改名`() = runBlocking {
         val fake = Fake(listOf(me, fresh, codex))
         val tools = fake.tools()
-        tools.send(fresh.address, "开始吧", "资料校对")
+        tools.send(fresh.address, "开始吧", SessionUpdate("资料校对"))
         tools.send(fresh.address, "继续核对第四批资料")
         assertEquals("资料校对", fake.tabs[1].title)
-        tools.send(fresh.address, "转去开发登录功能", "登录开发")
-        tools.send(codex.address, "改做支付", "支付接口")
+        tools.send(fresh.address, "转去开发登录功能", SessionUpdate("登录开发"))
+        tools.send(codex.address, "改做支付", SessionUpdate("支付接口"))
         tools.send(codex.address, "进度 50%")
         assertEquals(listOf("资料校对", null, "登录开发", "支付接口", null), fake.submittedTitles)
         assertEquals(listOf("登录开发", "支付接口"), tools.list().value.getAsJsonArray("sessions").map { it.asJsonObject["title"].asString })
@@ -119,24 +116,38 @@ class SessionLinkToolsTest {
         val fake = Fake(listOf(me, codex))
         val headers = mutableMapOf<String, List<Any>>()
         val tools = fake.tools(record = headers)
-        assertEquals("s-me", tools.setTitle("接口验收").value["session_id"].asString)
+        assertEquals("s-me", tools.update(null, SessionUpdate("接口验收")).value["session_id"].asString)
         assertEquals("接口验收", tools.list().value.getAsJsonObject("you")["title"].asString)
         tools.send(codex.address, "进度如何")
         assertEquals("接口验收", headers.getValue("sessionlink.message.header")[1])
         fake.tabs = listOf(codex)
-        assertEquals("session_closed", tools.setTitle("已结束").value["reason"].asString)
+        assertEquals("session_closed", tools.update(null, SessionUpdate("已结束")).value["reason"].asString)
     }
 
     @Test
-    fun `任务未送出时不改名，重试成功后才应用新任务名`() = runBlocking {
-        val fake = Fake(listOf(me, codex))
+    fun `未提交的任务保留原名和角色，重试成功后同时换名和角色`() = runBlocking {
+        val fake = Fake(listOf(me, codex.copy(tags = listOf("前端"))))
         val tools = fake.tools()
+        val change = SessionUpdate("支付接口", listOf("后端"))
         fake.outcomes = ArrayDeque(listOf(LinkSubmit.MENU_OPEN))
-        assertTrue(tools.send(codex.address, "换任务", "支付接口").failed)
+        assertTrue(tools.send(codex.address, "换任务", change).failed)
         assertEquals("改登录页", fake.tabs.last().title)
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
-        fake.onPause = { assertEquals("改登录页", fake.tabs.last().title) }
-        assertFalse(tools.send(codex.address, "换任务", "支付接口").failed)
+        assertEquals(listOf("前端"), fake.tabs.last().tags)
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY))
+        fake.onPause = {
+            assertEquals("改登录页", fake.tabs.last().title)
+            assertEquals(listOf("前端"), fake.tabs.last().tags)
+        }
+        val result = tools.send(codex.address, "换任务", change).value
+        assertTrue(result["submitted"].asBoolean)
+        assertEquals("支付接口", result["title"].asString)
+        assertEquals("后端", result.getAsJsonArray("tags").single().asString)
+        assertEquals(listOf("后端"), fake.metadata[codex.address])
+        tools.send(codex.address, "请汇报进度")
+        assertEquals("支付接口", fake.tabs.last().title)
+        assertEquals(listOf("后端"), fake.tabs.last().tags)
+        tools.send(codex.address, "角色取消", SessionUpdate(tags = emptyList()))
+        assertTrue(fake.tabs.last().tags.isEmpty())
         assertEquals("支付接口", fake.tabs.last().title)
     }
 
@@ -159,10 +170,10 @@ class SessionLinkToolsTest {
     fun `筛选匹配完整标签组合，传话和新建任务带上当时的发送方标签`() = runBlocking {
         val fake = Fake(listOf(me, codex, fresh.copy(tags = listOf("后端"))))
         val tools = fake.tools()
-        assertEquals("s-me", tools.setTags(null, TagOperation.REPLACE, listOf("指挥官")).value["session_id"].asString)
-        assertEquals("s-codex", tools.setTags("t-codex", TagOperation.REPLACE, listOf("员工", "后端")).value["session_id"].asString)
-        assertTrue(tools.setTags("missing", TagOperation.REPLACE, listOf("x")).failed)
-        val list = tools.list(listOf("后端", "员工")).value
+        assertEquals("s-me", tools.update(null, SessionUpdate(tags = listOf("指挥官"))).value["session_id"].asString)
+        assertEquals("s-codex", tools.update("t-codex", SessionUpdate(tags = listOf("员工", "后端"))).value["session_id"].asString)
+        assertTrue(tools.update("missing", SessionUpdate(tags = listOf("x"))).failed)
+        val list = tools.list(SessionQuery(tags = listOf("后端", "员工"))).value
         assertEquals("指挥官", list.getAsJsonObject("you").getAsJsonArray("tags").single().asString)
         val found = list.getAsJsonArray("sessions").single().asJsonObject
         assertEquals("s-codex", found["session_id"].asString)
@@ -170,17 +181,55 @@ class SessionLinkToolsTest {
         assertEquals(found["tags"], tools.read("s-codex", null).value["tags"])
         assertEquals("后端", tools.read("t-fresh", null).value.getAsJsonArray("tags").single().asString)
         assertEquals(found["tags"], tools.send("s-codex", "开工").value["tags"])
-        tools.setTags(null, TagOperation.REPLACE, listOf("负责人", "测试"))
+        tools.update(null, SessionUpdate(tags = listOf("负责人", "测试")))
         fake.openResult = LinkOpen.Opened("t-fresh")
-        tools.open("codex", "x".repeat(9000), listOf("后端"))
+        tools.open("codex", "x".repeat(9000), SessionUpdate(tags = listOf("后端")))
         assertEquals(listOf("后端"), fake.initialTags)
         assertTrue(fake.opened.single().second!!.startsWith("[负责人,测试]\n<sessionlink.message.header>\n\n<sessionlink.message.file>"))
         assertTrue(fake.submitted.single().second.startsWith("[指挥官]\n<sessionlink.message.header>\n\n开工"))
     }
 
     @Test
+    fun `筛选仅扫描匹配的会话文件，默认列表不读文件且自己不受过滤`() = runBlocking {
+        val worker = codex.copy(tags = listOf("校对员"))
+        val fake = Fake(listOf(me, worker,
+            worker.copy(tabId = "pi", sessionId = "pi-id", agent = AgentType.PI),
+            worker.copy(tabId = "idle", sessionId = "idle-id", active = false),
+            worker.copy(tabId = "other", sessionId = "other-id", tags = listOf("审查员"))))
+        val tools = fake.tools()
+        val simple = tools.list().value.getAsJsonArray("sessions")
+        assertEquals(4, simple.size())
+        assertTrue(simple.none { it.asJsonObject.has("edited_files") || it.asJsonObject.has("transcript_path") })
+        assertTrue(fake.fileReads.isEmpty())
+        val result = tools.list(SessionQuery("codex", LinkState.WORKING, listOf("校对员"), true)).value
+        assertEquals("claude", result.getAsJsonObject("you")["agent"].asString)
+        assertEquals("s-codex", result.getAsJsonArray("sessions").single().asJsonObject["session_id"].asString)
+        assertEquals(listOf(worker.transcript), fake.fileReads)
+    }
+
+    @Test
+    fun `指定编号单独改名和清标签不发送消息，读历史返回当前身份`() = runBlocking {
+        val fake = Fake(listOf(me, codex.copy(tags = listOf("开发")), fresh))
+        val tools = fake.tools()
+        val result = tools.update(codex.address, SessionUpdate("支付验收")).value
+        assertEquals("支付验收", result["title"].asString)
+        assertEquals("开发", result.getAsJsonArray("tags").single().asString)
+        tools.update(codex.address, SessionUpdate(tags = emptyList()))
+        val read = tools.read(codex.address, null).value
+        assertEquals("支付验收", read["title"].asString)
+        assertTrue(read.getAsJsonArray("tags").isEmpty)
+        assertEquals("unknown", read.getAsJsonArray("turns").single().asJsonObject["input_origin"].asString)
+        assertEquals(fresh.title, tools.read(fresh.address, null).value["title"].asString)
+        assertEquals(me.title, fake.tabs.first().title)
+        assertTrue(fake.submitted.isEmpty())
+        fake.closedRecord = LinkRecord(fake.tabs[1].identity, checkNotNull(codex.transcript))
+        fake.tabs = listOf(me)
+        assertEquals("支付验收", tools.read(codex.address, null).value["title"].asString)
+    }
+
+    @Test
     fun `列出其他会话：不含自己，带状态、进度与改过的文件`() = runBlocking {
-        val result = Fake(listOf(me, codex)).tools(now = 5 * 60_000).list()
+        val result = Fake(listOf(me, codex)).tools(now = 5 * 60_000).list(SessionQuery(includeFiles = true))
         assertFalse(result.failed)
         assertEquals("s-me", result.value.getAsJsonObject("you")["session_id"].asString)
         val sessions = result.value.getAsJsonArray("sessions").map { it.asJsonObject }
@@ -278,7 +327,7 @@ class SessionLinkToolsTest {
         val fake = Fake(listOf(me, codex))
         val result = fake.tools().send("s-codex", "别动 Login.kt")
         assertFalse(result.failed)
-        assertTrue(result.value["delivered"].asBoolean)
+        assertTrue(result.value["submitted"].asBoolean)
         val (tab, text) = fake.submitted.single()
         assertEquals("t-codex", tab)
         assertEquals("<sessionlink.message.header>\n\n别动 Login.kt\n\n<sessionlink.message.footer>", text)
@@ -315,7 +364,7 @@ class SessionLinkToolsTest {
     fun `发给对方：超过 8000 字存成文件，送过去的是字数、路径和开头，来源与回话方式照旧；输入框要重试也只存一份`() = runBlocking {
         val args = mutableMapOf<String, List<Any>>()
         val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY))
         val text = "先改登录页" + "字".repeat(300_000)
         val result = fake.tools(record = args).send("s-codex", text)
         assertFalse(result.failed)
@@ -341,7 +390,7 @@ class SessionLinkToolsTest {
     @Test
     fun `发给对方：输入框还收不了时稍后再试，送到即止；一直收不了如实回报`() = runBlocking {
         val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.NOT_READY))
         assertFalse(fake.tools().send("s-codex", "hi").failed)
         assertEquals(3, fake.submitted.size)
         assertEquals(2, fake.pauses)
@@ -375,7 +424,7 @@ class SessionLinkToolsTest {
     @Test
     fun `发给对方：重试间隙对方弹出确认框，就不再送，如实回报对方在等确认`() = runBlocking {
         val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.WAITING, LinkSubmit.SUBMITTED))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.WAITING))
         val result = fake.tools().send("s-codex", "hi")
         assertTrue(result.failed)
         assertEquals("target_waiting_for_user", result.value["reason"].asString)

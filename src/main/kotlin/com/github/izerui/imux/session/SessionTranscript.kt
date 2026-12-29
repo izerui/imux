@@ -15,6 +15,7 @@ internal data class SessionTranscriptMessage(
     val compactSummary: Boolean = false,
     /** 记录标明的过程说明（Codex 的 commentary），不是这一轮的回复。 */
     val progressNote: Boolean = false,
+    val inputOrigin: String? = null,
 )
 
 /**
@@ -147,6 +148,7 @@ internal fun transcriptMessage(
         hiddenFromTerminal = format.hiddenFromTerminal(root, role),
         compactSummary = format.isCompactSummary(root, role),
         progressNote = format.isProgressNote(root, role),
+        inputOrigin = if (role == "user") format.inputOrigin(root) else null,
     )
 }
 

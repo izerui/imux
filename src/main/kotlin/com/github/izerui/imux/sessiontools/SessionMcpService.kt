@@ -6,6 +6,8 @@ import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.peer.PeerSessionTools
+import com.github.izerui.imux.session.SessionUpdate
+import com.github.izerui.imux.sessionlink.SessionQuery
 import com.github.izerui.imux.settings.isChinese
 import com.github.izerui.imux.speech.SpeechToolAction
 import com.github.izerui.imux.terminal.TerminalHost
@@ -51,14 +53,11 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
         )
         val linkTools = com.github.izerui.imux.sessionlink.ideSessionLinkTools(project, tabId)
         return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
-            override suspend fun listSessions(tags: List<String>) = linkTools.list(tags)
-            override suspend fun setTitle(title: String) = linkTools.setTitle(title)
-            override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
-                linkTools.setTags(id, operation, tags)
+            override suspend fun listSessions(query: SessionQuery) = linkTools.list(query)
+            override suspend fun updateSession(id: String?, change: SessionUpdate) = linkTools.update(id, change)
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
-            override suspend fun sendToSession(sessionId: String, text: String, title: String?) = linkTools.send(sessionId, text, title)
-            override suspend fun openSession(agent: String, text: String?, tags: List<String>, title: String?) =
-                linkTools.open(agent, text, tags, title)
+            override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) = linkTools.send(sessionId, text, change)
+            override suspend fun openSession(agent: String, text: String?, change: SessionUpdate) = linkTools.open(agent, text, change)
 
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。

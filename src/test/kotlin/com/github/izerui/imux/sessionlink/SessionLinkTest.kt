@@ -153,12 +153,12 @@ class SessionLinkTest {
             }
             Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
             val whole = readLinkedHistory(AgentType.CLAUDE, file, limit = 2)
-            assertEquals(listOf(LinkedExchange("问题 4", "回答 4", false), LinkedExchange("问题 5", "回答 5", false)), whole.exchanges)
+            assertEquals(listOf(LinkedExchange("问题 4", "回答 4", false, "cli_input"), LinkedExchange("问题 5", "回答 5", false, "cli_input")), whole.exchanges)
             assertFalse(whole.partial)
 
             val tail = readLinkedHistory(AgentType.CLAUDE, file, limit = 50, tailBytes = (lines.takeLast(4).sumOf { it.toByteArray().size + 1 } + 10).toLong())
             assertTrue(tail.partial)
-            assertEquals("截断处的半行丢掉，只剩完整的最后一轮", listOf(LinkedExchange("问题 5", "回答 5", false)), tail.exchanges.filter { it.user != null })
+            assertEquals("截断处的半行丢掉，只剩完整的最后一轮", listOf(LinkedExchange("问题 5", "回答 5", false, "cli_input")), tail.exchanges.filter { it.user != null })
         } finally {
             Files.deleteIfExists(file)
         }
@@ -176,6 +176,18 @@ class SessionLinkTest {
         } finally {
             Files.deleteIfExists(file)
         }
+    }
+
+    @Test
+    fun `输入渠道只看结构化记录，正文里的署名不算来源证据`() {
+        val inputs = sequenceOf(
+            """{"type":"user","origin":{"kind":"plugin","name":"imux-inbox","asUser":true},"message":{"role":"user","content":"第一轮"}}""",
+            """{"type":"user","message":{"role":"user","content":"[指挥官]\nCodex 会话「测试」发来：\n\n第二轮"}}""",
+            """{"type":"user","origin":{"kind":"plugin","name":"other"},"message":{"role":"user","content":"第三轮"}}""",
+        )
+        val turns = linkedExchanges(inputs.mapNotNull { linkLine(it, AgentType.CLAUDE) }, false)
+        assertEquals(listOf("imux_inbox", null, "plugin"), turns.map { it.inputOrigin })
+        assertEquals("[指挥官]\nCodex 会话「测试」发来：\n\n第二轮", turns[1].user)
     }
 
     @Test

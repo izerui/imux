@@ -5,11 +5,12 @@ import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
 import com.github.izerui.imux.session.SessionMetadata
-import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.SessionUpdate
+import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.SessionDecorations
-import com.github.izerui.imux.terminal.deliverMessage
+import com.github.izerui.imux.terminal.submitSessionMessage
 import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -25,7 +26,7 @@ import java.nio.file.Path
 
 /**
  * IDE 里的接法：标签、状态、进度在 EDT 上从 [TerminalHost]、[TurnProgressStore] 取快照；
- * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；送文字与手机桥接同一种写法（[deliverMessage]：先走 CLI 自己的收件接口，不碰对方输入框里的草稿）。
+ * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；传话和手机桥接共用 [submitSessionMessage]。
  * 服务协程里没有模态上下文，EDT 一律带 `ModalityState.any()`，设置页开着也能及时回话（同 SessionMcpService）。
  */
 internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTools {
@@ -63,7 +64,9 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         transcriptOf = { id ->
             withContext(edt) {
                 if (project.isDisposed) null
-                else SessionMonitor.getInstance(project).model.sessionOf(id)?.let { it.agentType to it.filePath }
+                else SessionMonitor.getInstance(project).model.sessionOf(id)?.let {
+                    LinkRecord(LinkIdentity(it.id, it.agentType, it.title, SessionMetadata.getInstance(project)[id]), it.filePath)
+                }
             }
         },
         editedFiles = { agent, file ->
@@ -73,7 +76,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
             }
         },
         history = { agent, file, limit, ongoing -> withContext(Dispatchers.IO) { readLinkedHistory(agent, file, limit, ongoing) } },
-        submit = { target, text, title ->
+        submit = { target, text, assignment ->
             withContext(edt) {
                 if (project.isDisposed) return@withContext LinkSubmit.OFFLINE
                 val file = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tabId == target }
@@ -83,50 +86,47 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
                 if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
                 if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
-                val key = file.tagKey
-                val previous = SessionMonitor.getInstance(project).model.sessionOf(key)?.title
-                if (!deliverMessage(project, view, text)) return@withContext LinkSubmit.NOT_READY
-                val name = SessionMetadata.getInstance(project).receiveTask(key, title.assigned, previous, title.initial)
-                showTitle(project, file, name)
-                LinkSubmit.SUBMITTED
-            }
-        },
-        nameSelf = { title ->
-            withContext(edt) {
-                if (project.isDisposed) return@withContext null
-                val file = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tabId == tabId }
-                    ?: return@withContext null
-                SessionMetadata.getInstance(project).setTitle(file.tagKey, title)
-                showTitle(project, file, title)
-                file.sessionId ?: file.tabId
+                val key = submitSessionMessage(file, text) ?: return@withContext LinkSubmit.NOT_READY
+                LinkSubmit.Submitted(updateSession(project, key, file, assignment.change, assignment.initial))
             }
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
         openable = { ImuxSettings.getInstance().enabledAgentTypes },
-        openTab = { agent, prompt, tags, title -> openLinkedTab(project, agent, prompt, tags, title) },
-        storedTags = { id -> withContext(edt) {
-            if (project.isDisposed) emptyList() else SessionMetadata.getInstance(project)[id]
-        } },
-        editTags = { id, operation, tags ->
+        openTab = { agent, prompt, change -> openLinkedTab(project, agent, prompt, change) },
+        edit = { id, change ->
             withContext(edt) {
-                val file = if (project.isDisposed) null else TerminalHost.getInstance(project).openTerminalFiles()
+                if (project.isDisposed) return@withContext null
+                val file = TerminalHost.getInstance(project).openTerminalFiles()
                     .firstOrNull { it.tabId == id || it.sessionId == id || (it.sessionKey == id && !id.startsWith(PENDING_PREFIX)) }
-                val key = file?.tagKey ?: id.takeIf {
-                    !project.isDisposed && SessionMonitor.getInstance(project).model.sessionOf(id) != null
-                } ?: return@withContext null
-                val updated = SessionMetadata.getInstance(project).edit(key, operation, tags)
-                if (updated != null) SessionDecorations.changed()
-                (file?.sessionId ?: file?.tabId ?: key) to updated
+                if (file != null) return@withContext updateSession(project, file.tagKey, file, change)
+                val session = SessionMonitor.getInstance(project).model.sessionOf(id) ?: return@withContext null
+                val metadata = SessionMetadata.getInstance(project)
+                metadata.update(id, change)
+                SessionDecorations.changed()
+                LinkIdentity(id, session.agentType, change.title ?: session.title, metadata[id])
             }
         },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
     )
 }
 
-private fun showTitle(project: Project, file: com.github.izerui.imux.terminal.AgentTerminalVirtualFile, title: String) {
-    if (file.tabTitle == title) return
-    TerminalHost.getInstance(project).updateTabTitle(file, title)
-    SessionDecorations.changed()
+private fun updateSession(
+    project: Project, key: String, file: AgentTerminalVirtualFile, change: SessionUpdate, firstLine: String? = null,
+): LinkIdentity {
+    val metadata = SessionMetadata.getInstance(project)
+    val title = if (firstLine != null) {
+        val previous = SessionMonitor.getInstance(project).model.sessionOf(key)?.title
+        metadata.receiveTask(key, change, previous, firstLine)
+    } else {
+        metadata.update(key, change)
+        change.title ?: file.tabTitle
+    }
+    val current = file.tagKey == key
+    val renamed = current && file.tabTitle != title
+    if (renamed) TerminalHost.getInstance(project).updateTabTitle(file, title)
+    if (renamed || change.tags != null || change.title != null) SessionDecorations.changed()
+    val address = if (key.startsWith(PENDING_PREFIX)) file.tabId else key
+    return LinkIdentity(address, file.agentType, title, metadata[key])
 }
 
 /**
@@ -134,7 +134,7 @@ private fun showTitle(project: Project, file: com.github.izerui.imux.terminal.Ag
  * 这里用不带 any() 的 EDT：开着对话框时不在它背后换标签，等不到就如实回「没去开」。
  */
 private suspend fun openLinkedTab(
-    project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, tags: List<String>, title: String?,
+    project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, change: SessionUpdate,
 ): LinkOpen {
     val settled = CompletableDeferred<String?>()
     // 在 EDT 上置位：超时取消与刚好轮到它执行撞在一起时，以有没有真的去开为准。
@@ -145,15 +145,10 @@ private suspend fun openLinkedTab(
                 settled.complete(null)
             } else {
                 started.set(true)
-                startNewSession(project, agent, prompt, title ?: ImuxBundle.message("action.new.session.text")) { file ->
+                startNewSession(project, agent, prompt, change.title ?: ImuxBundle.message("action.new.session.text")) { file ->
                     // CLI 刚开始启动，这时标上，它来得及调用工具之前就认得出
                     file?.openedByAgent = true
-                    if (file != null) {
-                        val metadata = SessionMetadata.getInstance(project)
-                        if (title != null) metadata.setTitle(file.tagKey, title)
-                        if (tags.isNotEmpty()) metadata.edit(file.tagKey, TagOperation.REPLACE, tags)
-                        SessionDecorations.changed()
-                    }
+                    if (file != null) updateSession(project, file.tagKey, file, change)
                     settled.complete(file?.tabId)
                 }
             }

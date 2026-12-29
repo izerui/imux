@@ -3,7 +3,7 @@ package com.github.izerui.imux.sessionlink
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.session.MAX_SESSION_TAGS
 import com.github.izerui.imux.session.SessionMetadata
-import com.github.izerui.imux.session.TagOperation
+import com.github.izerui.imux.session.SessionUpdate
 import com.github.izerui.imux.session.normalizeTags
 import com.github.izerui.imux.terminal.SessionDecorations
 import com.github.izerui.imux.terminal.TerminalHost
@@ -49,6 +49,6 @@ internal fun editSessionTags(project: Project, key: String) {
         },
     ) ?: return
     if (project.isDisposed || (pending != null && pending !in host.openTerminalFiles())) return
-    store.edit(pending?.tagKey ?: key, TagOperation.REPLACE, parse(text) ?: return)
+    store.update(pending?.tagKey ?: key, SessionUpdate(tags = parse(text) ?: return))
     SessionDecorations.changed()
 }

@@ -13,6 +13,9 @@ internal interface ConversationRecordFormat {
     /** 这一行里的消息对象；不是对话行返回 null。 */
     fun messageOf(root: JsonObject): JsonObject?
 
+    /** CLI 明确写入的输入渠道。不能据此推断操作者身份或授权。 */
+    fun inputOrigin(root: JsonObject): String? = null
+
     /** 已取出文字的 user 消息是不是 CLI 注入的、不算用户说的话。 */
     fun isInjectedUserText(text: String): Boolean
 
@@ -59,6 +62,15 @@ internal interface ConversationRecordFormat {
 }
 
 internal object ClaudeConversationFormat : ConversationRecordFormat {
+    override fun inputOrigin(root: JsonObject): String? {
+        val origin = root.get("origin")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return when (origin.stringValue("kind")) {
+            "human" -> "cli_input"
+            "plugin" -> if (origin.stringValue("name") == "imux-inbox") "imux_inbox" else "plugin"
+            else -> null
+        }
+    }
+
     /** Claude 只认对话行：api-request-blob 是发给模型的请求内容，会把已有消息再抄一遍（没有 type 的旧行照常读）。 */
     private val TRANSCRIPT_LINE_TYPES = setOf(null, "user", "assistant")
 

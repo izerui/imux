@@ -18,11 +18,11 @@ import java.time.format.DateTimeFormatter
  */
 
 /** 一轮对话：用户说的话与这一轮的最终回复。[user] 为 null 是没有用户输入就开始的回复（记录从中间读起、CLI 自己开的一轮）；[ongoing] 为这一轮还没结束。 */
-internal data class LinkedExchange(val user: String?, val reply: String?, val ongoing: Boolean)
+internal data class LinkedExchange(val user: String?, val reply: String?, val ongoing: Boolean, val inputOrigin: String? = null)
 
 /** 会话记录里与「按轮取对话」有关的一行：用户输入、助手正文、工具调用。 */
 internal sealed interface LinkLine {
-    data class User(val text: String) : LinkLine
+    data class User(val text: String, val origin: String? = null) : LinkLine
     data class Reply(val text: String) : LinkLine
     data object Tool : LinkLine
 }
@@ -45,7 +45,7 @@ internal fun linkLine(line: String, agent: AgentType): LinkLine? {
         // 记录标明的过程说明（Codex 的 commentary）不是回复，与手机桥接只转最终回复同一口径
         message.role == "assistant" && message.progressNote -> null
         message.role == "assistant" -> LinkLine.Reply(message.text)
-        message.isUserInput() -> LinkLine.User(message.text)
+        message.isUserInput() -> LinkLine.User(message.text, message.inputOrigin)
         else -> null
     }
 }
@@ -57,15 +57,15 @@ internal fun linkLine(line: String, agent: AgentType): LinkLine? {
 internal fun linkedExchanges(lines: Sequence<LinkLine>, lastOngoing: Boolean): List<LinkedExchange> {
     val result = mutableListOf<LinkedExchange>()
     var open = false
-    var user: String? = null
+    var user: LinkLine.User? = null
     val reply = mutableListOf<String>()
     fun flush() {
-        if (open) result += LinkedExchange(user, reply.joinToString("\n\n").ifBlank { null }, ongoing = false)
+        if (open) result += LinkedExchange(user?.text, reply.joinToString("\n\n").ifBlank { null }, ongoing = false, user?.origin)
         open = false; user = null; reply.clear()
     }
     for (line in lines) {
         when (line) {
-            is LinkLine.User -> { flush(); open = true; user = line.text }
+            is LinkLine.User -> { flush(); open = true; user = line }
             is LinkLine.Reply -> { if (!open) { open = true; user = null }; reply += line.text }
             LinkLine.Tool -> { if (!open) { open = true; user = null }; reply.clear() }
         }

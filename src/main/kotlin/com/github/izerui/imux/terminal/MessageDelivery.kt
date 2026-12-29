@@ -47,19 +47,25 @@ internal suspend fun deliverMessage(
     val file = withContext(edt) {
         if (project.isDisposed) null else TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.terminalView === view }
     }
-    val paste: suspend () -> Boolean = { withContext(edt) { submitPromptText(view.createSendTextBuilder(), text) } }
-    if (file == null || typedCommand(text)) return paste()
-    return deliveryLock(file.tabId).withLock {
-        when (file.agentType.messageDelivery) {
-            MessageDelivery.CLAUDE_MOD, MessageDelivery.PI_EXTENSION, MessageDelivery.FREEHAND_INJECTION ->
-                SessionInbox.shared.offer(file.tabId, text) || paste()
-            MessageDelivery.CODEX_QUEUE -> {
-                val sessionId = withContext(edt) { file.sessionId }
-                (sessionId != null && CodexQueue.shared.send(sessionId, text)) || paste()
+    if (file == null || typedCommand(text)) return withContext(edt) { submitPromptText(view.createSendTextBuilder(), text) }
+    return submitSessionMessage(file, text) != null
+}
+
+/** 返回实际收件的会话编号。Codex 排队期间标签可能已经换号，成功时仍以交给 queue 的编号为准。 */
+internal suspend fun submitSessionMessage(file: AgentTerminalVirtualFile, text: String): String? =
+    withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+        deliveryLock(file.tabId).withLock {
+            when (file.agentType.messageDelivery) {
+                MessageDelivery.CLAUDE_MOD, MessageDelivery.PI_EXTENSION, MessageDelivery.FREEHAND_INJECTION ->
+                    if (SessionInbox.shared.offer(file.tabId, text)) return@withLock file.tagKey
+                MessageDelivery.CODEX_QUEUE -> {
+                    val sessionId = file.sessionId
+                    if (sessionId != null && CodexQueue.shared.send(sessionId, text)) return@withLock sessionId
+                }
             }
+            if (submitPromptText(file.terminalView.createSendTextBuilder(), text)) file.tagKey else null
         }
     }
-}
 
 /** 用户打这句话时 CLI 会当命令执行（斜杠命令、`!` 开头的 shell 命令）：收件接口只当普通消息，这种照旧经输入框。 */
 internal fun typedCommand(text: String): Boolean = text.trimStart().let { it.startsWith("/") || it.startsWith("!") }
