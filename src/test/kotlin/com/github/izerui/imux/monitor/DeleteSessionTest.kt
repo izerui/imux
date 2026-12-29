@@ -90,10 +90,13 @@ class DeleteSessionTest {
         val body = source.bodyAfter("fun deleteSession(session: AgentSession): DeleteResult", '{')
         val compact = source.compact(body)
 
-        assertTrue(
-            "IO 线程中必须检查删除结果的 onFailure 并发通知",
-            compact.contains("ioResult.onFailure") && compact.contains("notification.delete.failed"),
-        )
+        val result = SourceCode.fromText(body)
+        val success = result.bodyAfter("ioResult.onSuccess", '{')
+        val failure = result.bodyAfter(".onFailure", '{')
+        assertTrue("删除成功后清理会话信息", result.compact(success).contains("metadata.delete(session.id)"))
+        assertFalse("删除失败时保留会话信息", result.compact(failure).contains("metadata.delete("))
+        assertTrue("删除失败时向当前工程发送通知",
+            failure.contains("notification.delete.failed") && result.compact(failure).contains(".notify(project)"))
         assertTrue(
             "launch 必须使用 NonCancellable，防止 scope 取消导致删除和刷新被跳过",
             compact.contains("launch(NonCancellable"),

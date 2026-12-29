@@ -17,11 +17,15 @@ class ContinuousDictationWiringTest {
         assertEquals("com.github.izerui.imux.voice.ui.ContinuousDictationAction", action.getAttributeValue("class"))
         assertEquals("Terminal.ReworkedTerminalContextMenu", action.getChild("add-to-group").getAttributeValue("group-id"))
         val tree = SourceCode("src/main/kotlin/com/github/izerui/imux/toolwindow/AgentSessionTree.kt")
-        assertTrue(tree.normalized.contains("actions.add(com.github.izerui.imux.voice.ui.ContinuousDictationAction(tabId, fromSessionList = true))"))
-        assertTrue("列表右键绑定所点会话，不能取当前编辑器", tree.normalized.contains(
-            "val sessionKey = when (data) { is NodeData.Session -> data.id is NodeData.PendingSession -> data.key }",
-        ))
-        assertTrue(tree.normalized.contains(".entries.firstOrNull { it.value == sessionKey }?.key"))
+        val popup = SourceCode.fromText(tree.bodyAfter("override fun invokePopup(", '{'))
+        val key = popup.compact(popup.bodyAfter("fun currentKey()", '{'))
+        assertTrue("已保存会话使用所点行的编号", key.contains("isNodeData.Session->data.id"))
+        assertTrue("占位行换号后要找到当前打开的会话",
+            key.contains("isNodeData.PendingSession->model.pendingTarget(data.pending,host.openTabKeys())"))
+        val menu = popup.compact(popup.normalized)
+        assertTrue(menu.contains("valsessionKey=currentKey()"))
+        assertTrue(menu.contains("valtabId=host.openTabsByTabId().entries.firstOrNull{it.value==sessionKey}?.key"))
+        assertTrue(menu.contains("actions.add(com.github.izerui.imux.voice.ui.ContinuousDictationAction(tabId,fromSessionList=true))"))
         val source = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/ContinuousDictationAction.kt")
         assertTrue("重绑后必须用稳定 tabId 重新查找，找不到不回退到其它会话",
             source.normalized.contains("val key = tabId?.let { host.openTabsByTabId()[it] } ?: return null host.terminalViewOf(key)"))
