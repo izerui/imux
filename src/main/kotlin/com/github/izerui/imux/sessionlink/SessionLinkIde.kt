@@ -52,7 +52,6 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 progressPercent = snapshot.progress?.percent,
                 reportedAt = snapshot.reportedAt,
                 transcript = model.sessionOf(file.sessionKey)?.filePath,
-                openedByAgent = file.openedByAgent,
                 tags = metadata[file.tagKey],
                 taskTitle = metadata.taskTitle(file.tagKey),
             )
@@ -155,8 +154,6 @@ private suspend fun openLinkedTab(
             } else {
                 started.set(true)
                 startNewSession(project, agent, prompt, change.title ?: ImuxBundle.message("action.new.session.text")) { file ->
-                    // CLI 刚开始启动，这时标上，它来得及调用工具之前就认得出
-                    file?.openedByAgent = true
                     if (file != null) updateSession(project, file.tagKey, file, change)
                     settled.complete(file?.tabId)
                 }

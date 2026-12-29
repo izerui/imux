@@ -322,15 +322,14 @@ class SessionMcpProtocolTest {
         assertTrue(text.contains("Close yourself last"))
     }
 
-    @Test fun `开新会话的说明写明只在用户要求时用、没说清用现有的还是新开时先问、开出来的不能再开；标为会改变状态且不可重复`() {
+    @Test fun `开新会话的说明写明只在用户要求时用、没说清用现有的还是新开时先问；标为会改变状态且不可重复`() {
         val tool = SessionMcpProtocol.tools().map { it.asJsonObject }.single { it["name"].asString == "open_session" }
         val text = tool["description"].asString
         assertTrue(text.contains("only when the user asks"))
-        assertTrue(text.contains("cannot open others"))
         // 「再审一下」就是刚才那个，不反复问；问的时候说清对方忙不忙；没开成时告诉用户怎么办
         assertTrue(text.contains("title and whether it is busy"))
         assertTrue(text.contains("tell the user in plain words what happened and what they can do"))
-        for (reason in listOf("tab_closed", "ide_busy", "opened_by_another_session")) assertTrue(reason, text.contains("$reason means"))
+        for (reason in listOf("tab_closed", "ide_busy")) assertTrue(reason, text.contains("$reason means"))
         assertTrue(text.contains("close_session"))
         // 说了新开就开，指明了现有的就用；只说「让 codex 会话审一下」时先问，只开着一个、一个都没开也要问
         assertTrue(text.contains("if they ask for a new one"))

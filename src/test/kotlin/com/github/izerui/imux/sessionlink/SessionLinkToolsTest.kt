@@ -31,6 +31,10 @@ class SessionLinkToolsTest {
         val submittedTitles = mutableListOf<String?>()
         val metadata = SessionMetadata()
         var openResult: LinkOpen = LinkOpen.Opened("t-new")
+        fun openNext(tab: LinkedTab) {
+            tabs = tabs + tab
+            openResult = LinkOpen.Opened(tab.tabId)
+        }
         /** 等待期间发生的事（CLI 起来、退出）。 */
         var onPause: (Int) -> Unit = {}
         val saved = mutableListOf<String>()
@@ -39,11 +43,11 @@ class SessionLinkToolsTest {
         val fileReads = mutableListOf<Path>()
         var closedRecord: LinkRecord? = null
         val ongoingFlags = mutableListOf<Boolean>()
-        fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null) = SessionLinkTools(
-            selfTabId = "t-me",
+        fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null, selfTabId: String = "t-me") = SessionLinkTools(
+            selfTabId = selfTabId,
             tabs = { tabs },
             closeTab = { id, handoffTo ->
-                closeLinkedSession(tabs, "t-me", id, handoffTo) { tabId ->
+                closeLinkedSession(tabs, selfTabId, id, handoffTo) { tabId ->
                     closeRequests += tabId
                     val target = tabs.single { it.tabId == tabId }
                     closedRecord = target.transcript?.let { LinkRecord(target.identity, it) }
@@ -108,9 +112,9 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `交接给新开的会话后可以关闭自己，接手会话保留`() = runBlocking {
-        val fake = Fake(listOf(me, fresh))
-        fake.openResult = LinkOpen.Opened(fresh.tabId)
+    fun `原会话关闭后新开的接手会话可以继续创建会话派活`() = runBlocking {
+        val fake = Fake(listOf(me))
+        fake.openNext(fresh)
         val tools = fake.tools()
         val opened = tools.open("codex", "接着核对资料").value
         assertTrue(opened["running"].asBoolean)
@@ -118,6 +122,13 @@ class SessionLinkToolsTest {
         assertTrue(tools.close(me.address, opened["session_id"].asString).value["closed"].asBoolean)
         assertEquals(listOf(me.tabId), fake.closeRequests)
         assertEquals(listOf(fresh), fake.tabs)
+
+        val successor = fake.tools(selfTabId = fresh.tabId)
+        fake.openNext(codex)
+        val next = successor.open("codex", "复核第二批资料").value
+        assertEquals(codex.address, next["session_id"].asString)
+        assertTrue(next["running"].asBoolean)
+        assertTrue(fake.opened.last().second.orEmpty().contains("复核第二批资料"))
     }
 
     @Test
@@ -542,13 +553,12 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `不去开的情形：自己是别的会话开出来的、这家没启用、自己的标签已关`() = runBlocking {
+    fun `智能体没启用或自己的标签已关时不新建会话`() = runBlocking {
         fun reason(fake: Fake, agent: String = "codex") = runBlocking {
             val result = fake.tools().open(agent, "hi")
             assertTrue(result.failed && fake.opened.isEmpty())
             result.value
         }
-        assertEquals("opened_by_another_session", reason(Fake(listOf(me.copy(openedByAgent = true))))["reason"].asString)
         val disabled = reason(Fake(listOf(me)), "pi")
         assertEquals("agent_not_enabled", disabled["reason"].asString)
         assertEquals(listOf("claude", "codex"), disabled.getAsJsonArray("available").map { it.asString })

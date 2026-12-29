@@ -50,8 +50,6 @@ internal data class LinkedTab(
     val progressPercent: Int? = null,
     val reportedAt: Long? = null,
     val transcript: Path? = null,
-    /** 由别的会话的 AI 开出来的：不能再开新的。 */
-    val openedByAgent: Boolean = false,
     val tags: List<String> = emptyList(),
     /** CLI 的显示标题可能来自上一条传话，只有独立保存的名字能用于署名。 */
     val taskTitle: String? = null,
@@ -255,11 +253,10 @@ internal class SessionLinkTools(
 
     /**
      * 开一个 [agentCli] 的新会话，[text] 是交代的第一件事（没有就只开标签）。第一件事随启动命令带上，不等它起来再送：
-     * 刚打开的终端收不了消息，等待与重试都省了。开出来的会话不能再开新的，免得一个接一个开下去；要不要开由用户说了算（写在工具说明里）。
+     * 刚打开的终端收不了消息，等待与重试都省了。
      */
     suspend fun open(agentCli: String, text: String?, change: SessionUpdate = SessionUpdate()): McpToolResult {
         val self = tabs().firstOrNull { it.tabId == selfTabId } ?: return failure("sender_unknown")
-        if (self.openedByAgent) return failure("opened_by_another_session")
         val agent = openable().firstOrNull { it.cli == agentCli }
             ?: return failure("agent_not_enabled") { add("available", strings(openable().map { it.cli })) }
         val task = text?.takeIf { it.isNotBlank() }
