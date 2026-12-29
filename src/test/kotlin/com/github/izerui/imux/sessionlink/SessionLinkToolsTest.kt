@@ -161,7 +161,12 @@ class SessionLinkToolsTest {
             val task = if (turn == 0) null else "资料校对"
             fake.tabs = listOf(me.copy(title = cliTitle, taskTitle = task), codex)
             assertFalse(tools.send(codex.address, "第 $turn 轮").failed)
-            assertEquals(if (turn == 0) "s-me" else "资料校对", headers.getValue("sessionlink.message.header")[1])
+            if (turn == 0) {
+                assertEquals(listOf(me.agent.displayName), headers.getValue("sessionlink.message.untitled"))
+                assertEquals(listOf("s-me"), headers.getValue("sessionlink.message.footer"))
+            } else {
+                assertEquals("资料校对", headers.getValue("sessionlink.message.header")[1])
+            }
             cliTitle = fake.submitted.last().second.take(60)
         }
     }
@@ -185,8 +190,8 @@ class SessionLinkToolsTest {
         fake.openResult = LinkOpen.Opened("t-fresh")
         tools.open("codex", "x".repeat(9000), SessionUpdate(tags = listOf("后端")))
         assertEquals(listOf("后端"), fake.initialTags)
-        assertTrue(fake.opened.single().second!!.startsWith("[负责人,测试]\n<sessionlink.message.header>\n\n<sessionlink.message.file>"))
-        assertTrue(fake.submitted.single().second.startsWith("[指挥官]\n<sessionlink.message.header>\n\n开工"))
+        assertTrue(fake.opened.single().second!!.startsWith("[负责人,测试]\n<sessionlink.message.untitled>\n\n<sessionlink.message.file>"))
+        assertTrue(fake.submitted.single().second.startsWith("[指挥官]\n<sessionlink.message.untitled>\n\n开工"))
     }
 
     @Test
@@ -330,7 +335,7 @@ class SessionLinkToolsTest {
         assertTrue(result.value["submitted"].asBoolean)
         val (tab, text) = fake.submitted.single()
         assertEquals("t-codex", tab)
-        assertEquals("<sessionlink.message.header>\n\n别动 Login.kt\n\n<sessionlink.message.footer>", text)
+        assertEquals("<sessionlink.message.untitled>\n\n别动 Login.kt\n\n<sessionlink.message.footer>", text)
     }
 
     @Test
@@ -356,7 +361,7 @@ class SessionLinkToolsTest {
         val text = "字".repeat(8000)
         val result = fake.tools().send("s-codex", text)
         assertFalse(result.value.has("sent_as_file"))
-        assertEquals("<sessionlink.message.header>\n\n$text\n\n<sessionlink.message.footer>", fake.submitted.single().second)
+        assertEquals("<sessionlink.message.untitled>\n\n$text\n\n<sessionlink.message.footer>", fake.submitted.single().second)
         assertTrue(fake.saved.isEmpty())
     }
 
@@ -370,7 +375,7 @@ class SessionLinkToolsTest {
         assertFalse(result.failed)
         assertEquals("存的是全文，一份", listOf(text), fake.saved)
         assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
-        assertEquals("<sessionlink.message.header>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
+        assertEquals("<sessionlink.message.untitled>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
         val (length, path, preview) = args.getValue("sessionlink.message.file")
         assertEquals("300005" to LONG_FILE.toString(), length to path)
         assertTrue((preview as String).startsWith("先改登录页字") && preview.length <= FILE_PREVIEW_CHARS + 1)
@@ -442,7 +447,7 @@ class SessionLinkToolsTest {
         val tools = fake.tools(record = args)
         val result = tools.open("codex", " 审一下这次改动 ")
         assertFalse(result.failed)
-        assertEquals(listOf(AgentType.CODEX to "<sessionlink.message.header>\n\n审一下这次改动\n\n<sessionlink.message.footer>"), fake.opened.toList())
+        assertEquals(listOf(AgentType.CODEX to "<sessionlink.message.untitled>\n\n审一下这次改动\n\n<sessionlink.message.footer>"), fake.opened.toList())
         assertEquals(listOf<Any>("s-me"), args["sessionlink.message.footer"])
         assertTrue("没有另外往终端里送字", fake.submitted.isEmpty())
         assertTrue(result.value["opened"].asBoolean && result.value["running"].asBoolean && result.value["task_given"].asBoolean)

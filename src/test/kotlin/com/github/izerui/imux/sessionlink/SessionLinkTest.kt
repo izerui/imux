@@ -208,11 +208,13 @@ class SessionLinkTest {
         assertEquals("Codex 会话「考研资料清洗」发来：\n\n$body", send(emptyList()))
     }
 
-    @Test fun `没有独立标题时用短编号，手动指定的方括号标题保留`() {
-        fun reply(title: String?) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
-            { key, args -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *args.toTypedArray()) })
-        val expected = "Codex 会话「12345678」发来：\n\n已完成\n\n（回复用 send_to_session，会话 12345678-abc）"
+    @Test fun `没有独立标题时编号只在末尾出现，手动指定的方括号标题保留`() {
+        fun reply(title: String?, tags: List<String> = emptyList()) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
+            { key, args -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *args.toTypedArray()) }, tags)
+        val expected = "Codex 会话发来：\n\n已完成\n\n（回复用 send_to_session，会话 12345678-abc）"
         assertEquals(expected, reply(null))
+        assertEquals("[指挥官1]\n$expected", reply(null, listOf("指挥官1")))
+        assertEquals(expected, reply("  "))
         assertTrue(reply("[资料组] 校对「第三批」").startsWith("Codex 会话「[资料组] 校对「第三批」」发来："))
     }
 

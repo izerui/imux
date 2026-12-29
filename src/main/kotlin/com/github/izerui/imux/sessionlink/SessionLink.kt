@@ -117,10 +117,13 @@ internal fun linkedMessage(
     fromSession: String, fromAgent: AgentType, fromTitle: String?, text: String,
     message: (String, List<Any>) -> String, tags: List<String> = emptyList(),
 ): String {
-    val title = fromTitle ?: fromSession.take(8)
     return buildString {
         if (tags.isNotEmpty()) append(tags.joinToString(",", "[", "]\n"))
-        append(message("sessionlink.message.header", listOf(fromAgent.displayName, title)))
+        if (fromTitle.isNullOrBlank()) {
+            append(message("sessionlink.message.untitled", listOf(fromAgent.displayName)))
+        } else {
+            append(message("sessionlink.message.header", listOf(fromAgent.displayName, fromTitle)))
+        }
         append("\n\n").append(text.trim())
         append("\n\n").append(message("sessionlink.message.footer", listOf(fromSession)))
     }
