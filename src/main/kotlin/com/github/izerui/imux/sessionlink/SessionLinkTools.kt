@@ -102,6 +102,29 @@ internal sealed interface LinkOpen {
     data object Failed : LinkOpen
 }
 
+/** 在同一次 EDT 调度中检查并关闭。只认当前公布的编号，旧标签别名不能关掉后来接替的会话。 */
+internal fun closeLinkedSession(
+    sessions: List<LinkedTab>,
+    callerTabId: String,
+    sessionId: String,
+    handoffTo: String?,
+    closeTab: (String) -> Boolean,
+): McpToolResult {
+    fun rejected(reason: String) = McpToolResult(JsonObject().apply {
+        addProperty("closed", false)
+        addProperty("reason", reason)
+    }, failed = true)
+    if (sessions.none { it.tabId == callerTabId }) return rejected("sender_unknown")
+    val target = sessions.singleOrNull { it.address == sessionId } ?: return rejected("not_open")
+    if (handoffTo != null) {
+        val successor = sessions.singleOrNull { it.address == handoffTo } ?: return rejected("handoff_not_open")
+        if (successor.tabId == target.tabId) return rejected("same_session")
+        if (!successor.running || successor.starting) return rejected("handoff_not_running")
+    }
+    if (!closeTab(target.tabId)) return rejected("close_failed")
+    return McpToolResult(target.identity.json().apply { addProperty("closed", true) })
+}
+
 /**
  * `imux_session` 里会话之间的工具。
  * 取数与送达都由外面注入（IDE 里的接法见 [ideSessionLinkTools]），这里只管规则与回给模型的内容。
@@ -121,11 +144,14 @@ internal class SessionLinkTools(
     private val openable: () -> List<AgentType>,
     /** 开一个新标签并切过去，第二个参数是随启动带上的第一句话（没有为 null）。 */
     private val openTab: suspend (AgentType, String?, SessionUpdate) -> LinkOpen,
+    private val closeTab: suspend (String, String?) -> McpToolResult,
     private val edit: suspend (String, SessionUpdate) -> LinkIdentity?,
     private val message: (String, List<Any>) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
+    suspend fun close(sessionId: String, handoffTo: String? = null) = closeTab(sessionId, handoffTo)
+
     suspend fun update(id: String?, change: SessionUpdate): McpToolResult {
         val updated = edit(id ?: selfTabId, change)
             ?: return failure(if (id == null) "session_closed" else "unknown_session")

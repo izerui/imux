@@ -31,33 +31,42 @@ import java.nio.file.Path
  */
 internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTools {
     val edt = Dispatchers.EDT + ModalityState.any().asContextElement()
+    fun openTabs(): List<LinkedTab> {
+        if (project.isDisposed) return emptyList()
+        val store = TurnProgressStore.getInstance(project)
+        val model = SessionMonitor.getInstance(project).model
+        val metadata = SessionMetadata.getInstance(project)
+        return TerminalHost.getInstance(project).openTerminalFiles().map { file ->
+            val snapshot = store.snapshot(file.sessionKey)
+            val state = file.terminalView.sessionState.value
+            LinkedTab(
+                tabId = file.tabId,
+                sessionId = file.sessionId ?: file.sessionKey.takeUnless { it.startsWith(PENDING_PREFIX) },
+                agent = file.agentType,
+                title = file.tabTitle,
+                running = state is TerminalViewSessionState.Running,
+                starting = state is TerminalViewSessionState.NotStarted,
+                active = snapshot.active,
+                waiting = snapshot.waiting,
+                progress = snapshot.progress?.message,
+                progressPercent = snapshot.progress?.percent,
+                reportedAt = snapshot.reportedAt,
+                transcript = model.sessionOf(file.sessionKey)?.filePath,
+                openedByAgent = file.openedByAgent,
+                tags = metadata[file.tagKey],
+                taskTitle = metadata.taskTitle(file.tagKey),
+            )
+        }
+    }
     return SessionLinkTools(
         selfTabId = tabId,
-        tabs = {
+        tabs = { withContext(edt) { openTabs() } },
+        closeTab = { sessionId, handoffTo ->
             withContext(edt) {
-                if (project.isDisposed) return@withContext emptyList()
-                val store = TurnProgressStore.getInstance(project)
-                val model = SessionMonitor.getInstance(project).model
-                val metadata = SessionMetadata.getInstance(project)
-                TerminalHost.getInstance(project).openTerminalFiles().map { file ->
-                    val snapshot = store.snapshot(file.sessionKey)
-                    LinkedTab(
-                        tabId = file.tabId,
-                        sessionId = file.sessionId ?: file.sessionKey.takeUnless { it.startsWith(PENDING_PREFIX) },
-                        agent = file.agentType,
-                        title = file.tabTitle,
-                        running = file.terminalView.sessionState.value is TerminalViewSessionState.Running,
-                        starting = file.terminalView.sessionState.value is TerminalViewSessionState.NotStarted,
-                        active = snapshot.active,
-                        waiting = snapshot.waiting,
-                        progress = snapshot.progress?.message,
-                        progressPercent = snapshot.progress?.percent,
-                        reportedAt = snapshot.reportedAt,
-                        transcript = model.sessionOf(file.sessionKey)?.filePath,
-                        openedByAgent = file.openedByAgent,
-                        tags = metadata[file.tagKey],
-                        taskTitle = metadata.taskTitle(file.tagKey),
-                    )
+                closeLinkedSession(openTabs(), tabId, sessionId, handoffTo) { target ->
+                    val host = TerminalHost.getInstance(project)
+                    val key = host.openTabsByTabId()[target] ?: return@closeLinkedSession false
+                    host.closeTabBySessionKey(key)
                 }
             }
         },

@@ -44,6 +44,8 @@ interface SessionToolsBackend {
     suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：开一个 [agent] 的新会话，可带上第一件事 [text]。 */
     suspend fun openSession(agent: String, text: String?, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun closeSession(sessionId: String, handoffTo: String?): McpToolResult =
+        McpToolResult(JsonObject(), failed = true)
     /** 保温续问器的报告；回 `{"seq", "wakeAt", "warm"}`。默认不用再问、不续。 */
     suspend fun keepaliveMod(event: JsonObject): JsonObject = closedKeepalive(event)
     /** 收件端（Claude 的 mod、Pi 的扩展、Freehand 的注入脚本）来取信；回 `{"messages": [...]}`，默认没有信、叫它别再来（`stop`）。 */
@@ -179,6 +181,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             READ_SESSION -> setOf("session_id", "limit")
             SEND_TO_SESSION -> setOf("session_id", "text", "title", "tags")
             OPEN_SESSION -> setOf("agent", "text", "tags", "title")
+            CLOSE_SESSION -> setOf("session_id", "handoff_to")
             LIST_SESSIONS -> setOf("agent", "state", "tags", "include_files")
             SET_TITLE -> setOf("session_id", "title")
             SET_TAGS -> setOf("session_id", "tags")
@@ -228,6 +231,15 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             })
         }
         val sessionId = args.text("session_id")?.takeIf { it.isNotBlank() } ?: return error("session_id must be a non-empty string")
+        if (name == CLOSE_SESSION) {
+            val handoffTo = args.text("handoff_to")
+            if (args.has("handoff_to") && handoffTo.isNullOrBlank()) return error("handoff_to must be a non-empty string")
+            if (sessionId == handoffTo) return error("handoff_to must identify a different session")
+            return McpRpcReply(200, scope.async {
+                val result = backend.closeSession(sessionId, handoffTo)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
+        }
         val limit = args.get("limit")?.let {
             if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return error("limit must be an integer")
             val value = runCatching { it.asBigDecimal.intValueExact() }.getOrNull() ?: return error("limit must be an integer")
@@ -249,6 +261,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private const val READ_SESSION = "read_session_messages"
         private const val SEND_TO_SESSION = "send_to_session"
         private const val OPEN_SESSION = "open_session"
+        private const val CLOSE_SESSION = "close_session"
         private const val SET_TAGS = "set_session_tags"
         private const val SET_TITLE = "set_session_title"
         private const val TITLE_GUIDANCE =
@@ -263,7 +276,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             "Set your own role first if needed. Include the recipient's tags and title in the same call as the task, never pre-edit the recipient. " +
             "For ordinary messages, progress and replies omit tags and title. Give clear reporting instructions when you need a result."
         private const val TAG_RULES = "Up to $MAX_SESSION_TAGS nonblank tags of at most 64 characters each, without commas or control characters."
-        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS, SET_TITLE)
+        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS, SET_TITLE, CLOSE_SESSION)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val INBOX_KEY = "imux_inbox"
@@ -336,7 +349,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 taskTitleProperty()
                 tagsProperty("Recipient's complete tag list. Omit to preserve, [] to clear. Applied with title only after submission.")
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id"); add("text") }) })
-            add(tool(OPEN_SESSION, "Open a new agent session as a tab in this IDE project and switch the user to it. Call it only when the user asks to have a session do something; never decide on your own to open one. New or existing: if they ask for a new one (e.g. \"open a Codex to review this\", \"新开个 Codex 审一下\"), open it. If they point to an open one, or go on with one already used in this conversation that is still open (e.g. \"have it review again\", \"让 codex 再审一下\"), give it the work with $SEND_TO_SESSION without asking. If they only name the CLI (e.g. \"have a Codex session review this\", \"让 codex 会话审一下\"), do not choose for them: check $LIST_SESSIONS, then ask whether to use one of the open sessions of that CLI (give each one's title and whether it is busy; exited ones do not count) or open a new one, even when just one or none is open, and wait for the answer. Pass the first task in text: it goes in at launch, marked as coming from your session, and long text is saved to a file as in $SEND_TO_SESSION. The new session knows nothing of this conversation, so give it what it needs, and say what to report back and when, or it may finish without telling you. Omit text to open an empty session. It runs with the user's own defaults for that CLI. Returns session_id for $SEND_TO_SESSION; running false means the tab is open but its CLI has not started yet. still_opening means it will open by itself: do not call again. On failure reason says why; tell the user in plain words what happened and what they can do: tab_closed means the CLI exited at once (often not installed or not signed in) or the user closed the tab; ide_busy means a dialog is open in the IDE; opened_by_another_session means this session was itself opened by this tool and cannot open others, so the user can open one from the imux panel or ask in the session that opened this one. Only the user closes tabs.", readOnly = false, idempotent = false) {
+            add(tool(OPEN_SESSION, "Open a new agent session as a tab in this IDE project and switch the user to it. Call it only when the user asks to have a session do something; never decide on your own to open one. New or existing: if they ask for a new one (e.g. \"open a Codex to review this\", \"新开个 Codex 审一下\"), open it. If they point to an open one, or go on with one already used in this conversation that is still open (e.g. \"have it review again\", \"让 codex 再审一下\"), give it the work with $SEND_TO_SESSION without asking. If they only name the CLI (e.g. \"have a Codex session review this\", \"让 codex 会话审一下\"), do not choose for them: check $LIST_SESSIONS, then ask whether to use one of the open sessions of that CLI (give each one's title and whether it is busy; exited ones do not count) or open a new one, even when just one or none is open, and wait for the answer. Pass the first task in text: it goes in at launch, marked as coming from your session, and long text is saved to a file as in $SEND_TO_SESSION. The new session knows nothing of this conversation, so give it what it needs, and say what to report back and when, or it may finish without telling you. Omit text to open an empty session. It runs with the user's own defaults for that CLI. Returns session_id for $SEND_TO_SESSION; running false means the tab is open but its CLI has not started yet. still_opening means it will open by itself: do not call again. On failure reason says why; tell the user in plain words what happened and what they can do: tab_closed means the CLI exited at once (often not installed or not signed in) or the user closed the tab; ide_busy means a dialog is open in the IDE; opened_by_another_session means this session was itself opened by this tool and cannot open others, so the user can open one from the imux panel or ask in the session that opened this one. For a user-requested handoff with closure, use close_session with handoff_to only after the new session is running and has been given the task.", readOnly = false, idempotent = false) {
                 add("agent", JsonObject().apply {
                     addProperty("type", "string")
                     add("enum", JsonArray().apply { AgentType.entries.forEach { add(it.cli) } })
@@ -354,6 +367,23 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 targetProperty()
                 taskTitleProperty()
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("title") }) })
+            add(tool(CLOSE_SESSION, "Close your own or another imux tab in this project immediately without a confirmation dialog. Its CLI stops and saved history remains. " +
+                "Use the user's overall intent across turns, arrangements relayed by other sessions and coordination needs to decide when to close. Follow the user's instructions, including requests to keep a session open or stop it immediately. " +
+                "Check $LIST_SESSIONS for the exact target. Avoid interrupting useful work. If asked to wait for completion, verify the result or final report before calling. Idle alone is insufficient. This tool does not schedule closure. " +
+                "For handoff, transfer the task and context first, then pass the running successor's current id as handoff_to. If the check fails, keep the original open. " +
+                "Close yourself last, after any needed reporting, as your CLI can exit before receiving the result.",
+                readOnly = false, idempotent = false, destructive = true) {
+                add("session_id", JsonObject().apply {
+                    addProperty("type", "string")
+                    addProperty("minLength", 1)
+                    addProperty("description", "Current session_id of the tab to close. Use you.session_id to close yourself.")
+                })
+                add("handoff_to", JsonObject().apply {
+                    addProperty("type", "string")
+                    addProperty("minLength", 1)
+                    addProperty("description", "For handoff only. Require this other session to be running. Does not transfer messages or verify task completion.")
+                })
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
         }
 
         private fun JsonObject.targetProperty() = add("session_id", JsonObject().apply {

@@ -325,12 +325,12 @@ class TerminalHost(
     /**
      * 按 session key 关闭已打开的标签页。
      *
-     * 供删除会话流程调用：先关掉标签页（触发 [closeSession] 完成进程终止与记账清理），
-     * 再由调用方删除文件。
+     * MCP 关闭和已确认的删除流程共用：直接关闭，不弹手动关闭的确认框。
+     * [closeSession] 负责终止进程和清理记账，只有删除流程才另行删除文件。
      *
      * 返回值语义：
      * - `true`：标签页已关闭，或该 key 本就没有打开的标签页
-     * - `false`：标签页仍然存在（用户在 [AgentSessionPreCloseCheck] 的确认框里点了取消）
+     * - `false`：标签页仍然存在
      *
      * 必须在 EDT 调用。
      */

@@ -25,6 +25,7 @@ class SessionLinkToolsTest {
         var pauses = 0
         var enabled = listOf(AgentType.CLAUDE, AgentType.CODEX)
         val opened = mutableListOf<Pair<AgentType, String?>>()
+        val closeRequests = mutableListOf<String>()
         var initialTags = emptyList<String>()
         var openedTitle: String? = null
         val submittedTitles = mutableListOf<String?>()
@@ -41,6 +42,15 @@ class SessionLinkToolsTest {
         fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null) = SessionLinkTools(
             selfTabId = "t-me",
             tabs = { tabs },
+            closeTab = { id, handoffTo ->
+                closeLinkedSession(tabs, "t-me", id, handoffTo) { tabId ->
+                    closeRequests += tabId
+                    val target = tabs.single { it.tabId == tabId }
+                    closedRecord = target.transcript?.let { LinkRecord(target.identity, it) }
+                    tabs = tabs.filterNot { it.tabId == tabId }
+                    true
+                }
+            },
             transcriptOf = { id ->
                 tabs.firstOrNull { it.sessionId == id }?.let { tab -> tab.transcript?.let { LinkRecord(tab.identity, it) } }
                     ?: closedRecord?.takeIf { it.identity.address == id }
@@ -82,6 +92,61 @@ class SessionLinkToolsTest {
             clock = { now },
             pause = { pauses++; onPause(pauses) },
         )
+    }
+
+    @Test
+    fun `按编号关闭工作中的会话只移除指定标签，历史仍可读取`() = runBlocking {
+        val fake = Fake(listOf(me, codex, fresh))
+        val tools = fake.tools()
+        val result = tools.close(codex.address)
+        assertTrue(result.value["closed"].asBoolean)
+        assertEquals(codex.address, result.value["session_id"].asString)
+        assertEquals(listOf(me, fresh), fake.tabs)
+        assertEquals(codex.title, tools.read(codex.address, null).value["title"].asString)
+        assertEquals("not_open", tools.close(codex.address).value["reason"].asString)
+        assertEquals(listOf(codex.tabId), fake.closeRequests)
+    }
+
+    @Test
+    fun `交接给新开的会话后可以关闭自己，接手会话保留`() = runBlocking {
+        val fake = Fake(listOf(me, fresh))
+        fake.openResult = LinkOpen.Opened(fresh.tabId)
+        val tools = fake.tools()
+        val opened = tools.open("codex", "接着核对资料").value
+        assertTrue(opened["running"].asBoolean)
+        assertTrue(opened["task_given"].asBoolean)
+        assertTrue(tools.close(me.address, opened["session_id"].asString).value["closed"].asBoolean)
+        assertEquals(listOf(me.tabId), fake.closeRequests)
+        assertEquals(listOf(fresh), fake.tabs)
+    }
+
+    @Test
+    fun `接手方未打开、启动中或已退出时保留旧会话`() = runBlocking {
+        val fake = Fake(listOf(me, opening, codex.copy(running = false)))
+        val tools = fake.tools()
+        assertEquals("handoff_not_open", tools.close(me.address, "missing").value["reason"].asString)
+        assertEquals("handoff_not_running", tools.close(me.address, opening.address).value["reason"].asString)
+        assertEquals("handoff_not_running", tools.close(me.address, codex.address).value["reason"].asString)
+        assertEquals("same_session", tools.close(me.address, me.address).value["reason"].asString)
+        assertTrue(fake.closeRequests.isEmpty())
+    }
+
+    @Test
+    fun `当前会话只需指定自己的编号即可关闭自己`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        assertTrue(fake.tools().close(me.address).value["closed"].asBoolean)
+        assertEquals(listOf(codex), fake.tabs)
+    }
+
+    @Test
+    fun `过期临时编号和已关闭的调用方不能关闭其他会话，关闭失败如实返回`() {
+        val tabs = listOf(me, codex)
+        assertEquals("not_open", closeLinkedSession(tabs, me.tabId, codex.tabId, null) { error("误关") }.value["reason"].asString)
+        assertEquals("sender_unknown", closeLinkedSession(tabs, "gone", codex.address, null) { error("误关") }.value["reason"].asString)
+        val failed = closeLinkedSession(tabs, me.tabId, codex.address, null) { false }
+        assertTrue(failed.failed)
+        assertFalse(failed.value["closed"].asBoolean)
+        assertEquals("close_failed", failed.value["reason"].asString)
     }
 
     @Test

@@ -58,6 +58,8 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
             override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) = linkTools.send(sessionId, text, change)
             override suspend fun openSession(agent: String, text: String?, change: SessionUpdate) = linkTools.open(agent, text, change)
+            override suspend fun closeSession(sessionId: String, handoffTo: String?) =
+                linkTools.close(sessionId, handoffTo)
 
             // 服务协程里没有模态上下文：裸的 Dispatchers.EDT 只在没有模态窗口时执行，设置页、提交对话框开着时
             // 进度上报、朗读与结对开关都会卡到对话框关闭（超过工具超时还会报错）。下面每一处都带 any()。
