@@ -53,7 +53,6 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 reportedAt = snapshot.reportedAt,
                 transcript = model.sessionOf(file.sessionKey)?.filePath,
                 tags = metadata[file.tagKey],
-                taskTitle = metadata.taskTitle(file.tagKey),
                 createdBy = metadata.createdBy(file.tagKey),
             )
         }

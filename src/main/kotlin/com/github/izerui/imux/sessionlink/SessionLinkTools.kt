@@ -51,8 +51,6 @@ internal data class LinkedTab(
     val reportedAt: Long? = null,
     val transcript: Path? = null,
     val tags: List<String> = emptyList(),
-    /** CLI 的显示标题可能来自上一条传话，只有独立保存的名字能用于署名。 */
-    val taskTitle: String? = null,
     val createdBy: String? = null,
 ) {
     /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
@@ -300,7 +298,7 @@ internal class SessionLinkTools(
     private suspend fun compose(self: LinkedTab, text: String): Pair<String, Path?>? {
         val saved = if (text.length <= INLINE_TEXT_CHARS) null else orNull { saveText(text) } ?: return null
         val body = if (saved == null) text else linkedFileText(text, saved, message)
-        return linkedMessage(self.address, self.agent, self.taskTitle, body, message, self.tags) to saved
+        return linkedMessage(self.address, self.agent, self.title, body, message, self.tags) to saved
     }
 
     /** 读写文件出错只当没读到、没存成；协程取消照常往外抛，不能被当成出错吞掉。 */

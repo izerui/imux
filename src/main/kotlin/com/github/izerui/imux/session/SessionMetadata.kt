@@ -26,7 +26,7 @@ class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.Sta
     data class State(
         @JvmField val tags: Map<String, String> = emptyMap(),
         @JvmField val titles: Map<String, String> = emptyMap(),
-        /** 首次收信前已有的 CLI 标题只供显示，可能是旧消息摘要，不能拿来署名。 */
+        /** 首次收信前的显示标题可能被截断，编辑时仍需向 CLI 取完整原文。 */
         @JvmField val originalTitles: Map<String, String> = emptyMap(),
         @JvmField val creators: Map<String, String> = emptyMap(),
     )
@@ -53,7 +53,7 @@ class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.Sta
 
     fun setTitle(key: String, title: String) = update(key, SessionUpdate(title = title))
 
-    /** 空会话才用正文命名。已有的 CLI 标题只保留作显示，不能把它当作独立任务名发回去。 */
+    /** 空会话才用正文命名。已有会话保留收信前的标题，避免把消息头当成下一轮的会话标题。 */
     internal fun receiveTask(key: String, change: SessionUpdate, previousTitle: String?, firstLine: String): String {
         val existing = title(key)
         val name = change.title ?: existing ?: previousTitle ?: firstLine
