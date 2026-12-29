@@ -45,7 +45,7 @@ class SessionLinkToolsTest {
         val ongoingFlags = mutableListOf<Boolean>()
         fun tools(now: Long = 0, record: MutableMap<String, List<Any>>? = null, selfTabId: String = "t-me") = SessionLinkTools(
             selfTabId = selfTabId,
-            tabs = { tabs },
+            tabs = { tabs.map { it.copy(createdBy = metadata.createdBy(it.address)) } },
             closeTab = { id, handoffTo ->
                 closeLinkedSession(tabs, selfTabId, id, handoffTo) { tabId ->
                     closeRequests += tabId
@@ -77,7 +77,10 @@ class SessionLinkToolsTest {
             },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             openable = { enabled },
-            openTab = { agent, prompt, change ->
+            openTab = { agent, prompt, change, creator ->
+                (openResult as? LinkOpen.Opened)?.let { openedTab ->
+                    tabs.firstOrNull { it.tabId == openedTab.tabId }?.let { metadata.recordCreator(it.address, creator) }
+                }
                 opened += agent to prompt
                 initialTags = change.tags.orEmpty()
                 openedTitle = change.title
@@ -124,11 +127,13 @@ class SessionLinkToolsTest {
         assertEquals(listOf(fresh), fake.tabs)
 
         val successor = fake.tools(selfTabId = fresh.tabId)
+        assertEquals(me.address, successor.list().value.getAsJsonObject("you")["created_by"].asString)
         fake.openNext(codex)
         val next = successor.open("codex", "复核第二批资料").value
         assertEquals(codex.address, next["session_id"].asString)
         assertTrue(next["running"].asBoolean)
         assertTrue(fake.opened.last().second.orEmpty().contains("复核第二批资料"))
+        assertEquals(fresh.address, successor.list().value.getAsJsonArray("sessions").single().asJsonObject["created_by"].asString)
     }
 
     @Test
@@ -313,9 +318,11 @@ class SessionLinkToolsTest {
         val result = Fake(listOf(me, codex)).tools(now = 5 * 60_000).list(SessionQuery(includeFiles = true))
         assertFalse(result.failed)
         assertEquals("s-me", result.value.getAsJsonObject("you")["session_id"].asString)
+        assertTrue(result.value.getAsJsonObject("you")["created_by"].isJsonNull)
         val sessions = result.value.getAsJsonArray("sessions").map { it.asJsonObject }
         assertEquals(listOf("s-codex"), sessions.map { it["session_id"].asString })
         val other = sessions.single()
+        assertTrue(other["created_by"].isJsonNull)
         assertEquals("codex", other["agent"].asString)
         assertEquals("working", other["state"].asString)
         assertEquals("改 Login.kt", other.getAsJsonObject("progress")["message"].asString)
@@ -537,6 +544,8 @@ class SessionLinkToolsTest {
             val result = fake.tools().open("codex", text)
             assertEquals(listOf(AgentType.CODEX to null), fake.opened.toList())
             assertFalse(result.value["task_given"].asBoolean)
+            val child = fake.tools(selfTabId = opening.tabId)
+            assertEquals(me.address, child.list().value.getAsJsonObject("you")["created_by"].asString)
         }
     }
 

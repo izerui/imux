@@ -53,10 +53,12 @@ internal data class LinkedTab(
     val tags: List<String> = emptyList(),
     /** CLI 的显示标题可能来自上一条传话，只有独立保存的名字能用于署名。 */
     val taskTitle: String? = null,
+    val createdBy: String? = null,
 ) {
     /** 给模型用来指这个会话的编号：有会话编号用会话编号，还没有就用标签编号（标签开着期间不变）。 */
     val address: String get() = sessionId ?: tabId
     val identity get() = LinkIdentity(address, agent, title, tags)
+    fun listIdentity() = identity.json().apply { addProperty("created_by", createdBy) }
     val state: LinkState get() = when {
         starting -> LinkState.STARTING
         !running -> LinkState.EXITED
@@ -141,7 +143,7 @@ internal class SessionLinkTools(
     /** 能开哪几家：设置里启用、当前平台能用的。 */
     private val openable: () -> List<AgentType>,
     /** 开一个新标签并切过去，第二个参数是随启动带上的第一句话（没有为 null）。 */
-    private val openTab: suspend (AgentType, String?, SessionUpdate) -> LinkOpen,
+    private val openTab: suspend (AgentType, String?, SessionUpdate, String) -> LinkOpen,
     private val closeTab: suspend (String, String?) -> McpToolResult,
     private val edit: suspend (String, SessionUpdate) -> LinkIdentity?,
     private val message: (String, List<Any>) -> String,
@@ -164,7 +166,7 @@ internal class SessionLinkTools(
             if (tab.tabId == selfTabId || !tab.tags.containsAll(query.tags)) continue
             if (query.agent != null && query.agent != tab.agent.cli) continue
             if (query.state != null && query.state != tab.state) continue
-            sessions.add(tab.identity.json().apply {
+            sessions.add(tab.listIdentity().apply {
                 addProperty("state", tab.state.name.lowercase())
                 tab.progress?.let { text ->
                     add("progress", JsonObject().apply {
@@ -182,7 +184,7 @@ internal class SessionLinkTools(
             })
         }
         return McpToolResult(JsonObject().apply {
-            add("you", self?.identity?.json() ?: JsonObject())
+            add("you", self?.listIdentity() ?: JsonObject())
             add("sessions", sessions)
         })
     }
@@ -262,7 +264,7 @@ internal class SessionLinkTools(
         val task = text?.takeIf { it.isNotBlank() }
         val (full, saved) = if (task == null) null to null else compose(self, task) ?: return failure("file_write_failed")
         val initial = if (task == null) change else change.copy(title = Assignment(change, task).initial)
-        val tabId = when (val opened = openTab(agent, full, initial)) {
+        val tabId = when (val opened = openTab(agent, full, initial, self.address)) {
             is LinkOpen.Opened -> opened.tabId
             LinkOpen.Busy -> return failure("ide_busy")
             LinkOpen.Failed -> return failure("open_failed")

@@ -28,10 +28,24 @@ class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.Sta
         @JvmField val titles: Map<String, String> = emptyMap(),
         /** 首次收信前已有的 CLI 标题只供显示，可能是旧消息摘要，不能拿来署名。 */
         @JvmField val originalTitles: Map<String, String> = emptyMap(),
+        @JvmField val creators: Map<String, String> = emptyMap(),
     )
 
     // 编辑器可能在后台线程读取标签页标题，写入仍集中在 EDT。
     private val pending = java.util.concurrent.ConcurrentHashMap<String, SessionUpdate>()
+    private val pendingCreators = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun createdBy(key: String): String? = pendingCreators[key] ?: state.creators[key]
+
+    /** 仅在新建时记录。创建者和新会话可能以任意顺序取得正式编号。 */
+    internal fun recordCreator(key: String, creator: String) {
+        if (key == creator || createdBy(key) != null) return
+        if (key.startsWith("pending-") || creator.startsWith("imux-")) {
+            pendingCreators[key] = creator
+        } else {
+            updateState { it.copy(creators = it.creators + (key to creator)) }
+        }
+    }
 
     fun taskTitle(key: String): String? = pending[key]?.title ?: state.titles[key]
 
@@ -79,19 +93,34 @@ class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.Sta
 
     fun delete(key: String) {
         closed(key)
-        updateState { it.copy(tags = it.tags - key, titles = it.titles - key, originalTitles = it.originalTitles - key) }
+        pendingCreators.remove(key)
+        updateState {
+            it.copy(tags = it.tags - key, titles = it.titles - key, originalTitles = it.originalTitles - key,
+                creators = it.creators - key)
+        }
     }
 
     operator fun get(key: String): List<String> =
         pending[key]?.tags ?: state.tags[key]?.split(',')?.take(MAX_SESSION_TAGS).orEmpty()
 
-    fun bind(from: String, to: String) {
+    fun bind(from: String, to: String, tabId: String? = null) {
         // /clear 切到另一段正式会话时，旧记录保留自己的标签。
+        if (!from.startsWith("pending-")) return
         pending.remove(from)?.let { update(to, it) }
+        pendingCreators.remove(from)?.let { recordCreator(to, it) }
+        if (tabId != null) {
+            for ((child, creator) in pendingCreators) {
+                if (creator == tabId) {
+                    pendingCreators.remove(child)
+                    recordCreator(child, to)
+                }
+            }
+        }
     }
 
     fun closed(key: String) {
         pending.remove(key)
+        if (key.startsWith("pending-")) pendingCreators.remove(key)
     }
 
     companion object {

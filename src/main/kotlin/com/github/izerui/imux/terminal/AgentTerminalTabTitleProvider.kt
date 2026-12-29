@@ -1,5 +1,7 @@
 package com.github.izerui.imux.terminal
 
+import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.session.SessionMetadata
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.Project
@@ -19,11 +21,25 @@ class AgentTerminalTabTitleProvider : EditorTabTitleProvider {
         virtualFile: VirtualFile,
     ): HtmlChunk? =
         (virtualFile as? AgentTerminalVirtualFile)?.let {
-            val tags = SessionMetadata.getInstance(project)[it.tagKey]
-            if (tags.isEmpty()) HtmlChunk.text(it.tabTitle)
+            val metadata = SessionMetadata.getInstance(project)
+            val tags = metadata[it.tagKey]
+            val title = if (tags.isEmpty()) HtmlChunk.text(it.tabTitle)
             else HtmlChunk.text("[${tags.joinToString(",")}] ${it.tabTitle}")
+            val creator = metadata.createdBy(it.tagKey) ?: return@let title
+            val label = creatorLabel(project, creator) ?: metadata.title(creator) ?: creator
+            withCreator(title, ImuxBundle.message("session.created.by", label))
         }
+
+    private fun creatorLabel(project: Project, id: String): String? {
+        val open = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tagKey == id || it.tabId == id }
+        if (open != null) return "${open.tabTitle} (${open.agentType.displayName})"
+        val saved = SessionMonitor.getInstance(project).model.sessionOf(id) ?: return null
+        return "${saved.title} (${saved.agentType.displayName})"
+    }
 }
+
+internal fun withCreator(title: HtmlChunk, creatorLine: String): HtmlChunk =
+    HtmlChunk.fragment(title, HtmlChunk.br(), HtmlChunk.text(creatorLine))
 
 /** 标签页上最多显示多少个字符，超出的截掉。 */
 internal const val MAX_TAB_TITLE_LENGTH = 20

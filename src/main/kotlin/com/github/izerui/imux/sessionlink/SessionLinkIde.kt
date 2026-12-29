@@ -54,6 +54,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 transcript = model.sessionOf(file.sessionKey)?.filePath,
                 tags = metadata[file.tagKey],
                 taskTitle = metadata.taskTitle(file.tagKey),
+                createdBy = metadata.createdBy(file.tagKey),
             )
         }
     }
@@ -100,7 +101,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
         openable = { ImuxSettings.getInstance().enabledAgentTypes },
-        openTab = { agent, prompt, change -> openLinkedTab(project, agent, prompt, change) },
+        openTab = { agent, prompt, change, creator -> openLinkedTab(project, agent, prompt, change, creator) },
         edit = { id, change ->
             withContext(edt) {
                 if (project.isDisposed) return@withContext null
@@ -143,6 +144,7 @@ private fun updateSession(
  */
 private suspend fun openLinkedTab(
     project: Project, agent: com.github.izerui.imux.model.AgentType, prompt: String?, change: SessionUpdate,
+    creator: String,
 ): LinkOpen {
     val settled = CompletableDeferred<String?>()
     // 在 EDT 上置位：超时取消与刚好轮到它执行撞在一起时，以有没有真的去开为准。
@@ -154,7 +156,12 @@ private suspend fun openLinkedTab(
             } else {
                 started.set(true)
                 startNewSession(project, agent, prompt, change.title ?: ImuxBundle.message("action.new.session.text")) { file ->
-                    if (file != null) updateSession(project, file.tagKey, file, change)
+                    if (file != null) {
+                        val creatorId = TerminalHost.getInstance(project).openTerminalFiles()
+                            .firstOrNull { it.tabId == creator }?.sessionId ?: creator
+                        SessionMetadata.getInstance(project).recordCreator(file.tagKey, creatorId)
+                        updateSession(project, file.tagKey, file, change)
+                    }
                     settled.complete(file?.tabId)
                 }
             }

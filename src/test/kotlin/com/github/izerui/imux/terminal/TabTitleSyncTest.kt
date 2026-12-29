@@ -4,6 +4,7 @@ import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.SessionUpdate
 import com.github.izerui.imux.launch.preassignedSessionId
+import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.util.xmlb.XmlSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,6 +18,12 @@ import java.lang.reflect.Proxy
  */
 class TabTitleSyncTest {
     private val tags = SessionMetadata()
+
+    @Test fun `悬停时创建者另起一行并按纯文本展示`() {
+        val tooltip = withCreator(HtmlChunk.text("[测试] 登录"), "创建者：<调度> (Codex)").toString()
+        assertTrue(tooltip.startsWith("[测试] 登录<br"))
+        assertTrue(tooltip.endsWith("创建者：&lt;调度&gt; (Codex)"))
+    }
 
     @Test fun `Claude 和 Pi 预分配编号后在首次扫描前关闭，恢复时标签仍在`() {
         val provider = AgentTerminalTabTitleProvider()

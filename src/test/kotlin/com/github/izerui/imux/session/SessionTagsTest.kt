@@ -7,6 +7,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionTagsTest {
+    @Test fun `创建者比新会话晚取得正式编号，重开后仍可追溯`() {
+        val store = SessionMetadata()
+        store.recordCreator("pending-2", "imux-a")
+        store.bind("pending-2", "b", "imux-b")
+        assertEquals("imux-a", store.createdBy("b"))
+        assertTrue(store.state.creators.isEmpty())
+        store.bind("pending-1", "a", "imux-a")
+        store.closed("a")
+        store.closed("b")
+        val xml = XmlSerializer.serialize(store.state)
+        val restored = SessionMetadata().apply { loadState(XmlSerializer.deserialize(xml, SessionMetadata.State::class.java)) }
+        restored.update("b", SessionUpdate("新任务", listOf("负责人")))
+        restored.recordCreator("b", "c")
+        assertEquals("a", restored.createdBy("b"))
+        restored.bind("b", "new", "imux-b")
+        assertNull(restored.createdBy("new"))
+        restored.delete("b")
+        assertNull(restored.createdBy("b"))
+    }
+
+    @Test fun `创建者先取得编号，空会话转正后保存，未转正关闭则清理`() {
+        val store = SessionMetadata()
+        store.recordCreator("pending-2", "imux-a")
+        store.recordCreator("pending-3", "imux-a")
+        store.bind("pending-1", "a", "imux-a")
+        assertEquals("a", store.createdBy("pending-2"))
+        store.closed("pending-3")
+        assertNull(store.createdBy("pending-3"))
+        store.bind("pending-2", "b", "imux-b")
+        assertEquals(mapOf("b" to "a"), store.state.creators)
+    }
+
     @Test fun `临时标签只在拿到会话编号后保存，重开仍可编辑和清空`() {
         val store = SessionMetadata()
         store.update("pending-1", SessionUpdate("支付接口", listOf("员工", "后端")))

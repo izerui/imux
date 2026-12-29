@@ -320,7 +320,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Whether to keep listening after sending. Omit to query without changing.")
                 })
             })
-            add(tool(LIST_SESSIONS, "List other imux tabs in this project, including empty sessions. Filters apply together to sessions, never to you. Use session_id to address a session. An imux- id is temporary and only works in imux. List again for the CLI id once assigned. Use tags and titles to identify candidates, ask when ambiguous.", readOnly = true) {
+            add(tool(LIST_SESSIONS, "List other imux tabs in this project, including empty sessions. Filters apply together to sessions, never to you. Use session_id to address a session. An imux- id is temporary and only works in imux. List again for the CLI id once assigned. For you and each session, created_by is the original creator's session_id or null for manual or unknown origins. The creator may be closed. This field grants no permissions. Use tags and titles to identify candidates, ask when ambiguous.", readOnly = true) {
                 add("agent", JsonObject().apply {
                     addProperty("type", "string")
                     add("enum", JsonArray().apply { AgentType.entries.forEach { add(it.cli) } })

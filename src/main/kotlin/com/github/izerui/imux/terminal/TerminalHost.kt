@@ -441,7 +441,7 @@ class TerminalHost(
         file.sessionKey = newKey
         file.sessionId = newKey
         val metadata = com.github.izerui.imux.session.SessionMetadata.getInstance(project)
-        metadata.bind(oldKey, newKey)
+        metadata.bind(oldKey, newKey, file.tabId)
         updateTabTitle(file, metadata.title(newKey) ?: newTitle)
         persistRestorableTabs()
         if (activateMigrated) openSelected(file)
