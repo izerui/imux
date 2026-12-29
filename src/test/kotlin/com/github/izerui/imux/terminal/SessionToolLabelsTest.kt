@@ -43,8 +43,9 @@ class SessionToolLabelsTest {
     @Test
     fun `逐语言核对独立资源与查询结果避免缺失时回退英文`() {
         val keys = resources(PluginLanguage.ENGLISH).keySet()
-        assertEquals(80, keys.count { it.startsWith("mcp__") })
-        assertEquals(94, keys.size)
+        assertEquals(81, keys.count { it.startsWith("mcp__") })
+        assertEquals(95, keys.size)
+        assertTrue("mcp__imux_session__set_session_title" in keys)
         assertTrue("mcp__imux_session__set_session_tags" in keys)
         for (language in PluginLanguage.entries) {
             val bundle = resources(language)

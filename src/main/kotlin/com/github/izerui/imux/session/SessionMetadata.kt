@@ -25,22 +25,41 @@ class SessionMetadata : SerializablePersistentStateComponent<SessionMetadata.Sta
     data class State(
         @JvmField val tags: Map<String, String> = emptyMap(),
         @JvmField val titles: Map<String, String> = emptyMap(),
+        /** 首次收信前已有的 CLI 标题只供显示，可能是旧消息摘要，不能拿来署名。 */
+        @JvmField val originalTitles: Map<String, String> = emptyMap(),
     )
 
     // 编辑器可能在后台线程读取标签页标题，写入仍集中在 EDT。
     private val pending = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
     private val pendingTitles = mutableMapOf<String, String>()
 
-    fun title(key: String): String? = pendingTitles[key] ?: state.titles[key]
+    fun taskTitle(key: String): String? = pendingTitles[key] ?: state.titles[key]
+
+    fun title(key: String): String? = taskTitle(key) ?: state.originalTitles[key]
 
     fun setTitle(key: String, title: String) {
         if (key.startsWith("pending-")) pendingTitles[key] = title
-        else updateState { it.copy(titles = it.titles + (key to title)) }
+        else updateState { it.copy(titles = it.titles + (key to title), originalTitles = it.originalTitles - key) }
+    }
+
+    /** 只在交付成功后调用。换任务用新名称，普通传话保留原名，空会话才用首条任务命名。 */
+    internal fun receiveTask(key: String, assigned: String?, previousTitle: String?, firstLine: String): String {
+        if (assigned != null) {
+            setTitle(key, assigned)
+            return assigned
+        }
+        title(key)?.let { return it }
+        if (previousTitle != null) {
+            updateState { it.copy(originalTitles = it.originalTitles + (key to previousTitle)) }
+            return previousTitle
+        }
+        setTitle(key, firstLine)
+        return firstLine
     }
 
     fun delete(key: String) {
         closed(key)
-        updateState { it.copy(tags = it.tags - key, titles = it.titles - key) }
+        updateState { it.copy(tags = it.tags - key, titles = it.titles - key, originalTitles = it.originalTitles - key) }
     }
 
     operator fun get(key: String): List<String> =

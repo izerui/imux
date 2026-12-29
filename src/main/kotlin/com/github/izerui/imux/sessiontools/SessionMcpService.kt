@@ -52,6 +52,7 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
         val linkTools = com.github.izerui.imux.sessionlink.ideSessionLinkTools(project, tabId)
         return protocols.register(SessionMcpProtocol(object : SessionToolsBackend {
             override suspend fun listSessions(tags: List<String>) = linkTools.list(tags)
+            override suspend fun setTitle(title: String) = linkTools.setTitle(title)
             override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
                 linkTools.setTags(id, operation, tags)
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)

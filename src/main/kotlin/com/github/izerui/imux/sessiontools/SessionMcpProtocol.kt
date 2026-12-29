@@ -35,6 +35,7 @@ interface SessionToolsBackend {
     suspend fun continuousDictation(enabled: Boolean?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：列出本工程其他会话（见 [com.github.izerui.imux.sessionlink.SessionLinkTools]）。 */
     suspend fun listSessions(tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun setTitle(title: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun setTags(id: String?, operation: TagOperation, tags: List<String>): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：读某个会话最近 [limit] 轮的用户输入与最终回复；null 为默认条数。 */
     suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
@@ -178,13 +179,21 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             SEND_TO_SESSION -> setOf("session_id", "text", "title")
             OPEN_SESSION -> setOf("agent", "text", "tags", "title")
             LIST_SESSIONS -> setOf("tags")
+            SET_TITLE -> setOf("title")
             SET_TAGS -> setOf("session_id", "operation", "tags")
             else -> emptySet()
         }
         if (args.keySet().any { it !in allowed }) return error("Unsupported argument")
         val title = args.text("title")?.trim()
-        if (args.has("title") && (title.isNullOrEmpty() || title.length > 60 || title.any(Char::isISOControl))) {
+        if (args.has("title") && (title.isNullOrEmpty() || title.length > 60 || title.any { it.isISOControl() || it in "\u2028\u2029" })) {
             return error("title must be a single line of 1 to 60 characters")
+        }
+        if (name == SET_TITLE) {
+            if (title == null) return error("title is required")
+            return McpRpcReply(200, scope.async {
+                val result = backend.setTitle(title)
+                rpcResult(id, toolResult(result.value, result.failed))
+            })
         }
         val tags = if (!args.has("tags")) emptyList() else {
             val items = args["tags"]
@@ -237,13 +246,17 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private const val SEND_TO_SESSION = "send_to_session"
         private const val OPEN_SESSION = "open_session"
         private const val SET_TAGS = "set_session_tags"
+        private const val SET_TITLE = "set_session_title"
+        private const val TITLE_GUIDANCE =
+            "Keep the current title by default. Rename only at the user's request or when the work switches to a different kind of task or an unrelated topic and the current title no longer fits. " +
+            "Keep it for new batches, related assignments, next steps, progress, replies and clarifications. If unsure, keep it."
         private const val ROLE_GUIDANCE =
             "When the user assigns work across sessions, proactively tag yourself and each participant by clear role, even without a tagging request. " +
             "Prefer one concise tag per session, at most $MAX_SESSION_TAGS. Check $LIST_SESSIONS before dispatch. Update yourself first, then existing participants. " +
             "Use $SET_TAGS with operation replace to overwrite outdated tags, including manual ones, without asking. " +
             "Pass tags in $OPEN_SESSION for new participants. Skip unclear roles."
         private const val TAG_RULES = "Up to $MAX_SESSION_TAGS nonblank tags of at most 64 characters each, without commas or control characters."
-        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS)
+        private val LINK_TOOLS = setOf(LIST_SESSIONS, READ_SESSION, SEND_TO_SESSION, OPEN_SESSION, SET_TAGS, SET_TITLE)
         private const val REPORT_PROGRESS = "report_progress"
         private const val KEEPALIVE_KEY = "imux_keepalive"
         private const val INBOX_KEY = "imux_inbox"
@@ -297,7 +310,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Number of most recent turns to read; default ${com.github.izerui.imux.sessionlink.SessionLinkTools.DEFAULT_TURNS}.")
                 })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
-            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user; whether it waits or interrupts is up to that CLI. It does not wait for an answer: if the other session replies, the reply arrives here as a new message the same way. A session that has had no conversation yet can be given its first task this way, so the user can open sessions and have you hand out the work; say in text what to report back and when, or it may finish without telling you. Send long text whole, without shortening or splitting it: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). Fails when that session is not running, is waiting for its user to confirm or answer something, or has a menu open (reason says which). not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false) {
+            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user; whether it waits or interrupts is up to that CLI. It does not wait for an answer: if the other session replies, the reply arrives here as a new message the same way. A session that has had no conversation yet can be given its first task this way, so the user can open sessions and have you hand out the work; say in text what to report back and when, or it may finish without telling you. Send long text whole, without shortening or splitting it: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). Fails when that session is not running, is waiting for its user to confirm or answer something, or has a menu open (reason says which). not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false, destructive = true) {
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
                 taskTitleProperty()
@@ -320,12 +333,15 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 })
                 tagsProperty("Required except for clear. Use clear to remove all tags.")
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("operation") }) })
+            add(tool(SET_TITLE, "Update your own imux task title. $TITLE_GUIDANCE When assigning work to another session, use the optional title in $SEND_TO_SESSION.", readOnly = false, destructive = true) {
+                taskTitleProperty()
+            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("title") }) })
         }
 
         private fun JsonObject.taskTitleProperty() = add("title", JsonObject().apply {
             addProperty("type", "string")
             addProperty("maxLength", 60)
-            addProperty("description", "Give a new or empty session a concise task title in the user's language, without tags, sender or instructions. Omit for follow-ups. Does not rename existing conversations.")
+            addProperty("description", "Concise title for the overall work in the user's language. Leave out batch numbers, tags, sender and instructions.")
         })
 
         private fun JsonObject.tagsProperty(description: String) = add("tags", JsonObject().apply {
@@ -343,7 +359,9 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, destructive: Boolean = false, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
             addProperty("name", name)
             val guidance = when (name) {
-                LIST_SESSIONS, OPEN_SESSION, SEND_TO_SESSION, SET_TAGS -> " $ROLE_GUIDANCE"
+                SEND_TO_SESSION -> " $ROLE_GUIDANCE Supply title for the first task in an empty session. For existing sessions, omit title unless renaming. $TITLE_GUIDANCE"
+                OPEN_SESSION -> " $ROLE_GUIDANCE When giving a first task, supply a title covering the overall work."
+                LIST_SESSIONS, SET_TAGS -> " $ROLE_GUIDANCE"
                 else -> ""
             }
             addProperty("description", "$description$guidance The calling session is determined by the plugin, not arguments.")

@@ -1,6 +1,7 @@
 package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.SessionMetadata
 import com.github.izerui.imux.session.TagOperation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -27,6 +28,7 @@ class SessionLinkToolsTest {
         var initialTags = emptyList<String>()
         var openedTitle: String? = null
         val submittedTitles = mutableListOf<String?>()
+        val metadata = SessionMetadata()
         var openResult: LinkOpen = LinkOpen.Opened("t-new")
         /** 等待期间发生的事（CLI 起来、退出）。 */
         var onPause: (Int) -> Unit = {}
@@ -42,8 +44,25 @@ class SessionLinkToolsTest {
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
             submit = { tab, text, title ->
                 submitted += tab to text
-                submittedTitles += title
-                outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED
+                submittedTitles += title.assigned
+                val outcome = outcomes.removeFirstOrNull() ?: LinkSubmit.SUBMITTED
+                if (outcome == LinkSubmit.SUBMITTED) {
+                    tabs = tabs.map { target ->
+                        if (target.tabId != tab) target else {
+                            val previous = target.title.takeIf { target.transcript != null }
+                            val name = metadata.receiveTask(target.address, title.assigned, previous, title.initial)
+                            target.copy(title = name, taskTitle = metadata.taskTitle(target.address))
+                        }
+                    }
+                }
+                outcome
+            },
+            nameSelf = { title ->
+                tabs.firstOrNull { it.tabId == "t-me" }?.let { self ->
+                    metadata.setTitle(self.address, title)
+                    tabs = tabs.map { if (it == self) it.copy(title = title, taskTitle = title) else it }
+                    self.address
+                }
             },
             saveText = { text -> saved += text; saveError?.let { throw it }; LONG_FILE },
             openable = { enabled },
@@ -82,14 +101,43 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `只给空会话派第一件事时传递标题，后续回信不改名`() = runBlocking {
+    fun `派新任务可以更换已有标题，进度和追加说明不主动改名`() = runBlocking {
         val fake = Fake(listOf(me, fresh, codex))
         val tools = fake.tools()
         tools.send(fresh.address, "开始吧", "资料校对")
-        fake.tabs = listOf(me, fresh.copy(taskTitle = "资料校对"), codex)
-        tools.send(fresh.address, "请继续", "另一个标题")
-        tools.send(codex.address, "原有对话", "另一个标题")
-        assertEquals(listOf("资料校对", null, null), fake.submittedTitles)
+        tools.send(fresh.address, "继续核对第四批资料")
+        assertEquals("资料校对", fake.tabs[1].title)
+        tools.send(fresh.address, "转去开发登录功能", "登录开发")
+        tools.send(codex.address, "改做支付", "支付接口")
+        tools.send(codex.address, "进度 50%")
+        assertEquals(listOf("资料校对", null, "登录开发", "支付接口", null), fake.submittedTitles)
+        assertEquals(listOf("登录开发", "支付接口"), tools.list().value.getAsJsonArray("sessions").map { it.asJsonObject["title"].asString })
+    }
+
+    @Test
+    fun `当前会话自己换任务后列表和发信署名使用新名字，关闭后无法改名`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        val headers = mutableMapOf<String, List<Any>>()
+        val tools = fake.tools(record = headers)
+        assertEquals("s-me", tools.setTitle("接口验收").value["session_id"].asString)
+        assertEquals("接口验收", tools.list().value.getAsJsonObject("you")["title"].asString)
+        tools.send(codex.address, "进度如何")
+        assertEquals("接口验收", headers.getValue("sessionlink.message.header")[1])
+        fake.tabs = listOf(codex)
+        assertEquals("session_closed", tools.setTitle("已结束").value["reason"].asString)
+    }
+
+    @Test
+    fun `任务未送出时不改名，重试成功后才应用新任务名`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        val tools = fake.tools()
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.MENU_OPEN))
+        assertTrue(tools.send(codex.address, "换任务", "支付接口").failed)
+        assertEquals("改登录页", fake.tabs.last().title)
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.SUBMITTED))
+        fake.onPause = { assertEquals("改登录页", fake.tabs.last().title) }
+        assertFalse(tools.send(codex.address, "换任务", "支付接口").failed)
+        assertEquals("支付接口", fake.tabs.last().title)
     }
 
     @Test

@@ -51,10 +51,11 @@ internal data class LinkedTab(
  */
 internal enum class LinkSubmit { SUBMITTED, NOT_READY, OFFLINE, MENU_OPEN, WAITING }
 
-/** 在拼接署名和长消息转文件前取名，后续消息不再改名。 */
-internal fun initialTaskTitle(title: String?, text: String?): String? =
-    (title ?: text)?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty)
-        ?.take(60)?.dropLastWhile(Char::isHighSurrogate)?.trimEnd()?.ifEmpty { null }
+/** 显式任务名与空会话的候选名分开传递，候选名只从加署名、转文件前的正文取。 */
+internal class TaskName(val assigned: String?, text: String) {
+    val initial = assigned ?: text.trimStart().lineSequence().first()
+        .take(60).dropLastWhile(Char::isHighSurrogate).trimEnd()
+}
 
 /**
  * 开新标签的结果。[Failed] 是没开成；[Busy] 是 IDE 正开着对话框、没去开；[Preparing] 是已经在开、等了一阵还没开出来
@@ -80,7 +81,8 @@ internal class SessionLinkTools(
     /** 读最近几轮；最后一个参数为最后一轮还在进行（对方此刻正在干活）。 */
     private val history: suspend (AgentType, Path, Int, Boolean) -> LinkedHistory,
     /** 写入对方终端；写之前当场核对对方没在等确认、没开菜单（见 [LinkSubmit]）。 */
-    private val submit: suspend (tabId: String, text: String, title: String?) -> LinkSubmit,
+    private val submit: suspend (tabId: String, text: String, title: TaskName) -> LinkSubmit,
+    private val nameSelf: suspend (String) -> String?,
     /** 把一段长内容存成对方读得到的文件，返回完整路径；存不了就抛出。 */
     private val saveText: suspend (String) -> Path,
     /** 能开哪几家：设置里启用、当前平台能用的。 */
@@ -93,6 +95,14 @@ internal class SessionLinkTools(
     private val clock: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
+    suspend fun setTitle(title: String): McpToolResult {
+        val address = nameSelf(title) ?: return failure("session_closed")
+        return McpToolResult(JsonObject().apply {
+            addProperty("session_id", address)
+            addProperty("title", title)
+        })
+    }
+
     suspend fun setTags(id: String?, operation: TagOperation, tags: List<String>): McpToolResult {
         val (address, updated) = editTags(id ?: selfTabId, operation, tags) ?: return failure("unknown_session")
         if (updated == null) return failure("too_many_tags")
@@ -129,7 +139,10 @@ internal class SessionLinkTools(
         }
         return McpToolResult(JsonObject().apply {
             add("you", JsonObject().apply {
-                self?.let { addProperty("session_id", it.address) }
+                self?.let {
+                    addProperty("session_id", it.address)
+                    addProperty("title", it.title)
+                }
                 add("tags", strings(self?.tags.orEmpty()))
             })
             add("sessions", sessions)
@@ -184,10 +197,10 @@ internal class SessionLinkTools(
         if (target.waiting) return failure("target_waiting_for_user")
         // 对方要能回话，必须知道这边是哪个会话；自己的标签已经关了就不发。
         if (self == null) return failure("sender_unknown")
-        val initialTitle = if (target.transcript == null && target.taskTitle == null) initialTaskTitle(title, text) else null
+        val taskName = TaskName(title, text)
         val (full, saved) = compose(self, text) ?: return failure("file_write_failed")
         repeat(SUBMIT_ATTEMPTS) { attempt ->
-            when (submit(target.tabId, full, initialTitle)) {
+            when (submit(target.tabId, full, taskName)) {
                 LinkSubmit.SUBMITTED -> return McpToolResult(JsonObject().apply {
                     addProperty("delivered", true)
                     addProperty("session_id", target.address)
@@ -225,7 +238,8 @@ internal class SessionLinkTools(
             ?: return failure("agent_not_enabled") { add("available", strings(openable().map { it.cli })) }
         val task = text?.takeIf { it.isNotBlank() }
         val (full, saved) = if (task == null) null to null else compose(self, task) ?: return failure("file_write_failed")
-        val tabId = when (val opened = openTab(agent, full, tags, initialTaskTitle(title, task))) {
+        val initialTitle = task?.let { TaskName(title, it).initial } ?: title
+        val tabId = when (val opened = openTab(agent, full, tags, initialTitle)) {
             is LinkOpen.Opened -> opened.tabId
             LinkOpen.Busy -> return failure("ide_busy")
             LinkOpen.Failed -> return failure("open_failed")

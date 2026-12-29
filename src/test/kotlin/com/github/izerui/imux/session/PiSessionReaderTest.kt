@@ -48,11 +48,35 @@ class PiSessionReaderTest {
         """{"type":"message","id":"u1","parentId":null,"timestamp":"$at","message":{"role":"user","content":"$text"}}"""
 
     @Test
-    fun `Pi 用末条传话作标题时列表仍使用任务名`() {
-        writeSession("pi-msg", "/Users/demo/proj", userMessage("""[指挥官]\nCodex 会话「清洗」发来：\n\n核对第三批"""))
-        val model = SessionListModel({ reader().read("/Users/demo/proj") }, Instant::now) { "资料复核" }
+    fun `已有对话的 Pi 首次收到普通传话后保留原名，重开后可换任务`() {
+        val file = writeSession("pi-msg", "/Users/demo/proj", userMessage("整理资料"))
+        val metadata = SessionMetadata()
+        fun sessionList(store: SessionMetadata) = SessionListModel({ reader().read("/Users/demo/proj") }, Instant::now, store::title)
+        val model = sessionList(metadata)
         model.refresh()
-        assertEquals("资料复核", model.sessionOf("pi-msg")?.title)
+        val previous = model.sessionOf("pi-msg")!!.title
+        assertEquals("整理资料", previous)
+        file.appendText("\n" + userMessage("""[指挥官]\nCodex 会话「清洗」发来：\n\n进度如何"""))
+        metadata.receiveTask("pi-msg", null, previous, "进度如何")
+        model.refresh()
+        assertTrue(reader().read("/Users/demo/proj").single().title.startsWith("[指挥官]"))
+        assertEquals("整理资料", model.sessionOf("pi-msg")?.title)
+        assertEquals(null, metadata.taskTitle("pi-msg"))
+        val xml = com.intellij.util.xmlb.XmlSerializer.serialize(metadata.state)
+        val restored = SessionMetadata().apply {
+            loadState(com.intellij.util.xmlb.XmlSerializer.deserialize(xml, SessionMetadata.State::class.java))
+        }
+        val reopened = sessionList(restored)
+        reopened.refresh()
+        assertEquals("整理资料", reopened.sessionsById().getValue("pi-msg").title)
+        restored.receiveTask("pi-msg", "资料复核", previous, "核对第三批")
+        file.appendText("\n" + userMessage("收到，请继续"))
+        restored.receiveTask("pi-msg", null, "资料复核", "收到，请继续")
+        reopened.refresh()
+        assertEquals("资料复核", (reopened.entries(AgentType.PI).single() as ListEntry.Existing).session.title)
+        assertEquals("资料复核", restored.taskTitle("pi-msg"))
+        restored.delete("pi-msg")
+        assertEquals(null, restored.title("pi-msg"))
     }
 
     @Test

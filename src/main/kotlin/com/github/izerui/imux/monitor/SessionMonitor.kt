@@ -469,7 +469,8 @@ class SessionMonitor(
         session: AgentSession,
         onReady: (String) -> Unit,
     ) {
-        metadata.title(session.id)?.let {
+        // 收信前保留的列表摘要可能已截断。只有独立任务名可直接拿来编辑。
+        metadata.taskTitle(session.id)?.let {
             onReady(it)
             return
         }

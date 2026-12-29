@@ -55,7 +55,7 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                         transcript = model.sessionOf(file.sessionKey)?.filePath,
                         openedByAgent = file.openedByAgent,
                         tags = metadata[file.tagKey],
-                        taskTitle = metadata.title(file.tagKey),
+                        taskTitle = metadata.taskTitle(file.tagKey),
                     )
                 }
             }
@@ -83,17 +83,22 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
                 // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
                 if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
                 if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
+                val key = file.tagKey
+                val previous = SessionMonitor.getInstance(project).model.sessionOf(key)?.title
                 if (!deliverMessage(project, view, text)) return@withContext LinkSubmit.NOT_READY
-                if (title != null) {
-                    val metadata = SessionMetadata.getInstance(project)
-                    val key = file.tagKey
-                    if (metadata.title(key) == null && SessionMonitor.getInstance(project).model.sessionOf(key) == null) {
-                        metadata.setTitle(key, title)
-                        TerminalHost.getInstance(project).updateTabTitle(file, title)
-                        SessionDecorations.changed()
-                    }
-                }
+                val name = SessionMetadata.getInstance(project).receiveTask(key, title.assigned, previous, title.initial)
+                showTitle(project, file, name)
                 LinkSubmit.SUBMITTED
+            }
+        },
+        nameSelf = { title ->
+            withContext(edt) {
+                if (project.isDisposed) return@withContext null
+                val file = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tabId == tabId }
+                    ?: return@withContext null
+                SessionMetadata.getInstance(project).setTitle(file.tagKey, title)
+                showTitle(project, file, title)
+                file.sessionId ?: file.tabId
             }
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
@@ -116,6 +121,12 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         },
         message = { key, args -> ImuxBundle.message(key, *args.toTypedArray()) },
     )
+}
+
+private fun showTitle(project: Project, file: com.github.izerui.imux.terminal.AgentTerminalVirtualFile, title: String) {
+    if (file.tabTitle == title) return
+    TerminalHost.getInstance(project).updateTabTitle(file, title)
+    SessionDecorations.changed()
 }
 
 /**

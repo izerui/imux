@@ -40,6 +40,7 @@ class SessionMcpProtocolTest {
         }
         override suspend fun reportStarting() { calls += "reportStarting" }
         override suspend fun listSessions(tags: List<String>) = result(if (tags.isEmpty()) "list" else "list:$tags")
+        override suspend fun setTitle(title: String) = result("title:$title")
         override suspend fun setTags(id: String?, operation: com.github.izerui.imux.session.TagOperation, tags: List<String>) =
             result("tags:$id:$operation:$tags")
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
@@ -159,6 +160,7 @@ class SessionMcpProtocolTest {
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
                 "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session", "set_session_tags",
+                "set_session_title",
             ),
             tools.map { it["name"].asString },
         )
@@ -166,7 +168,7 @@ class SessionMcpProtocolTest {
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
                 setOf("tags"), setOf("session_id", "limit"), setOf("session_id", "text", "title"), setOf("agent", "text", "tags", "title"),
-                setOf("operation", "session_id", "tags")),
+                setOf("operation", "session_id", "tags"), setOf("title")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -200,7 +202,18 @@ class SessionMcpProtocolTest {
         assertEquals("坏参数没进后端", 2, backend.calls.size)
     }
 
-    @Test fun `新建和首次派活能独立指定任务名，拒绝非文本和多行标题`() = runBlocking {
+    @Test fun `当前会话改名只接受自己的单行标题`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        protocol.receive(call("set_session_title", """{"title":" 资料验收 "}""")).body!!.await()
+        for (args in listOf("{}", """{"title":" "}""", """{"title":"a\u2028b"}""", """{"session_id":"other","title":"修改"}""")) {
+            val reply = protocol.receive(call("set_session_title", args)).body!!.await()
+            assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
+        }
+        assertEquals(listOf("title:资料验收"), backend.calls)
+    }
+
+    @Test fun `新建和派活能独立指定任务名，拒绝非文本和多行标题`() = runBlocking {
         val backend = Backend()
         val protocol = SessionMcpProtocol(backend, this)
         protocol.receive(call("open_session", """{"agent":"pi","title":"核对第三批","tags":["校对员"],"text":"开始吧"}""")).body!!.await()
@@ -210,6 +223,17 @@ class SessionMcpProtocolTest {
         assertEquals(-32602, badOpen.getAsJsonObject("error")["code"].asInt)
         assertEquals(-32602, badSend.getAsJsonObject("error")["code"].asInt)
         assertEquals(listOf("open:pi:开始吧:[校对员]:核对第三批", "send:s:核对附件:复核"), backend.calls)
+    }
+
+    @Test fun `派活和自主改名默认保留标题，换批次或不确定时沿用原名`() {
+        val tools = SessionMcpProtocol.tools().map { it.asJsonObject }.associateBy { it["name"].asString }
+        for (name in listOf("send_to_session", "set_session_title")) {
+            val description = tools.getValue(name)["description"].asString
+            assertTrue(name, description.contains("different kind of task or an unrelated topic"))
+            assertTrue(name, description.contains("Keep it for new batches, related assignments"))
+            assertTrue(name, description.contains("If unsure, keep it"))
+        }
+        assertTrue(tools.getValue("send_to_session")["description"].asString.contains("omit title unless renaming"))
     }
 
     @Test fun `分工时默认用一个标签，允许主动替换过时的人工标签`() = runBlocking {
@@ -302,12 +326,13 @@ class SessionMcpProtocolTest {
         assertTrue(backend.calls.isEmpty())
     }
 
-    @Test fun `编辑标签标明可能覆盖数据，查询标签和传话不带此标记`() {
+    @Test fun `标签编辑与可改任务名的工具标明可能覆盖数据，查询不带此标记`() {
         val tools = SessionMcpProtocol.tools().map { it.asJsonObject }.associateBy { it["name"].asString }
         fun destructive(name: String) = tools.getValue(name).getAsJsonObject("annotations")["destructiveHint"].asBoolean
         assertTrue(destructive("set_session_tags"))
         assertFalse(destructive("list_project_sessions"))
-        assertFalse(destructive("send_to_session"))
+        assertTrue(destructive("send_to_session"))
+        assertTrue(destructive("set_session_title"))
     }
 
     @Test fun `发给对方标为会改变状态且不可重复，看和读标为只读`() = runBlocking {
