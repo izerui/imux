@@ -1,11 +1,15 @@
 package com.github.izerui.imux.peer
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 internal class PeerRun {
     val cancelled = AtomicBoolean(false)
-    @Volatile var delivering = false
+    @Volatile private var delivery: Job? = null
+    val delivering: Boolean get() = delivery != null
     val reviewing = AtomicBoolean(false)
     val process = AtomicReference<Process?>()
     @Volatile var bindingGeneration: Long = 0
@@ -46,8 +50,20 @@ internal class PeerRun {
         if (started != null && cancelled.get()) destroyProcessTree(started)
     }
 
+    /** 反馈交接也属于本轮审查，取消时终止等待，不影响同一标签的其他发送。 */
+    suspend fun <T> deliver(send: suspend () -> T): T = coroutineScope {
+        delivery = coroutineContext.job
+        try {
+            if (cancelled.get()) throw kotlinx.coroutines.CancellationException()
+            send()
+        } finally {
+            delivery = null
+        }
+    }
+
     fun markCancelled() {
         cancelled.set(true)
+        delivery?.cancel()
     }
 
     fun killProcess() {

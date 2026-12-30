@@ -1,6 +1,9 @@
 package com.github.izerui.imux.peer
 
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.BackgroundDelivery
+import com.github.izerui.imux.launch.SessionInbox
+import com.google.gson.JsonObject
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.SessionListModel
 import com.github.izerui.imux.terminal.submitPromptText
@@ -10,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -228,6 +232,61 @@ class PeerCoordinatorDispatchTest {
             coordinator.onTurnCompleted("s-undeliver")
             assertTrue("未送达不应计入轮次，应能再次审查", twoReviews.await(5, TimeUnit.SECONDS))
         } finally {
+            coordinator.dispose()
+            scope.cancel()
+        }
+    }
+
+    @Test fun `取消单次审查后收件端不能再取走未交付的意见`() = checkCancelledInbox(oneShot = true)
+
+    @Test fun `取消持续结对的当前审查后收件端不能再取走未交付的意见`() = checkCancelledInbox(oneShot = false)
+
+    private fun checkCancelledInbox(oneShot: Boolean) = runBlocking {
+        val inbox = SessionInbox()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val coordinator = PeerCoordinator(
+            project = testProject(),
+            projectPath = "/tmp/test-project",
+            model = SessionListModel(scan = { emptyList() }, clock = Instant::now),
+            viewOf = { null },
+            coroutineScope = scope,
+            shell = "/bin/zsh",
+            edtDispatcher = Dispatchers.Unconfined,
+            peerMaxRounds = { 5 },
+            runCli = { _, _, _, _, _, _, _, _ -> "feedback" },
+            resolveMcpConfig = { PeerMcpConfig(null, null, null) },
+            buildPrompt = { _, _ -> "test prompt" },
+            sendAutoFeedback = { _, text ->
+                kotlinx.coroutines.coroutineScope {
+                    val delivery = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { inbox.send(null, text) }
+                    waiting.complete(Unit)
+                    delivery.await() == BackgroundDelivery.ACCEPTED
+                }
+            },
+        )
+        try {
+            if (oneShot) coordinator.reviewOnce("s", AgentType.CLAUDE, null)
+            else {
+                coordinator.bind("s", AgentType.CLAUDE)
+                coordinator.onTurnCompleted("s")
+            }
+            withTimeout(5000) { waiting.await() }
+            val review = scope.coroutineContext[Job]!!.children.single()
+            coordinator.cancelCurrentRun("s")
+            assertFalse(inbox.poll(JsonObject(), 100).has("text"))
+            withTimeout(1000) { review.join() }
+            assertEquals(!oneShot, coordinator.status("s") != null)
+            val next = async { inbox.send(null, "下一条消息") }
+            val message = inbox.poll(JsonObject(), 1000)
+            assertEquals("下一条消息", message["text"].asString)
+            inbox.poll(JsonObject().apply {
+                add("id", message["id"])
+                addProperty("status", "accepted")
+            }, 0)
+            assertEquals(BackgroundDelivery.ACCEPTED, next.await())
+        } finally {
+            inbox.close()
             coordinator.dispose()
             scope.cancel()
         }

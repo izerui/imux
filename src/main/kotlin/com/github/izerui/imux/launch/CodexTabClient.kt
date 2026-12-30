@@ -278,14 +278,17 @@ internal class CodexTabClient(
                     add(JsonObject().apply { addProperty("type", "text"); addProperty("text", text) })
                 })
             }
-            val queued = outgoing.trySend {
-                if (thread == target) request.toString() else {
-                    response.complete(BackgroundDelivery.UNAVAILABLE)
-                    null
+            withTimeoutOrNull(5000) {
+                // 实际写出由连接协程执行，排到这条消息时要检查原发送任务是否仍有效。
+                val sender = coroutineContext.job
+                val queued = outgoing.trySend {
+                    if (sender.isActive && thread == target) request.toString() else {
+                        response.complete(BackgroundDelivery.UNAVAILABLE)
+                        null
+                    }
                 }
-            }
-            if (!queued.isSuccess) return BackgroundDelivery.UNAVAILABLE
-            withTimeoutOrNull(5000) { response.await() } ?: BackgroundDelivery.UNKNOWN
+                if (queued.isSuccess) response.await() else BackgroundDelivery.UNAVAILABLE
+            } ?: BackgroundDelivery.UNKNOWN
         } finally {
             responses.remove(id)
         }

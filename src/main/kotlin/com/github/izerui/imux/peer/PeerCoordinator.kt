@@ -869,8 +869,7 @@ class PeerCoordinator internal constructor(
         var hint: PeerFeedbackHint? = null
         val context = currentCoroutineContext()
         fun current() = context.isActive && !project.isDisposed && runIsCurrent(mainSessionKey, run, guard)
-        run.delivering = true
-        val outcome = try {
+        val outcome = run.deliver {
             if (sendAutoFeedback != null) {
                 if (sendAutoFeedback.invoke(mainSessionKey, prompt)) BackgroundDelivery.ACCEPTED else BackgroundDelivery.UNAVAILABLE
             } else {
@@ -882,8 +881,6 @@ class PeerCoordinator internal constructor(
                     TerminalHost.getInstance(project).sendBackground(file, prompt)
                 }
             }
-        } finally {
-            run.delivering = false
         }
         if (!current()) return false
         if (outcome != BackgroundDelivery.ACCEPTED) {
