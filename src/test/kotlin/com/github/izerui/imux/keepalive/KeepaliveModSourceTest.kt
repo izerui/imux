@@ -63,12 +63,9 @@ class KeepaliveModSourceTest {
     @Test
     fun `打包脚本把 mod 目录复制进插件，不带生成的类型文件`() {
         val gradle = SourceCode("build.gradle.kts")
-        assertTrue(
-            "PrepareSandbox 复制 claude-mods 并排除 Claude Code 生成的类型目录",
-            gradle.compact(gradle.normalized).contains(
-                gradle.compact("""from("src/main/claude-mods") { into("${'$'}{project.name}/claude-mods"); exclude("**/.claude-plugin/types/**") }"""),
-            ),
-        )
+        val copy = gradle.compact(gradle.bodyAfter("""from("src/main/claude-mods")""", '{'))
+        assertTrue("""into("${'$'}{project.name}/claude-mods")""" in copy)
+        assertTrue("""exclude("**/.claude-plugin/types/**")""" in copy)
     }
 
     private companion object {

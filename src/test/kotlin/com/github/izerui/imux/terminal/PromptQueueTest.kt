@@ -1,7 +1,6 @@
 package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.model.AgentType
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -80,32 +79,17 @@ class PromptQueueTest {
     }
 
     @Test
-    fun `停止审查和取消听写分别撤回待发文字`() = runBlocking {
+    fun `取消讨论成果和听写分别撤回待发文字`() = runBlocking {
         val queue = PromptQueue()
-        val stop = CompletableDeferred<Unit>()
-        val peer = queue.offer("审查", { PromptSubmission.WAITING })
+        val plan = queue.offer("讨论成果", { PromptSubmission.WAITING })
         val voice = queue.offer("语音", { error("取消后仍在发送") })
-        val review = async(start = CoroutineStart.UNDISPATCHED) { peer.await(stop) }
+        val sending = async(start = CoroutineStart.UNDISPATCHED) { plan.await() }
         val dictation = async(start = CoroutineStart.UNDISPATCHED) { voice.await() }
         dictation.cancelAndJoin()
         assertEquals(PromptSubmission.CANCELLED, voice.result)
-        stop.complete(Unit)
-        assertEquals(PromptSubmission.CANCELLED, review.await())
-        assertEquals(PromptSubmission.CANCELLED, peer.result)
+        sending.cancelAndJoin()
+        assertEquals(PromptSubmission.CANCELLED, plan.result)
         assertTrue(queue.pending.value.isEmpty())
-    }
-
-    @Test
-    fun `撤回只作用于发送方自己的指定待发消息`() {
-        val queue = PromptQueue()
-        val first = queue.offer("A", { PromptSubmission.WAITING }, senderTabId = "a")
-        val second = queue.offer("A", { PromptSubmission.SENT }, senderTabId = "a")
-        assertEquals(false, queue.withdraw("b", first.messageId))
-        assertEquals(true, queue.withdraw("a", first.messageId))
-        assertEquals(PromptSubmission.CANCELLED, first.result)
-        queue.retry()
-        assertEquals(PromptSubmission.SENT, second.result)
-        assertEquals(false, queue.withdraw("a", second.messageId))
     }
 
     @Test
@@ -125,38 +109,6 @@ class PromptQueueTest {
         assertEquals(PromptSubmission.SENT, second.result)
         assertEquals(PromptSubmission.SENT, last.result)
         assertEquals(listOf("write", "notify"), errors)
-    }
-
-    @Test
-    fun `发送方撤回和接收方取消均不发失败回执，终端关闭只通知一次`() {
-        val queue = PromptQueue()
-        val reports = mutableListOf<Pair<String, PromptSubmission>>()
-        fun pending() = queue.offer("A", { PromptSubmission.WAITING }, senderTabId = "a").also {
-            it.onDeliveryFailure { id, outcome -> reports += id to outcome }
-        }
-        val first = pending()
-        assertTrue(queue.withdraw("a", first.messageId))
-        assertTrue(reports.isEmpty())
-        pending().cancel()
-        assertTrue(reports.isEmpty())
-        val last = pending()
-        queue.discard()
-        queue.discard()
-        assertEquals(listOf(last.messageId to PromptSubmission.OFFLINE), reports)
-    }
-
-    @Test
-    fun `暂存后写入异常通知原编号，随后的成功消息无回执`() {
-        val queue = PromptQueue { }
-        val reports = mutableListOf<Pair<String, PromptSubmission>>()
-        queue.offer("挡住队首", { PromptSubmission.WAITING }).also { head ->
-            val failed = queue.offer("A", { error("写入异常") })
-            failed.onDeliveryFailure { id, outcome -> reports += id to outcome }
-            queue.offer("B", { PromptSubmission.SENT }).onDeliveryFailure { id, outcome -> reports += id to outcome }
-            head.cancel()
-            queue.retry()
-            assertEquals(listOf(failed.messageId to PromptSubmission.UNKNOWN), reports)
-        }
     }
 
     @Test

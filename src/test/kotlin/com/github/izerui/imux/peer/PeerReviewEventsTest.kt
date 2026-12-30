@@ -27,7 +27,7 @@ class PeerReviewEventsTest {
 
     private fun coordinator(
         maxRounds: Int = 5,
-        sendAutoFeedback: ((String, String) -> Boolean)? = { _, _ -> true },
+        sendAutoFeedback: (suspend (String, String) -> Boolean)? = { _, _ -> true },
         resolveMcp: (AgentType) -> PeerMcpConfig = { PeerMcpConfig(null, null, null) },
         runCli: (AgentType, List<String>, Path, String, Map<String, String>, Long, (Process?) -> Unit, (PeerProgressEvent) -> Unit) -> String?,
     ): PeerCoordinator =

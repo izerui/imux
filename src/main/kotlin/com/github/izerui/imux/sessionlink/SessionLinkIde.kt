@@ -1,6 +1,7 @@
 package com.github.izerui.imux.sessionlink
 
 import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.launch.BackgroundDelivery
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.overview.report.transcriptFacts
 import com.github.izerui.imux.progress.TurnProgressStore
@@ -10,13 +11,6 @@ import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.SessionDecorations
-import com.github.izerui.imux.terminal.PromptSubmission
-import com.github.izerui.imux.terminal.enqueuePrompt
-import com.intellij.notification.NotificationAction
-import com.intellij.notification.NotificationGroupManager
-import com.intellij.notification.NotificationType
-import com.intellij.openapi.ide.CopyPasteManager
-import java.awt.datatransfer.StringSelection
 import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -32,7 +26,7 @@ import java.nio.file.Path
 
 /**
  * IDE 里的接法：标签、状态、进度在 EDT 上从 [TerminalHost]、[TurnProgressStore] 取快照；
- * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；传话、结对和需求澄清共用 [enqueuePrompt]。
+ * 记录文件来自会话列表（[SessionMonitor]）；传话和结对反馈由 [TerminalHost.sendBackground] 交给 CLI。
  * 服务协程里没有模态上下文，EDT 一律带 `ModalityState.any()`，设置页开着也能及时回话（同 SessionMcpService）。
  */
 internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTools {
@@ -93,43 +87,23 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         submit = { target, text, assignment ->
             withContext(edt) {
                 if (project.isDisposed) return@withContext LinkSubmit.OFFLINE
-                val tabs = TerminalHost.getInstance(project).openTerminalFiles()
+                val host = TerminalHost.getInstance(project)
+                val tabs = host.openTerminalFiles()
                 val file = tabs.firstOrNull { it.tabId == target.tabId && (target.sessionId == null || it.tagKey == target.sessionId) }
                     ?: return@withContext LinkSubmit.OFFLINE
                 if (file.terminalView.sessionState.value !is TerminalViewSessionState.Running) return@withContext LinkSubmit.OFFLINE
-                val origin = tabs.firstOrNull { it.tabId == tabId } ?: return@withContext LinkSubmit.OFFLINE
-                val sender = origin.tabTitle
-                val senderId = origin.sessionId
-                var delivered: LinkIdentity? = null
-                val ticket = file.enqueuePrompt(project, sender, text, senderTabId = tabId) { outcome ->
-                    if (outcome == PromptSubmission.SENT) {
-                        delivered = updateSession(project, file.tagKey, file, assignment.change, assignment.initial)
+                if (tabs.none { it.tabId == tabId }) return@withContext LinkSubmit.OFFLINE
+                val id = file.sessionId
+                when (host.sendBackground(file, text)) {
+                    BackgroundDelivery.UNAVAILABLE -> LinkSubmit.Unavailable
+                    BackgroundDelivery.UNKNOWN -> LinkSubmit.Failed
+                    BackgroundDelivery.ACCEPTED -> {
+                        val current = !project.isDisposed && host.fileFor(file.terminalView) === file &&
+                            (id == null || file.sessionId == id)
+                        val identity = if (current) updateSession(project, file.tagKey, file, assignment.change, assignment.initial)
+                            else target.identity
+                        LinkSubmit.Submitted(identity)
                     }
-                }
-                when (ticket.result) {
-                    null -> {
-                        ticket.onDeliveryFailure { id, outcome ->
-                            if (project.isDisposed) return@onDeliveryFailure
-                            val unknown = outcome == PromptSubmission.UNKNOWN
-                            // 回执只含插件生成的编号和结果，不把标题或原文当成新指令，也不再给回执发回执。
-                            val original = TerminalHost.getInstance(project).openTerminalFiles()
-                                .firstOrNull { it.tabId == tabId && it.sessionId == senderId }
-                            if (original?.terminalView?.sessionState?.value is TerminalViewSessionState.Running) {
-                                val report = ImuxBundle.message(if (unknown) "delivery.report.unknown" else "delivery.report.failed", id)
-                                original.enqueuePrompt(project, "imux", "[imux] $report")
-                            }
-                            val warning = ImuxBundle.message(if (unknown) "delivery.unknown" else "delivery.failed", sender, target.title)
-                            NotificationGroupManager.getInstance().getNotificationGroup("imux.terminal")
-                                .createNotification(warning, NotificationType.WARNING)
-                                .addAction(NotificationAction.createSimpleExpiring(ImuxBundle.message("clarify.result.copy")) {
-                                    CopyPasteManager.getInstance().setContents(StringSelection(text))
-                                }).notify(project)
-                        }
-                        LinkSubmit.Queued(ticket.messageId)
-                    }
-                    PromptSubmission.SENT -> LinkSubmit.Submitted(delivered ?: target.identity)
-                    PromptSubmission.UNKNOWN -> LinkSubmit.Failed
-                    else -> LinkSubmit.OFFLINE
                 }
             }
         },

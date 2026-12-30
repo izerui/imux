@@ -44,7 +44,7 @@ class SessionMcpProtocolTest {
         override suspend fun listSessions(query: SessionQuery) = result(if (query == SessionQuery()) "list" else "list:${query.tags}:${query.agent}:${query.state}:${query.includeFiles}")
         override suspend fun updateSession(id: String?, change: SessionUpdate) = result("update:$id:${change.title}:${change.tags}")
         override suspend fun closeSession(sessionId: String, handoffTo: String?) = result("close:$sessionId:$handoffTo")
-        override suspend fun cancelPendingMessage(messageId: String) = result("cancel:$messageId")
+        override suspend fun inbox(request: JsonObject) = JsonObject().apply { add("received", request) }
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
         override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) =
             result("send:$sessionId:$text:${change.title}:${change.tags}")
@@ -162,7 +162,7 @@ class SessionMcpProtocolTest {
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
                 "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session", "set_session_tags",
-                "set_session_title", "cancel_pending_message", "close_session",
+                "set_session_title", "close_session",
             ),
             tools.map { it["name"].asString },
         )
@@ -170,7 +170,7 @@ class SessionMcpProtocolTest {
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
                 setOf("agent", "state", "tags", "include_files"), setOf("session_id", "limit"), setOf("session_id", "text", "title", "tags"), setOf("agent", "text", "tags", "title"),
-                setOf("session_id", "tags"), setOf("session_id", "title"), setOf("message_id"), setOf("session_id", "handoff_to")),
+                setOf("session_id", "tags"), setOf("session_id", "title"), setOf("session_id", "handoff_to")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -327,15 +327,13 @@ class SessionMcpProtocolTest {
         assertEquals(listOf("close:a:null", "close:b:c"), backend.calls)
     }
 
-    @Test fun `撤回只接收待发编号，不能代替另一会话操作`() = runBlocking {
+    @Test fun `收件端传回上次结果，非法取信请求终止且不调用会话工具`() = runBlocking {
         val backend = Backend()
         val protocol = SessionMcpProtocol(backend, this)
-        for (args in listOf("{}", """{"message_id":""}""", """{"message_id":"a","session_id":"other"}""")) {
-            val reply = protocol.receive(call("cancel_pending_message", args)).body!!.await()
-            assertTrue(reply.has("error"))
-        }
-        protocol.receive(call("cancel_pending_message", """{"message_id":"a"}""")).body!!.await()
-        assertEquals(listOf("cancel:a"), backend.calls)
+        val ack = json("""{"id":"a","status":"accepted"}""")
+        assertEquals(ack, protocol.receive(json("""{"imux_inbox":$ack}""")).body!!.await()["received"])
+        assertTrue(protocol.receive(json("""{"imux_inbox":true}""")).body!!.await()["stop"].asBoolean)
+        assertTrue(backend.calls.isEmpty())
     }
 
     @Test fun `关闭工具声明免确认并标记为破坏性操作`() {

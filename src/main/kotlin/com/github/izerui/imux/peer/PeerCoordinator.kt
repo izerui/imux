@@ -21,10 +21,8 @@ import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.isChinese
-import com.github.izerui.imux.terminal.PromptSubmission
-import com.github.izerui.imux.terminal.PromptQueue
+import com.github.izerui.imux.launch.BackgroundDelivery
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.enqueuePrompt
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -222,7 +220,7 @@ class PeerCoordinator internal constructor(
         }
     },
     private val buildPrompt: ((task: String, conversation: String) -> String)? = null,
-    private val sendAutoFeedback: ((sessionKey: String, feedback: String) -> Boolean)? = null,
+    private val sendAutoFeedback: (suspend (sessionKey: String, feedback: String) -> Boolean)? = null,
     /** 终端已消失、反馈无处可放时的兜底。为 null 时用 [notifyFeedbackUndelivered]：弹通知告知。 */
     private val onFeedbackUndelivered: ((sessionKey: String, feedback: String) -> Unit)? = null,
     /** 单次审查返回 PASS 时的通知。为 null 时用 [notifyOneShotPassed]：弹 IDE 通知。 */
@@ -531,6 +529,8 @@ class PeerCoordinator internal constructor(
     fun onTurnStarted(sessionKey: String) {
         ApplicationManager.getApplication()?.assertIsDispatchThread()
         if (disposed) return
+        // 后台收件可能先触发主会话开工，再返回提交结果。此时审查已经结束。
+        if (guards[sessionKey]?.delivering == true) return
         if (!bindings.containsKey(sessionKey)) {
             // 单次审查收尾后已自动解绑，但结果仍在；新任务开始时也要清理并刷新界面。
             if (reviewLifecycles[sessionKey]?.clearUnpairedOutcome() == true) notifyStateChanged(sessionKey)
@@ -869,33 +869,26 @@ class PeerCoordinator internal constructor(
         var hint: PeerFeedbackHint? = null
         val context = currentCoroutineContext()
         fun current() = context.isActive && !project.isDisposed && runIsCurrent(mainSessionKey, run, guard)
-        val outcome = if (sendAutoFeedback != null) {
-            val queue = PromptQueue()
-            val ticket = queue.offer(mainSessionKey, {
-                when {
-                    !current() -> PromptSubmission.CANCELLED
-                    sendAutoFeedback.invoke(mainSessionKey, prompt) -> PromptSubmission.SENT
-                    else -> PromptSubmission.NOT_READY
+        run.delivering = true
+        val outcome = try {
+            if (sendAutoFeedback != null) {
+                if (sendAutoFeedback.invoke(mainSessionKey, prompt)) BackgroundDelivery.ACCEPTED else BackgroundDelivery.UNAVAILABLE
+            } else {
+                val view = viewOf(mainSessionKey)
+                val file = view?.let { TerminalHost.getInstance(project).fileFor(it) }
+                if (file == null || file.sessionKey != mainSessionKey) BackgroundDelivery.UNAVAILABLE else {
+                    val model = view.outputModels.active.value
+                    hint = PeerFeedbackHint(prompt, model.endOffset.toAbsolute(), model, screenTopOffset(model, view.gridSize?.rows))
+                    TerminalHost.getInstance(project).sendBackground(file, prompt)
                 }
-            })
-            queue.drain { error("No terminal in the injected sender") }
-            ticket.await()
-        } else {
-            val view = viewOf(mainSessionKey)
-            val file = view?.let { TerminalHost.getInstance(project).fileFor(it) }
-            file?.enqueuePrompt(project, ImuxBundle.message("action.peer.notification.title"), prompt, valid = ::current,
-                beforeWrite = {
-                    val outputModel = view.outputModels.active.value
-                    val sendOffset = outputModel.endOffset.toAbsolute()
-                    val screenTop = screenTopOffset(outputModel, view.gridSize?.rows)
-                    hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
-                })?.await(run.stopped) ?: PromptSubmission.OFFLINE
-        }
-        if (outcome != PromptSubmission.SENT) {
-            if (outcome != PromptSubmission.CANCELLED && current()) {
-                if (onFeedbackUndelivered != null) onFeedbackUndelivered.invoke(mainSessionKey, prompt)
-                else notifyFeedbackUndelivered(mainSessionKey, prompt, outcome)
             }
+        } finally {
+            run.delivering = false
+        }
+        if (!current()) return false
+        if (outcome != BackgroundDelivery.ACCEPTED) {
+            if (onFeedbackUndelivered != null) onFeedbackUndelivered.invoke(mainSessionKey, prompt)
+            else notifyFeedbackUndelivered(mainSessionKey, prompt, outcome)
             return false
         }
         LOG.info("结对编程：注入反馈到主会话 $mainSessionKey（${prompt.length} 字符，outputModel=${hint?.let { System.identityHashCode(it.outputModel).toString(16) } ?: "none"}，offset=${hint?.absoluteOffset ?: -1}）")
@@ -920,7 +913,7 @@ class PeerCoordinator internal constructor(
     private fun notifyFeedbackUndelivered(
         sessionKey: String,
         prompt: String,
-        outcome: PromptSubmission,
+        outcome: BackgroundDelivery,
     ) {
         LOG.warn("结对编程：反馈投递 $outcome $sessionKey（${prompt.length} 字符）")
         val notification = NotificationGroupManager
@@ -928,7 +921,7 @@ class PeerCoordinator internal constructor(
             .getNotificationGroup(NOTIFICATION_GROUP)
             .createNotification(
                 ImuxBundle.message("action.peer.notification.title"),
-                if (outcome == PromptSubmission.UNKNOWN) ImuxBundle.message("delivery.check")
+                if (outcome == BackgroundDelivery.UNKNOWN) ImuxBundle.message("delivery.check")
                 else ImuxBundle.message("action.peer.notification.undelivered"),
                 NotificationType.WARNING,
             )
@@ -972,7 +965,6 @@ class PeerCoordinator internal constructor(
         private const val CLI_TIMEOUT_SECONDS = 300L
         private const val MAX_FEEDBACK_HINTS = 200
         private const val MAX_REMEMBERED_FEEDBACK = 200
-        /** 等待终端进入括号粘贴的轮询间隔。没有重试次数上限，理由见 injectFeedback。 */
 
         /** 默认提示词的第一句；老的自定义提示词里的 `${mode}` 也换成它。 */
         private const val MODE_ZH = "你说的话会自动发给搭档，搭档会直接看到并继续工作。"

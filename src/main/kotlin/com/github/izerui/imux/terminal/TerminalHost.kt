@@ -2,6 +2,8 @@ package com.github.izerui.imux.terminal
 
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.launch.IdeaMcpEndpoint
+import com.github.izerui.imux.launch.CodexTabServer
+import com.github.izerui.imux.launch.BackgroundDelivery
 import com.github.izerui.imux.launch.IdeaToolPlan
 import com.github.izerui.imux.launch.configuredIdeaTools
 import com.github.izerui.imux.launch.configuredAgentGuidance
@@ -117,6 +119,18 @@ class TerminalHost(
     private val pendingOpens = mutableMapOf<String, Job>()
     private val pendingSelections = mutableMapOf<String, Boolean>()
     private val launchContributions = mutableMapOf<String, TerminalLaunchContribution>()
+    internal fun codexTab(tabId: String) = launchContributions[tabId]?.codexTab
+
+    /** 后台消息只按标签和会话身份投递。确认、菜单和草稿由 CLI 自己管理。 */
+    internal suspend fun sendBackground(file: AgentTerminalVirtualFile, text: String): BackgroundDelivery {
+        if (project.isDisposed || files[file.sessionKey] !== file ||
+            file.terminalView.sessionState.value !is TerminalViewSessionState.Running) {
+            return BackgroundDelivery.UNAVAILABLE
+        }
+        val sender = launchContributions[file.tabId]?.backgroundSender
+            ?: return BackgroundDelivery.UNAVAILABLE
+        return sender.send(file.sessionId, text)
+    }
     private val toolListings = java.util.concurrent.ConcurrentHashMap<String, IdeaToolPlan>()
     internal fun serverLabelKey(tabId: String, name: String): String? = launchContributions[tabId]?.serverLabels?.get(name)
     internal fun configuredServerNames(tabId: String): List<String> = launchContributions[tabId]?.let { part ->
@@ -614,6 +628,24 @@ class TerminalHost(
                             LOG.warn("终端附加工具未接入：${e.javaClass.simpleName}")
                             TerminalLaunchContribution().also { it.unavailableTools = setOf("terminal.tools.other") }
                         }
+                        if (agentType.usesTabAppServer) {
+                            contribution.backgroundSender = try {
+                                val shell = resolveShell(System.getenv("SHELL"), SystemInfo.isWindows,
+                                    configuredShell = TerminalLocalOptions.getInstance().shellPath)
+                                ApplicationManager.getApplication().getService(CodexTabServer::class.java)
+                                    .acquire(shell, projectPath(), contribution.environment) { id ->
+                                        scope.launch(Dispatchers.EDT) {
+                                            if (!project.isDisposed && codexTab(tabId) != null) {
+                                                com.github.izerui.imux.monitor.SessionMonitor.getInstance(project)
+                                                    .codexThreadBound(tabId, id)
+                                            }
+                                        }
+                                    }
+                            } catch (e: java.io.IOException) {
+                                LOG.warn("Codex 本地服务无法准备，保留普通终端", e)
+                                null
+                            }
+                        }
                         withContext(Dispatchers.EDT) {
                             if (!pendingOpens.remove(key, openingJob)) return@withContext
                             val select = pendingSelections.remove(key) ?: selectAsCurrent
@@ -849,7 +881,7 @@ class TerminalHost(
                         ideaMcp = ideaMcp,
                         ideaMcpGuidance = ideaMcpGuidance,
                         sessionGuidance = sessionGuidance,
-                    ) + contribution?.environment.orEmpty(),
+                    ) + contribution?.environment.orEmpty() + contribution?.codexTab?.clientEnvironment.orEmpty(),
                 ).tabName(tabTitle)
                 .requestFocus(false)
                 .createTab()
@@ -907,6 +939,7 @@ class TerminalHost(
             claudeSettings = launchContributions[tabId]?.claudeSettings,
             claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
             newSession = true,
+            codexTab = codexTab(tabId),
             sessionGuidance = sessionGuidance,
         )
     }
@@ -935,6 +968,7 @@ class TerminalHost(
             additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
             claudeSettings = launchContributions[tabId]?.claudeSettings,
             claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
+            codexTab = codexTab(tabId),
             sessionGuidance = sessionGuidance,
         )
     }

@@ -60,6 +60,7 @@ internal fun launchCommand(
     newSession: Boolean = false,
     sessionGuidance: String? = null,
     claudePluginDirs: List<java.nio.file.Path> = emptyList(),
+    codexTab: CodexTabClient? = null,
 ): List<String> {
     val dialect = dialectOf(shell)
     // 这些参数内部都带双引号（JSON / TOML 的值），因此必须走
@@ -71,9 +72,15 @@ internal fun launchCommand(
     // MCP 引导只在真的注入了 MCP 时才有意义；会话引导与 MCP 无关，单独也要注入。
     val mcpGuidance = ideaMcpGuidance.takeIf { ideaMcp != null || additionalMcpServers.isNotEmpty() }
     // 会话引导放最前：MCP 引导以「## 」小节结尾（最后一节是进度），接在后面的一行会被读成那一节的内容。
-    val guidanceArgument = systemGuidanceArgument(dialect, agentType, joinGuidance(sessionGuidance, mcpGuidance))
+    val guidance = joinGuidance(sessionGuidance, mcpGuidance)
+    val guidanceArgument = systemGuidanceArgument(dialect, agentType, guidance)
     val format = AgentLaunchFormat.forAgent(agentType)
-    val script = withIdeaMcpArguments(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers) { argument ->
+    val script = if (codexTab != null) {
+        require(agentType.usesTabAppServer)
+        codexTab.configure(ideaMcp, toolListing, additionalMcpServers, guidance)
+        val remote = "codex --remote ws://127.0.0.1:${codexTab.port} --remote-auth-token-env ${CodexTabClient.TOKEN_ENV} --no-alt-screen"
+        format.interactiveScript(InteractiveLaunch(dialect, remote, null, null, resumeId, newSession, emptyList(), null, emptyList()))
+    } else withIdeaMcpArguments(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers) { argument ->
         val cli = format.interactiveCli(dialect, injecting = argument != null || guidanceArgument != null)
         format.interactiveScript(
             InteractiveLaunch(

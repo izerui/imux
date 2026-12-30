@@ -49,6 +49,8 @@ class TerminalLaunchContribution(
     ) : this(servers, environment, piExtensions, claudeSettings, emptySet(), emptyList(), release)
 
     private val closed = AtomicBoolean()
+    internal var backgroundSender: com.github.izerui.imux.launch.BackgroundSender? = null
+    internal val codexTab get() = backgroundSender as? com.github.izerui.imux.launch.CodexTabClient
     internal var unavailableTools: Set<String> = emptySet()
     internal var piRegistrationFailures: Set<String> = emptySet()
         private set
@@ -63,7 +65,11 @@ class TerminalLaunchContribution(
         piRegistrationFailures = labels
         return true
     }
-    override fun close() { if (closed.compareAndSet(false, true)) release() }
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            try { backgroundSender?.close() } finally { release() }
+        }
+    }
     override fun toString(): String = "TerminalLaunchContribution(servers=${servers.map { it.name }})"
 }
 
@@ -92,7 +98,9 @@ object TerminalLaunchContributions {
             mergeClaudeSettings(parts.mapNotNull { it.claudeSettings }),
             parts.flatMapTo(LinkedHashSet()) { it.guidance },
             parts.flatMap { it.claudePluginDirs }.distinct(),
-        ) { closeAll(parts) }
+        ) { closeAll(parts) }.also { combined ->
+            combined.backgroundSender = parts.mapNotNull { it.backgroundSender }.singleOrNull()
+        }
 
     /**
      * 各功能给 Claude 的 `--settings` 合成一份：`hooks` 按事件拼接规则，其它顶层项后来的覆盖先来的。

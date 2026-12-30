@@ -207,6 +207,15 @@ class SessionLinkToolsTest {
     }
 
     @Test
+    fun `独立连接无法投递时明确告知未发送，结果未知时不承诺失败`() = runBlocking {
+        val fake = Fake(listOf(me, codex))
+        val tools = fake.tools()
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.Unavailable, LinkSubmit.Failed))
+        assertEquals("delivery_unavailable", tools.send(codex.address, "第一次").value["reason"].asString)
+        assertEquals("delivery_unknown", tools.send(codex.address, "第二次").value["reason"].asString)
+    }
+
+    @Test
     fun `未提交的任务保留原名和角色，重试成功后同时换名和角色`() = runBlocking {
         val fake = Fake(listOf(me, codex.copy(tags = listOf("前端"))))
         val tools = fake.tools()
@@ -441,15 +450,13 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：长消息暂存时只保存一份文件，包含字数、路径、开头和回话方式`() = runBlocking {
+    fun `发给对方：长消息只保存一份文件，包含字数、路径、开头和回话方式`() = runBlocking {
         val args = mutableMapOf<String, List<Any>>()
         val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.Queued("long")))
         val text = "先改登录页" + "字".repeat(300_000)
         val result = fake.tools(record = args).send("s-codex", text)
         assertFalse(result.failed)
-        assertTrue(result.value["queued"].asBoolean)
-        assertFalse(result.value["submitted"].asBoolean)
+        assertTrue(result.value["submitted"].asBoolean)
         assertEquals("存的是全文，一份", listOf(text), fake.saved)
         assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
         assertEquals("<sessionlink.message.header>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
@@ -470,15 +477,14 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `对方正在等确认时只交给终端队列一次，暂存不算已送达也不改名`() = runBlocking {
+    fun `对方正在等确认时直接交给后台一次，不等界面恢复`() = runBlocking {
         val fake = Fake(listOf(me, codex.copy(waiting = true)))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.Queued("pending")))
         val result = fake.tools().send("s-codex", "hi", SessionUpdate("新任务"))
         assertFalse(result.failed)
-        assertTrue(result.value["queued"].asBoolean)
-        assertFalse(result.value["submitted"].asBoolean)
-        assertEquals(codex.title, result.value["title"].asString)
-        assertEquals("pending", result.value["message_id"].asString)
+        assertFalse(result.value.has("queued"))
+        assertTrue(result.value["submitted"].asBoolean)
+        assertEquals("新任务", result.value["title"].asString)
+        assertFalse(result.value.has("message_id"))
         assertEquals(1, fake.submitted.size)
         assertEquals(0, fake.pauses)
     }

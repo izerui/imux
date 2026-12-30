@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 class SessionMcpService(val scope: CoroutineScope) : Disposable {
     private val protocols = McpTokenRegistry<SessionMcpProtocol>()
 
-    fun register(project: Project, tabId: String, agentType: AgentType): String {
+    internal fun register(project: Project, tabId: String, agentType: AgentType, inbox: com.github.izerui.imux.launch.SessionInbox?): String {
         val tools = PeerSessionTools(
             agentType,
             sessionKey = {
@@ -57,15 +57,8 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun updateSession(id: String?, change: SessionUpdate) = linkTools.update(id, change)
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
             override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) = linkTools.send(sessionId, text, change)
-            override suspend fun cancelPendingMessage(messageId: String) =
-                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-                    val cancelled = !project.isDisposed && TerminalHost.getInstance(project).openTerminalFiles()
-                        .any { it.prompts.withdraw(tabId, messageId) }
-                    McpToolResult(com.google.gson.JsonObject().apply {
-                        addProperty("cancelled", cancelled)
-                        if (!cancelled) addProperty("reason", "not_pending")
-                    }, failed = !cancelled)
-                }
+            override suspend fun inbox(request: com.google.gson.JsonObject) =
+                if (project.isDisposed || inbox == null) closedInbox() else inbox.poll(request)
             override suspend fun openSession(agent: String, text: String?, change: SessionUpdate) = linkTools.open(agent, text, change)
             override suspend fun closeSession(sessionId: String, handoffTo: String?) =
                 linkTools.close(sessionId, handoffTo)

@@ -43,9 +43,9 @@ class SessionToolLabelsTest {
     @Test
     fun `逐语言核对独立资源与查询结果避免缺失时回退英文`() {
         val keys = resources(PluginLanguage.ENGLISH).keySet()
-        assertEquals(83, keys.count { it.startsWith("mcp__") })
-        assertEquals(97, keys.size)
-        assertTrue("mcp__imux_session__cancel_pending_message" in keys)
+        assertEquals(82, keys.count { it.startsWith("mcp__") })
+        assertEquals(96, keys.size)
+        assertTrue("mcp__imux_session__cancel_pending_message" !in keys)
         assertTrue("mcp__imux_session__close_session" in keys)
         assertTrue("mcp__imux_session__set_session_title" in keys)
         assertTrue("mcp__imux_session__set_session_tags" in keys)

@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class PeerRun {
     val cancelled = AtomicBoolean(false)
-    val stopped = kotlinx.coroutines.CompletableDeferred<Unit>()
+    @Volatile var delivering = false
     val reviewing = AtomicBoolean(false)
     val process = AtomicReference<Process?>()
     @Volatile var bindingGeneration: Long = 0
@@ -48,7 +48,6 @@ internal class PeerRun {
 
     fun markCancelled() {
         cancelled.set(true)
-        stopped.complete(Unit)
     }
 
     fun killProcess() {
@@ -91,6 +90,7 @@ internal class PeerSessionGuard {
     }
 
     fun isActive(run: PeerRun): Boolean = synchronized(lock) { activeRun === run }
+    val delivering: Boolean get() = synchronized(lock) { activeRun?.delivering == true }
 
     fun cancelAndDetach(): PeerRun? = synchronized(lock) {
         val run = activeRun

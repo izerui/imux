@@ -16,6 +16,7 @@ class CodexSessionSourceTest {
         assertTrue(isInteractiveCodexSession("""{"type":"session_meta","payload":{"source":"cli"}}"""))
         assertTrue(isInteractiveCodexSession("""{"type":"session_meta","payload":{"source":"vscode"}}"""))
         assertTrue(isInteractiveCodexSession("""{"type":"session_meta","payload":{"id":"old"}}"""))
+        assertTrue(isInteractiveCodexSession("""{"type":"session_meta","payload":{"source":"vscode","thread_source":null}}"""))
     }
 
     @Test

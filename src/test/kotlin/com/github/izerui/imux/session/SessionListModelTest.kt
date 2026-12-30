@@ -300,6 +300,40 @@ class SessionListModelTest {
     }
 
     @Test
+    fun `空白 Codex 换号后关闭只移除自己的占位，刷新后不再出现`() {
+        val model = model(FakeClock(base))
+        val first = model.registerPending(AgentType.CODEX)
+        val second = model.registerPending(AgentType.CODEX)
+        model.claimPending(first.key, "first")
+        model.claimPending(second.key, "second")
+        var notifications = 0
+        model.addListener { notifications++ }
+
+        assertTrue(model.cancelPending("first"))
+        assertEquals(1, notifications)
+        assertNull(model.boundIdFor(first.key))
+        assertEquals("second", model.boundIdFor(second.key))
+        assertEquals(listOf(ListEntry.Pending(second)), model.entries(AgentType.CODEX))
+        model.refresh()
+        assertEquals(listOf(ListEntry.Pending(second)), model.entries(AgentType.CODEX))
+        assertFalse(model.cancelPending("first"))
+        assertEquals(1, notifications)
+    }
+
+    @Test
+    fun `关闭后才扫描到的 Codex 历史仍正常显示`() {
+        val model = model(FakeClock(base))
+        val pending = model.registerPending(AgentType.CODEX)
+        model.claimPending(pending.key, "late")
+        assertTrue(model.cancelPending("late"))
+        val saved = session("late", AgentType.CODEX, base)
+        scanResult = listOf(saved)
+        model.refresh()
+        assertFalse(model.cancelPending("late"))
+        assertEquals(listOf(ListEntry.Existing(saved)), model.entries(AgentType.CODEX))
+    }
+
+    @Test
     fun `认领早于会话出现在列表时，占位先保留，会话出现后才隐藏`() {
         val clock = FakeClock(base)
         val model = model(clock)

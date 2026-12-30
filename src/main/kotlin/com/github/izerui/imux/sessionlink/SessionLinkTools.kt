@@ -69,11 +69,11 @@ internal data class LinkedTab(
     fun isAddressedBy(id: String): Boolean = id == tabId || id == sessionId
 }
 
-/** 已暂存不等于已写入，发送方不应再发一次。 */
+/** 只有目标 CLI 接收后才对发送方报告成功。 */
 internal sealed interface LinkSubmit {
     data class Submitted(val recipient: LinkIdentity) : LinkSubmit
-    data class Queued(val messageId: String) : LinkSubmit
     data object Failed : LinkSubmit
+    data object Unavailable : LinkSubmit
     data object OFFLINE : LinkSubmit
 }
 
@@ -227,15 +227,11 @@ internal class SessionLinkTools(
         val identity = when (result) {
             LinkSubmit.OFFLINE -> return failure("offline")
             LinkSubmit.Failed -> return failure("delivery_unknown")
-            is LinkSubmit.Queued -> target.identity
+            LinkSubmit.Unavailable -> return failure("delivery_unavailable")
             is LinkSubmit.Submitted -> result.recipient
         }
         return McpToolResult(identity.json().apply {
-            addProperty("submitted", result is LinkSubmit.Submitted)
-            if (result is LinkSubmit.Queued) {
-                addProperty("queued", true)
-                addProperty("message_id", result.messageId)
-            }
+            addProperty("submitted", true)
             saved?.let { addProperty("sent_as_file", it.toString()) }
         })
     }

@@ -79,15 +79,12 @@ internal fun AgentTerminalVirtualFile.enqueuePrompt(
     text: String,
     execute: () -> Boolean = { true },
     valid: () -> Boolean = { true },
-    beforeWrite: () -> Unit = {},
-    senderTabId: String? = null,
-    onFinished: (PromptSubmission) -> Unit = {},
 ): PromptQueue.Ticket = prompts.offer(source, {
-    if (!valid()) PromptSubmission.CANCELLED else submitGuardedPrompt(project, terminalView, text, execute(), beforeWrite)
-}, onFinished, senderTabId)
+    if (!valid()) PromptSubmission.CANCELLED else submitGuardedPrompt(project, terminalView, text, execute())
+})
 
 /** 在 EDT 上每次重试都重新检查。允许粘贴不代表回车会提交正文，确认框和菜单也可能接收回车。 */
-private fun submitGuardedPrompt(project: Project, view: TerminalView, text: String, execute: Boolean = true, beforeWrite: () -> Unit = {}): PromptSubmission {
+private fun submitGuardedPrompt(project: Project, view: TerminalView, text: String, execute: Boolean = true): PromptSubmission {
     if (project.isDisposed) return PromptSubmission.OFFLINE
     val state = view.sessionState.value
     if (state is TerminalViewSessionState.NotStarted) return PromptSubmission.NOT_READY
@@ -99,7 +96,6 @@ private fun submitGuardedPrompt(project: Project, view: TerminalView, text: Stri
         reportedWaiting = { TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting },
         screen = { host.codexInputState(view) },
         submit = {
-            beforeWrite()
             submitPromptText(view.createSendTextBuilder(), text, execute)
         },
     )
@@ -123,7 +119,7 @@ internal inline fun submitIfReady(
 }
 
 /**
- * 会话传话、结对审查、手机消息、语音听写、先聊再做和手动压缩共用终端输入框。
+ * 手机消息、语音听写、先聊再做和手动压缩共用终端输入框。
  * 为了和手动回车一样及时提交，不走后台队列，输入框里已有的草稿也会一起送出。
  *
  * 必须用 require 而不是 use：`useBracketedPasteMode()` 只是尽力而为，终端没开 `?2004h` 时

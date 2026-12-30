@@ -42,7 +42,7 @@ interface SessionToolsBackend {
     suspend fun readSession(sessionId: String, limit: Int?): McpToolResult = McpToolResult(JsonObject(), failed = true)
     /** 会话之间：把一段话送进另一个会话。 */
     suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
-    suspend fun cancelPendingMessage(messageId: String): McpToolResult = McpToolResult(JsonObject(), failed = true)
+    suspend fun inbox(request: JsonObject): JsonObject = closedInbox()
     /** 会话之间：开一个 [agent] 的新会话，可带上第一件事 [text]。 */
     suspend fun openSession(agent: String, text: String?, change: SessionUpdate): McpToolResult = McpToolResult(JsonObject(), failed = true)
     suspend fun closeSession(sessionId: String, handoffTo: String?): McpToolResult =
@@ -63,9 +63,15 @@ internal fun closedKeepalive(event: JsonObject? = null): JsonObject = JsonObject
 }
 
 
-/** `imux_session` 服务：调用方终端自己这个会话的工具——进度上报、审查一次、结对开关、朗读开关、持续听写，以及与本工程其他会话之间的查看、读对话、传话、开新会话。 */
+internal fun closedInbox() = JsonObject().apply { addProperty("stop", true) }
+
+/** `imux_session` 服务，收件端只复用标签凭证和连接地址，不向模型公开取信工具。 */
 class SessionMcpProtocol(private val backend: SessionToolsBackend, private val scope: CoroutineScope) {
     fun receive(root: JsonObject): McpRpcReply {
+        if (root.has("imux_inbox")) {
+            val request = root.get("imux_inbox").takeIf { it.isJsonObject }?.asJsonObject
+            return McpRpcReply(200, scope.async { if (request == null) closedInbox() else backend.inbox(request) })
+        }
         // Claude Code 会话保温 mod 直接用 HTTP 发来的报到与问询（mod 是沙箱，只能 $.http.fetch）。共用这个会话的地址与令牌，
         // 但它不是 MCP 请求：不进工具清单、模型看不到，也不当作钩子处理。
         if (root.has(KEEPALIVE_KEY)) {
@@ -132,14 +138,6 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             if (args.keySet() != allowed) return error(-32602, "Missing progress arguments")
             return McpRpcReply(200, scope.async {
                 val result = backend.progress(args)
-                rpcResult(id, toolResult(result.value, result.failed))
-            })
-        }
-        if (name == CANCEL_PENDING) {
-            val messageId = args.text("message_id")
-            if (args.size() != 1 || messageId.isNullOrBlank()) return error(-32602, "message_id is required")
-            return McpRpcReply(200, scope.async {
-                val result = backend.cancelPendingMessage(messageId)
                 rpcResult(id, toolResult(result.value, result.failed))
             })
         }
@@ -257,7 +255,6 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private const val LIST_SESSIONS = "list_project_sessions"
         private const val READ_SESSION = "read_session_messages"
         private const val SEND_TO_SESSION = "send_to_session"
-        private const val CANCEL_PENDING = "cancel_pending_message"
         private const val OPEN_SESSION = "open_session"
         private const val CLOSE_SESSION = "close_session"
         private const val SET_TAGS = "set_session_tags"
@@ -342,7 +339,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                     addProperty("description", "Number of most recent turns to read; default ${com.github.izerui.imux.sessionlink.SessionLinkTools.DEFAULT_TURNS}.")
                 })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
-            add(tool(SEND_TO_SESSION, "Send a message into another open session of this project. Its CLI receives it as a new message, marked as coming from your session and not from its user. The CLI decides when to process it. Replies arrive here as new messages. An empty session can receive its first task this way. Send long text whole: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). A confirmation, review menu or unavailable input temporarily queues delivery. If the session is not running, report failure. not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false, destructive = true) {
+            add(tool(SEND_TO_SESSION, "Send a message directly to another open session of this project without touching its draft. Its CLI receives it as a new message, marked as coming from your session and not from its user. The CLI decides when to process it. Replies arrive here as new messages. An empty session can receive its first task this way. Send long text whole: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). If the session is not running, report failure. not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false, destructive = true) {
                 add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
                 taskTitleProperty()
@@ -366,9 +363,6 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 targetProperty()
                 taskTitleProperty()
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("title") }) })
-            add(tool(CANCEL_PENDING, "Only when the user asks, withdraw a queued message sent by this session. Use the message_id returned by send_to_session. Already submitted messages cannot be recalled. Never guess an id.", readOnly = false, destructive = true) {
-                add("message_id", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
-            }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("message_id") }) })
             add(tool(CLOSE_SESSION, "Close your own or another imux tab in this project immediately without a confirmation dialog. Its CLI stops and saved history remains. " +
                 "Use the user's overall intent across turns, arrangements relayed by other sessions and coordination needs to decide when to close. Follow the user's instructions, including requests to keep a session open or stop it immediately. " +
                 "Check $LIST_SESSIONS for the exact target. Avoid interrupting useful work. If asked to wait for completion, verify the result or final report sent to you before calling. Do not read the other session to check completion. Idle alone is insufficient. This tool does not schedule closure. " +
@@ -414,7 +408,7 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
         private fun tool(name: String, description: String, readOnly: Boolean, idempotent: Boolean = true, destructive: Boolean = false, properties: JsonObject.() -> Unit = {}) = JsonObject().apply {
             addProperty("name", name)
             val guidance = when (name) {
-                SEND_TO_SESSION -> " $DISPATCH_GUIDANCE Supply title for the first task in an empty session. For existing sessions, omit title unless renaming. $TITLE_GUIDANCE submitted=true means written to the terminal, not completed. queued=true means held for automatic delivery. Use message_id with $CANCEL_PENDING only if asked. delivery_unknown means the write could not be confirmed. Do not resend or poll."
+                SEND_TO_SESSION -> " $DISPATCH_GUIDANCE Supply title for the first task in an empty session. For existing sessions, omit title unless renaming. $TITLE_GUIDANCE submitted=true means accepted by the CLI, not completed. delivery_unavailable means the message was not sent. delivery_unknown means delivery could not be confirmed. Tell the user. Do not resend or poll."
                 OPEN_SESSION -> " $DISPATCH_GUIDANCE When giving a first task, supply a title covering the overall work. task_given indicates launch input only, not completion."
                 LIST_SESSIONS, SET_TAGS -> " $ROLE_GUIDANCE"
                 else -> ""

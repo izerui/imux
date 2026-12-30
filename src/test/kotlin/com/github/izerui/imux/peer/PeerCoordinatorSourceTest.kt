@@ -154,7 +154,7 @@ class PeerCoordinatorSourceTest {
     @Test
     fun `injectFeedback 中 send 在 incrementAndGet 和 peerInjectedSessions-add 之前`() {
         val injectFun = coordinator.substringAfter("private suspend fun injectFeedback(").substringBefore("private fun ")
-        val sendPos = injectFun.indexOf("await(run.stopped)")
+        val sendPos = injectFun.indexOf("sendBackground(file, prompt)")
         val incrementPos = injectFun.indexOf("incrementAndGet()")
         val addPos = injectFun.indexOf("peerInjectedSessions.add(")
         assertTrue("send 应出现", sendPos >= 0)
@@ -165,12 +165,12 @@ class PeerCoordinatorSourceTest {
     }
 
     @Test
-    fun `审查反馈在队列内核对轮次，取消时结束等待`() {
+    fun `审查反馈直接交给后台并核对轮次，不调用输入框`() {
         val peer = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt")
         val send = peer.bodyAfter("private suspend fun injectFeedback(", '{')
-        assertTrue(send.contains("file?.enqueuePrompt(project,"))
-        assertTrue(send.contains("valid = ::current"))
-        assertTrue(send.contains("await(run.stopped)"))
+        assertTrue(send.contains("sendBackground(file, prompt)"))
+        assertTrue(send.contains("if (!current()) return false"))
+        assertFalse(send.contains("enqueuePrompt"))
         assertTrue(send.contains("runIsCurrent(mainSessionKey, run, guard)"))
     }
 
@@ -181,7 +181,7 @@ class PeerCoordinatorSourceTest {
     @Test
     fun `终端消失时交给兜底且未送达不登记轮次`() {
         val peer = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt")
-        val loopBody = peer.bodyAfter("if (outcome != PromptSubmission.SENT)", '{')
+        val loopBody = peer.bodyAfter("if (outcome != BackgroundDelivery.ACCEPTED)", '{')
         assertTrue(loopBody.contains("return false"))
         assertTrue("终端消失时应交给兜底", loopBody.contains("onFeedbackUndelivered"))
         assertFalse("未送达时不得登记轮次", loopBody.contains("incrementAndGet()"))

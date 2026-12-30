@@ -328,6 +328,15 @@ class SessionMonitor(
 
     // applyNewBindings / requestDriftProbe / probeSessionDrift 见 DriftCoordinator
 
+    /** 共享服务进程不能按 PID 区分标签。使用原生终端连接实际收到的线程编号。 */
+    internal fun codexThreadBound(tabId: String, id: String) {
+        val host = TerminalHost.getInstance(project)
+        val key = host.openTabsByTabId()[tabId] ?: return
+        if (key == id) return
+        driftCoordinator.applyDrifts(listOf(com.github.izerui.imux.session.KeyDrift(tabId, key, id)))
+        refresh()
+    }
+
     /**
      * 收到 pi 扩展的会话上报：它换会话了（`/new`、`/resume`、`/fork`），把标签页迁过去。
      *

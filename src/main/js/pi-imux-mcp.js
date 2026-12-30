@@ -49,6 +49,65 @@ export default function (pi) {
     });
   }
   if (state.imux_session && typeof pi.on === "function") registerProgressNudge(pi, state);
+  if (state.imux_session && typeof pi.sendUserMessage === "function") startInbox(pi, state);
+}
+
+// 交给 Pi 的原生输入接口。扩展重载时结束旧请求，下一次取信只回报上次的提交结果。
+function startInbox(pi, state) {
+  state.inbox?.abort();
+  const inbox = state.inbox = new AbortController();
+  const { url, token } = state.imux_session;
+  // sendUserMessage 返回 void，压缩或认证失败也会正常返回。用 Pi 实际发出的用户消息确认。
+  let pending;
+  pi.on("message_start", ({message}) => {
+    if (!pending || message?.role !== "user") return;
+    const content = message.content;
+    const text = typeof content === "string" ? content :
+      content?.length === 1 && content[0].type === "text" ? content[0].text : null;
+    if (text === pending.text) pending.finish("accepted");
+  });
+  function submit(text) {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => finish("unknown"), 1000);
+      function finish(status) {
+        clearTimeout(timer);
+        pending = undefined;
+        resolve(status);
+      }
+      pending = {text, finish};
+      try {
+        pi.sendUserMessage(text, { deliverAs: "steer" });
+      } catch {
+        finish("unknown");
+      }
+    });
+  }
+  void (async () => {
+    let ack = {};
+    while (!inbox.signal.aborted) {
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ imux_inbox: ack }),
+          signal: AbortSignal.any([inbox.signal, AbortSignal.timeout(60000)]),
+        });
+        if (response.status === 403) return;
+        if (!response.ok) throw Error("inbox unavailable");
+        const reply = await response.json();
+        if (reply.stop || inbox.signal.aborted) return;
+        ack = {};
+        if (!reply.id || !reply.text) continue;
+        ack = { id: reply.id, status: await submit(reply.text) };
+      } catch {
+        if (!inbox.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1000).unref());
+      }
+    }
+  })();
 }
 
 /**

@@ -136,10 +136,10 @@ class PeerCoordinatorDispatchTest {
     }
 
     @Test
-    fun `终端稍后就绪时只发送一次反馈并登记轮次`() {
+    fun `反馈先触发主会话开工后返回受理结果，只提交一次并计入轮次`() {
         val attempts = AtomicInteger()
         val firstAttempt = CountDownLatch(1)
-        val accepted = CountDownLatch(1)
+        val accepted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val cliCalls = AtomicInteger()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val coordinator = PeerCoordinator(
@@ -160,24 +160,22 @@ class PeerCoordinatorDispatchTest {
             sendAutoFeedback = { _, sent ->
                 val feedback = peerBody(sent)
                 assertEquals("feedback", feedback)
-                if (attempts.incrementAndGet() == 1) {
-                    firstAttempt.countDown()
-                    false
-                } else {
-                    accepted.countDown()
-                    true
-                }
+                attempts.incrementAndGet()
+                firstAttempt.countDown()
+                accepted.await()
+                true
             },
         )
         try {
             coordinator.bind("s-retry", AgentType.CLAUDE)
             coordinator.onTurnCompleted("s-retry")
-            assertTrue("应看到第一次未就绪", firstAttempt.await(5, TimeUnit.SECONDS))
-            assertTrue("等待就绪期间应保持审查状态", coordinator.status("s-retry")!!.running)
+            assertTrue("已交给后台", firstAttempt.await(5, TimeUnit.SECONDS))
+            coordinator.onTurnStarted("s-retry")
+            assertTrue("等回执期间不能当作用户打断", coordinator.status("s-retry")!!.running)
             val review = scope.coroutineContext[Job]!!.children.single()
-            assertTrue("稍后应受理反馈", accepted.await(5, TimeUnit.SECONDS))
+            accepted.complete(Unit)
             runBlocking { withTimeout(5_000) { review.join() } }
-            assertEquals("仅重试一次", 2, attempts.get())
+            assertEquals("只提交一次", 1, attempts.get())
             coordinator.onTurnCompleted("s-retry")
             assertEquals("受理后应计入轮次上限", 1, cliCalls.get())
         } finally {
@@ -236,9 +234,10 @@ class PeerCoordinatorDispatchTest {
     }
 
     @Test
-    fun `新用户轮次取消等待时不再重试反馈`() {
+    fun `取消结对后迟到的反馈回执不再重发`() {
         val attempts = AtomicInteger()
         val firstAttempt = CountDownLatch(1)
+        val receipt = kotlinx.coroutines.CompletableDeferred<Unit>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val coordinator = PeerCoordinator(
             project = testProject(),
@@ -255,15 +254,17 @@ class PeerCoordinatorDispatchTest {
             sendAutoFeedback = { _, _ ->
                 attempts.incrementAndGet()
                 firstAttempt.countDown()
+                receipt.await()
                 false
             },
         )
         try {
             coordinator.bind("s-cancel", AgentType.CLAUDE)
             coordinator.onTurnCompleted("s-cancel")
-            assertTrue("应开始等待终端就绪", firstAttempt.await(5, TimeUnit.SECONDS))
+            assertTrue("应开始等待回执", firstAttempt.await(5, TimeUnit.SECONDS))
             val review = scope.coroutineContext[Job]!!.children.single()
-            coordinator.onTurnStarted("s-cancel")
+            coordinator.cancelCurrentRun("s-cancel")
+            receipt.complete(Unit)
             runBlocking { withTimeout(5_000) { review.join() } }
             assertEquals("取消后不得再次发送旧反馈", 1, attempts.get())
         } finally {

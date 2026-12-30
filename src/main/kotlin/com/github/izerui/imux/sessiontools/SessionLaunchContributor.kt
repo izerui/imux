@@ -1,6 +1,9 @@
 package com.github.izerui.imux.sessiontools
 
 import com.github.izerui.imux.launch.TerminalMcpServer
+import com.github.izerui.imux.launch.SessionInbox
+import com.github.izerui.imux.launch.bundledClaudeModDir
+import com.github.izerui.imux.model.BackgroundInput
 import com.github.izerui.imux.launch.piPluginMcpScript
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.session.claudeModelVariables
@@ -19,15 +22,26 @@ class SessionLaunchContributor : CatalogLaunchContributor {
         check(port > 0)
         val script = if (agentType.mcpViaExtension) checkNotNull(piPluginMcpScript()) { "session MCP extension unavailable" } else null
         val service = SessionMcpService.getInstance()
-        val token = service.register(project, tabId, agentType)
+        val mod = if (agentType.backgroundInput == BackgroundInput.CLAUDE_MOD) bundledClaudeModDir("imux-inbox") else null
+        val inbox = when (agentType.backgroundInput) {
+            BackgroundInput.CODEX_SERVER -> null
+            BackgroundInput.CLAUDE_MOD -> mod?.let { SessionInbox() }
+            BackgroundInput.PI_EXTENSION, BackgroundInput.FREEHAND_INJECTION -> SessionInbox()
+        }
+        val token = service.register(project, tabId, agentType, inbox)
         val url = "http://127.0.0.1:$port$SESSION_MCP_PATH"
         return TerminalLaunchContribution(
             listOf(TerminalMcpServer("imux_session", url, "IMUX_SESSION_TOKEN")),
-            mapOf("IMUX_SESSION_URL" to url, "IMUX_SESSION_TOKEN" to token),
+            buildMap {
+                put("IMUX_SESSION_URL", url)
+                put("IMUX_SESSION_TOKEN", token)
+                if (agentType.backgroundInput == BackgroundInput.FREEHAND_INJECTION) put("IMUX_FREEHAND_INBOX", "1")
+            },
             listOfNotNull(script),
             claudeSettings = if (agentType.hooksViaSettings) progressHookSettings(url) else null,
             guidance = setOf(com.github.izerui.imux.settings.GuidanceCapability.TURN_PROGRESS),
-        ) { service.revoke(token) }
+            claudePluginDirs = listOfNotNull(mod),
+        ) { service.revoke(token) }.also { it.backgroundSender = inbox }
     }
 }
 

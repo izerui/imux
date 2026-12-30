@@ -55,6 +55,7 @@ enum class AgentType(
     val hasSessionReportChannel: Boolean,
     /** 需要从屏幕检测「等待用户输入」。现在只有 Codex。 */
     val detectsInputWaiting: Boolean,
+    val backgroundInput: BackgroundInput,
     /**
      * 启动参数能指定会话编号（claude、pi 的 `--session-id`），imux 新建时预先生成。
      * 与 [preassignsSessionId] 不同：那个说的是「一启动就绑定、不必事后探测进程」，
@@ -92,6 +93,7 @@ enum class AgentType(
         "Claude",
         "claude",
         "Anthropic",
+        backgroundInput = BackgroundInput.CLAUDE_MOD,
         hasRuntimeStatusFile = true,
         supportsCacheKeepalive = true,
         hasReviewMenu = false,
@@ -122,6 +124,7 @@ enum class AgentType(
         mcpViaExtension = false,
         hasSessionReportChannel = false,
         detectsInputWaiting = true,
+        backgroundInput = BackgroundInput.CODEX_SERVER,
         acceptsSessionIdAtLaunch = false,
         watchesSessionFileDirectly = true,
         hasCompactCommand = true,
@@ -137,6 +140,7 @@ enum class AgentType(
         "Pi",
         "pi",
         "Earendil Works",
+        backgroundInput = BackgroundInput.PI_EXTENSION,
         preassignsSessionId = true,
         needsImeCompositionOverlay = true,
         supportsCacheKeepalive = false,
@@ -165,6 +169,7 @@ enum class AgentType(
         "Freehand",
         "freehand",
         "Microsoft",
+        backgroundInput = BackgroundInput.FREEHAND_INJECTION,
         // 输入行在普通显示模式下也随输出重绘，与 Codex、Pi 一样画在覆盖层上（用户在 imux 标签里实测中文输入正常）
         needsImeCompositionOverlay = true,
         // 只有 anthropic 接口续得了（它给请求打缓存标记）；别的接口续问器报 warmable=false，按钮置灰写明
@@ -186,8 +191,12 @@ enum class AgentType(
         mcpToolListing = McpToolListing.COMMON_THEN_COMMAND,
         // 自己的界面本来就把连续的命令收成一行摘要、失败的露出末尾，ctrl+o 展开
         toolFolding = ToolFolding.BUILT_IN,
-    ),
+    );
+
+    val usesTabAppServer: Boolean get() = backgroundInput == BackgroundInput.CODEX_SERVER
 }
+
+enum class BackgroundInput { CLAUDE_MOD, CODEX_SERVER, PI_EXTENSION, FREEHAND_INJECTION }
 
 /**
  * imux 挂上的 MCP 工具怎样交给模型。IDEA MCP 全部 58 个约 2 万 token、每轮都要带，一半是调试；能逐个工具控制的家只直接给常用的

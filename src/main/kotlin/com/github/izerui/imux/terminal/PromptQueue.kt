@@ -4,8 +4,6 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,9 +18,7 @@ internal class PromptQueue(private val reportError: (Exception) -> Unit = { logg
         val source: String,
         private val write: () -> PromptSubmission,
         private val onFinished: (PromptSubmission) -> Unit,
-        val senderTabId: String?,
     ) {
-        val messageId by lazy { java.util.UUID.randomUUID().toString() }
         private val completion = CompletableDeferred<PromptSubmission>()
         var result: PromptSubmission? = null
             private set
@@ -38,21 +34,8 @@ internal class PromptQueue(private val reportError: (Exception) -> Unit = { logg
             }
         }
 
-        /** 已经向发送方返回暂存编号后，只有投递失败才需要另行通知。 */
-        fun onDeliveryFailure(notify: (String, PromptSubmission) -> Unit) {
-            completion.invokeOnCompletion {
-                val outcome = result
-                if (outcome == PromptSubmission.OFFLINE || outcome == PromptSubmission.UNKNOWN) {
-                    safely { notify(messageId, outcome) }
-                }
-            }
-        }
-
-        suspend fun await(stop: Deferred<Unit>? = null): PromptSubmission = try {
-            if (stop == null) completion.await() else select {
-                completion.onAwait { it }
-                stop.onAwait { PromptSubmission.CANCELLED }
-            }
+        suspend fun await(): PromptSubmission = try {
+            completion.await()
         } finally {
             cancel()
         }
@@ -79,9 +62,8 @@ internal class PromptQueue(private val reportError: (Exception) -> Unit = { logg
         source: String,
         attempt: () -> PromptSubmission,
         onFinished: (PromptSubmission) -> Unit = {},
-        senderTabId: String? = null,
     ): Ticket {
-        val ticket = Ticket(source, attempt, onFinished, senderTabId)
+        val ticket = Ticket(source, attempt, onFinished)
         if (entries.isEmpty()) {
             val outcome = ticket.attempt()
             if (!outcome.blocked) {
@@ -92,12 +74,6 @@ internal class PromptQueue(private val reportError: (Exception) -> Unit = { logg
         entries.addLast(ticket)
         state.value = entries.toList()
         return ticket
-    }
-
-    fun withdraw(senderTabId: String, messageId: String): Boolean {
-        val ticket = entries.firstOrNull { it.senderTabId == senderTabId && it.messageId == messageId } ?: return false
-        ticket.cancel()
-        return true
     }
 
     /** 即时命令和手机的单次尝试不能抢在已暂存的消息之前。 */

@@ -105,20 +105,16 @@ class SessionListModel(
         return bindings[pending.key] ?: pending.sessionId?.takeIf { it in openTabs }
     }
 
-    /**
-     * 取消尚未产生可恢复历史的新会话。
-     *
-     * 通常关闭时传入的是 pending key；pi 例外：它会在首次扫描前通过扩展上报，
-     * 把终端提前迁到预分配的真实 sessionId。此时仍要能找到原 pending，否则
-     * 只有 session header 的空会话会一直显示到 30 分钟超时。
-     */
+    /** 终端可能在首条消息落盘前就换成正式编号。关闭时只清理仍在等待历史的占位。 */
     fun cancelPending(key: String): Boolean {
         ApplicationManager.getApplication()?.assertIsDispatchThread()
-        val pending = pendings.firstOrNull { it.key == key || it.sessionId == key } ?: return false
-        if (pending.key in bindings) return false
-        val removed = pendings.remove(pending)
-        if (removed) notifyListeners()
-        return removed
+        val pending = pendings.firstOrNull {
+            it.key == key || it.sessionId == key || bindings[it.key] == key
+        } ?: return false
+        pendings.remove(pending)
+        bindings.remove(pending.key)
+        notifyListeners()
+        return true
     }
 
     /**
@@ -126,8 +122,7 @@ class SessionListModel(
      * 终端那边已经换过 key，所以不再产出换 key 信息；占位等这个会话出现在列表里才隐藏（见 [showsPending]）。
      * [pendingKey] 不是未认领的 pending 时什么也不做。
      *
-     * 预知 id 的 pending（claude、pi）也不在这里认领：扫描时会按 id 精确认领。pi 会在会话文件只有文件头时
-     * 就上报迁移，这时认领了，关掉标签再取消就会因「已认领」被拒绝，占位一直留着。
+     * 预知 id 的 pending（claude、pi）由扫描按 id 精确认领。
      */
     fun claimPending(
         pendingKey: String,
@@ -137,6 +132,8 @@ class SessionListModel(
         val pending = pendings.firstOrNull { it.key == pendingKey } ?: return
         if (pending.sessionId != null || pendingKey in bindings) return
         bindings[pendingKey] = sessionId
+        // 扫描可能早于终端换号。已有历史时立即让占位退役，保留正式绑定。
+        if (sessionId in knownIds) pendings.remove(pending)
         notifyListeners()
     }
 

@@ -142,6 +142,7 @@ class TerminalHostWiringSourceTest {
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
                     claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
                     newSession = true,
+                    codexTab = codexTab(tabId),
                     sessionGuidance = sessionGuidance,
                 )
             }
@@ -189,6 +190,7 @@ class TerminalHostWiringSourceTest {
                     additionalMcpServers = launchContributions[tabId]?.servers.orEmpty(),
                     claudeSettings = launchContributions[tabId]?.claudeSettings,
                     claudePluginDirs = launchContributions[tabId]?.claudePluginDirs.orEmpty(),
+                    codexTab = codexTab(tabId),
                     sessionGuidance = sessionGuidance,
                 )
             }

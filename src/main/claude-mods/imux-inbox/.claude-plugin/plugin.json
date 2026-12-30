@@ -1,0 +1,5 @@
+{
+  "name": "imux-inbox",
+  "version": "1.0.0",
+  "description": "Submit imux session messages and review feedback independently of the prompt draft."
+}
