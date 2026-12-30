@@ -52,7 +52,7 @@ internal class TurnProgressStore : Disposable {
 
     fun start(sessionId: String, at: Long = System.currentTimeMillis(), sequence: Long? = null) =
         update(sessionId) {
-            if (it.acceptExternalSequence(sequence)) {
+            if (it.acceptStartSequence(sequence)) {
                 it.start(at)
                 // 迟到的开始信号若保留了较新的上报，提醒计时和连续额度也必须保留。
                 if (it.snapshot().reportedAt == null) nudge(sessionId).turnStarted(at)
@@ -62,7 +62,7 @@ internal class TurnProgressStore : Disposable {
     fun requestFinish(sessionId: String) = update(sessionId) { it.requestFinish() }
 
     fun setWaiting(sessionId: String, waiting: Boolean, at: Long = System.currentTimeMillis(), sequence: Long? = null) =
-        update(sessionId) { if (it.acceptExternalSequence(sequence)) it.setWaiting(waiting, at) }
+        update(sessionId) { it.setWaiting(waiting, at, sequence) }
 
     fun report(sessionId: String, percent: Int, message: String): Boolean {
         var accepted = false

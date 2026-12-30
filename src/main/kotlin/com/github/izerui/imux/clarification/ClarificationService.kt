@@ -10,7 +10,8 @@ import com.github.izerui.imux.process.UnexitedProcesses
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.shell.resolveShell
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.deliverMessage
+import com.github.izerui.imux.terminal.PromptSubmission
+import com.github.izerui.imux.terminal.enqueuePrompt
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -26,7 +27,6 @@ import com.intellij.util.EventDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -194,7 +194,7 @@ class ClarificationService(
 
     /**
      * 用户点击后直接发送，排队或插入由 CLI 决定，不等待主会话空闲。
-     * 括号粘贴未开启时持续重试（与 `PeerCoordinator.injectFeedback` 相同）；可随时取消；
+     * 等待确认、审查菜单打开或括号粘贴未开启时持续重试，随时可以取消。
      * 标签页已关闭则通知并提供复制。
      */
     internal fun send(sessionKey: String, text: String) {
@@ -203,19 +203,17 @@ class ClarificationService(
         if (text != result.requirement || !flow.sending()) return
         register(sessionKey, flow) {
             scope.launch(Dispatchers.EDT) {
-                while (isActive) {
-                    val key = currentKeyOf(flow) ?: return@launch
-                    val view = TerminalHost.getInstance(project).terminalViewOf(key)
-                    if (view == null) {
-                        flow.sendCancelled()
-                        notifyUndelivered(text)
-                        return@launch
-                    }
-                    if (deliverMessage(project, view, text)) {
-                        discard(key)
-                        return@launch
-                    }
-                    delay(SEND_RETRY_MILLIS)
+                val key = currentKeyOf(flow) ?: return@launch
+                val host = TerminalHost.getInstance(project)
+                val file = host.terminalViewOf(key)?.let(host::fileFor)
+                val outcome = file?.enqueuePrompt(project, ImuxBundle.message("clarify.notify.title"), text,
+                    valid = { isActive && currentKeyOf(flow) != null })?.await() ?: PromptSubmission.OFFLINE
+                val current = currentKeyOf(flow) ?: return@launch
+                if (outcome == PromptSubmission.SENT) {
+                    discard(current)
+                } else {
+                    flow.sendCancelled()
+                    if (outcome != PromptSubmission.CANCELLED) notifyUndelivered(text, outcome)
                 }
             }
         }
@@ -226,11 +224,13 @@ class ClarificationService(
         flows[sessionKey]?.sendCancelled()
     }
 
-    private fun notifyUndelivered(text: String) {
+    private fun notifyUndelivered(text: String, outcome: PromptSubmission = PromptSubmission.OFFLINE) {
+        val message = if (outcome == PromptSubmission.UNKNOWN) ImuxBundle.message("delivery.check")
+            else ImuxBundle.message("clarify.notify.closed")
         val notification =
             NotificationGroupManager.getInstance()
                 .getNotificationGroup(NOTIFICATION_GROUP)
-                .createNotification(ImuxBundle.message("clarify.notify.title"), ImuxBundle.message("clarify.notify.closed"), NotificationType.WARNING)
+                .createNotification(ImuxBundle.message("clarify.notify.title"), message, NotificationType.WARNING)
         notification.addAction(
             NotificationAction.createSimpleExpiring(ImuxBundle.message("clarify.notify.copy")) {
                 CopyPasteManager.getInstance().setContents(StringSelection(text))
@@ -294,7 +294,6 @@ class ClarificationService(
         fun getInstance(project: Project): ClarificationService = project.service()
 
         internal const val AGENT_TIMEOUT_SECONDS = 600L
-        private const val SEND_RETRY_MILLIS = 100L
         private const val NOTIFICATION_GROUP = "imux.turnCompleted"
     }
 }

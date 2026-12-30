@@ -21,13 +21,14 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     private var startedAt: Long? = null
     private var finishRequestedAt: Long? = null
     private var endedAt: Long? = null
-    private var externalSequence = 0L
+    private var startSequence = 0L
+    private var waitingSequence = 0L
 
     @Synchronized
-    fun acceptExternalSequence(sequence: Long?): Boolean {
+    fun acceptStartSequence(sequence: Long?): Boolean {
         if (sequence == null) return true
-        if (sequence <= externalSequence) return false
-        externalSequence = sequence
+        if (sequence <= startSequence) return false
+        startSequence = sequence
         return true
     }
 
@@ -37,10 +38,6 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         if (endedAt?.let { it > at } == true) return
         if (value.reportedAt?.let { it > at } != true) value = ProgressSnapshot(active = true)
         runtimeSeenActive = false
-        if (waitingChangedAt?.let { it < at } != false) {
-            externalWaiting = false
-            waitingChangedAt = null
-        }
         startedAt = at
         finishRequestedAt = null
     }
@@ -52,17 +49,18 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     }
 
     @Synchronized
-    fun setWaiting(waiting: Boolean, at: Long = clock()) {
-        if (endedAt?.let { it > at || it == at && !value.active } == true) return
-        if (startedAt?.let { it > at } == true) return
-        if (externalWaiting == waiting) return
+    fun setWaiting(waiting: Boolean, at: Long = clock(), sequence: Long? = null) {
+        // 提问和轮次可乱序到达。只有更新的交互事件才能覆盖上一次交互。
+        if (sequence != null) {
+            if (sequence <= waitingSequence) return
+            waitingSequence = sequence
+        } else if (waitingChangedAt?.let { it > at } == true) return
         externalWaiting = waiting
         waitingChangedAt = at
-        if (value.active) value = value.copy(waiting = waiting)
     }
 
     @Synchronized
-    fun snapshot() = value
+    fun snapshot() = if (externalWaiting) value.copy(waiting = true) else value
 
     @Synchronized
     fun observe(
@@ -90,10 +88,9 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
                 if (!firstUnstampedStart) {
                     value = ProgressSnapshot(active = true)
                 }
-                if (waitingChangedAt?.let { it <= at } != false) externalWaiting = false
                 runtimeSeenActive = true
                 finishRequestedAt = null
-                    } else {
+            } else {
                 finish(
                     if (transition.event == TurnEvent.ABORTED) ProgressEndReason.INTERRUPTED
                     else endReason ?: ProgressEndReason.NORMAL,
@@ -104,14 +101,14 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         // The coarse completion summary describes the same old boundary, not the newer report.
         if (staleEnd && !active) return
         // Reading files happens off the EDT. An intervening report or UI event is newer than that sample.
-        val latestUpdate = listOfNotNull(value.reportedAt, startedAt, waitingChangedAt, finishRequestedAt).maxOrNull()
+        val latestUpdate = listOfNotNull(value.reportedAt, startedAt, finishRequestedAt).maxOrNull()
         if (latestUpdate != null && latestUpdate > sampledAt) return
         if (active) {
             // 停止钩子之后运行态仍忙（等后台 agent、后台命令、其它停止钩子让 CLI 继续），就照实显示「执行中」。
             // 不另设宽限期强行收起：进度条与标签图标共用同一个运行态（见 sessionProgressNotice），
             // 图标停了它自然收起；自行收起只会让两者不一致，下一拍又被忙碌采样重开、把已上报的进度清空。
             if (!value.active) value = ProgressSnapshot(active = true)
-            value = value.copy(active = true, waiting = waiting ?: externalWaiting, endReason = null)
+            value = value.copy(active = true, waiting = waiting == true, endReason = null)
             runtimeSeenActive = true
             return
         }
@@ -128,7 +125,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         }
         // Reuse the tab's running state when a start/report never received a matching end.
         // Waiting is deliberately excluded: a paused tab is not a finished turn.
-        val idleFallback = sessionRunning == false && !(waiting ?: externalWaiting)
+        val idleFallback = sessionRunning == false && waiting != true && !externalWaiting
         if (runtimeSeenActive || endReason != null || finishRequestedAt != null || idleFallback && value.active) {
             finish(endReason ?: ProgressEndReason.NORMAL, sampledAt)
         }
@@ -139,14 +136,13 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
         runtimeSeenActive = false
         finishRequestedAt = null
         endedAt = maxOf(endedAt ?: Long.MIN_VALUE, at)
-        if (waitingChangedAt?.let { it <= at } != false) externalWaiting = false
     }
 
 
     @Synchronized
     fun report(percent: Int, message: String): Boolean {
         val progress = TurnProgress(percent, message)
-        if (!value.active) value = ProgressSnapshot(active = true, waiting = externalWaiting)
+        if (!value.active) value = ProgressSnapshot(active = true)
         value = value.copy(
             reportedAt = clock(),
             progress = progress,

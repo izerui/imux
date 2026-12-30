@@ -32,6 +32,7 @@ class AgentTerminalVirtualFile(
     var sessionId: String? = null,
 ) : LightVirtualFile(name, AgentTerminalFileType, "") {
     var tabTitle: String = name
+    internal val prompts = PromptQueue()
 
     /** 启动时已分配的正式编号可以直接保存标签，无需等到会话列表扫到记录。 */
     internal val tagKey: String get() = sessionId ?: sessionKey

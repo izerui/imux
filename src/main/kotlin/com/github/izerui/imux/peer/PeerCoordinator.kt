@@ -21,7 +21,10 @@ import com.github.izerui.imux.settings.GuidanceRole
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
 import com.github.izerui.imux.settings.isChinese
-import com.github.izerui.imux.terminal.deliverMessage
+import com.github.izerui.imux.terminal.PromptSubmission
+import com.github.izerui.imux.terminal.PromptQueue
+import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.enqueuePrompt
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -35,7 +38,8 @@ import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.util.EventDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.plugins.terminal.view.TerminalOutputModel
@@ -863,38 +867,36 @@ class PeerCoordinator internal constructor(
     ): Boolean {
         if (!runIsCurrent(mainSessionKey, run, guard) || project.isDisposed) return false
         var hint: PeerFeedbackHint? = null
-        // 一直等到终端能安全接收为止：**时间不是终止条件，逻辑过期才是**。
-        //
-        // 唯一被验证能提交的形态，是终端开着括号粘贴时的那一次原子发送；模式没开时
-        // 无论怎么发都不可靠（裸发会被当成一次粘贴、连回车一起吞掉）。所以这里不设时限，
-        // 只认三种收尾：终端恢复就发出去；本轮作废（用户开了新一轮、解绑、关项目）就放弃，
-        // 那时反馈本来也过时了；终端标签没了就交给兜底——输入框都不在了，只能告诉用户。
-        //
-        // 重试循环必须套在两条发送路径外面。只套住 sendAutoFeedback 分支的话，
-        // 生产路径（该参数为 null）只会尝试一次，终端那一刻没开括号粘贴就直接丢反馈。
-        while (true) {
-            if (!runIsCurrent(mainSessionKey, run, guard) || project.isDisposed) return false
-            val delivered =
-                if (sendAutoFeedback != null) {
-                    sendAutoFeedback.invoke(mainSessionKey, prompt)
-                } else {
-                    val view = viewOf(mainSessionKey)
-                    if (view == null) {
-                        LOG.warn("结对编程：主会话终端已消失，反馈未能送达 $mainSessionKey")
-                        // 轮次计数与 peerInjectedSessions 都在循环之后，这里一个都不动：
-                        // 没送出去的反馈不该占掉用户的一轮审查额度。
-                        (onFeedbackUndelivered ?: ::notifyFeedbackUndelivered).invoke(mainSessionKey, prompt)
-                        return false
-                    }
+        val context = currentCoroutineContext()
+        fun current() = context.isActive && !project.isDisposed && runIsCurrent(mainSessionKey, run, guard)
+        val outcome = if (sendAutoFeedback != null) {
+            val queue = PromptQueue()
+            val ticket = queue.offer(mainSessionKey, {
+                when {
+                    !current() -> PromptSubmission.CANCELLED
+                    sendAutoFeedback.invoke(mainSessionKey, prompt) -> PromptSubmission.SENT
+                    else -> PromptSubmission.NOT_READY
+                }
+            })
+            queue.drain { error("No terminal in the injected sender") }
+            ticket.await()
+        } else {
+            val view = viewOf(mainSessionKey)
+            val file = view?.let { TerminalHost.getInstance(project).fileFor(it) }
+            file?.enqueuePrompt(project, ImuxBundle.message("action.peer.notification.title"), prompt, valid = ::current,
+                beforeWrite = {
                     val outputModel = view.outputModels.active.value
                     val sendOffset = outputModel.endOffset.toAbsolute()
                     val screenTop = screenTopOffset(outputModel, view.gridSize?.rows)
-                    deliverMessage(project, view, prompt).also { accepted ->
-                        if (accepted) hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
-                    }
-                }
-            if (delivered) break
-            delay(SEND_READY_RETRY_MILLIS)
+                    hint = PeerFeedbackHint(prompt, sendOffset, outputModel, screenTop)
+                })?.await(run.stopped) ?: PromptSubmission.OFFLINE
+        }
+        if (outcome != PromptSubmission.SENT) {
+            if (outcome != PromptSubmission.CANCELLED && current()) {
+                if (onFeedbackUndelivered != null) onFeedbackUndelivered.invoke(mainSessionKey, prompt)
+                else notifyFeedbackUndelivered(mainSessionKey, prompt, outcome)
+            }
+            return false
         }
         LOG.info("结对编程：注入反馈到主会话 $mainSessionKey（${prompt.length} 字符，outputModel=${hint?.let { System.identityHashCode(it.outputModel).toString(16) } ?: "none"}，offset=${hint?.absoluteOffset ?: -1}）")
         roundCounts.computeIfAbsent(mainSessionKey) { AtomicInteger(0) }.incrementAndGet()
@@ -913,21 +915,21 @@ class PeerCoordinator internal constructor(
     /**
      * 反馈没能送达时的默认兜底：弹通知告知用户。
      *
-     * 只有"终端标签已经没了"才会走到这里——输入框都不存在了，没地方放那段文字，
-     * 唯一还能做的就是让用户知道这轮反馈没送出去。不碰剪贴板：那会悄悄覆盖掉
-     * 用户自己复制的东西，代价比这条通知大。
+     * 终端关闭或结果未知时都允许用户自行复制，不自动覆盖剪贴板。
      */
     private fun notifyFeedbackUndelivered(
         sessionKey: String,
         prompt: String,
+        outcome: PromptSubmission,
     ) {
-        LOG.warn("结对编程：反馈未能送达 $sessionKey（${prompt.length} 字符）")
+        LOG.warn("结对编程：反馈投递 $outcome $sessionKey（${prompt.length} 字符）")
         val notification = NotificationGroupManager
             .getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP)
             .createNotification(
                 ImuxBundle.message("action.peer.notification.title"),
-                ImuxBundle.message("action.peer.notification.undelivered"),
+                if (outcome == PromptSubmission.UNKNOWN) ImuxBundle.message("delivery.check")
+                else ImuxBundle.message("action.peer.notification.undelivered"),
                 NotificationType.WARNING,
             )
         notification.addAction(NotificationAction.createSimpleExpiring(
@@ -971,7 +973,6 @@ class PeerCoordinator internal constructor(
         private const val MAX_FEEDBACK_HINTS = 200
         private const val MAX_REMEMBERED_FEEDBACK = 200
         /** 等待终端进入括号粘贴的轮询间隔。没有重试次数上限，理由见 injectFeedback。 */
-        private const val SEND_READY_RETRY_MILLIS = 100L
 
         /** 默认提示词的第一句；老的自定义提示词里的 `${mode}` 也换成它。 */
         private const val MODE_ZH = "你说的话会自动发给搭档，搭档会直接看到并继续工作。"

@@ -57,6 +57,15 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun updateSession(id: String?, change: SessionUpdate) = linkTools.update(id, change)
             override suspend fun readSession(sessionId: String, limit: Int?) = linkTools.read(sessionId, limit)
             override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) = linkTools.send(sessionId, text, change)
+            override suspend fun cancelPendingMessage(messageId: String) =
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                    val cancelled = !project.isDisposed && TerminalHost.getInstance(project).openTerminalFiles()
+                        .any { it.prompts.withdraw(tabId, messageId) }
+                    McpToolResult(com.google.gson.JsonObject().apply {
+                        addProperty("cancelled", cancelled)
+                        if (!cancelled) addProperty("reason", "not_pending")
+                    }, failed = !cancelled)
+                }
             override suspend fun openSession(agent: String, text: String?, change: SessionUpdate) = linkTools.open(agent, text, change)
             override suspend fun closeSession(sessionId: String, handoffTo: String?) =
                 linkTools.close(sessionId, handoffTo)
@@ -149,15 +158,6 @@ class SessionMcpService(val scope: CoroutineScope) : Disposable {
             override suspend fun keepaliveMod(event: com.google.gson.JsonObject): com.google.gson.JsonObject =
                 if (!agentType.supportsCacheKeepalive || project.isDisposed) closedKeepalive(event)
                 else com.github.izerui.imux.keepalive.keepaliveModReply(project, tabId, agentType, event)
-
-            // 收件端取信：等到有信或到时为止（见 SessionInbox）。工程关了叫它别再来，CLI 也快退出了。
-            override suspend fun inbox(): com.google.gson.JsonObject =
-                if (project.isDisposed) closedInbox()
-                else com.google.gson.JsonObject().apply {
-                    add("messages", com.google.gson.JsonArray().apply {
-                        com.github.izerui.imux.terminal.SessionInbox.shared.poll(tabId).forEach(::add)
-                    })
-                }
         }, scope))
     }
 

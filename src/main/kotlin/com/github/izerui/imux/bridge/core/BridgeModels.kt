@@ -145,7 +145,7 @@ sealed interface SessionEvent {
     data object TurnInterrupted : SessionEvent
 }
 
-enum class SubmitResult { SUBMITTED_TO_TERMINAL, NOT_READY, OFFLINE }
+enum class SubmitResult { SUBMITTED_TO_TERMINAL, NOT_READY, OFFLINE, UNKNOWN }
 
 /** 手机发了停止，终端端口的处理结果。 */
 enum class StopResult {
@@ -183,6 +183,7 @@ enum class InboundOutcome {
     EMPTY,
     UNBOUND,
     SUBMITTED_TO_TERMINAL,
+    UNKNOWN,
     NOT_READY,
     OFFLINE,
     ATTACHMENT_FAILED,

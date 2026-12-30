@@ -103,11 +103,30 @@ class ProgressTurnBoundariesTest {
     fun `Pi等待恢复的乱序上报不会回到旧等待状态`() {
         val record = ProgressRecord { now }
         record.report(40, "执行")
-        assertTrue(record.acceptExternalSequence(2))
-        record.setWaiting(false, now)
-        assertFalse(record.acceptExternalSequence(1))
+        record.setWaiting(false, now, 2)
+        record.setWaiting(true, now, 1)
         record.observe(true, waiting = null)
         assertFalse(record.snapshot().waiting)
+    }
+
+    @Test
+    fun `提问跨轮次独立生效，换号保留，关闭清空`() {
+        val store = TurnProgressStore()
+        store.start("a", 110, 2)
+        store.setWaiting("a", true, 100, 1)
+        assertTrue(store.snapshot("a").waiting)
+        store.observe("a", true, null, sampledAt = 120)
+        store.observe("a", false, null, sampledAt = 130)
+        assertFalse(store.snapshot("a").active)
+        assertTrue(store.snapshot("a").waiting)
+        store.migrate("a", "b")
+        assertFalse(store.snapshot("a").waiting)
+        assertTrue(store.snapshot("b").waiting)
+        store.setWaiting("b", false, 125, 3)
+        assertFalse(store.snapshot("b").waiting)
+        store.setWaiting("b", true, 150, 4)
+        store.forget("b")
+        assertFalse(store.snapshot("b").waiting)
     }
 
     @Test

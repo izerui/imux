@@ -2,14 +2,16 @@ package com.github.izerui.imux.voice
 
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.submitPromptText
+import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.terminal.PromptSubmission
+import com.github.izerui.imux.terminal.enqueuePrompt
 import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.wm.IdeFocusManager
-import com.intellij.terminal.frontend.view.TerminalViewSessionState
-import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 sealed interface VoiceDeliveryResult {
     data object SentToTerminal : VoiceDeliveryResult
@@ -17,8 +19,16 @@ sealed interface VoiceDeliveryResult {
     /** 录音所在的会话已关闭或不在运行，一个字都没写进去。 */
     data object NoTerminal : VoiceDeliveryResult
 
-    /** 终端在但括号粘贴未就绪，一个字都没写进去。 */
-    data object NotReady : VoiceDeliveryResult
+    data object Cancelled : VoiceDeliveryResult
+    data object Unknown : VoiceDeliveryResult
+}
+
+internal fun PromptSubmission.voiceResult(): VoiceDeliveryResult = when (this) {
+    PromptSubmission.SENT -> VoiceDeliveryResult.SentToTerminal
+    PromptSubmission.CANCELLED -> VoiceDeliveryResult.Cancelled
+    PromptSubmission.OFFLINE -> VoiceDeliveryResult.NoTerminal
+    PromptSubmission.UNKNOWN -> VoiceDeliveryResult.Unknown
+    PromptSubmission.WAITING, PromptSubmission.MENU_OPEN, PromptSubmission.NOT_READY -> error("Pending delivery")
 }
 
 /**
@@ -41,22 +51,11 @@ interface VoiceTerminalPutter<T> {
     /** [target] 是否仍是它所在窗口里选中的标签（用户还在看着它）。 */
     fun isSelected(target: T): Boolean
 
-    fun put(
+    suspend fun put(
         target: T,
         text: String,
         execute: Boolean,
-    ): VoicePutResult
-}
-
-enum class VoicePutResult {
-    /** 已写入终端。 */
-    SENT,
-
-    /** 会话已关闭或不在运行。 */
-    NO_TERMINAL,
-
-    /** 终端在但括号粘贴未就绪，一个字节都没写进去。 */
-    NOT_READY,
+    ): VoiceDeliveryResult
 }
 
 /**
@@ -73,22 +72,18 @@ class VoiceTerminalSink<T>(
 
     fun isOpen(target: T?): Boolean = target != null && putter.isOpen(target)
 
-    fun deliver(
+    suspend fun deliver(
         target: T?,
         text: String,
         execute: Boolean,
     ): VoiceDeliveryResult {
         if (target == null) return VoiceDeliveryResult.NoTerminal
-        return when (putter.put(target, text, execute)) {
-            VoicePutResult.SENT -> VoiceDeliveryResult.SentToTerminal
-            VoicePutResult.NO_TERMINAL -> VoiceDeliveryResult.NoTerminal
-            VoicePutResult.NOT_READY -> VoiceDeliveryResult.NotReady
-        }
+        return putter.put(target, text, execute)
     }
 }
 
 /**
- * 真实终端适配器：用与手机消息提交相同的 [TerminalSendTextBuilder] 发送。必须在 EDT 调用。
+ * 真实终端适配器：等待期间仍绑定原标签。必须在 EDT 调用。
  */
 internal object ActiveTerminalPutter : VoiceTerminalPutter<VoiceTarget> {
     override fun currentTarget(): VoiceTarget? {
@@ -114,18 +109,18 @@ internal object ActiveTerminalPutter : VoiceTerminalPutter<VoiceTarget> {
         return FileEditorManager.getInstance(target.project).selectedFiles.any { sameSession(it, target.file) }
     }
 
-    override fun put(
+    override suspend fun put(
         target: VoiceTarget,
         text: String,
         execute: Boolean,
-    ): VoicePutResult {
-        if (target.project.isDisposed) return VoicePutResult.NO_TERMINAL
-        // 经 host 记账按会话 key 取 view：标签可能已重建，file 上的旧引用会失效。
-        val view =
-            target.project.serviceIfCreated<TerminalHost>()?.terminalViewOf(target.file.sessionKey)
-                ?: return VoicePutResult.NO_TERMINAL
-        if (view.sessionState.value !is TerminalViewSessionState.Running) return VoicePutResult.NO_TERMINAL
-        return if (submitPromptText(view.createSendTextBuilder(), text, execute)) VoicePutResult.SENT else VoicePutResult.NOT_READY
+    ): VoiceDeliveryResult {
+        if (!isOpen(target)) return VoiceDeliveryResult.NoTerminal
+        val context = currentCoroutineContext()
+        val settings = VoiceSettings.getInstance()
+        val ticket = target.file.enqueuePrompt(target.project, ImuxBundle.message("voice.notification.title"), text,
+            execute = { execute && settings.state.autoSubmit },
+            valid = { context.isActive && settings.state.enabled })
+        return ticket.await().voiceResult()
     }
 
     private fun sameSession(

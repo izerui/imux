@@ -436,7 +436,7 @@ class AgentTerminalFileEditor(
         // 大按钮跟着图标组一起刷新：图标组什么时候刷新，它就什么时候刷新
         val toolStrip = TerminalToolStrip(
             resultChip, toolButtons, virtualFile.agentType, listOfNotNull(hoverShortcut?.let { it::refresh }),
-            compact = if (virtualFile.agentType.hasCompactCommand) { { sendCompact(virtualFile) } } else null,
+            compact = if (virtualFile.agentType.hasCompactCommand) { { sendCompact(project, virtualFile) } } else null,
         )
         if (keepaliveButton != null) {
             virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
@@ -580,6 +580,20 @@ class AgentTerminalFileEditor(
             Dispatchers.EDT + ModalityState.any().asContextElement()
         ) {
             val running = SessionMonitor.getInstance(project).runningFlow
+            val delivery = noticeOverlay.sink(NoticeSource.DELIVERY)
+            launch {
+                combine(virtualFile.prompts.pending, languageVersion) { pending, _ ->
+                    pending.firstOrNull()?.let { first ->
+                        Notice(
+                            key = "delivery",
+                            tone = NoticeTone.INFO,
+                            text = ImuxBundle.message("delivery.pending", pending.size, first.source),
+                            closable = false,
+                            actions = listOf(NoticeAction(ImuxBundle.message("clarify.sending.cancel")) { first.cancel() }),
+                        )
+                    }
+                }.collect { if (!disposed && !project.isDisposed) delivery.persistent(it) }
+            }
             progressKey.collectLatest { key ->
                 combine(progressStore.state(key), running, languageVersion) { snapshot, runningIds, _ ->
                     sessionProgressNotice(key, snapshot, running = key in runningIds)

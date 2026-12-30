@@ -14,6 +14,7 @@ import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.serviceIfCreated
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +61,8 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
     /** 听写的文字已填进输入框、等用户自己按回车发出。 */
     private val manualSend = VoiceManualSend()
     private var countdownJob: Job? = null
+    private val deliveries = mutableMapOf<Job, VoiceTarget?>()
+    internal fun hasQueuedSpeech(): Boolean = deliveries.values.any { it === target }
 
     /** 开着语音的会话；保留到下一轮开始，停止后引擎吐出的最后一句仍投到这里。 */
     private var target: VoiceTarget? = null
@@ -78,6 +81,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         onEdt {
             // 关闭功能时用户明确不要这轮听写了，攒下的文字直接丢弃。
             if (!state.enabled) {
+                deliveries.keys.toList().forEach { it.cancel() }
                 discardPending()
             } else if (!state.autoSubmit && pendingSend.isWaiting) {
                 // 倒计时中关掉自动发送：不再需要倒计时，攒下的文字立即放进输入框（不回车）。
@@ -331,6 +335,7 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         // 攒着的话不发了（取消、重新说、关掉功能）：朗读不用再等
         speech()?.userSent()
         pendingSend.drop()
+        deliveries.filterValues { it === target }.keys.forEach { it.cancel() }
         countdownJob?.cancel()
         emitPending()
     }
@@ -371,14 +376,28 @@ class VoiceDictationController(private val scope: CoroutineScope) : Disposable {
         text: String,
         execute: Boolean,
     ) {
-        when (sink.deliver(target, text, execute)) {
-            VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)
-            VoiceDeliveryResult.NoTerminal -> {
-                notify(ImuxBundle.message("voice.delivery.no.terminal", text), NotificationType.WARNING)
-                // 开着语音的会话已关闭或 CLI 已退出：话没处去了，录音跟着停，不再一句一句弹提示。
-                if (service.state.inSession) stop()
+        val owner = target
+        scope.launch(edt, start = CoroutineStart.UNDISPATCHED) {
+            val job = checkNotNull(coroutineContext[Job])
+            deliveries[job] = owner
+            try {
+                emitPending(targetOnly = true)
+                when (sink.deliver(owner, text, execute)) {
+                    VoiceDeliveryResult.SentToTerminal -> if (target === owner) afterDelivered(execute && settings.state.autoSubmit)
+                    VoiceDeliveryResult.NoTerminal -> {
+                        notify(ImuxBundle.message("voice.delivery.no.terminal", text), NotificationType.WARNING)
+                        if (target === owner && service.state.inSession) stop()
+                    }
+                    VoiceDeliveryResult.Unknown -> {
+                        notify(ImuxBundle.message("delivery.check") + "\n" + text, NotificationType.WARNING)
+                        if (target === owner) speech()?.userSent()
+                    }
+                    VoiceDeliveryResult.Cancelled -> if (target === owner) speech()?.userSent()
+                }
+            } finally {
+                deliveries.remove(job)
+                emitPending(targetOnly = true)
             }
-            VoiceDeliveryResult.NotReady -> notify(ImuxBundle.message("voice.delivery.not.ready", text), NotificationType.WARNING)
         }
     }
 

@@ -44,6 +44,7 @@ class SessionMcpProtocolTest {
         override suspend fun listSessions(query: SessionQuery) = result(if (query == SessionQuery()) "list" else "list:${query.tags}:${query.agent}:${query.state}:${query.includeFiles}")
         override suspend fun updateSession(id: String?, change: SessionUpdate) = result("update:$id:${change.title}:${change.tags}")
         override suspend fun closeSession(sessionId: String, handoffTo: String?) = result("close:$sessionId:$handoffTo")
+        override suspend fun cancelPendingMessage(messageId: String) = result("cancel:$messageId")
         override suspend fun readSession(sessionId: String, limit: Int?) = result("read:$sessionId:$limit")
         override suspend fun sendToSession(sessionId: String, text: String, change: SessionUpdate) =
             result("send:$sessionId:$text:${change.title}:${change.tags}")
@@ -161,7 +162,7 @@ class SessionMcpProtocolTest {
                 "get_pair_status", "enable_pair_programming", "review_once", "report_progress", "disable_pair_programming",
                 "get_read_aloud_status", "enable_read_aloud", "disable_read_aloud",
                 "continuous_dictation", "list_project_sessions", "read_session_messages", "send_to_session", "open_session", "set_session_tags",
-                "set_session_title", "close_session",
+                "set_session_title", "cancel_pending_message", "close_session",
             ),
             tools.map { it["name"].asString },
         )
@@ -169,7 +170,7 @@ class SessionMcpProtocolTest {
         assertEquals(
             listOf(emptySet(), setOf("agent"), setOf("agent", "instruction"), setOf("percent", "message"), emptySet(), emptySet(), emptySet(), emptySet(), setOf("enabled"),
                 setOf("agent", "state", "tags", "include_files"), setOf("session_id", "limit"), setOf("session_id", "text", "title", "tags"), setOf("agent", "text", "tags", "title"),
-                setOf("session_id", "tags"), setOf("session_id", "title"), setOf("session_id", "handoff_to")),
+                setOf("session_id", "tags"), setOf("session_id", "title"), setOf("message_id"), setOf("session_id", "handoff_to")),
             properties,
         )
         assertTrue(tools[2]["description"].asString.contains("starts when your current turn ends"))
@@ -239,6 +240,26 @@ class SessionMcpProtocolTest {
         assertTrue(tools.getValue("send_to_session")["description"].asString.contains("omit title unless renaming"))
     }
 
+    @Test fun `派活后等回信，只有用户明确要求看对话才读记录`() = runBlocking {
+        val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
+        val tools = reply.getAsJsonObject("result").getAsJsonArray("tools").associate { it.asJsonObject["name"].asString to it.asJsonObject }
+        fun description(name: String) = tools.getValue(name)["description"].asString
+        for (name in listOf("open_session", "send_to_session")) {
+            val text = description(name)
+            assertTrue(name, text.contains("report completion or failure via send_to_session"))
+            assertTrue(name, text.contains("do not poll status or read the recipient's messages or transcript"))
+            assertTrue(name, text.contains("end your turn. Resume on the incoming report"))
+        }
+        val read = description("read_session_messages")
+        assertTrue(read.contains("only when the user explicitly asks to see its conversation"))
+        assertTrue(read.contains("direct file reads and other tools"))
+        assertTrue(description("list_project_sessions").contains("For a progress request use status only"))
+        val files = tools.getValue("list_project_sessions").getAsJsonObject("inputSchema")
+            .getAsJsonObject("properties").getAsJsonObject("include_files")
+        assertTrue(files["description"].asString.contains("only when the user explicitly asks"))
+        assertTrue(description("close_session").contains("Do not read the other session to check completion"))
+    }
+
     @Test fun `分工时默认用一个标签，允许主动替换过时的人工标签`() = runBlocking {
         val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
         val descriptions = reply.getAsJsonObject("result").getAsJsonArray("tools")
@@ -304,6 +325,17 @@ class SessionMcpProtocolTest {
             assertEquals(args, -32602, reply.getAsJsonObject("error")["code"].asInt)
         }
         assertEquals(listOf("close:a:null", "close:b:c"), backend.calls)
+    }
+
+    @Test fun `撤回只接收待发编号，不能代替另一会话操作`() = runBlocking {
+        val backend = Backend()
+        val protocol = SessionMcpProtocol(backend, this)
+        for (args in listOf("{}", """{"message_id":""}""", """{"message_id":"a","session_id":"other"}""")) {
+            val reply = protocol.receive(call("cancel_pending_message", args)).body!!.await()
+            assertTrue(reply.has("error"))
+        }
+        protocol.receive(call("cancel_pending_message", """{"message_id":"a"}""")).body!!.await()
+        assertEquals(listOf("cancel:a"), backend.calls)
     }
 
     @Test fun `关闭工具声明免确认并标记为破坏性操作`() {

@@ -64,7 +64,8 @@ class SessionLinkToolsTest {
                 if (file == Path.of("/me.jsonl")) listOf("src/Login.kt", "a.kt") else listOf("src/Login.kt", "b.kt")
             },
             history = { _, _, limit, ongoing -> historyCalls += limit; ongoingFlags += ongoing; LinkedHistory(listOf(LinkedExchange("问", "答", ongoing)), partial = false) },
-            submit = submit@{ tab, text, assignment ->
+            submit = submit@{ recipient, text, assignment ->
+                val tab = recipient.tabId
                 submitted += tab to text
                 submittedTitles += assignment.change.title
                 outcomes.removeFirstOrNull()?.let { return@submit it }
@@ -210,15 +211,10 @@ class SessionLinkToolsTest {
         val fake = Fake(listOf(me, codex.copy(tags = listOf("前端"))))
         val tools = fake.tools()
         val change = SessionUpdate("支付接口", listOf("后端"))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.MENU_OPEN))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.OFFLINE))
         assertTrue(tools.send(codex.address, "换任务", change).failed)
         assertEquals("改登录页", fake.tabs.last().title)
         assertEquals(listOf("前端"), fake.tabs.last().tags)
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY))
-        fake.onPause = {
-            assertEquals("改登录页", fake.tabs.last().title)
-            assertEquals(listOf("前端"), fake.tabs.last().tags)
-        }
         val result = tools.send(codex.address, "换任务", change).value
         assertTrue(result["submitted"].asBoolean)
         assertEquals("支付接口", result["title"].asString)
@@ -445,13 +441,15 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：超过 8000 字存成文件，送过去的是字数、路径和开头，来源与回话方式照旧；输入框要重试也只存一份`() = runBlocking {
+    fun `发给对方：长消息暂存时只保存一份文件，包含字数、路径、开头和回话方式`() = runBlocking {
         val args = mutableMapOf<String, List<Any>>()
         val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY))
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.Queued("long")))
         val text = "先改登录页" + "字".repeat(300_000)
         val result = fake.tools(record = args).send("s-codex", text)
         assertFalse(result.failed)
+        assertTrue(result.value["queued"].asBoolean)
+        assertFalse(result.value["submitted"].asBoolean)
         assertEquals("存的是全文，一份", listOf(text), fake.saved)
         assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
         assertEquals("<sessionlink.message.header>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
@@ -472,47 +470,17 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：输入框还收不了时稍后再试，送到即止；一直收不了如实回报`() = runBlocking {
-        val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.NOT_READY))
-        assertFalse(fake.tools().send("s-codex", "hi").failed)
-        assertEquals(3, fake.submitted.size)
-        assertEquals(2, fake.pauses)
-
-        val stuck = Fake(listOf(me, codex))
-        stuck.outcomes = ArrayDeque(List(10) { LinkSubmit.NOT_READY })
-        assertEquals("not_ready", stuck.tools().send("s-codex", "hi").value["reason"].asString)
-        assertEquals(5, stuck.submitted.size)
-    }
-
-    @Test
-    fun `发给对方：对方在等用户确认时不送，对方答完后再发就能送到`() = runBlocking {
+    fun `对方正在等确认时只交给终端队列一次，暂存不算已送达也不改名`() = runBlocking {
         val fake = Fake(listOf(me, codex.copy(waiting = true)))
-        val tools = fake.tools()
-        assertEquals("target_waiting_for_user", tools.send("s-codex", "hi").value["reason"].asString)
-        assertTrue(fake.submitted.isEmpty())
-        fake.tabs = listOf(me, codex)
-        assertFalse("对方答完确认后能送到", tools.send("s-codex", "hi").failed)
-        assertEquals(1, fake.submitted.size)
-    }
-
-    @Test
-    fun `发给对方：对方菜单开着时如实回报，不再重试`() = runBlocking {
-        val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.MENU_OPEN))
-        assertEquals("target_menu_open", fake.tools().send("s-codex", "hi").value["reason"].asString)
+        fake.outcomes = ArrayDeque(listOf(LinkSubmit.Queued("pending")))
+        val result = fake.tools().send("s-codex", "hi", SessionUpdate("新任务"))
+        assertFalse(result.failed)
+        assertTrue(result.value["queued"].asBoolean)
+        assertFalse(result.value["submitted"].asBoolean)
+        assertEquals(codex.title, result.value["title"].asString)
+        assertEquals("pending", result.value["message_id"].asString)
         assertEquals(1, fake.submitted.size)
         assertEquals(0, fake.pauses)
-    }
-
-    @Test
-    fun `发给对方：重试间隙对方弹出确认框，就不再送，如实回报对方在等确认`() = runBlocking {
-        val fake = Fake(listOf(me, codex))
-        fake.outcomes = ArrayDeque(listOf(LinkSubmit.NOT_READY, LinkSubmit.WAITING))
-        val result = fake.tools().send("s-codex", "hi")
-        assertTrue(result.failed)
-        assertEquals("target_waiting_for_user", result.value["reason"].asString)
-        assertEquals("第二次写入前当场认出在等确认，不再有第三次", 2, fake.submitted.size)
     }
 
     /** 开出来的标签：刚开始启动，还没有会话编号。 */

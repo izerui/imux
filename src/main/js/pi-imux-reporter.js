@@ -4,6 +4,32 @@ const CURSOR_MARKER = "\x1b_pi:c\x07";
 const BLINKING_BAR_CURSOR = "\x1b[5 q";
 const FAKE_CURSOR_AFTER_MARKER = /\x1b_pi:c\x07\x1b\[7m(.*?)\x1b\[(?:0|27)m/g;
 const RESIZE_CURSOR_RECOVERY = Symbol.for("com.github.izerui.imux.pi-resize-cursor-recovery");
+const EDITOR_FOCUS = Symbol.for("com.github.izerui.imux.pi-editor-focus");
+
+// Pi 在切换菜单、提问和普通输入时直接写入 Focusable.focused。保留自定义编辑器自己的访问器。
+function observeEditorFocus(editor) {
+  const current = globalThis[EDITOR_FOCUS];
+  if (!current) return;
+  current.editor = undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(editor, "focused");
+  if (!descriptor?.configurable || !descriptor.writable || typeof descriptor.value !== "boolean") return;
+  let focused = descriptor.value;
+  Object.defineProperty(editor, "focused", {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get: () => focused,
+    set(value) {
+      if (value === focused) return;
+      focused = value;
+      // Pi 会在同一次切换中先失焦再聚焦，只发布本次切换的最终状态。
+      queueMicrotask(() => {
+        const current = globalThis[EDITOR_FOCUS];
+        if (current?.editor === editor) current.publish();
+      });
+    },
+  });
+  current.editor = editor;
+}
 
 /**
  * IDEA 必须看到 pi 的硬件光标，macOS 输入法候选窗才会跟随；pi 默认又会在同一位置
@@ -115,6 +141,9 @@ function installHardwareCursorEditor(ctx) {
     const editor = previousFactory
       ? previousFactory(tui, theme, keybindings)
       : new CustomEditor(tui, theme, keybindings);
+    try {
+      observeEditorFocus(editor);
+    } catch { /* 自定义编辑器可能不允许改写属性，仍按 Pi 交互事件上报。 */ }
     const render = editor.render.bind(editor);
     editor.render = (width) => {
       observeTerminalWidth(tui, width);
@@ -170,6 +199,25 @@ export default function (pi) {
     const credentials = globalThis[stateKey];
     const progressState = globalThis[Symbol.for("com.github.izerui.imux.pi-progress-events")] ??= { sequence: 0 };
 
+    const post = (body) => fetch(credentials.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-imux-token": credentials.token },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(1000),
+    });
+
+    // 只同步当前输入状态。网络失败时旧状态立即让位于新状态，计时器不阻止进程退出。
+    const publishInput = async (body, delay = 200) => {
+      if (progressState.input !== body) return;
+      try {
+        const response = await post(body);
+        if (response?.ok !== false || (response.status >= 400 && response.status < 500)) return;
+      } catch { /* IDE 暂时不可达 */ }
+      if (progressState.input === body) {
+        setTimeout(() => publishInput(body, Math.min(delay * 2, 5000)), delay).unref?.();
+      }
+    };
+
     const report = (type, ctx, stopReason, messageId) => {
       if (!credentials?.url || !credentials?.token || !credentials?.tabId) return;
       try {
@@ -184,6 +232,14 @@ export default function (pi) {
           sequence: String(++progressState.sequence),
           timestampMillis: String(Date.now()),
         };
+        if (type === "ui_prompt_start" || type === "ui_prompt_end") {
+          progressState.input = body;
+          void publishInput(body);
+          return;
+        }
+        // 每次常规上报都带当前快照，换会话时不依赖两个 HTTP 请求的到达次序。
+        const editor = globalThis[EDITOR_FOCUS]?.editor;
+        if (editor) body.inputWaiting = String(!editor.focused);
         if (stopReason) body.stopReason = stopReason;
         if (messageId) body.messageId = messageId;
         try {
@@ -244,18 +300,20 @@ export default function (pi) {
           const failures = globalThis[Symbol.for("com.github.izerui.imux.pi-mcp")]?.registrationFailures;
           if (Array.isArray(failures)) body.failedMcpServers = failures.join(",");
         }
-        fetch(credentials.url, {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-imux-token": credentials.token },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(1000),
-        }).catch(() => {});
+        post(body).catch(() => {});
       } catch {
         // 故意留空：上报失败只影响标签页跟随，绝不能影响会话本身
       }
     };
 
     pi.on("session_start", async (_event, ctx) => {
+      progressState.input = undefined;
+      const focus = globalThis[EDITOR_FOCUS] ??= {};
+      focus.publish = () => {
+        if (!focus.editor) return;
+        const type = focus.editor.focused ? "ui_prompt_end" : "ui_prompt_start";
+        if (progressState.input?.type !== type) report(type, ctx);
+      };
       try {
         // 光标适配不依赖 HTTP 上报服务；endpoint 暂不可用时也不能退回双光标。
         installHardwareCursorEditor(ctx);
@@ -263,6 +321,7 @@ export default function (pi) {
         // editor API 或渲染实现变化时退回 pi 默认 editor，不影响会话与上报
       }
       report("session_start", ctx);
+      focus.publish();
     });
 
     // 没有凭据时只保留光标适配，不注册无意义的终态上报。
@@ -278,10 +337,14 @@ export default function (pi) {
       report("user_message", ctx);
     });
 
-    // Pi emits these around its outermost blocking UI prompt, including cancellation and errors.
+    // 不提供标准 focused 属性的编辑器仍使用 Pi 的外层交互事件。
     try {
-      pi.on("ui_prompt_start", (_event, ctx) => report("ui_prompt_start", ctx));
-      pi.on("ui_prompt_end", (_event, ctx) => report("ui_prompt_end", ctx));
+      pi.on("ui_prompt_start", (_event, ctx) => {
+        if (!globalThis[EDITOR_FOCUS]?.editor) report("ui_prompt_start", ctx);
+      });
+      pi.on("ui_prompt_end", (_event, ctx) => {
+        if (!globalThis[EDITOR_FOCUS]?.editor) report("ui_prompt_end", ctx);
+      });
     } catch {
       // Older Pi versions may not expose prompt events; keep the existing lifecycle integration.
     }

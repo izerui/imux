@@ -179,7 +179,7 @@ class BridgeRouter(
                     throw e
                 } catch (_: Exception) {
                     tab(tabId) { forgetEcho(text) }
-                    SubmitPhase.Done(SubmitResult.OFFLINE)
+                    SubmitPhase.Done(SubmitResult.UNKNOWN)
                 }
             }
         return when (phase) {
@@ -302,6 +302,10 @@ class BridgeRouter(
     ): InboundOutcome =
         when (result) {
             SubmitResult.SUBMITTED_TO_TERMINAL -> InboundOutcome.SUBMITTED_TO_TERMINAL
+            SubmitResult.UNKNOWN -> {
+                reply(robotId, owner, texts.deliveryUnknown())
+                InboundOutcome.UNKNOWN
+            }
             SubmitResult.NOT_READY -> {
                 reply(robotId, owner, texts.notReady())
                 InboundOutcome.NOT_READY

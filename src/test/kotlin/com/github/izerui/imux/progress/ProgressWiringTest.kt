@@ -29,7 +29,8 @@ class ProgressWiringTest {
         assertTrue(store.contains("it.observe(active, waiting, endReason, transitions, sampledAt, sessionRunning)"))
         assertTrue(monitor.contains("if (sessionId !in currentProgressSessions) return@forEach"))
         assertTrue(monitor.contains("PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END"))
-        assertTrue(monitor.contains("report.type == PiReportType.UI_PROMPT_START,"))
+        assertTrue(monitor.contains("report.inputWaiting != null && host.openTabsByTabId()[report.tabId] == report.sessionId"))
+        assertTrue(monitor.contains("report.sessionId, report.inputWaiting, report.timestampMillis ?: System.currentTimeMillis(), report.sequence,"))
     }
 
     @Test

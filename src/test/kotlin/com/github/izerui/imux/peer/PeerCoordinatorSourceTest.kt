@@ -154,7 +154,7 @@ class PeerCoordinatorSourceTest {
     @Test
     fun `injectFeedback 中 send 在 incrementAndGet 和 peerInjectedSessions-add 之前`() {
         val injectFun = coordinator.substringAfter("private suspend fun injectFeedback(").substringBefore("private fun ")
-        val sendPos = injectFun.indexOf("deliverMessage(project, view, prompt)")
+        val sendPos = injectFun.indexOf("await(run.stopped)")
         val incrementPos = injectFun.indexOf("incrementAndGet()")
         val addPos = injectFun.indexOf("peerInjectedSessions.add(")
         assertTrue("send 应出现", sendPos >= 0)
@@ -164,35 +164,14 @@ class PeerCoordinatorSourceTest {
         assertTrue("send 应在 peerInjectedSessions.add 之前", sendPos < addPos)
     }
 
-    /**
-     * 两条发送路径（生产走 viewOf，测试走 sendAutoFeedback 注入点）必须都在重试循环**体内**。
-     * 曾经把循环只套在 sendAutoFeedback 分支上，结果真实路径只尝试一次，
-     * 终端那一刻没开括号粘贴就直接丢反馈——而重试测试全都跑在注入点上，照样通过。
-     *
-     * 断言必须切出循环体再看：只比较「调用写在 for 之后」的话，把循环改成空循环、
-     * 两个分支挪到循环后面，这条测试照样绿。
-     */
     @Test
-    fun `自动反馈要求括号粘贴模式且两条发送路径都在重试循环体内`() {
+    fun `审查反馈在队列内核对轮次，取消时结束等待`() {
         val peer = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt")
-        // bodyAfter 在锚点出现不止一次时直接失败，「只应存在一个重试循环」由它一并守住。
-        val loopBody = peer.bodyAfter("while (true)", '{')
-        assertTrue(
-            "终端发送应在重试循环体内",
-            loopBody.contains("deliverMessage(project, view, prompt)"),
-        )
-        assertTrue("测试注入点也应在同一个重试循环体内", loopBody.contains("sendAutoFeedback.invoke("))
-
-        val injectFun = coordinator.substringAfter("private suspend fun injectFeedback(").substringBefore("private fun ")
-        val sendPos = injectFun.indexOf("deliverMessage(project, view, prompt)")
-        val countPos = injectFun.indexOf("incrementAndGet()")
-        assertTrue("发送应出现", sendPos >= 0)
-        assertTrue("发送结果应在更新计数前确认", countPos > sendPos)
-        assertTrue(
-            "接不上收件接口时退回的粘贴应要求括号粘贴模式并如实返回结果（行为由 terminal/TerminalSubmitTest 逐次钉住）",
-            SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/TerminalSubmit.kt").normalized
-                .contains("val bracketed = builder.requireBracketedPasteMode() val withExecute = if (execute) bracketed.shouldExecute() else bracketed return withExecute.trySend(text)"),
-        )
+        val send = peer.bodyAfter("private suspend fun injectFeedback(", '{')
+        assertTrue(send.contains("file?.enqueuePrompt(project,"))
+        assertTrue(send.contains("valid = ::current"))
+        assertTrue(send.contains("await(run.stopped)"))
+        assertTrue(send.contains("runIsCurrent(mainSessionKey, run, guard)"))
     }
 
     /**
@@ -202,7 +181,8 @@ class PeerCoordinatorSourceTest {
     @Test
     fun `终端消失时交给兜底且未送达不登记轮次`() {
         val peer = SourceCode("src/main/kotlin/com/github/izerui/imux/peer/PeerCoordinator.kt")
-        val loopBody = peer.bodyAfter("while (true)", '{')
+        val loopBody = peer.bodyAfter("if (outcome != PromptSubmission.SENT)", '{')
+        assertTrue(loopBody.contains("return false"))
         assertTrue("终端消失时应交给兜底", loopBody.contains("onFeedbackUndelivered"))
         assertFalse("未送达时不得登记轮次", loopBody.contains("incrementAndGet()"))
         assertFalse("未送达时不得标记已注入", loopBody.contains("peerInjectedSessions.add("))

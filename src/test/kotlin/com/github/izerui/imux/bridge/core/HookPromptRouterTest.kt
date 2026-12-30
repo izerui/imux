@@ -81,6 +81,7 @@ class HookPromptRouterTest {
         override fun rebound() = "REBOUND"
 
         override fun notReady() = "NOT_READY"
+        override fun deliveryUnknown() = "UNKNOWN"
 
         override fun emptyInput() = "EMPTY"
 

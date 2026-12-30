@@ -153,6 +153,9 @@ internal class VoiceTerminalNotice(
                             },
                         )
                     },
+                    actions = if (controller.hasQueuedSpeech()) {
+                        listOf(NoticeAction(ImuxBundle.message("voice.notice.start.over")) { controller.startOver() })
+                    } else emptyList(),
                 )
             VoiceState.STOPPING -> notice(ImuxBundle.message("voice.notice.recognizing"))
             VoiceState.IDLE, VoiceState.UNAVAILABLE, VoiceState.ERROR -> null

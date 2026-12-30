@@ -9,15 +9,14 @@ class SessionLinkIdeSourceTest {
     private val ide = SourceCode("src/main/kotlin/com/github/izerui/imux/sessionlink/SessionLinkIde.kt").normalized
 
     @Test
-    fun `每次写入对方终端之前当场核对：对方在等确认、开着菜单都不写`() {
+    fun `传话由目标终端暂存，实际送达后才更新身份`() {
         val submit = ide.substringAfter("submit = { target, text, assignment ->").substringBefore("saveText = {")
-        val write = submit.indexOf("submitSessionMessage(file, text)")
-        assertTrue("写入就在这一段里", write > 0)
-        val waiting = submit.indexOf(".snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING")
-        assertTrue("等确认在写入之前当场看", waiting in 0 until write)
-        val menu = submit.indexOf("reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN")
-        assertTrue("菜单在写入之前当场看", menu in 0 until write)
-        val accepted = submit.indexOf("return@withContext LinkSubmit.NOT_READY")
-        assertTrue("提交失败直接返回，只有成功后才按收件编号改角色和标题", accepted > write && submit.indexOf("updateSession(project, key, file") > accepted)
+        assertTrue(submit.contains("file.enqueuePrompt(project, sender, text, senderTabId = tabId)"))
+        assertTrue(submit.contains("if (outcome == PromptSubmission.SENT) { delivered = updateSession(project, file.tagKey, file"))
+        assertTrue(submit.contains("null -> { ticket.onDeliveryFailure"))
+        assertTrue(submit.contains("LinkSubmit.Queued(ticket.messageId)"))
+        assertTrue(submit.contains("it.tabId == tabId && it.sessionId == senderId"))
+        assertTrue(submit.contains("original.enqueuePrompt(project, \"imux\","))
+        assertTrue(submit.contains("PromptSubmission.SENT -> LinkSubmit.Submitted(delivered ?: target.identity)"))
     }
 }

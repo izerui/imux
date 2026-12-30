@@ -283,6 +283,7 @@ class TerminalHost(
      * 用户半天就能攒下六七个隐形的 CLI 却无从收拾。
      */
     fun closeSession(file: AgentTerminalVirtualFile) {
+        file.prompts.discard()
         file.clearPiCapabilities()
         file.recordModelEnvironment(file.sessionKey, null)
         launchContributions.remove(file.tabId)?.close()
@@ -438,6 +439,8 @@ class TerminalHost(
 
         // 必须同步：未读标记按 sessionKey 清除，留着旧的 pending key 会清不掉；
         // 终端正文右键复制则读取真实 sessionId，二者要在同一次迁移中更新。
+        // 首次拿到正式编号仍是原来的会话。/new、/clear 换了会话则不能把旧消息发过去。
+        if (file.sessionId != null && file.sessionId != newKey) file.prompts.discard()
         file.sessionKey = newKey
         file.sessionId = newKey
         val metadata = com.github.izerui.imux.session.SessionMetadata.getInstance(project)
@@ -779,6 +782,7 @@ class TerminalHost(
      * 已知代价：CLI 启动即失败时（例如 claude 不在 PATH）标签页会一闪而过，来不及看报错。
      */
     private fun closeTabWhenTerminated(file: AgentTerminalVirtualFile) {
+        file.watchPrompts(project)
         val view = file.terminalView
         val contribution = launchContributions[file.tabId]
         view.coroutineScope.launch {

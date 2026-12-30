@@ -19,6 +19,7 @@ internal object BundleBridgeTexts : BridgeTexts {
     override fun rebound() = ImuxBundle.message("bridge.reply.rebound")
 
     override fun notReady() = ImuxBundle.message("bridge.reply.notReady")
+    override fun deliveryUnknown() = ImuxBundle.message("delivery.check")
 
     override fun emptyInput() = ImuxBundle.message("bridge.reply.emptyInput")
 

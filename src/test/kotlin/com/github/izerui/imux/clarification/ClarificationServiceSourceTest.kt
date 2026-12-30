@@ -53,8 +53,13 @@ class ClarificationServiceSourceTest {
     }
 
     @Test
-    fun `发送与结对编程共用同一个投递口子（先走 CLI 的收件接口，接不上才粘贴）`() {
-        assertTrue(source.normalized.contains("deliverMessage(project, view, text)"))
+    fun `重试时重新检查输入框，仅在送达后丢弃方案`() {
+        val send = source.bodyAfter("internal fun send(", '{')
+        assertTrue(send.contains("valid = { isActive && currentKeyOf(flow) != null }"))
+        assertTrue(send.contains("if (outcome == PromptSubmission.SENT) { discard(current) } else { flow.sendCancelled()"))
+        assertTrue(send.contains("if (outcome != PromptSubmission.CANCELLED) notifyUndelivered(text, outcome)"))
+        val notify = source.bodyAfter("private fun notifyUndelivered(", '{')
+        assertTrue(notify.contains("if (outcome == PromptSubmission.UNKNOWN) ImuxBundle.message(\"delivery.check\")"))
     }
 
     @Test
@@ -67,7 +72,7 @@ class ClarificationServiceSourceTest {
     @Test
     fun `点击发送直接投递终端而不读取主会话运行状态`() {
         val send = source.bodyAfter("internal fun send(", '{')
-        assertTrue(send.contains("if (deliverMessage(project, view, text))"))
+        assertTrue(send.contains("file?.enqueuePrompt(project,"))
         assertFalse(source.normalized.contains("SessionMonitor"))
         assertFalse(send.contains("isMainSessionBusy"))
     }

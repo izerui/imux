@@ -379,15 +379,13 @@ class SessionMonitor(
                     checkCompletedTurns()
                 }
 
-                PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END -> {
-                    if (host.openTabsByTabId()[report.tabId] != report.sessionId) return@launch
-                    com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).setWaiting(
-                        report.sessionId,
-                        report.type == PiReportType.UI_PROMPT_START,
-                        report.timestampMillis ?: System.currentTimeMillis(),
-                        report.sequence,
-                    )
-                }
+                PiReportType.UI_PROMPT_START, PiReportType.UI_PROMPT_END -> Unit
+            }
+            // 换号完成后再同步输入状态。迟到的旧会话或旧序号不能覆盖当前状态。
+            if (report.inputWaiting != null && host.openTabsByTabId()[report.tabId] == report.sessionId) {
+                com.github.izerui.imux.progress.TurnProgressStore.getInstance(project).setWaiting(
+                    report.sessionId, report.inputWaiting, report.timestampMillis ?: System.currentTimeMillis(), report.sequence,
+                )
             }
         }
     }

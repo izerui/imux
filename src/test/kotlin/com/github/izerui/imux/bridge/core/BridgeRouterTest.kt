@@ -99,6 +99,7 @@ class BridgeRouterTest {
         override fun rebound() = "REBOUND"
 
         override fun notReady() = "NOT_READY"
+        override fun deliveryUnknown() = "UNKNOWN"
 
         override fun emptyInput() = "EMPTY"
 
@@ -1564,7 +1565,7 @@ class BridgeRouterTest {
         }
 
     @Test
-    fun `port 抛出异常时返回 OFFLINE 且回显登记不泄漏`() =
+    fun `port 抛出异常时返回 UNKNOWN 且回显登记不泄漏`() =
         runBlocking {
             val throwingPort =
                 object : TerminalSessionPort {
@@ -1574,8 +1575,8 @@ class BridgeRouterTest {
                 }
             val r = BridgeRouter(registry, { if (it == robot) owner else null }, throwingPort, { if (it == robot) channel else null }, Texts)
             registry.bind(robot, target)
-            assertEquals(InboundOutcome.OFFLINE, r.onInbound(inbound("1", "炸了")))
-            assertEquals(listOf("OFFLINE"), sentTexts())
+            assertEquals(InboundOutcome.UNKNOWN, r.onInbound(inbound("1", "炸了")))
+            assertEquals(listOf("UNKNOWN"), sentTexts())
             // 回显登记已清除：同样文本的本地输入应带标签转发
             channel.sent.clear()
             r.onSessionEvents("tab-1", listOf(SessionEvent.UserText("炸了")))
@@ -1657,6 +1658,16 @@ class BridgeRouterTest {
             assertEquals(List(3) { "tab-1" to "稍等就绪" }, scripted.submitted)
             assertTrue(channel.sent.isEmpty())
         }
+
+    @Test
+    fun `手机消息写入结果未知时提示核实且不重试`() = runBlocking {
+        val scripted = ScriptedPort(listOf(SubmitResult.UNKNOWN))
+        val r = routerWith(scripted)
+        registry.bind(robot, target)
+        assertEquals(InboundOutcome.UNKNOWN, r.onInbound(inbound("1", "核实")))
+        assertEquals(1, scripted.submitted.size)
+        assertEquals(listOf("UNKNOWN"), sentTexts())
+    }
 
     @Test
     fun `终端一直未就绪时重试三次后回复未就绪`() =

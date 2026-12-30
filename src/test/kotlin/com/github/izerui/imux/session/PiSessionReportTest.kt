@@ -1,10 +1,28 @@
 package com.github.izerui.imux.session
 
+import com.github.izerui.imux.progress.TurnProgressStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PiSessionReportTest {
+    @Test
+    fun `恢复通知丢失后由下一次快照解除等待，迟到的失焦通知不再生效`() {
+        val store = TurnProgressStore()
+        fun receive(type: String, sequence: Int, extra: String = "") {
+            val report = requireNotNull(parsePiReport(
+                """{"type":"$type","tabId":"tab","sessionId":"s","cwd":"/work","sequence":"$sequence","timestampMillis":"1000"$extra}"""
+            ))
+            store.setWaiting(report.sessionId, requireNotNull(report.inputWaiting), requireNotNull(report.timestampMillis), report.sequence)
+        }
+        receive("ui_prompt_start", 1)
+        assertEquals(true, store.snapshot("s").waiting)
+        receive("user_message", 4, ""","inputWaiting":"false"""")
+        assertEquals(false, store.snapshot("s").waiting)
+        receive("ui_prompt_start", 2)
+        assertEquals(false, store.snapshot("s").waiting)
+    }
+
     @Test
     fun `等待开始和结束携带顺序与时间并拒绝无序新协议`() {
         fun body(type: String, extra: String) =
@@ -13,6 +31,11 @@ class PiSessionReportTest {
         assertEquals(PiReportType.UI_PROMPT_START, parsePiReport(body("ui_prompt_start", metadata))?.type)
         assertEquals(PiReportType.UI_PROMPT_END, parsePiReport(body("ui_prompt_end", metadata))?.type)
         assertEquals(2L, parsePiReport(body("ui_prompt_end", metadata))?.sequence)
+        assertEquals(true, parsePiReport(body("ui_prompt_start", metadata))?.inputWaiting)
+        assertEquals(false, parsePiReport(body("ui_prompt_end", metadata))?.inputWaiting)
+        assertEquals(false, parsePiReport(body("session_start", metadata + ""","inputWaiting":"false""""))?.inputWaiting)
+        assertEquals(true, parsePiReport(body("user_message", metadata + ""","inputWaiting":"true""""))?.inputWaiting)
+        assertNull(parsePiReport(body("user_message", ""","inputWaiting":"false""""))?.inputWaiting)
         assertNull(parsePiReport(body("ui_prompt_start", "")))
         assertNull(parsePiReport(body("ui_prompt_end", "")))
     }

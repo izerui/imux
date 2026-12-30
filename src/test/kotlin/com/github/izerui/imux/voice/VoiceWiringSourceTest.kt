@@ -49,14 +49,14 @@ class VoiceWiringSourceTest {
     fun `语音属于开启它的会话且切走不停`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         // 投递一律进开着语音的会话
-        assertTrue(c.contains("sink.deliver(target, text, execute)"))
+        assertTrue(c.contains("sink.deliver(owner, text, execute)"))
         // 不再有任何离开即停的监听：切标签、切出 IDE 都照常收音
         assertFalse(c.contains("ApplicationActivationListener"))
         assertFalse(c.contains("FileEditorManagerListener"))
         // 在别的会话开启：原会话攒着的先放回原会话，再转过去
         assertTrue(c.contains("state.inSession -> { switchingTarget = true try { pendingSend.flush() } finally { switchingTarget = false } manualSend.reset() target = session emitPending() SessionDecorations.changed() }"))
         // 会话关闭后话没处去，录音跟着停
-        assertTrue(c.contains("if (service.state.inSession) stop()"))
+        assertTrue(c.contains("if (target === owner && service.state.inSession) stop()"))
         // 界面只用只启不停 / 只停不启，不用切换：连点或会话恰好已结束时，切换会把录音反着开关
         assertFalse(c.contains("service.toggle()"))
         assertTrue(c.contains("val begin = service.prepareStart() ?: return scope.launch(Dispatchers.IO) { begin() }"))
@@ -112,7 +112,7 @@ class VoiceWiringSourceTest {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
         // 与关闭功能、出错时同一条丢弃路径：清掉攒着的整段、收起倒计时，不停录音
         assertTrue(c.contains("fun startOver() = discardPending()"))
-        assertTrue(c.contains("private fun discardPending() { speech()?.userSent() pendingSend.drop() countdownJob?.cancel() emitPending() }"))
+        assertTrue(c.contains("private fun discardPending() { speech()?.userSent() pendingSend.drop() deliveries.filterValues { it === target }.keys.forEach { it.cancel() } countdownJob?.cancel() emitPending() }"))
     }
 
     @Test
@@ -142,7 +142,7 @@ class VoiceWiringSourceTest {
         assertTrue(c.contains("VoiceState.IDLE -> if (settings.state.enabled) flushPending() else discardPending()"))
         assertFalse(c.contains("VoiceState.IDLE -> flushPending()"))
         // 本类自己的设置监听同样丢弃
-        assertTrue(c.contains("if (!state.enabled) { discardPending() }"))
+        assertTrue(c.contains("if (!state.enabled) { deliveries.keys.toList().forEach { it.cancel() } discardPending() }"))
     }
 
     @Test
@@ -203,7 +203,7 @@ class VoiceWiringSourceTest {
     @Test
     fun `自动发出与手动回车发出都按设置停止录音`() {
         val c = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/VoiceDictationController.kt").normalized
-        assertTrue(c.contains("VoiceDeliveryResult.SentToTerminal -> afterDelivered(execute)"))
+        assertTrue(c.contains("VoiceDeliveryResult.SentToTerminal -> if (target === owner) afterDelivered(execute && settings.state.autoSubmit)"))
         assertTrue(c.contains("if (executed) { speech()?.userSent() manualSend.reset() if (!switchingTarget && shouldStopAfterSend(settings.state, service.state)) stop() } else { manualSend.delivered() }"))
         assertTrue(c.contains("if (!manualSend.enterPressed()) return speech()?.userSent() if (shouldStopAfterSend(settings.state, service.state)) stop()"))
         val n = SourceCode("src/main/kotlin/com/github/izerui/imux/voice/ui/VoiceTerminalNotice.kt").normalized

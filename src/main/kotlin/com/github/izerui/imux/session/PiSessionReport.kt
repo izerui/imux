@@ -23,6 +23,7 @@ data class PiSessionReport(
     val contextTokens: Long? = null,
     val contextWindow: Long? = null,
     val branch: PiBranch? = null,
+    val inputWaiting: Boolean? = null,
 ) {
     internal val hasContext: Boolean
         get() = branch != null || contextPercent != null || contextTokens != null || contextWindow != null
@@ -122,7 +123,13 @@ internal fun parsePiReport(body: String): PiSessionReport? {
         strings("skillLocations", skills), strings("skillDescriptions", skills), sequence, timestamp,
         strings("toolDescriptions", tools),
         JsonLineScanner.topLevelStringValue(body, "contextTokens")?.toLongOrNull()?.takeIf { it >= 0 },
-        positiveLong("contextWindow"), branch)
+        positiveLong("contextWindow"), branch,
+        when (type) {
+            PiReportType.UI_PROMPT_START -> true
+            PiReportType.UI_PROMPT_END -> false
+            else -> if (sequence != null && timestamp != null)
+                JsonLineScanner.topLevelStringValue(body, "inputWaiting")?.toBooleanStrictOrNull() else null
+        })
 }
 
 private fun looksLikePiSessionId(value: String): Boolean = PI_SESSION_ID.matches(value)

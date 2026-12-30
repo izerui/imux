@@ -63,13 +63,12 @@ object ClaudeTranscriptDecoder : TranscriptDecoder {
     /**
      * 这条用户消息是不是从输入框提交的（人、副驾驶、手机）。Claude Code 在 `origin.kind` 里写明来源：
      * 输入是 `human`；后台任务通知、命令输出等是别的值或没有。不兼容 2.1.28 以前还没有这个字段的版本。
-     * imux 不经输入框、由打包的 mod 交进来的（结对意见、会话传话、手机发来的话，见 `claude-mods/imux-inbox`）记成
-     * `{kind: plugin, name: imux-inbox}`，与以前粘贴进输入框时一样算输入。
+     * 旧版 imux 的收件插件写成 `{kind: plugin, name: imux-inbox}`，读取历史时仍算输入。
      */
     private fun humanOrigin(root: JsonObject): Boolean = inputOrigin(root.obj("origin"))
 
     private fun inputOrigin(origin: JsonObject?): Boolean =
-        origin?.string("kind") == "human" || (origin?.string("kind") == "plugin" && origin.string("name") == com.github.izerui.imux.terminal.INBOX_MOD)
+        origin?.string("kind") == "human" || (origin?.string("kind") == "plugin" && origin.string("name") == "imux-inbox")
 
     /**
      * 这一轮进行中从输入框提交、被当场并入这一轮的话：Claude Code 不写 user 行，而是记一条

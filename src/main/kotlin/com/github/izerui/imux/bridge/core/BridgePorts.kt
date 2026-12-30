@@ -79,6 +79,7 @@ interface BridgeTexts {
     fun rebound(): String
 
     fun notReady(): String
+    fun deliveryUnknown(): String
 
     fun emptyInput(): String
 

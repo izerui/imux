@@ -113,6 +113,46 @@ class PiReporterBehaviorTest {
     }
 
     @Test
+    fun `主输入框失焦时暂停，恢复通知丢失后只同步最新状态`() {
+        assertEquals(
+            "session_start:1:false,ui_prompt_end:2,ui_prompt_start:3,ui_prompt_end:4,ui_prompt_end:4",
+            runReporter(
+                piExpression = "({on(name, handler) { (globalThis.handlers ??= {})[name] = handler; }})",
+                beforeReport = """
+                    const sent = [], pending = [];
+                    globalThis.setTimeout = fn => { pending.push(fn); return {}; };
+                    globalThis.fetch = async (_, options) => {
+                      const body = JSON.parse(options.body);
+                      sent.push(body.type + ":" + body.sequence + (body.inputWaiting ? ":" + body.inputWaiting : ""));
+                      if (sent.length === 3) throw Error("timeout");
+                      return {ok: sent.length !== 4, status: sent.length === 4 ? 503 : 200};
+                    };
+                    let editor;
+                    const ctx = {
+                      mode: "tui",
+                      sessionManager: {getSessionId: () => "s", getCwd: () => "/work"},
+                      ui: {
+                        getEditorComponent: () => () => ({focused: false, render: () => []}),
+                        setEditorComponent(factory) {
+                          editor = factory({}, {}, {});
+                          editor.focused = true;
+                        }
+                      }
+                    };
+                    await handlers.session_start({}, ctx);
+                    editor.focused = false;
+                    await new Promise(setImmediate);
+                    handlers.ui_prompt_end({}, ctx);
+                    editor.focused = true;
+                    await new Promise(setImmediate);
+                    for (const retry of pending) retry();
+                """.trimIndent(),
+                report = "sent.join(',')",
+            ),
+        )
+    }
+
+    @Test
     fun `旧版不支持等待事件时仍注册原有结束回调`() {
         assertEquals(
             "session_start,session_tree,message_end,agent_settled",

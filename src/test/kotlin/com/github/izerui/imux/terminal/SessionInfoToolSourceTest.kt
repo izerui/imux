@@ -91,7 +91,7 @@ class SessionInfoToolSourceTest {
             "先确认弹窗、会话还在，再经共用的发送函数发出，发出后才关弹窗",
             """
             {
-                if (popup.isDisposed || file.sessionKey != key || !sendCompact(file)) return false
+                if (popup.isDisposed || file.sessionKey != key || !sendCompact(project, file)) return false
                 popup.cancel()
                 return true
             }
@@ -103,11 +103,10 @@ class SessionInfoToolSourceTest {
             """
             {
                 if (!file.agentType.hasCompactCommand) return false
-                if (file.terminalView.sessionState.value !is TerminalViewSessionState.Running) return false
-                return submitPromptText(file.terminalView.createSendTextBuilder(), COMPACT_COMMAND)
+                return file.tryPromptNow(project, COMPACT_COMMAND) == PromptSubmission.SENT
             }
             """.trimIndent(),
-            source.bodyAfter("internal fun sendCompact(file: AgentTerminalVirtualFile): Boolean", '{'),
+            source.bodyAfter("internal fun sendCompact(project: Project, file: AgentTerminalVirtualFile): Boolean", '{'),
         )
         assertTrue(code.contains("compactable = file.agentType.hasCompactCommand && terminalRunning()"))
         assertTrue(source.compact(source.bodyAfter("override fun perform(anchor: JComponent)", '{')).contains(

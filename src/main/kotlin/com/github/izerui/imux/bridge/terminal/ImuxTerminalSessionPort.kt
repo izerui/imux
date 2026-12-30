@@ -12,7 +12,8 @@ import com.github.izerui.imux.bridge.core.SubmitResult
 import com.github.izerui.imux.bridge.core.TerminalSessionPort
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.terminal.TerminalHost
-import com.github.izerui.imux.terminal.deliverMessage
+import com.github.izerui.imux.terminal.PromptSubmission
+import com.github.izerui.imux.terminal.tryPromptNow
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.editor.VisualPosition
@@ -38,8 +39,9 @@ class ImuxTerminalSessionPort internal constructor(
     private val viewAt: (Project, SessionTarget) -> TerminalView? = ::viewInProject,
     private val bindings: () -> BindingRegistry = { BridgeHub.getInstance().bindings },
     private val pickerEntries: (SessionTarget, GitPicker) -> List<String> = { target, picker -> pickerEntriesForTab(target, picker) },
-    /** 手机发来的话交给 CLI：先走它自己的收件接口，不碰输入框里的草稿，接不上才粘贴（见 [deliverMessage]）。 */
-    private val deliver: suspend (Project, TerminalView, String) -> Boolean = ::deliverMessage,
+    private val writeNow: (Project, TerminalView, String) -> PromptSubmission = { project, view, text ->
+        project.serviceIfCreated<TerminalHost>()?.fileFor(view)?.tryPromptNow(project, text) ?: PromptSubmission.OFFLINE
+    },
     private val projectAt: (String) -> Project? = ::openProjectAt,
 ) : TerminalSessionPort {
     override fun supportsReviewMenu(target: SessionTarget): Boolean = target.agentType.hasReviewMenu
@@ -164,7 +166,13 @@ class ImuxTerminalSessionPort internal constructor(
             if (bindings().bindingOf(binding.robotId) != binding || liveView(target) !== view) return SubmitResult.OFFLINE
         }
         val project = projectAt(target.projectPath) ?: return SubmitResult.OFFLINE
-        return if (deliver(project, view, text)) SubmitResult.SUBMITTED_TO_TERMINAL else SubmitResult.NOT_READY
+        val result = writeNow(project, view, text)
+        return when {
+            result == PromptSubmission.SENT -> SubmitResult.SUBMITTED_TO_TERMINAL
+            result == PromptSubmission.UNKNOWN -> SubmitResult.UNKNOWN
+            result.blocked -> SubmitResult.NOT_READY
+            else -> SubmitResult.OFFLINE
+        }
     }
 
     private fun liveView(target: SessionTarget): TerminalView? {

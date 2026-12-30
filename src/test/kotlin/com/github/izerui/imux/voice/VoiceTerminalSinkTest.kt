@@ -1,15 +1,22 @@
 package com.github.izerui.imux.voice
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceTerminalSinkTest {
+    @Test
+    fun `听写写入异常和终端关闭分别返回未知与关闭`() {
+        assertEquals(VoiceDeliveryResult.Unknown, com.github.izerui.imux.terminal.PromptSubmission.UNKNOWN.voiceResult())
+        assertEquals(VoiceDeliveryResult.NoTerminal, com.github.izerui.imux.terminal.PromptSubmission.OFFLINE.voiceResult())
+    }
+
     /** 会话用字符串名字代替；记下每次写入落到了哪个会话。 */
     private class FakePutter : VoiceTerminalPutter<String> {
         var selected: String? = "A"
-        val results = mutableMapOf<String, VoicePutResult>()
+        val results = mutableMapOf<String, VoiceDeliveryResult>()
         val calls = mutableListOf<Triple<String, String, Boolean>>()
 
         override fun currentTarget(): String? = selected
@@ -20,18 +27,18 @@ class VoiceTerminalSinkTest {
 
         override fun isSelected(target: String): Boolean = target == selected
 
-        override fun put(
+        override suspend fun put(
             target: String,
             text: String,
             execute: Boolean,
-        ): VoicePutResult {
+        ): VoiceDeliveryResult {
             calls.add(Triple(target, text, execute))
-            return results[target] ?: VoicePutResult.SENT
+            return results[target] ?: VoiceDeliveryResult.SentToTerminal
         }
     }
 
     @Test
-    fun `只粘贴文字不按回车`() {
+    fun `只粘贴文字不按回车`() = runBlocking {
         val putter = FakePutter()
         val sink = VoiceTerminalSink(putter)
         assertEquals(VoiceDeliveryResult.SentToTerminal, sink.deliver("A", "你好", execute = false))
@@ -39,7 +46,7 @@ class VoiceTerminalSinkTest {
     }
 
     @Test
-    fun `立即发送时粘贴文字并回车`() {
+    fun `立即发送时粘贴文字并回车`() = runBlocking {
         val putter = FakePutter()
         val sink = VoiceTerminalSink(putter)
         assertEquals(VoiceDeliveryResult.SentToTerminal, sink.deliver("A", "帮我跑一下测试", execute = true))
@@ -47,7 +54,7 @@ class VoiceTerminalSinkTest {
     }
 
     @Test
-    fun `中途切到别的会话后文字仍进开始录音时锁定的会话`() {
+    fun `中途切到别的会话后文字仍进开始录音时锁定的会话`() = runBlocking {
         val putter = FakePutter()
         val sink = VoiceTerminalSink(putter)
         val locked = sink.currentTarget()
@@ -59,8 +66,8 @@ class VoiceTerminalSinkTest {
     }
 
     @Test
-    fun `锁定的会话已关闭时如实报告失败且不改投当前会话`() {
-        val putter = FakePutter().apply { results["A"] = VoicePutResult.NO_TERMINAL }
+    fun `锁定的会话已关闭时如实报告失败且不改投当前会话`() = runBlocking {
+        val putter = FakePutter().apply { results["A"] = VoiceDeliveryResult.NoTerminal }
         val sink = VoiceTerminalSink(putter)
         putter.selected = "B"
         assertEquals(VoiceDeliveryResult.NoTerminal, sink.deliver("A", "别丢字", execute = false))
@@ -68,7 +75,7 @@ class VoiceTerminalSinkTest {
     }
 
     @Test
-    fun `没有锁定会话时不写任何终端`() {
+    fun `没有锁定会话时不写任何终端`() = runBlocking {
         val putter = FakePutter()
         val sink = VoiceTerminalSink(putter)
         assertEquals(VoiceDeliveryResult.NoTerminal, sink.deliver(null, "无处可去", execute = true))
@@ -77,10 +84,10 @@ class VoiceTerminalSinkTest {
     }
 
     @Test
-    fun `括号粘贴未就绪时如实报告失败`() {
-        val putter = FakePutter().apply { results["A"] = VoicePutResult.NOT_READY }
+    fun `取消待发听写不算已送达`() = runBlocking {
+        val putter = FakePutter().apply { results["A"] = VoiceDeliveryResult.Cancelled }
         val sink = VoiceTerminalSink(putter)
-        assertEquals(VoiceDeliveryResult.NotReady, sink.deliver("A", "准备好了吗", execute = false))
+        assertEquals(VoiceDeliveryResult.Cancelled, sink.deliver("A", "准备好了吗", execute = false))
     }
 
     @Test

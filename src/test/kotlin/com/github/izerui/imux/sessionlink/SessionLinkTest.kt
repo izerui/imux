@@ -3,6 +3,8 @@ package com.github.izerui.imux.sessionlink
 import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.PluginLanguage
+import com.github.izerui.imux.terminal.CodexInput
+import com.github.izerui.imux.terminal.codexInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,6 +56,7 @@ class SessionLinkTest {
 
     @Test
     fun `Codex 的审查菜单开着认得出来：两种底栏都算，带颜色也算，菜单不在最底下不算`() {
+        fun reviewMenuOpen(screen: String) = codexInput(screen) == CodexInput.MENU
         assertTrue(reviewMenuOpen("Select a review preset\n› 1. Review against a base branch\n\n  enter select · esc back\n\n"))
         assertTrue(reviewMenuOpen("Custom review instructions\n\u001b[2menter submit · esc back\u001b[0m"))
         assertFalse(reviewMenuOpen("enter select · esc back\n› 继续写代码"))

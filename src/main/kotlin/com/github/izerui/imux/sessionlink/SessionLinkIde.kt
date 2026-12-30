@@ -10,7 +10,13 @@ import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.TerminalHost
 import com.github.izerui.imux.terminal.SessionDecorations
-import com.github.izerui.imux.terminal.submitSessionMessage
+import com.github.izerui.imux.terminal.PromptSubmission
+import com.github.izerui.imux.terminal.enqueuePrompt
+import com.intellij.notification.NotificationAction
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
+import com.intellij.openapi.ide.CopyPasteManager
+import java.awt.datatransfer.StringSelection
 import com.github.izerui.imux.terminal.startNewSession
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -26,7 +32,7 @@ import java.nio.file.Path
 
 /**
  * IDE 里的接法：标签、状态、进度在 EDT 上从 [TerminalHost]、[TurnProgressStore] 取快照；
- * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；传话和手机桥接共用 [submitSessionMessage]。
+ * 记录文件来自会话列表（[SessionMonitor]）；读文件放到 IO 线程；传话、结对和需求澄清共用 [enqueuePrompt]。
  * 服务协程里没有模态上下文，EDT 一律带 `ModalityState.any()`，设置页开着也能及时回话（同 SessionMcpService）。
  */
 internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTools {
@@ -87,15 +93,44 @@ internal fun ideSessionLinkTools(project: Project, tabId: String): SessionLinkTo
         submit = { target, text, assignment ->
             withContext(edt) {
                 if (project.isDisposed) return@withContext LinkSubmit.OFFLINE
-                val file = TerminalHost.getInstance(project).openTerminalFiles().firstOrNull { it.tabId == target }
+                val tabs = TerminalHost.getInstance(project).openTerminalFiles()
+                val file = tabs.firstOrNull { it.tabId == target.tabId && (target.sessionId == null || it.tagKey == target.sessionId) }
                     ?: return@withContext LinkSubmit.OFFLINE
-                val view = file.terminalView
-                if (view.sessionState.value !is TerminalViewSessionState.Running) return@withContext LinkSubmit.OFFLINE
-                // 与写入在同一次 EDT 调度里看：重试的间隙里对方可能刚弹出确认框
-                if (TurnProgressStore.getInstance(project).snapshot(file.sessionKey).waiting) return@withContext LinkSubmit.WAITING
-                if (file.agentType.hasReviewMenu && reviewMenuOpen(screenTail(view))) return@withContext LinkSubmit.MENU_OPEN
-                val key = submitSessionMessage(file, text) ?: return@withContext LinkSubmit.NOT_READY
-                LinkSubmit.Submitted(updateSession(project, key, file, assignment.change, assignment.initial))
+                if (file.terminalView.sessionState.value !is TerminalViewSessionState.Running) return@withContext LinkSubmit.OFFLINE
+                val origin = tabs.firstOrNull { it.tabId == tabId } ?: return@withContext LinkSubmit.OFFLINE
+                val sender = origin.tabTitle
+                val senderId = origin.sessionId
+                var delivered: LinkIdentity? = null
+                val ticket = file.enqueuePrompt(project, sender, text, senderTabId = tabId) { outcome ->
+                    if (outcome == PromptSubmission.SENT) {
+                        delivered = updateSession(project, file.tagKey, file, assignment.change, assignment.initial)
+                    }
+                }
+                when (ticket.result) {
+                    null -> {
+                        ticket.onDeliveryFailure { id, outcome ->
+                            if (project.isDisposed) return@onDeliveryFailure
+                            val unknown = outcome == PromptSubmission.UNKNOWN
+                            // 回执只含插件生成的编号和结果，不把标题或原文当成新指令，也不再给回执发回执。
+                            val original = TerminalHost.getInstance(project).openTerminalFiles()
+                                .firstOrNull { it.tabId == tabId && it.sessionId == senderId }
+                            if (original?.terminalView?.sessionState?.value is TerminalViewSessionState.Running) {
+                                val report = ImuxBundle.message(if (unknown) "delivery.report.unknown" else "delivery.report.failed", id)
+                                original.enqueuePrompt(project, "imux", "[imux] $report")
+                            }
+                            val warning = ImuxBundle.message(if (unknown) "delivery.unknown" else "delivery.failed", sender, target.title)
+                            NotificationGroupManager.getInstance().getNotificationGroup("imux.terminal")
+                                .createNotification(warning, NotificationType.WARNING)
+                                .addAction(NotificationAction.createSimpleExpiring(ImuxBundle.message("clarify.result.copy")) {
+                                    CopyPasteManager.getInstance().setContents(StringSelection(text))
+                                }).notify(project)
+                        }
+                        LinkSubmit.Queued(ticket.messageId)
+                    }
+                    PromptSubmission.SENT -> LinkSubmit.Submitted(delivered ?: target.identity)
+                    PromptSubmission.UNKNOWN -> LinkSubmit.Failed
+                    else -> LinkSubmit.OFFLINE
+                }
             }
         },
         saveText = { text -> withContext(Dispatchers.IO) { saveLinkedText(Path.of(checkNotNull(project.basePath)), text) } },
@@ -180,14 +215,3 @@ private const val OPEN_WAIT_MILLIS = 15_000L
 
 /** 新建会话落盘前 imux 记账用的临时编号前缀，不是 CLI 的会话编号，不能交给模型（见 AgentTerminalVirtualFile.sessionKey）。 */
 private const val PENDING_PREFIX = "pending-"
-
-/** 终端当前屏幕最后几十行的文字（备用屏幕整屏），只用来认菜单底栏，不需要精确到可见区域。 */
-private fun screenTail(view: com.intellij.terminal.frontend.view.TerminalView): String {
-    val models = view.outputModels
-    val model = models.active.value
-    if (model === models.alternative) return model.getText(model.startOffset, model.endOffset).toString()
-    val start = model.getStartOfLine(model.firstLineIndex + (model.lineCount - SCREEN_TAIL_LINES).coerceAtLeast(0).toLong())
-    return model.getText(start, model.endOffset).toString()
-}
-
-private const val SCREEN_TAIL_LINES = 40

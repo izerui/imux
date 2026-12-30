@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodexInputWaitingTest {
+    private fun codexWaitingForInput(screen: String) = codexInput(screen) == CodexInput.QUESTION
     private fun approval(title: String) = """
         $title
         $ echo test
@@ -36,7 +37,7 @@ class CodexInputWaitingTest {
 
     @Test fun `普通文本与模型选择菜单不能冒充审批等待`() {
         assertFalse(codexWaitingForInput("Would you like to run the following command?\nExplaining approval behavior"))
-        assertFalse(codexWaitingForInput("1. Yes\n2. No\nPress enter to confirm or esc to cancel"))
+        assertFalse(codexWaitingForInput("1. Yes\n2. No\nExplain how to confirm or cancel"))
         assertFalse(codexWaitingForInput("Select a model\n› 1. Model A\n2. Model B\nenter select · esc back"))
     }
 
@@ -44,7 +45,7 @@ class CodexInputWaitingTest {
         val code = SourceCode("src/main/kotlin/com/github/izerui/imux/terminal/CodexInputWaiting.kt").normalized
         assertTrue(code.contains("view.outputModels.active.collect"))
         assertTrue(code.contains("binding.activeModelChanged(it)"))
-        assertTrue(code.contains("store.setWaiting(file.sessionKey, codexWaitingForInput(screen))"))
+        assertTrue(code.contains("store.setWaiting(file.sessionKey, input == CodexInput.QUESTION)"))
         assertTrue(code.contains("binding.unbind()"))
         assertTrue(code.contains("Disposer.register(parent, Disposable { job.cancel() })"))
     }

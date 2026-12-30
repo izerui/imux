@@ -158,15 +158,3 @@ internal fun saveLinkedText(root: Path, text: String, now: LocalDateTime = Local
 }
 
 private val FILE_TIME = DateTimeFormatter.ofPattern("HHmmss")
-
-/**
- * 有审查菜单的 CLI（Codex 的 `/review`）菜单此刻开着：屏幕最后一行是菜单的按键提示。开着时送过去的字会落进菜单、可能选中某一项，
- * 所以不送。字面与手机桥接的 `CodexReviewMenu` 底栏同一份（桥接是旁路扩展，这里不能引用它）；Codex 改了底栏，两处一起改。
- */
-internal fun reviewMenuOpen(screen: String): Boolean {
-    val last = REVIEW_MENU_STYLE.replace(screen, "").lineSequence().map(String::trim).lastOrNull { it.isNotEmpty() } ?: return false
-    return last in REVIEW_MENU_FOOTERS
-}
-
-private val REVIEW_MENU_STYLE = Regex("""\x1b\[[0-9;:]*m""")
-private val REVIEW_MENU_FOOTERS = setOf("enter select · esc back", "enter submit · esc back")
