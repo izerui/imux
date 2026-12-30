@@ -69,10 +69,6 @@ class FreehandInjectionScriptTest {
 
 
     /**
-     * 第七项：freehand 个人的技能只认自己目录下的 skills。用一个临时家目录放 `~/.agents/skills`，看模型拿到的技能清单（session.skills）
-     * 与 `freehand skills` 列出的位置（session.skill_dirs）都带上它；工程里的同名技能仍覆盖全局的，freehand 自己的位置照旧在。
-     */
-    /**
      * freehand 升级改了 skill_dirs 的参数或返回值时：参数原样转交给原函数，返回值补不进去就原样退回，找技能本身不出错。
      * 用假的 session 模块，不依赖本机 freehand 的版本。
      */
@@ -84,11 +80,15 @@ class FreehandInjectionScriptTest {
             import sitecustomize as s
             changed = types.SimpleNamespace(skill_dirs=lambda cwd, project=True, *, extra=None: ["own", extra])
             s._wrap_skill_dirs(changed)
+            roots = {"own": "freehand", "local": "project"}
+            native = types.SimpleNamespace(skill_dirs=lambda cwd: roots)
+            s._wrap_skill_dirs(native)
             odd = object()
             weird = types.SimpleNamespace(skill_dirs=lambda cwd: odd)
             s._wrap_skill_dirs(weird)
             print(json.dumps({
                 "newKeyword": [str(d) for d in changed.skill_dirs("/x", extra="added")],
+                "sources": list(native.skill_dirs("/x").items()),
                 "oddKept": weird.skill_dirs("/x") is odd,
             }))
         """.trimIndent()
@@ -103,6 +103,7 @@ class FreehandInjectionScriptTest {
         val dirs = result.getAsJsonArray("newKeyword").map { it.asString }
         assertEquals("新加的参数照样传到原函数，全局技能仍补在最前", listOf("own", "added"), dirs.drop(1))
         assertTrue("全局技能补在最前", dirs.first().endsWith(".agents/skills"))
+        assertEquals("保留新版来源、目录顺序和隔离范围", """[["own","freehand"],["local","project"]]""", result.get("sources").toString())
         assertTrue("返回值补不进去时原样退回", result.get("oddKept").asBoolean)
     }
 
@@ -125,7 +126,9 @@ class FreehandInjectionScriptTest {
             from freehand import session
             from freehand.runtime import auth
             cwd = Path(${'"'}${project}${'"'})
+            context = session.context_block(cwd, project=True)
             print(json.dumps({
+                "context": "global-only: from home" in context and "shared: from project" in context,
                 "skills": {s["name"]: s["description"] for s in session.skills(cwd, True)},
                 "dirs": [str(d) for d in session.skill_dirs(cwd, True)],
                 "own": str(auth.home() / "skills"),
@@ -146,6 +149,7 @@ class FreehandInjectionScriptTest {
         assertEquals(output, 0, process.exitValue())
         val result = JsonParser.parseString(output.trim().lines().last()).asJsonObject
         val skills = result.getAsJsonObject("skills")
+        assertTrue("首条消息能构建上下文并包含共享技能和工程技能", result.get("context").asBoolean)
         val dirs = result.getAsJsonArray("dirs").map { it.asString }
 
         assertEquals("只在家目录的技能出现在清单里", "from home", skills.get("global-only")?.asString)
@@ -294,10 +298,12 @@ class FreehandInjectionScriptTest {
                               "oddResult": json.dumps(odd)}))
         """.trimIndent()
 
+        const val TEST_AGENT = """types.SimpleNamespace(user="me", _interactive=True, _user_input_enabled=False)"""
+
         val FALLBACK_PROBE = """
             import json, os, subprocess, types
             from freehand.runtime import agent, shellenv
-            agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            agent.Agent.tools.fget($TEST_AGENT)
             listed = agent.invalid_arguments("mcp__some__echo", {"text": "hi"})
             command = listed.split("Run it from bash instead: ", 1)[1]
             env = shellenv.filter_env(dict(os.environ), {"inherit": "core"})
@@ -309,14 +315,14 @@ class FreehandInjectionScriptTest {
         val LISTED_PROBE_SHORT = """
             import json, types
             from freehand.runtime import agent
-            tools = agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            tools = agent.Agent.tools.fget($TEST_AGENT)
             print(json.dumps({"names": [t["name"] for t in tools]}))
         """.trimIndent()
 
         val LISTED_PROBE = """
             import json, os, subprocess, types
             from freehand.runtime import agent, providers, shellenv
-            tools = agent.Agent.tools.fget(types.SimpleNamespace(user="me"))
+            tools = agent.Agent.tools.fget($TEST_AGENT)
             echo = next(t for t in tools if t["name"] == "mcp__some__echo")
             args = json.dumps({"text": "hi"})
             replies = {

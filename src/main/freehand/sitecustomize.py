@@ -16,8 +16,7 @@ imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动�
    工具清单在第一次要工具列表时取（每个服务最多等几秒），取不到的服务不补，模型照旧在 bash 里用命令调。
 6. 会话保温：imux 启动标签时带了 IMUX_FREEHAND_KEEPALIVE=1（保温接法给的）才装，挂上同目录 imux_keepalive.py 的续问器
    （与 Claude 的 mod 同一套报文，只有 anthropic 接口续得了）。没要求的（后台调用、模型调工具的子进程）不装，也不记这一项。
-7. 全局技能：session.skill_dirs 在最前面补上 `~/.agents/skills`（freehand 个人的技能只认自己目录下的 skills），
-   freehand 自己的、工程里的同名技能照旧优先。
+7. 全局技能：仅为返回目录列表的旧版补上 `~/.agents/skills`，新版沿用自身的目录和来源。
 
 不碰它的上下文压缩：它的开关默认关，但关着时上下文快满也会自动压缩（与 Pi 同一套，开关只在另设更早的阈值时才起作用），
 与另外三家一样交给它自己。
@@ -160,21 +159,19 @@ def _wrap_env_filter():
 
 def _wrap_skill_dirs(session=None):
     """
-    全局技能：freehand 个人的技能只认 `<FREEHAND_HOME>/skills`，用户家目录下通用的 `~/.agents/skills`（Agent Skills 约定的位置，
-    Codex、Pi 也读）它不看，只在工程里看 `.agents/skills`。这里把 `~/.agents/skills` 排在最前面：freehand 同名技能后者覆盖前者，
-    于是 freehand 自己的、工程里的照旧优先。`freehand skills` 列出的位置、模型看到的技能清单都走 skill_dirs，一处改全都跟上。
-    *session* 是 freehand 的这个模块，测试换成假的。
+    旧版按目录列表从前往后覆盖同名技能。新版返回目录到来源的映射，自行处理共享技能和隔离配置。
     """
     from pathlib import Path
     if session is None:
         from freehand import session
 
     def after(found, args, ctx):
-        dirs = list(found)
+        if isinstance(found, dict):
+            return found
+        if not isinstance(found, list):
+            raise TypeError("unsupported Freehand skill_dirs result")
         shared = Path.home() / ".agents" / "skills"
-        if shared not in dirs:
-            dirs.insert(0, shared)
-        return dirs
+        return found if shared in found else [shared, *found]
 
     session.skill_dirs = _around(session.skill_dirs, "skills", after=after)
 
