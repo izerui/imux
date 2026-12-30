@@ -244,6 +244,9 @@ class SessionMcpProtocolTest {
         val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
         val tools = reply.getAsJsonObject("result").getAsJsonArray("tools").associate { it.asJsonObject["name"].asString to it.asJsonObject }
         fun description(name: String) = tools.getValue(name)["description"].asString
+        val address = tools.getValue("send_to_session").getAsJsonObject("inputSchema")
+            .getAsJsonObject("properties").getAsJsonObject("session_id")["description"].asString
+        assertTrue(address, address.contains("final 「」") && address.contains("without the brackets"))
         for (name in listOf("open_session", "send_to_session")) {
             val text = description(name)
             assertTrue(name, text.contains("report completion or failure via send_to_session"))
@@ -264,16 +267,22 @@ class SessionMcpProtocolTest {
         val reply = SessionMcpProtocol(Backend(), this).receive(json("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).body!!.await()
         val descriptions = reply.getAsJsonObject("result").getAsJsonArray("tools")
             .associate { it.asJsonObject["name"].asString to it.asJsonObject["description"].asString }
-        for (name in listOf("list_project_sessions", "set_session_tags")) {
+        for (name in listOf("list_project_sessions", "set_session_tags", "open_session", "send_to_session")) {
             val text = descriptions.getValue(name)
+            assertTrue(name, text.contains("proactively tag yourself and each collaborator by responsibility"))
             assertTrue(name, text.contains("even without a tagging request"))
             assertTrue(name, text.contains("Prefer one concise tag per session, at most 3"))
-            assertTrue(name, text.contains("replace outdated tags, including manual ones"))
+            assertTrue(name, text.contains("Keep suitable tags"))
+            assertTrue(name, text.contains("Only replace outdated tags, including manual ones, when responsibilities change"))
             assertTrue(name, text.contains("Recipients keep assigned roles"))
             assertTrue(name, text.contains("Skip unclear roles"))
+            assertTrue(name, text.contains("No automatic tagging for solo work"))
         }
         for (name in listOf("open_session", "send_to_session")) {
             val text = descriptions.getValue(name)
+            assertTrue(name, text.contains("Set your own role first with set_session_tags"))
+            assertTrue(name, text.contains("with the first assignment or role change"))
+            assertTrue(name, text.contains("For ordinary messages, progress and replies omit tags and title"))
             assertTrue(name, text.contains("never pre-edit the recipient"))
             assertTrue(name, text.contains("ask the user"))
         }

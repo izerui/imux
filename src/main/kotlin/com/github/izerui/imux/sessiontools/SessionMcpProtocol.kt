@@ -263,12 +263,13 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
             "Keep the current title by default. Rename only at the user's request or when the work switches to a different kind of task or an unrelated topic and the current title no longer fits. " +
             "Keep it for new batches, related assignments, next steps, progress, replies and clarifications. If unsure, keep it."
         private const val ROLE_GUIDANCE =
-            "Tags describe roles and grant no permissions. Prefer one concise tag per session, at most $MAX_SESSION_TAGS. " +
-            "The dispatcher assigns clear roles, even without a tagging request. Recipients keep assigned roles. " +
-            "You may replace outdated tags, including manual ones, when responsibilities change. Skip unclear roles."
+            "When coordinating multiple sessions, proactively tag yourself and each collaborator by responsibility, even without a tagging request. " +
+            "Prefer one concise tag per session, at most $MAX_SESSION_TAGS (e.g. lead, developer, tester, independent reviewer). " +
+            "Keep suitable tags. Recipients keep assigned roles. Only replace outdated tags, including manual ones, when responsibilities change. " +
+            "Skip unclear roles. No automatic tagging for solo work. Tags grant no permissions."
         private const val DISPATCH_GUIDANCE =
-            "Check $LIST_SESSIONS before dispatch. If several candidates fit and the target is unclear, ask the user. " +
-            "Set your own role first if needed. Include the recipient's tags and title in the same call as the task, never pre-edit the recipient. " +
+            "Check $LIST_SESSIONS before dispatch. If several candidates fit and the target is unclear, ask the user. $ROLE_GUIDANCE " +
+            "Set your own role first with $SET_TAGS if needed. Include any needed recipient tags and title with the first assignment or role change, never pre-edit the recipient. " +
             "For ordinary messages, progress and replies omit tags and title. When delegating, ask the recipient to report completion or failure via $SEND_TO_SESSION. " +
             "After dispatch, do not poll status or read the recipient's messages or transcript. Continue independent work. " +
             "If only waiting, tell the user the task is pending and end your turn. Resume on the incoming report."
@@ -340,7 +341,10 @@ class SessionMcpProtocol(private val backend: SessionToolsBackend, private val s
                 })
             }.apply { getAsJsonObject("inputSchema").add("required", JsonArray().apply { add("session_id") }) })
             add(tool(SEND_TO_SESSION, "Send a message directly to another open session of this project without touching its draft. Its CLI receives it as a new message, marked as coming from your session and not from its user. The CLI decides when to process it. Replies arrive here as new messages. An empty session can receive its first task this way. Send long text whole: over ${com.github.izerui.imux.sessionlink.INLINE_TEXT_CHARS} characters it is saved to a file in the project, and the other session gets the path and the beginning (sent_as_file in the result). If the session is not running, report failure. not_open means its tab has been closed, usually by the user: say so and ask whether to open a new one, do not replace it on your own.", readOnly = false, idempotent = false, destructive = true) {
-                add("session_id", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Session id from list_project_sessions.") })
+                add("session_id", JsonObject().apply {
+                    addProperty("type", "string")
+                    addProperty("description", "Session id from list_project_sessions. To reply, use the full ID inside the final 「」 in the message footer, without the brackets.")
+                })
                 add("text", JsonObject().apply { addProperty("type", "string"); addProperty("minLength", 1) })
                 taskTitleProperty()
                 tagsProperty("Recipient's complete tag list. Omit to preserve, [] to clear. Applied with title only after submission.")

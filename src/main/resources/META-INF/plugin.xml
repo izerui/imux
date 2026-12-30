@@ -305,7 +305,11 @@
                 icon="AllIcons.Actions.Edit">
             <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="last"/>
         </action>
-        <action id="imux.EditSessionTags" class="com.github.izerui.imux.sessionlink.EditSessionTagsAction" text="Edit Session Tags">
+        <action
+                id="imux.EditSessionTags"
+                class="com.github.izerui.imux.sessionlink.EditSessionTagsAction"
+                text="Edit Session Tags"
+                icon="AllIcons.General.Hashtag">
             <add-to-group group-id="Terminal.ReworkedTerminalContextMenu" anchor="last"/>
         </action>
         <group

@@ -201,7 +201,7 @@ class SessionLinkToolsTest {
         assertEquals("s-me", tools.update(null, SessionUpdate("接口验收")).value["session_id"].asString)
         assertEquals("接口验收", tools.list().value.getAsJsonObject("you")["title"].asString)
         tools.send(codex.address, "进度如何")
-        assertEquals("接口验收", headers.getValue("sessionlink.message.header")[1])
+        assertEquals("接口验收", headers.getValue("sessionlink.message.sender")[1])
         fake.tabs = listOf(codex)
         assertEquals("session_closed", tools.update(null, SessionUpdate("已结束")).value["reason"].asString)
     }
@@ -247,7 +247,7 @@ class SessionLinkToolsTest {
             val tools = fake.tools(record = headers, selfTabId = sender.tabId)
             assertEquals(sender.title, tools.list().value.getAsJsonObject("you")["title"].asString)
             assertFalse(tools.send(recipient.address, "第 $turn 轮").failed)
-            assertEquals(listOf(sender.agent.displayName, sender.title), headers["sessionlink.message.header"])
+            assertEquals(listOf(sender.agent.displayName, sender.title), headers["sessionlink.message.sender"])
             assertEquals(listOf(sender.address), headers["sessionlink.message.footer"])
             assertEquals(recipient.title, fake.metadata.title(recipient.address))
         }
@@ -256,7 +256,8 @@ class SessionLinkToolsTest {
     @Test
     fun `筛选匹配完整标签组合，传话和新建任务带上当时的发送方标签`() = runBlocking {
         val fake = Fake(listOf(me, codex, fresh.copy(tags = listOf("后端"))))
-        val tools = fake.tools()
+        val args = mutableMapOf<String, List<Any>>()
+        val tools = fake.tools(record = args)
         assertEquals("s-me", tools.update(null, SessionUpdate(tags = listOf("指挥官"))).value["session_id"].asString)
         assertEquals("s-codex", tools.update("t-codex", SessionUpdate(tags = listOf("员工", "后端"))).value["session_id"].asString)
         assertTrue(tools.update("missing", SessionUpdate(tags = listOf("x"))).failed)
@@ -268,12 +269,15 @@ class SessionLinkToolsTest {
         assertEquals(found["tags"], tools.read("s-codex", null).value["tags"])
         assertEquals("后端", tools.read("t-fresh", null).value.getAsJsonArray("tags").single().asString)
         assertEquals(found["tags"], tools.send("s-codex", "开工").value["tags"])
+        assertEquals(listOf("[指挥官] ${me.agent.displayName}"), args["sessionlink.message.untitled"])
+        args.clear()
         tools.update(null, SessionUpdate(tags = listOf("负责人", "测试")))
         fake.openResult = LinkOpen.Opened("t-fresh")
         tools.open("codex", "x".repeat(9000), SessionUpdate(tags = listOf("后端")))
         assertEquals(listOf("后端"), fake.initialTags)
-        assertTrue(fake.opened.single().second!!.startsWith("[负责人,测试]\n<sessionlink.message.header>\n\n<sessionlink.message.file>"))
-        assertTrue(fake.submitted.single().second.startsWith("[指挥官]\n<sessionlink.message.header>\n\n开工"))
+        assertEquals(listOf("[负责人,测试] ${me.agent.displayName}"), args["sessionlink.message.untitled"])
+        assertEquals("<sessionlink.message.file>\n\n<sessionlink.message.untitled> · <sessionlink.message.footer>", fake.opened.single().second)
+        assertEquals("开工\n\n<sessionlink.message.untitled> · <sessionlink.message.footer>", fake.submitted.single().second)
     }
 
     @Test
@@ -412,14 +416,14 @@ class SessionLinkToolsTest {
     }
 
     @Test
-    fun `发给对方：送进对方标签，带上来自哪个会话的开头与结尾`() = runBlocking {
+    fun `发给对方：送进对方标签，末行带上发送者和回复方式`() = runBlocking {
         val fake = Fake(listOf(me, codex))
         val result = fake.tools().send("s-codex", "别动 Login.kt")
         assertFalse(result.failed)
         assertTrue(result.value["submitted"].asBoolean)
         val (tab, text) = fake.submitted.single()
         assertEquals("t-codex", tab)
-        assertEquals("<sessionlink.message.header>\n\n别动 Login.kt\n\n<sessionlink.message.footer>", text)
+        assertEquals("别动 Login.kt\n\n<sessionlink.message.sender> · <sessionlink.message.footer>", text)
     }
 
     @Test
@@ -445,7 +449,7 @@ class SessionLinkToolsTest {
         val text = "字".repeat(8000)
         val result = fake.tools().send("s-codex", text)
         assertFalse(result.value.has("sent_as_file"))
-        assertEquals("<sessionlink.message.header>\n\n$text\n\n<sessionlink.message.footer>", fake.submitted.single().second)
+        assertEquals("$text\n\n<sessionlink.message.sender> · <sessionlink.message.footer>", fake.submitted.single().second)
         assertTrue(fake.saved.isEmpty())
     }
 
@@ -459,7 +463,7 @@ class SessionLinkToolsTest {
         assertTrue(result.value["submitted"].asBoolean)
         assertEquals("存的是全文，一份", listOf(text), fake.saved)
         assertEquals(LONG_FILE.toString(), result.value["sent_as_file"].asString)
-        assertEquals("<sessionlink.message.header>\n\n<sessionlink.message.file>\n\n<sessionlink.message.footer>", fake.submitted.last().second)
+        assertEquals("<sessionlink.message.file>\n\n<sessionlink.message.sender> · <sessionlink.message.footer>", fake.submitted.last().second)
         val (length, path, preview) = args.getValue("sessionlink.message.file")
         assertEquals("300005" to LONG_FILE.toString(), length to path)
         assertTrue((preview as String).startsWith("先改登录页字") && preview.length <= FILE_PREVIEW_CHARS + 1)
@@ -500,8 +504,8 @@ class SessionLinkToolsTest {
         val tools = fake.tools(record = args)
         val result = tools.open("codex", " 审一下这次改动 ")
         assertFalse(result.failed)
-        assertEquals(listOf(AgentType.CODEX to "<sessionlink.message.header>\n\n审一下这次改动\n\n<sessionlink.message.footer>"), fake.opened.toList())
-        assertEquals(listOf(me.agent.displayName, me.title), args["sessionlink.message.header"])
+        assertEquals(listOf(AgentType.CODEX to "审一下这次改动\n\n<sessionlink.message.sender> · <sessionlink.message.footer>"), fake.opened.toList())
+        assertEquals(listOf(me.agent.displayName, me.title), args["sessionlink.message.sender"])
         assertEquals(listOf<Any>("s-me"), args["sessionlink.message.footer"])
         assertTrue("没有另外往终端里送字", fake.submitted.isEmpty())
         assertTrue(result.value["opened"].asBoolean && result.value["running"].asBoolean && result.value["task_given"].asBoolean)

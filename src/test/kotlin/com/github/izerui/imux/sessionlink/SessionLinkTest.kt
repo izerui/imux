@@ -194,31 +194,51 @@ class SessionLinkTest {
     }
 
     @Test
-    fun `送进对方的话开头写明来自哪家、哪个标题的会话，结尾写明回话用哪个会话编号`() {
+    fun `正文在前，发送者和回话方式放在末行`() {
         val seen = mutableListOf<Pair<String, List<Any>>>()
         val text = linkedMessage("abc", AgentType.CODEX, "改登录页", "  你那边别动 Login.kt  ", { key, args -> seen += key to args; "<$key>" })
-        assertEquals("<sessionlink.message.header>\n\n你那边别动 Login.kt\n\n<sessionlink.message.footer>", text)
+        assertEquals("你那边别动 Login.kt\n\n<sessionlink.message.sender> · <sessionlink.message.footer>", text)
         assertEquals(listOf("Codex", "改登录页"), seen[0].second)
         assertEquals(listOf("abc"), seen[1].second)
     }
 
-    @Test fun `标签独占一行，未打标签时正文前只隔一行，保留完整回信编号`() {
+    @Test fun `末行有标签时省略标题，无标签时保留标题，回复编号始终完整`() {
         val zh = PluginLanguage.SIMPLIFIED_CHINESE
         fun send(tags: List<String>) = linkedMessage("01234567-abcd", AgentType.CODEX, "考研资料清洗", "核对第三批",
             { key, args -> ImuxBundle.message(zh, key, *args.toTypedArray()) }, tags)
-        val body = "核对第三批\n\n（回复用 send_to_session，会话 01234567-abcd）"
-        assertEquals("[指挥官,资料组]\nCodex 会话「考研资料清洗」发来：\n\n$body", send(listOf("指挥官", "资料组")))
-        assertEquals("Codex 会话「考研资料清洗」发来：\n\n$body", send(emptyList()))
+        assertEquals("核对第三批\n\n来自 [总监] Codex 会话 · 回复「01234567-abcd」", send(listOf("总监")))
+        assertEquals("核对第三批\n\n来自 [指挥官,资料组] Codex 会话 · 回复「01234567-abcd」", send(listOf("指挥官", "资料组")))
+        assertEquals("核对第三批\n\n来自 Codex 会话「考研资料清洗」 · 回复「01234567-abcd」", send(emptyList()))
     }
 
     @Test fun `没有独立标题时编号只在末尾出现，手动指定的方括号标题保留`() {
         fun reply(title: String?, tags: List<String> = emptyList()) = linkedMessage("12345678-abc", AgentType.CODEX, title, "已完成",
             { key, args -> ImuxBundle.message(PluginLanguage.SIMPLIFIED_CHINESE, key, *args.toTypedArray()) }, tags)
-        val expected = "Codex 会话发来：\n\n已完成\n\n（回复用 send_to_session，会话 12345678-abc）"
-        assertEquals(expected, reply(null))
-        assertEquals("[指挥官1]\n$expected", reply(null, listOf("指挥官1")))
-        assertEquals(expected, reply("  "))
-        assertTrue(reply("[资料组] 校对「第三批」").startsWith("Codex 会话「[资料组] 校对「第三批」」发来："))
+        val signature = "Codex 会话 · 回复「12345678-abc」"
+        assertEquals("已完成\n\n来自 $signature", reply(null))
+        assertEquals("已完成\n\n来自 [指挥官1] $signature", reply(null, listOf("指挥官1")))
+        assertEquals("已完成\n\n来自 $signature", reply("  "))
+        assertTrue(reply("[资料组] 校对「第三批」").contains("来自 Codex 会话「[资料组] 校对「第三批」」"))
+    }
+
+    @Test fun `各语言保留正文分行，长标题收为一行，回信地址不缩短`() {
+        val id = "imux-01234567-89ab-cdef-0123-456789abcdef"
+        for (language in PluginLanguage.entries) {
+            fun send(tags: List<String>) = linkedMessage(id, AgentType.CODEX, "登录\r\n" + "测".repeat(50), "第一行\n第二行",
+                { key, args -> ImuxBundle.message(language, key, *args.toTypedArray()) }, tags)
+            val text = send(emptyList())
+            assertEquals(language.name, listOf("第一行", "第二行", "", text.lines().last()), text.lines())
+            val signature = text.lines().last()
+            assertTrue(signature, signature.contains("登录 " + "测".repeat(16) + "…"))
+            assertTrue(signature, signature.contains("Codex") && signature.endsWith("「$id」"))
+            assertFalse(signature, signature.contains("send_to_session"))
+            val tagged = send(listOf("总监"))
+            assertTrue(tagged, tagged.startsWith("第一行\n第二行\n\n"))
+            assertTrue(tagged, tagged.lines().last().contains("[总监] Codex"))
+            assertFalse(tagged, tagged.contains("登录"))
+            assertFalse(tagged, tagged.contains("send_to_session"))
+            assertTrue(tagged, tagged.endsWith("「$id」"))
+        }
     }
 
     @Test

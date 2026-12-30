@@ -2,7 +2,7 @@
 //
 // 结对审查意见和会话传话用 `$.prompt.submit` 作为一条独立的消息交给
 // Claude Code：输入框里的草稿原样留着；空闲时开一轮，正忙时（`wait: false`）在这一轮的下一步并入，与用户正忙时按回车一样。
-// `asUser: true`：模型读到的就是这段话本身，不加「某插件发来一条消息」的外框（结对意见、传话自带说明来源的开头）。
+// `asUser: true`：模型读到的就是这段话本身，不加「某插件发来一条消息」的外框（结对意见和传话自带来源说明）。
 // 会话记录里这条署名 `{kind: plugin, name: imux-inbox}`，imux 的手机转发按输入处理（见 TranscriptDecoders.kt 的 humanOrigin）。
 //
 // 取信是长轮询：向 imux 的会话入口 POST `{"imux_inbox": {}}`，imux 有信马上回、没信最多等 20 秒回空（见 BackgroundSender.kt 的

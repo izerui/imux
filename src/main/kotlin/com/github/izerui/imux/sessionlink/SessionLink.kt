@@ -6,6 +6,7 @@ import com.github.izerui.imux.project.ensureImuxIgnored
 import com.github.izerui.imux.session.ConversationRecordFormat
 import com.github.izerui.imux.session.isUserInput
 import com.github.izerui.imux.session.transcriptMessage
+import com.github.izerui.imux.terminal.ellipsizeTabTitle
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,7 +15,7 @@ import java.time.format.DateTimeFormatter
 
 /**
  * 同一工程里会话之间的「看见」与「传话」：查看其他会话、读对方最近的对话、把一段话送进对方会话。
- * 这里只放与 IDE 无关的规则（按轮取对话、传话的开头说明），取数和送达见 [SessionLinkTools]。
+ * 这里只放与 IDE 无关的规则（按轮取对话、传话的末行署名），取数和送达见 [SessionLinkTools]。
  */
 
 /** 一轮对话：用户说的话与这一轮的最终回复。[user] 为 null 是没有用户输入就开始的回复（记录从中间读起、CLI 自己开的一轮）；[ongoing] 为这一轮还没结束。 */
@@ -110,22 +111,23 @@ internal fun readLinkedHistory(
 private fun clip(text: String): String = if (text.length <= EXCHANGE_TEXT_CHARS) text else text.take(EXCHANGE_TEXT_CHARS) + "…"
 
 /**
- * 送进对方会话的完整文字：开头说明是哪家、哪个标题的会话发来的，结尾附回话用的工具和发送方的会话编号。
+ * 正文在前，末行有标签时省略标题，回信编号始终完整。
  * 不另加「只当商量」「须用户同意」之类的限制：本意是会话之间分工干活，对方照常按自己 CLI 的规矩和权限处理。
  */
 internal fun linkedMessage(
     fromSession: String, fromAgent: AgentType, fromTitle: String?, text: String,
     message: (String, List<Any>) -> String, tags: List<String> = emptyList(),
 ): String {
+    val title = fromTitle?.takeIf { tags.isEmpty() }?.trim()?.replace(Regex("\\R+"), " ")
     return buildString {
-        if (tags.isNotEmpty()) append(tags.joinToString(",", "[", "]\n"))
-        if (fromTitle.isNullOrBlank()) {
-            append(message("sessionlink.message.untitled", listOf(fromAgent.displayName)))
+        append(text.trim()).append("\n\n")
+        if (title.isNullOrBlank()) {
+            val sender = if (tags.isEmpty()) fromAgent.displayName else tags.joinToString(",", "[", "] ${fromAgent.displayName}")
+            append(message("sessionlink.message.untitled", listOf(sender)))
         } else {
-            append(message("sessionlink.message.header", listOf(fromAgent.displayName, fromTitle)))
+            append(message("sessionlink.message.sender", listOf(fromAgent.displayName, ellipsizeTabTitle(title))))
         }
-        append("\n\n").append(text.trim())
-        append("\n\n").append(message("sessionlink.message.footer", listOf(fromSession)))
+        append(" · ").append(message("sessionlink.message.footer", listOf(fromSession)))
     }
 }
 

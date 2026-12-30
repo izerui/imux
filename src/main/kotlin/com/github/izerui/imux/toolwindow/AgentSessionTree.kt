@@ -395,7 +395,7 @@ class AgentSessionTree(
                         .entries.firstOrNull { it.value == sessionKey }?.key
                     actions.add(com.github.izerui.imux.voice.ui.ContinuousDictationAction(tabId, fromSessionList = true))
                     if (sessionKey != null) {
-                        actions.add(object : DumbAwareAction(ImuxBundle.message("action.session.tags")) {
+                        actions.add(object : DumbAwareAction(ImuxBundle.message("action.session.tags"), null, AllIcons.General.Hashtag) {
                             override fun actionPerformed(event: AnActionEvent) {
                                 editSessionTags(project, currentKey() ?: return)
                             }
