@@ -2,13 +2,19 @@ package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.McpToolListing
+import com.github.izerui.imux.settings.ToolCallDisplay
 import com.github.izerui.imux.mcp.McpToolResult
 import com.github.izerui.imux.sessiontools.SessionMcpProtocol
 import com.github.izerui.imux.sessiontools.SessionToolsBackend
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -17,7 +23,10 @@ import org.junit.rules.TemporaryFolder
 import java.net.InetSocketAddress
 import java.net.URI
 import org.java_websocket.client.WebSocketClient
+import org.java_websocket.WebSocket
+import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.handshake.ServerHandshake
+import org.java_websocket.server.WebSocketServer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -26,6 +35,86 @@ import java.util.concurrent.TimeUnit
 
 class CodexTabServerTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun `折叠启动前检查客户端和服务版本，旧版和未知版本沿用原样参数`() {
+        fun command(shell: String, client: String?, service: String?, mode: ToolCallDisplay = ToolCallDisplay.FOLD): List<String> {
+            val display = CodexToolDisplay.forLaunch(mode, client, service)
+            return CodexTabClient(8000, "token", "/work", emptyMap(), {}, CodexThreadOwners(), {}, display).use {
+                launchCommand(shell, AgentType.CODEX, McpToolListing.EVERY_TOOL, null, codexTab = it)
+            }
+        }
+        val current = "0.180.0"
+        for (shell in listOf("/bin/bash", "powershell.exe")) {
+            val original = command(shell, current, current, ToolCallDisplay.ORIGINAL)
+            assertTrue(original.last().contains("--no-alt-screen"))
+            assertEquals(original, command(shell, "0.179.9", current))
+            assertEquals(original, command(shell, current, "0.179.9"))
+            assertEquals(original, command(shell, null, current))
+            assertEquals(original, command(shell, current, null))
+            assertFalse(command(shell, current, current).last().contains("--no-alt-screen"))
+        }
+    }
+
+    @Test fun `历史查询未返回时下一条消息能送达，详情保留正在执行的命令`() = runBlocking {
+        val ready = CompletableDeferred<Unit>()
+        val requests = Channel<JsonObject>(Channel.UNLIMITED)
+        val upstream = object : WebSocketServer(InetSocketAddress("127.0.0.1", 0), 1) {
+            override fun onStart() { ready.complete(Unit) }
+            override fun onOpen(conn: WebSocket, handshake: ClientHandshake) = Unit
+            override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) = Unit
+            override fun onError(conn: WebSocket?, ex: Exception) { requests.close(ex) }
+            override fun onMessage(conn: WebSocket, message: String) {
+                val request = JsonParser.parseString(message).asJsonObject
+                val id = request["id"]
+                when (request["method"].asString) {
+                    "initialize" -> conn.send("""{"id":$id,"result":{"userAgent":"codex-tui/0.180.0"}}""")
+                    "thread/start" -> {
+                        conn.send("""{"id":$id,"result":{"thread":{"id":"t"}}}""")
+                        conn.send("""{"method":"turn/started","params":{"threadId":"t","turn":{"id":"r"}}}""")
+                        conn.send("""{"method":"item/started","params":{"threadId":"t","turnId":"r","item":{"id":"x","type":"commandExecution","command":"sleep 3"}}}""")
+                    }
+                    "thread/read", "turn/start" -> requests.trySend(request)
+                    else -> conn.send("""{"id":$id,"result":{}}""")
+                }
+            }
+        }
+        val tab = CodexTabClient(8000, "token", "/work", emptyMap(), {}, CodexThreadOwners(), {},
+            CodexToolDisplay(ToolCallDisplay.HIDE))
+        val terminal = object : WebSocketClient(URI("ws://127.0.0.1")) {
+            override fun onOpen(handshake: ServerHandshake) = Unit
+            override fun onClose(code: Int, reason: String, remote: Boolean) = Unit
+            override fun onError(ex: Exception) = Unit
+            override fun onMessage(message: String) = Unit
+            override fun send(text: String) = Unit
+        }
+        upstream.start()
+        try {
+            withTimeout(8000) {
+                ready.await()
+                assertTrue(tab.attach(this, terminal, upstream.port, "test"))
+                tab.forward("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-tui","version":"0.180.0"}}}""")
+                tab.forward("""{"id":2,"method":"thread/start","params":{}}""")
+                tab.tools.line.first { it == "… sleep 3" }
+                val details = async { tab.toolDetails() }
+                val read = requests.receive()
+                assertEquals("thread/read", read["method"].asString)
+                val delivery = async { tab.send("t", "NEXT") }
+                val next = requests.receive()
+                assertEquals("turn/start", next["method"].asString)
+                assertTrue(next.toString().contains("NEXT"))
+                val socket = upstream.connections.single()
+                socket.send("""{"id":${next["id"]},"result":{"turn":{"id":"later"}}}""")
+                assertEquals(BackgroundDelivery.ACCEPTED, delivery.await())
+                assertFalse(details.isCompleted)
+                socket.send("""{"id":${read["id"]},"result":{"thread":{"turns":[]}}}""")
+                assertTrue(details.await()!!.contains("… sleep 3"))
+                tab.close()
+            }
+        } finally {
+            tab.close()
+            upstream.stop(500)
+        }
+    }
 
     @Test fun `两个标签的认证令牌独立且不出现在启动参数里`() {
         val owners = CodexThreadOwners()
@@ -206,8 +295,7 @@ class CodexTabServerTest {
             builder.environment().clear()
             builder.environment().putAll(env)
             builder.start().also { started.add(it) }
-        }, { bindings.offer(it) }, display = if (checkSessionTool) com.github.izerui.imux.settings.ToolCallDisplay.HIDE
-            else com.github.izerui.imux.settings.ToolCallDisplay.FOLD))
+        }, { bindings.offer(it) }, display = if (checkSessionTool) ToolCallDisplay.HIDE else ToolCallDisplay.FOLD))
         val server = acquire(home.path, "first")
         val command = launchCommand("/bin/bash", AgentType.CODEX, McpToolListing.EVERY_TOOL, resumeId,
             initialPrompt = initial, sessionGuidance = "TAB_GUIDANCE", codexTab = server, additionalMcpServers = tools)

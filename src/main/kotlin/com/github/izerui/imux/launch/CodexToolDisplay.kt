@@ -1,23 +1,22 @@
 package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.settings.ToolCallDisplay
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
 /** 每个终端一份。只投影发给 TUI 的消息，后台、审批请求和持久化记录保持原样。 */
 internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCallDisplay.ORIGINAL) {
     val useFullscreen = requested == ToolCallDisplay.FOLD
     val useActivityLine = requested == ToolCallDisplay.HIDE
-    val line = MutableStateFlow<String?>(null)
+    private val activity = Activity()
+    val line = activity.line.asStateFlow()
     @Volatile var hiding = false
         private set
     private val requests = ConcurrentHashMap<String, String>()
     private var compatible = false
-    private var activeThread: String? = null
-    private var turn: String? = null
-    private var latest: String? = null
-    private var started = 0L
 
     fun request(message: JsonObject) {
         if (requested == ToolCallDisplay.ORIGINAL) return
@@ -53,10 +52,7 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             tui.addProperty("collapse_turn_details", true)
             return msg.toString()
         }
-        if (thread != activeThread) {
-            clear()
-            activeThread = thread
-        }
+        activity.select(thread)
         // 有 id 的服务端请求可能在等用户批准，不参与显示过滤。
         if (method != null && msg.has("id")) return raw
         if (result != null) {
@@ -75,10 +71,8 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
         when (method) {
             "turn/started", "turn/completed" -> {
                 val body = p.obj("turn") ?: return raw
-                if (method == "turn/started") {
-                    clear()
-                    turn = body.text("id")
-                } else if (body.text("id") == turn) clear()
+                val id = body.text("id")
+                if (method == "turn/started") activity.reset(id) else activity.finish(id)
                 filterTurn(body)
                 return msg.toString()
             }
@@ -86,16 +80,7 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             "item/started", "item/completed" -> {
                 val item = p.obj("item") ?: return raw
                 if (!item.hidden()) return raw
-                if (turn != null && turn == p.text("turnId") && item.text("type") in tools) {
-                    val id = item.text("id") ?: return raw
-                    if (method == "item/started") {
-                        latest = id
-                        started = System.nanoTime()
-                        line.value = "… ${label(item)}"
-                    } else if (id == latest) {
-                        line.value = completed(item, (System.nanoTime() - started) / 1_000_000)
-                    }
-                }
+                if (item.text("type") in tools) activity.update(p, item, method == "item/started")
                 return null
             }
             "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction",
@@ -105,10 +90,53 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
         return raw
     }
 
-    fun clear() {
-        turn = null
-        latest = null
-        line.value = null
+    fun clear() = activity.reset(null)
+
+    fun snapshot(thread: String) = activity.snapshot(thread)
+
+    data class Snapshot(val turn: String? = null, val running: Map<String, JsonObject> = emptyMap())
+
+    /** 只持有尚未结束的输入。完成时释放输入，底部保留最近开始那次的摘要。 */
+    private inner class Activity {
+        val line = MutableStateFlow<String?>(null)
+        private val running = linkedMapOf<String, JsonObject>()
+        private var thread: String? = null
+        private var turn: String? = null
+        private var latest: String? = null
+        private var started = 0L
+
+        @Synchronized fun select(id: String?) {
+            if (thread == id) return
+            reset(null)
+            thread = id
+        }
+
+        @Synchronized fun reset(id: String?) {
+            turn = id
+            running.clear()
+            latest = null
+            line.value = null
+        }
+
+        @Synchronized fun finish(id: String?) {
+            if (id == turn) reset(null)
+        }
+
+        @Synchronized fun update(params: JsonObject, item: JsonObject, starting: Boolean) {
+            if (turn == null || turn != params.text("turnId")) return
+            val id = item.text("id") ?: return
+            if (starting) {
+                running[id] = item
+                latest = id
+                started = System.nanoTime()
+                line.value = pending(item)
+            } else if (running.remove(id) != null && latest == id) {
+                line.value = completed(item, (System.nanoTime() - started) / 1_000_000)
+            }
+        }
+
+        @Synchronized fun snapshot(target: String) =
+            if (target == thread) Snapshot(turn, running.toMap()) else Snapshot()
     }
 
     private fun filterTurn(body: JsonObject) {
@@ -138,28 +166,46 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             ms?.let { if (it < 1000) "${it}ms" else "${it / 100 / 10.0}s" }, label(item)).joinToString(" ")
     }
 
-    fun details(result: JsonObject): String? {
+    private fun pending(item: JsonObject) = "… ${label(item)}"
+
+    fun details(result: JsonObject, snapshot: Snapshot): String? {
         val turns = result.obj("thread")?.array("turns") ?: return null
+        // thread/read 在调用结束后才有结果。读取期间完成的调用以历史为准，按轮次和调用编号去重。
+        val remaining = snapshot.running.toMutableMap()
         return buildString {
-            for (body in turns) for (entry in body.asObject()?.array("items") ?: continue) {
-                val item = entry.asObject() ?: continue
-                if (item.text("type") !in tools) continue
-                appendLine(completed(item, null))
+            fun appendCall(item: JsonObject, running: Boolean) {
+                appendLine(if (running) pending(item) else completed(item, null))
                 appendLine(item.text("aggregatedOutput") ?: item.toString())
                 appendLine()
             }
+            for (entry in turns) {
+                val body = entry.asObject() ?: continue
+                for (value in body.array("items") ?: continue) {
+                    val item = value.asObject() ?: continue
+                    if (item.text("type") !in tools) continue
+                    if (body.text("id") == snapshot.turn) remaining.remove(item.text("id"))
+                    appendCall(item, item.text("status") == "inProgress")
+                }
+            }
+            remaining.values.forEach { appendCall(it, true) }
         }
     }
 
-    private companion object {
-        val tools = setOf("commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall",
+    companion object {
+        fun forLaunch(mode: ToolCallDisplay, client: String?, server: String?): CodexToolDisplay {
+            // 折叠要在拼命令前决定是否去掉 --no-alt-screen，其余模式只需连接时协商。
+            if (mode == ToolCallDisplay.FOLD && !(supported(client) && supported(server))) return CodexToolDisplay()
+            return CodexToolDisplay(mode)
+        }
+
+        private val tools = setOf("commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall",
             "webSearch", "imageView", "sleep", "imageGeneration")
-        val whitespace = Regex("[\\p{Cntrl}\\s]+")
-        val version = Regex("""0\.(\d+)\.\d+""")
-        fun supported(value: String?) = (version.matchEntire(value.orEmpty())?.groupValues?.get(1)?.toIntOrNull() ?: 0) >= 180
-        fun com.google.gson.JsonElement.asObject() = takeIf { isJsonObject }?.asJsonObject
-        fun JsonObject.obj(key: String) = get(key)?.asObject()
-        fun JsonObject.text(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString
-        fun JsonObject.array(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+        private val whitespace = Regex("[\\p{Cntrl}\\s]+")
+        private val version = Regex("""0\.(\d+)\.\d+""")
+        private fun supported(value: String?) = (version.matchEntire(value.orEmpty())?.groupValues?.get(1)?.toIntOrNull() ?: 0) >= 180
+        private fun JsonElement.asObject() = takeIf { isJsonObject }?.asJsonObject
+        private fun JsonObject.obj(key: String) = get(key)?.asObject()
+        private fun JsonObject.text(key: String) = get(key)?.takeIf { it.isJsonPrimitive }?.asString
+        private fun JsonObject.array(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray
     }
 }

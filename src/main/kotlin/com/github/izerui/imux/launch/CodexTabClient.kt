@@ -176,7 +176,14 @@ internal class CodexTabClient(
         return effective.get("developer_instructions")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
     }
 
-    private suspend fun query(backend: WebSocket, method: String, params: JsonObject): JsonObject? {
+    private suspend fun query(backend: WebSocket, method: String, params: JsonObject): JsonObject? =
+        query(method, params) { request ->
+            backend.sendText(request, true).await()
+            true
+        }
+
+    // 发送与等待分开。启动和退订是有先后依赖的事务，界面查询只把写入排进队列。
+    private suspend fun query(method: String, params: JsonObject, write: suspend (String) -> Boolean): JsonObject? {
         val id = PREFIX + UUID.randomUUID()
         val reply = CompletableDeferred<JsonObject?>()
         queries[id] = reply
@@ -186,7 +193,7 @@ internal class CodexTabClient(
                 addProperty("method", method)
                 add("params", params)
             }
-            backend.sendText(request.toString(), true).await()
+            if (!write(request.toString())) return null
             return withTimeoutOrNull(3000) { reply.await() }
         } finally {
             queries.remove(id)
@@ -269,17 +276,15 @@ internal class CodexTabClient(
 
     suspend fun toolDetails(): String? {
         val target = thread ?: return null
-        val reply = CompletableDeferred<JsonObject?>()
-        if (!outgoing.trySend { backend ->
-            reply.complete(query(backend, "thread/read", JsonObject().apply {
-                addProperty("threadId", target)
-                addProperty("includeTurns", true)
-            }))
-            null
-        }.isSuccess) return null
-        val result = withTimeoutOrNull(5000) { reply.await() } ?: return null
-        if (target != thread) return null
-        return tools.details(result)
+        val snapshot = tools.snapshot(target)
+        val result = query("thread/read", JsonObject().apply {
+            addProperty("threadId", target)
+            addProperty("includeTurns", true)
+        }) { request ->
+            outgoing.trySend { request }.isSuccess
+        } ?: return null
+        if (tab.closed || target != thread) return null
+        return tools.details(result, snapshot)
     }
 
     override suspend fun send(sessionId: String?, text: String): BackgroundDelivery = order.withLock {

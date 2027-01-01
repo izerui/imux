@@ -2,6 +2,8 @@ package com.github.izerui.imux.launch
 
 import com.github.izerui.imux.mcp.newMcpToken
 import com.github.izerui.imux.process.destroyAndAwait
+import com.github.izerui.imux.process.runCliProcess
+import com.github.izerui.imux.settings.ToolCallDisplay
 import com.github.izerui.imux.shell.ShellDialect
 import com.github.izerui.imux.shell.dialectOf
 import com.github.izerui.imux.shell.shellCommandLine
@@ -14,6 +16,7 @@ import org.java_websocket.WebSocket
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -29,8 +32,18 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
         shell: String, cwd: String, environment: Map<String, String>,
         start: (ProcessBuilder) -> Process = { it.start() },
         bound: (String) -> Unit,
-        display: com.github.izerui.imux.settings.ToolCallDisplay = com.github.izerui.imux.settings.ToolCallDisplay.ORIGINAL,
-    ): CodexTabClient? = lock.withLock {
+        display: ToolCallDisplay = ToolCallDisplay.ORIGINAL,
+    ): CodexTabClient? {
+        // 不拿着共享服务的锁等工程目录下的 shell。只有折叠会改变 TUI 启动参数。
+        val clientVersion = if (display == ToolCallDisplay.FOLD) codexVersion(shell, cwd) else null
+        return lock.withLock {
+            val gateway = gateway(shell, start) ?: return@withLock null
+            val tools = CodexToolDisplay.forLaunch(display, clientVersion, gateway.serverVersion)
+            createTab(gateway, cwd, environment, bound, tools)
+        }
+    }
+
+    private suspend fun gateway(shell: String, start: (ProcessBuilder) -> Process): Gateway? {
         val existing = instance?.takeIf { it.job.isActive }
         val active = existing ?: run {
             instance?.job?.join()
@@ -39,12 +52,19 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                 next.job = scope.launch(Dispatchers.IO) { next.run(shell, start) }
             }
         }
-        val gateway = try {
-            active.ready.await() ?: return@withLock null
+        return try {
+            active.ready.await()
         } catch (cancel: CancellationException) {
             if (existing == null) active.job.cancel()
             throw cancel
         }
+    }
+
+    private fun createTab(
+        gateway: Gateway, cwd: String, environment: Map<String, String>,
+        bound: (String) -> Unit, tools: CodexToolDisplay,
+    ): CodexTabClient {
+        val active = checkNotNull(instance)
         val token = newMcpToken()
         val tab = CodexTabClient(gateway.port, token, cwd, environment, bound, gateway.owners, release = {
             gateway.tabs.remove(token)
@@ -56,9 +76,9 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                     }
                 }
             }
-        }, tools = CodexToolDisplay(display))
+        }, tools = tools)
         gateway.tabs[token] = tab
-        tab
+        return tab
     }
 
     private class Instance {
@@ -75,6 +95,8 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                 val process = start(ProcessBuilder(serverCommand(shell, command)).directory(File(home))
                     .redirectErrorStream(true).apply { environment().keys.removeIf { it.startsWith("IMUX_") } })
                 coroutineScope {
+                    // 服务可能比当前标签早启动，也可能和工程用的 Codex 版本不同。
+                    val version = async { codexVersion(shell, home) }
                     val listening = CompletableDeferred<Int?>()
                     launch(Dispatchers.IO) {
                         try {
@@ -85,7 +107,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                                     if (port != null && port in 1..65535) listening.complete(port)
                                 }
                             }
-                        } catch (_: java.io.IOException) {
+                        } catch (_: IOException) {
                             // 服务退出时管道关闭。
                         } finally {
                             listening.complete(null)
@@ -93,7 +115,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                     }
                     try {
                         val port = withTimeoutOrNull(10000) { listening.await() } ?: return@coroutineScope
-                        val gateway = Gateway(this, port, token)
+                        val gateway = Gateway(this, port, token, version.await())
                         try {
                             gateway.start()
                             if (withTimeoutOrNull(3000) { gateway.started.await() } != true) return@coroutineScope
@@ -106,7 +128,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                         destroyAndAwait(process)
                     }
                 }
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 // 旧版或命令不可用时保留普通终端。
             } finally {
                 ready.complete(null)
@@ -117,6 +139,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
     /** 只在 IDE 内转接本机 WebSocket，每个原生 TUI 一条独立的上游连接。 */
     private class Gateway(
         private val scope: CoroutineScope, private val upstream: Int, private val credential: String,
+        val serverVersion: String?,
     ) : WebSocketServer(InetSocketAddress("127.0.0.1", 0), 1) {
         val started = CompletableDeferred<Boolean>()
         val tabs = ConcurrentHashMap<String, CodexTabClient>()
@@ -145,6 +168,21 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
 
     private companion object {
         val LISTENING = Regex("""listening on: ws://127\.0\.0\.1:(\d+)""")
+
+        suspend fun codexVersion(shell: String, cwd: String): String? = runInterruptible(Dispatchers.IO) {
+            val process = ProcessBuilder(shellCommandLine(shell, "codex --version")).directory(File(cwd))
+            var reported: String? = null
+            try {
+                val result = runCliProcess(
+                    start = process::start, input = null, timeoutSeconds = 2, outputMarker = null,
+                    onLine = { if (it.startsWith("codex-cli ")) reported = it.removePrefix("codex-cli ").trim() },
+                    onTimeout = { IOException("Codex version timeout") },
+                )
+                reported.takeIf { result.exitCode == 0 && result.outputDrained && result.readError == null }
+            } catch (_: IOException) {
+                null
+            }
+        }
 
         // WebSocket 模式下 Codex 忽略 stdin 关闭。让启动它的 shell 持有 IDE 管道，
         // IDE 崩溃时 read 读到 EOF，仅结束自己启动的服务。正常关闭由 destroyAndAwait 统一处理。

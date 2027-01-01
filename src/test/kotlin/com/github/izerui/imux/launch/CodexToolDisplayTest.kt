@@ -83,12 +83,44 @@ class CodexToolDisplayTest {
         assertTrue(view.contains("answer"))
         assertFalse(view.contains("echo one"))
         assertFalse(view.contains("idea"))
-        val details = display.details(json(history).getAsJsonObject("result"))!!
+        val details = display.details(json(history).getAsJsonObject("result"), display.snapshot("t"))!!
         assertTrue(details.contains("echo one"))
         assertTrue(details.contains("✗ 1.3s idea.build"))
         display.request(json("""{"id":3,"method":"thread/items/list"}"""))
         val page = display.receive("""{"id":3,"result":{"data":[{"item":$command}],"nextCursor":"next"}}""")!!
         assertFalse(page.contains("echo one"))
         assertTrue(page.contains("nextCursor"))
+    }
+
+    @Test fun `并行时详情列出仍在执行的命令，底部只显示最后开始的一次`() {
+        val display = connected()
+        val empty = json("""{"thread":{"turns":[]}}""")
+        display.receive(start)
+        display.receive(item("""{"type":"commandExecution","id":"one","command":"echo one"}"""))
+        display.receive(item("""{"type":"mcpToolCall","id":"two","server":"idea","tool":"build"}"""))
+        val details = display.details(empty, display.snapshot("t"))!!
+        assertEquals("", display.details(empty, display.snapshot("other")))
+        assertTrue(details.contains("… echo one"))
+        assertTrue(details.contains("… idea.build"))
+        assertEquals("… idea.build", display.line.value)
+        display.receive(item(command, "completed"))
+        assertFalse(display.details(empty, display.snapshot("t"))!!.contains("echo one"))
+        assertEquals("… idea.build", display.line.value)
+        display.receive(start.replace("started", "completed"))
+        assertEquals("", display.details(empty, display.snapshot("t")))
+    }
+
+    @Test fun `读取期间完成的调用用历史结果替换，前一轮同编号不覆盖本轮`() {
+        val display = connected()
+        display.receive(start)
+        display.receive(item("""{"type":"commandExecution","id":"one","command":"echo one"}"""))
+        val snapshot = display.snapshot("t")
+        display.receive(item(command, "completed"))
+        val history = json("""{"thread":{"turns":[{"id":"r","items":[$command]}]}}""")
+        val details = display.details(history, snapshot)!!
+        assertTrue(details.contains("✓ 71ms echo one"))
+        assertFalse(details.contains("… echo one"))
+        val older = json("""{"thread":{"turns":[{"id":"other","items":[$command]}]}}""")
+        assertTrue(display.details(older, snapshot)!!.contains("… echo one"))
     }
 }
