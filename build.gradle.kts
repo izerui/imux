@@ -181,6 +181,7 @@ intellijPlatform {
 // withType 覆盖全部实例，脚本在所有沙箱里都在。
 tasks.withType<org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask> {
     from("src/main/js/pi-imux-reporter.js") { into("${project.name}/scripts") }
+    from("src/main/js/pi-imux-tools.js") { into("${project.name}/scripts") }
     from("src/main/cli-capabilities") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-idea-mcp.js") { into("${project.name}/scripts") }
     from("src/main/js/pi-imux-session-guidance.js") { into("${project.name}/scripts") }

@@ -69,7 +69,7 @@ let loads = 0;
  * 加载一份新的 mod（各自的状态，像各自一个终端），注册它的钩子，配一个假的 `$`。
  * [version] 是 `$.session.version()` 报的 Claude Code 版本；为 null 时这个接口不存在（调用就抛错）。
  */
-export async function loadMod({ store = createStore(), version = "2.1.352" } = {}) {
+export async function loadMod({ store = createStore(), version = "2.1.352", hide = false } = {}) {
   globalThis.h ??= (type, props, ...children) => ({ type, props, children });
   const mod = await import("./register.mjs?load=" + ++loads);
   const hooks = [];
@@ -93,7 +93,7 @@ export async function loadMod({ store = createStore(), version = "2.1.352" } = {
         return snapshot;
       },
     },
-    env: { get: async () => undefined },
+    env: { get: async (key) => key === "IMUX_TOOL_HIDE" && hide ? "on" : undefined },
     clock: { now: async () => 0 },
     ui: { invalidate: () => {}, resolve: () => ({ Box: "Box", Text: "Text" }) },
     store,
@@ -112,9 +112,9 @@ export async function loadMod({ store = createStore(), version = "2.1.352" } = {
       world.transcript = transcript;
       for (const call of shown) await m.lead(call);
     },
-    call: (id, extra = {}) => hook("tool.call")(fake, { tool: "Bash", tool_use_id: id, input: { command: id }, ...extra }, async () => ({})),
+    call: (id, extra = {}, next = async () => ({})) => hook("tool.call")(fake, { tool: "Bash", tool_use_id: id, command: id, ...extra }, next),
     submit: (e, result = {}) => hook("prompt.submit")(fake, e, async () => result),
-    render: (component, props, extra = {}) => hook("ui.render", component)(fake, { surface: "terminal", props, ...extra }, async () => NATIVE),
+    render: (component, props, extra = {}) => hook("ui.render", component)(fake, { surface: "terminal", component, props, ...extra }, async () => NATIVE),
     /** 这次调用那一行开头画的：圆点「⏺ 」、「├ 」或「└ 」；照原样画时为 NATIVE。 */
     lead: async (id) => {
       const tree = await m.render("ToolUse", bash(id));

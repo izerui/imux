@@ -17,6 +17,135 @@ class ToolFoldHooksTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    @Test
+    fun `隐藏时底部一行显示最近开始的调用，中断退回仍在跑的调用，结束后还原`() {
+        assertEquals(
+            """["⏺ 测试 …","⏺ Edit foo.kt …","⏺ 测试 …","NATIVE",0]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+                const rows = [];
+                const snapshot = async () => rows.push(text(await m.render("Spinner", {mode:"tool-use"})));
+                await m.call("A", {description:"测试", command:"sleep 5"}, async () => {
+                  await snapshot();
+                  await m.call("B", {tool:"Edit", file_path:"/p/foo.kt"}, async () => {
+                    await snapshot();
+                    throw Error("aborted");
+                  }).catch(e => { if(e.message !== "aborted") throw e; });
+                  await snapshot();
+                });
+                await snapshot();
+                report([...rows, m.world.reads]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `包含提问的组和计划确认保留原样，未知进度提示也交回 Claude`() {
+        assertEquals(
+            """["NATIVE","NATIVE","NATIVE","NATIVE","NATIVE"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                const calls = [bash("a"), {tool:"AskUserQuestion", tool_use_id:"ask"}];
+                report(await Promise.all([
+                  m.render("ToolGroup", {calls}),
+                  m.render("ToolUse", {tool:"EnterPlanMode"}),
+                  m.render("ToolResult", {tool:"ExitPlanMode"}),
+                  m.render("ToolProgress", {kind:"future"}),
+                  m.render("ToolGroup", {calls:[]}),
+                ]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `隐藏运行行和历史结果，展开看详情，保留回复和提问`() {
+        assertEquals(
+            """[0,0,0,0,0,"NATIVE","NATIVE","NATIVE","NATIVE","NATIVE","NATIVE"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                const done = bash("A");
+                const running = {...bash("B"), isRunning:true, output:undefined};
+                const group = {calls:[done,running]};
+                const view = async (name, props, extra) => {
+                  const node = await m.render(name, props, extra);
+                  return node === NATIVE ? node : node.children.length;
+                };
+                report(await Promise.all([
+                  view("ToolUse",running), view("ToolUse",done), view("ToolResult",done),
+                  view("ToolGroup",group), view("AssistantMessage",{isSummary:true}),
+                  view("ToolUse",{...done,isExpanded:true}), view("ToolResult",{...done,isExpanded:true}),
+                  view("ToolGroup",{...group,isExpanded:true}), view("AssistantMessage",{text:"完成"}),
+                  view("ToolUse",{tool:"AskUserQuestion"}), view("ToolUse",done,{surface:"desktop"}),
+                ]));
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `隐藏时长命令不额外占用后台快捷键提示行，折叠时保留提示`() {
+        assertEquals(
+            """[0,"NATIVE","NATIVE"]""",
+            run(
+                """
+                const hidden = await loadMod({hide:true});
+                const folded = await loadMod();
+                const hint = {kind:"background_hint", tool_use_id:"A", hint:"ctrl+b"};
+                report([
+                  (await hidden.render("ToolProgress", hint)).children.length,
+                  await folded.render("ToolProgress", hint),
+                  await hidden.render("ToolProgress", {...hint, kind:"other"}),
+                ]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `隐藏时收起耗时行，保留后台等待提示和展开记录中的耗时`() {
+        assertEquals(
+            """[0,"NATIVE","NATIVE","NATIVE"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                const folded = await loadMod();
+                const duration = {word:"Worked", durationMs:4000};
+                report([
+                  (await m.render("TurnDuration", duration)).children.length,
+                  await m.render("TurnDuration", {...duration, waitingFor:{workflows:1}}),
+                  await m.render("TurnDuration", {...duration, isExpanded:true}),
+                  await folded.render("TurnDuration", duration),
+                ]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `切换会话后旧调用不占新会话的状态行`() {
+        assertEquals(
+            """"NATIVE"""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                await m.call("A", {}, async () => {
+                  await m.load("other", []);
+                  report(await m.render("Spinner", {}));
+                });
+                """,
+            ),
+        )
+    }
+
     /** 先前的问题：正在读的那次读不到刚开始的调用，它一直按单独一串画（圆点），这一轮结束就错着留下。 */
     @Test
     fun `正在读记录时开始的新调用，读完补读一遍，它接上前一串`() {
@@ -416,6 +545,7 @@ class ToolFoldHooksTest {
         val dir = tmp.newFolder()
         File(dir, "package.json").writeText("""{ "type": "module" }""")
         File(dir, "fold.js").writeText(File(FOLD).readText())
+        File(dir, "display.js").writeText(File(FOLD).resolveSibling("display.js").readText())
         File(dir, "register.mjs").writeText(File(REGISTER).readText())
         File(dir, "harness.mjs").writeText(
             requireNotNull(javaClass.getResource("/tool-fold/harness.mjs")) { "缺 tool-fold/harness.mjs" }.readText(),

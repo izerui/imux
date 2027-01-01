@@ -1,0 +1,223 @@
+package com.github.izerui.imux.fold
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class PiToolDisplayTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun `Pi 从隐藏和折叠切到展开时使用原生调用与结果组件，展开后刷新可以复用`() {
+        probe("""
+            const theme = {fg: (_, s) => s};
+            function check(mode) {
+              process.env.IMUX_PI_TOOL_DISPLAY = mode;
+              let view;
+              const native = {
+                renderCall(args, theme, ctx) {
+                  const text = ctx.lastComponent ?? {setText(s) { this.line = s; }};
+                  text.setText("$ " + args.command);
+                  return text;
+                },
+                renderResult(result, options, theme, ctx) {
+                  const box = ctx.lastComponent ?? {clear() { this.lines = []; }};
+                  box.clear();
+                  box.lines.push(result.output);
+                  return box;
+                }
+              };
+              install({on() {}, registerToolRenderer: fn => view = fn("bash", () => native)});
+              const call = (expanded, lastComponent) => view.renderCall(
+                {command:"echo ok"}, theme, {expanded, argsComplete:true, lastComponent});
+              const result = (expanded, lastComponent) => view.renderResult(
+                {output:"ok"}, {expanded}, theme, {expanded, lastComponent});
+              const text = call(true, call(false));
+              const box = result(true, result(false));
+              assert.equal(text.line, "$ echo ok");
+              assert.deepEqual(box.lines, ["ok"]);
+              assert.equal(call(true, text), text);
+              assert.equal(result(true, box), box);
+              assert.equal(call(true, call(false, text)).line, "$ echo ok");
+              assert.deepEqual(result(true, result(false, box)).lines, ["ok"]);
+            }
+            check("hide");
+            check("fold");
+        """.trimIndent())
+    }
+
+    @Test
+    fun `Pi 重载时先建的工具行保持隐藏，消息组件不兼容时沿用原生显示`() {
+        probe("""
+            process.env.IMUX_PI_TOOL_DISPLAY = "hide";
+            const original = { renderCall: () => "native" };
+            const events = {};
+            let resolve = () => original;
+            const api = {
+              registerToolRenderer(fn) { resolve = () => fn("bash", () => original); },
+              on(event, fn) { events[event] = fn; }
+            };
+            const proto = AssistantMessageComponent.prototype;
+            const nativeUpdate = proto.updateContent;
+            const ctx = {mode:"tui", ui:{getToolsExpanded: () => false, setWorkingMessage() {}}};
+            install(api);
+            const history = resolve();
+            events.session_start({reason:"reload"}, ctx);
+            assert.deepEqual(history.renderCall({}, {}, {argsComplete:true}).render(80), []);
+            events.session_shutdown({reason:"reload"}, ctx);
+            assert.equal(proto.updateContent, nativeUpdate);
+            assert.equal(resolve(), original);
+            events.session_start({}, {mode:"tui", ui:{}});
+            assert.equal(resolve(), original);
+            assert.equal(proto.updateContent, nativeUpdate);
+            const other = () => {};
+            proto.setExpanded = other;
+            install(api);
+            events.session_start({}, ctx);
+            assert.equal(resolve(), original);
+            assert.equal(proto.setExpanded, other);
+            assert.equal(proto.updateContent, nativeUpdate);
+            delete proto.setExpanded;
+            Object.freeze(proto);
+            install(api);
+            events.session_start({}, ctx);
+            assert.equal(resolve(), original);
+            assert.equal(proto.updateContent, nativeUpdate);
+        """.trimIndent())
+    }
+
+    private fun probe(body: String) {
+        val dir = tmp.newFolder()
+        File(dir, "tools.mjs").writeText(File("src/main/js/pi-imux-tools.js").readText())
+        val tui = File(dir, "node_modules/@earendil-works/pi-tui").apply { mkdirs() }
+        File(tui, "index.js").writeText("exports.Text = class {}; exports.truncateToWidth = (s, w) => s.slice(0, w);")
+        val agent = File(dir, "node_modules/@earendil-works/pi-coding-agent").apply { mkdirs() }
+        File(agent, "index.js").writeText("""
+            exports.AssistantMessageComponent = class {
+              updateContent(message) { this.message = message; }
+              invalidate() { this.updateContent(this.message); }
+              render() {
+                const {content, stopReason, errorMessage} = this.message;
+                const lines = content.filter(p => p.type === "text" || (p.type === "thinking" && !this.hidden))
+                                     .map(p => p.text ?? p.thinking);
+                // Pi 把有工具调用的错误交给工具行显示。
+                if (!content.some(p => p.type === "toolCall")) {
+                  if (stopReason === "error") lines.push(errorMessage);
+                  if (stopReason === "aborted") lines.push("Operation aborted");
+                }
+                return lines;
+              }
+            };
+        """.trimIndent())
+        val imports = """
+            import install from "./tools.mjs";
+            import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
+            import assert from "node:assert/strict";
+        """.trimIndent()
+        val node = File("/opt/homebrew/bin/node").takeIf { it.canExecute() }?.absolutePath ?: "node"
+        val process = ProcessBuilder(node, "--input-type=module", "-e", "$imports\n$body")
+            .directory(dir).redirectErrorStream(true).start()
+        assertTrue(process.waitFor(20, TimeUnit.SECONDS))
+        assertEquals(process.inputStream.bufferedReader().readText(), 0, process.exitValue())
+    }
+
+    @Test
+    fun `Pi 隐藏时只显示正在运行的调用，结束后收起并可展开，折叠时保留摘要`() {
+        probe("""
+            const hooks = {};
+            const calls = [];
+            let expanded = false;
+            const ctx = { mode:"tui", hasUI:true, ui:{
+              setWorkingMessage: s => calls.push(s),
+              getToolsExpanded: () => expanded,
+            } };
+            const pi = {
+              on(event, fn) {
+                const previous = hooks[event];
+                hooks[event] = data => { previous?.(data); fn(data, ctx); };
+              },
+              registerToolRenderer: fn => pi.view = fn("bash", () => ({
+                renderCall: () => "original call", renderResult: () => "original output"
+              }))
+            };
+            process.env.IMUX_PI_TOOL_DISPLAY = "hide";
+            install(pi);
+            const original = AssistantMessageComponent.prototype.updateContent;
+            hooks.session_start();
+            const reply = new AssistantMessageComponent();
+            const message = {content:[{type:"thinking", thinking:"note"}, {type:"text", text:"answer"}]};
+            reply.updateContent(message);
+            function expand(value) {
+              expanded = value;
+              reply.setExpanded(value);
+            }
+            assert.deepEqual(reply.render(80), ["answer"]);
+            expand(true);
+            assert.deepEqual(reply.render(80), ["note", "answer"]);
+            expand(false);
+            assert.deepEqual(reply.render(80), ["answer"]);
+            reply.hidden = true;
+            expand(true);
+            assert.deepEqual(reply.render(80), ["answer"]);
+            reply.hidden = false;
+            expand(false);
+            const content = Object.freeze([...message.content, {type:"toolCall", id:"unfinished"}]);
+            for (const [stopReason, reason] of [["error","network failure"], ["aborted","Operation aborted"]]) {
+              const stopped = Object.freeze({stopReason, content, errorMessage:"network failure"});
+              reply.updateContent(stopped);
+              assert.deepEqual(reply.render(80), ["answer", reason]);
+              expand(true);
+              assert.equal(reply.message, stopped);
+              assert.deepEqual(reply.render(80), ["note", "answer"]);
+              expand(false);
+              assert.deepEqual(reply.render(80), ["answer", reason]);
+            }
+            const first = { toolName:"bash", toolCallId:"a", args:{command:"echo\none"} };
+            const second = { toolName:"read", toolCallId:"b", args:{path:"app.kt"} };
+            hooks.tool_execution_start(first);
+            hooks.tool_execution_start(second);
+            hooks.tool_execution_end(second);
+            hooks.tool_execution_end(first);
+            assert.deepEqual(calls, ["bash echo one", "read app.kt", "bash echo one", undefined]);
+            Object.defineProperty(process.stdout, "columns", {value: 40});
+            hooks.tool_execution_start({...second, args:{path:"src/" + "x".repeat(150)}});
+            assert.ok(calls.at(-1).startsWith("read src/"));
+            assert.ok(calls.at(-1).length < 40);
+            hooks.tool_execution_end(second);
+            hooks.tool_execution_start(first);
+            hooks.agent_end();
+            assert.equal(calls.at(-1), undefined);
+            const theme = {fg: (_, s) => s};
+            const call = opts => pi.view.renderCall(first.args, theme, opts);
+            assert.equal(pi.view.renderShell, "self");
+            assert.deepEqual(call({argsComplete:true}).render(40), []);
+            assert.deepEqual(pi.view.renderResult({}, {}, theme, {}).render(40), []);
+            assert.equal(call({expanded:true}), "original call");
+            assert.equal(pi.view.renderResult({}, {expanded:true}, theme, {}), "original output");
+            hooks.tool_execution_start(second);
+            hooks.session_shutdown();
+            assert.equal(calls.at(-1), undefined);
+            assert.equal(AssistantMessageComponent.prototype.updateContent, original);
+            assert.equal(AssistantMessageComponent.prototype.setExpanded, undefined);
+            hooks.session_start();
+            const resumed = new AssistantMessageComponent();
+            resumed.updateContent(message);
+            assert.deepEqual(resumed.render(80), ["answer"]);
+            hooks.session_shutdown();
+            assert.equal(AssistantMessageComponent.prototype.updateContent, original);
+            assert.equal(AssistantMessageComponent.prototype.setExpanded, undefined);
+            process.env.IMUX_PI_TOOL_DISPLAY = "fold";
+            install(pi);
+            const folded = new AssistantMessageComponent();
+            folded.updateContent(message);
+            assert.deepEqual(folded.render(80), ["note", "answer"]);
+            assert.deepEqual(call({isPartial:false, argsComplete:false}).render(40), ["✓ bash echo one"]);
+            assert.deepEqual(call({isPartial:false, isError:true}).render(40), ["✗ bash echo one"]);
+        """.trimIndent())
+    }
+}

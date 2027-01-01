@@ -5,27 +5,68 @@ import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.model.ToolFolding
 import com.github.izerui.imux.settings.GuidanceCapability
 import com.github.izerui.imux.settings.PluginLanguage
+import com.github.izerui.imux.settings.ImuxSettings
+import com.github.izerui.imux.settings.ToolCallDisplay
 import com.google.gson.JsonParser
+import com.intellij.openapi.util.JDOMUtil
+import com.intellij.util.xmlb.SkipDefaultValuesSerializationFilters
+import com.intellij.util.xmlb.XmlSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.nio.file.Path
 
 class ToolFoldLaunchContributorTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
     private val mod = Path.of("/plugins/imux/claude-mods/imux-tool-fold")
     private val found: (String) -> Path? = { name -> mod.takeIf { name == TOOL_FOLD_MOD } }
 
     @Test
     fun `开着时 Claude 会话带上折叠 mod 和文案`() {
-        val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = true, found) { "{}" }
+        val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, ToolCallDisplay.FOLD, found) { "{}" }
         assertEquals(listOf(mod), launch.claudePluginDirs)
-        assertEquals(mapOf(OWNER_ENV to "on", TEXTS_ENV to "{}"), launch.environment)
+        assertEquals(mapOf(OWNER_ENV to "on", HIDE_ENV to "off", TEXTS_ENV to "{}"), launch.environment)
         assertEquals(setOf(GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE), launch.guidance)
     }
 
     @Test
+    fun `隐藏模式启动时给内置插件传入隐藏选项`() {
+        val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, ToolCallDisplay.HIDE, found) { "{}" }
+        assertEquals(listOf(mod), launch.claudePluginDirs)
+        assertEquals("on", launch.environment["IMUX_TOOL_HIDE"])
+        assertTrue(GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE in launch.guidance)
+    }
+
+    @Test
+    fun `旧版关闭折叠后保留原样显示，改选隐藏再切回折叠能从配置文件读回`() {
+        val file = temp.newFile("imux.xml")
+        fun load() = ImuxSettings().apply {
+            loadState(XmlSerializer.deserialize(JDOMUtil.load(file.toPath()), ImuxSettings.State::class.java))
+        }
+        fun reload(settings: ImuxSettings): ImuxSettings {
+            val xml = XmlSerializer.serialize(settings.state, SkipDefaultValuesSerializationFilters(ImuxSettings.State()))
+            file.writeText(JDOMUtil.write(xml))
+            return load()
+        }
+        file.writeText("""<State><option name="foldToolCalls" value="false" /></State>""")
+        val settings = load()
+        assertEquals(ToolCallDisplay.ORIGINAL, settings.state.toolCallDisplay)
+        val original = reload(settings)
+        assertEquals(ToolCallDisplay.ORIGINAL, original.state.toolCallDisplay)
+        original.state.toolCallDisplay = ToolCallDisplay.HIDE
+        val hidden = reload(original)
+        assertEquals(ToolCallDisplay.HIDE, hidden.state.toolCallDisplay)
+        hidden.state.toolCallDisplay = ToolCallDisplay.FOLD
+        assertEquals(ToolCallDisplay.FOLD, reload(hidden).state.toolCallDisplay)
+    }
+
+    @Test
     fun `设置里关掉后 Claude 会话不带 mod，只告诉单独安装的那份别折叠`() {
-        val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, enabled = false, found) { "{}" }
+        val launch = toolFoldLaunch(AgentType.CLAUDE.toolFolding, ToolCallDisplay.ORIGINAL, found) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertEquals(mapOf(OWNER_ENV to "off"), launch.environment)
         assertTrue(launch.guidance.isEmpty())
@@ -33,25 +74,45 @@ class ToolFoldLaunchContributorTest {
 
     @Test
     fun `找不到打包的 mod 时什么都不加`() {
-        val launch = toolFoldLaunch(ToolFolding.CLAUDE_MOD, enabled = true, { null }) { "{}" }
+        val launch = toolFoldLaunch(ToolFolding.CLAUDE_MOD, ToolCallDisplay.FOLD, { null }) { "{}" }
         assertTrue(launch.claudePluginDirs.isEmpty())
         assertTrue(launch.environment.isEmpty())
         assertTrue(launch.guidance.isEmpty())
     }
 
-    /** Codex、Pi 没法折叠，Freehand 自己会折叠：三家开着、关着各自断言，都不带 mod、变量，也不要求命令说明的语言。 */
     @Test
-    fun `Codex、Pi、Freehand 不论开关都各自什么都不加`() {
+    fun `Pi 折叠和隐藏加载渲染扩展，原样或缺文件时不加载`() {
+        val script = Path.of("/pi/scripts/pi-imux-tools.js")
+        fun launch(mode: ToolCallDisplay, file: Path? = script) =
+            toolFoldLaunch(AgentType.PI.toolFolding, mode, found, { file }) { error("不需要 Claude 文案") }
+        val hide = launch(ToolCallDisplay.HIDE)
+        assertEquals(listOf(script), hide.piExtensions)
+        assertEquals("hide", hide.environment["IMUX_PI_TOOL_DISPLAY"])
+        val fold = launch(ToolCallDisplay.FOLD)
+        assertEquals(listOf(script), fold.piExtensions)
+        assertEquals("fold", fold.environment["IMUX_PI_TOOL_DISPLAY"])
+        assertTrue(launch(ToolCallDisplay.ORIGINAL).piExtensions.isEmpty())
+        assertTrue(launch(ToolCallDisplay.HIDE, null).piExtensions.isEmpty())
+        assertTrue(launch(ToolCallDisplay.HIDE, null).environment.isEmpty())
+    }
+
+    @Test
+    fun `Freehand 仅隐藏时启用注入`() {
+        fun launch(mode: ToolCallDisplay) = toolFoldLaunch(AgentType.FREEHAND.toolFolding, mode, found) { "{}" }
+        assertEquals(mapOf("IMUX_FREEHAND_HIDE_TOOLS" to "1"), launch(ToolCallDisplay.HIDE).environment)
+        assertTrue(launch(ToolCallDisplay.ORIGINAL).environment.isEmpty())
+        assertTrue(launch(ToolCallDisplay.FOLD).environment.isEmpty())
+    }
+
+    @Test
+    fun `Codex 保持原有界面`() {
         assertEquals(ToolFolding.NONE, AgentType.CODEX.toolFolding)
-        assertEquals(ToolFolding.NONE, AgentType.PI.toolFolding)
-        assertEquals(ToolFolding.BUILT_IN, AgentType.FREEHAND.toolFolding)
-        for (agent in listOf(AgentType.CODEX, AgentType.PI, AgentType.FREEHAND)) {
-            for (enabled in listOf(true, false)) {
-                val launch = toolFoldLaunch(agent.toolFolding, enabled, found) { "{}" }
-                assertTrue("${agent.name} $enabled", launch.claudePluginDirs.isEmpty())
-                assertTrue("${agent.name} $enabled", launch.environment.isEmpty())
-                assertTrue("${agent.name} $enabled", launch.guidance.isEmpty())
-            }
+        for (mode in ToolCallDisplay.entries) {
+            val launch = toolFoldLaunch(AgentType.CODEX.toolFolding, mode, found) { "{}" }
+            assertTrue(launch.claudePluginDirs.isEmpty())
+            assertTrue(launch.piExtensions.isEmpty())
+            assertTrue(launch.environment.isEmpty())
+            assertTrue(launch.guidance.isEmpty())
         }
     }
 

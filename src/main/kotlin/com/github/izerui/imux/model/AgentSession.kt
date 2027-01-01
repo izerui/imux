@@ -157,8 +157,7 @@ enum class AgentType(
         claimableOnlyWhileWorking = false,
         // 整组放在工具搜索后面，常用的几个单独设成直接给（pi 的 toolExposure，见 pi-imux-idea-mcp.js）
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
-        // 扩展能重画内置工具（官方示例 minimal-mode.ts），imux 尚未接
-        toolFolding = ToolFolding.NONE,
+        toolFolding = ToolFolding.PI_RENDERER,
     ),
     /**
      * Microsoft 的 freehand（Python 写的 CLI）。只支持 macOS、Linux；imux 不写它的全局配置，提示语、工具服务、显示模式都在启动时
@@ -224,7 +223,9 @@ enum class McpToolListing {
 enum class ToolFolding {
     /** imux 启动时用 `--plugin-dir` 带上打包的 Claude Code mod（`src/main/claude-mods/imux-tool-fold`），设置里可关。 */
     CLAUDE_MOD,
-    /** CLI 自己的界面就会折叠，imux 不用做什么。 */
+    /** Pi 扩展接管工具显示，展开时仍交给原来的渲染器。 */
+    PI_RENDERER,
+    /** Freehand 自带折叠，仅隐藏时加启动注入。 */
     BUILT_IN,
     /** 不折叠：没有能改画工具调用的扩展机制，或 imux 还没接。 */
     NONE,

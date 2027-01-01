@@ -94,7 +94,7 @@ class ImuxSettingsUiSourceTest {
         listOf("plainReplyEnabled", "rootCauseFixEnabled", "progressNudgeEnabled").forEach {
             assertTrue("「给 AI 的提示」缺 $it", hints.binds(it))
         }
-        listOf("foldToolCalls", "promptCacheReminderEnabled").forEach {
+        listOf("toolCallDisplay", "promptCacheReminderEnabled").forEach {
             assertTrue("「终端显示」缺 $it", display.binds(it))
             assertFalse("$it 不该留在「给 AI 的提示」", hints.binds(it))
         }

@@ -1,0 +1,143 @@
+import { Text, truncateToWidth } from "@earendil-works/pi-tui";
+import * as codingAgent from "@earendil-works/pi-coding-agent";
+
+class CompactRow {
+  constructor(render) {
+    this.render = render;
+  }
+  invalidate() {}
+}
+
+// Pi 的 self 渲染器返回零行时，连工具前面的空行也一起收起。
+const empty = new CompactRow(() => []);
+
+// Pi 会把上次画的组件交给渲染器复用。原生渲染器只认识它自己创建的组件。
+function expandedContext(ctx) {
+  return ctx.lastComponent instanceof CompactRow ? { ...ctx, lastComponent: undefined } : ctx;
+}
+
+function label(name, args) {
+  const detail = args?.command || args?.path || args?.pattern || args?.query || "";
+  return `${name} ${detail}`.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
+}
+
+// 只改视图。Pi 把带 toolCall 的整轮错误放在工具行里，收起后让回复本身显示错误。
+function conversationView(message) {
+  const stopped = message.stopReason === "aborted" || message.stopReason === "error";
+  const content = message.content.filter(part =>
+    part.type !== "thinking" && !(stopped && part.type === "toolCall"));
+  return content.length === message.content.length ? message : { ...message, content };
+}
+
+// Pi 的工具渲染接口管不到回复中的思考间距和整轮错误。这里是唯一依赖消息组件的地方。
+// 在当前标签的 Pi 进程中临时接管排版和 Ctrl+O，缺少任一能力时整套隐藏退回原样。
+function messageComponent() {
+  const proto = codingAgent.AssistantMessageComponent?.prototype;
+  if (typeof proto?.invalidate !== "function" || !Object.isExtensible(proto) || "setExpanded" in proto) return;
+  const update = Object.getOwnPropertyDescriptor(proto, "updateContent");
+  if (update?.writable && typeof update.value === "function") return proto;
+}
+
+function attachConversationView(proto, ui) {
+  const update = proto.updateContent;
+  const originals = new WeakMap();
+  function show(message, ...args) {
+    // Pi 重画时传入上次的视图，始终从原消息重新排版。
+    const source = originals.get(message) ?? message;
+    const view = ui && !ui.getToolsExpanded() && Array.isArray(source?.content)
+      ? conversationView(source) : source;
+    if (view !== source) originals.set(view, source);
+    return update.call(this, view, ...args);
+  }
+  function redraw() {
+    this.invalidate();
+  }
+  Object.defineProperties(proto, {
+    updateContent: { value: show },
+    setExpanded: { configurable: true, writable: true, value: redraw },
+  });
+  return () => {
+    // 若其他扩展后来接管了同一方法，不覆盖它，也不再持有旧会话。
+    ui = undefined;
+    if (proto.updateContent === show) proto.updateContent = update;
+    if (proto.setExpanded === redraw) delete proto.setExpanded;
+  };
+}
+
+function toolRows(name, original, mode) {
+  return {
+    renderShell: "self",
+    renderCall(args, theme, ctx) {
+      if (ctx.expanded) {
+        return original?.renderCall?.(args, theme, expandedContext(ctx)) ??
+          new Text(`${name} ${JSON.stringify(args)}`, 0, 0);
+      }
+      // 回放历史和没有流式参数的调用不会收到 argsComplete。
+      if (mode === "hide" || (ctx.isPartial && !ctx.argsComplete && !ctx.executionStarted)) return empty;
+      const mark = ctx.isPartial ? "…" : ctx.isError ? "✗" : "✓";
+      const line = `${mark} ${label(name, args)}`;
+      return new CompactRow(width => [theme.fg(ctx.isError ? "error" : "muted", truncateToWidth(line, width))]);
+    },
+    renderResult(result, options, theme, ctx) {
+      if (!options.expanded) return empty;
+      return original?.renderResult?.(result, options, theme, expandedContext(ctx)) ??
+        new Text(result.content.filter(part => part.type === "text").map(part => part.text).join("\n"), 0, 0);
+    },
+  };
+}
+
+function runningLine(ui) {
+  const active = new Map();
+  function refresh() {
+    const current = [...active.values()].pop();
+    // Pi 在输入框边线上只取换行后的第一行。预留边框、转圈和间距，避免整条路径被挤到下一行。
+    const width = Math.max(1, (process.stdout.columns || 80) - 10);
+    ui.setWorkingMessage(current ? truncateToWidth(current, width) : undefined);
+  }
+  return {
+    start(event) {
+      if (event.parentToolCallId) return;
+      active.set(event.toolCallId, label(event.toolName, event.args));
+      refresh();
+    },
+    end(event) {
+      if (active.delete(event.toolCallId)) refresh();
+    },
+    clear() {
+      if (!active.size) return;
+      active.clear();
+      refresh();
+    },
+  };
+}
+
+export default function toolDisplay(pi) {
+  const mode = process.env.IMUX_PI_TOOL_DISPLAY;
+  if (typeof pi.registerToolRenderer !== "function" || !["fold", "hide"].includes(mode)) return;
+  // /reload 在 session_start 前创建历史工具行。加载扩展时就要决定是否能接管。
+  if (mode === "hide" && !messageComponent()) return;
+  let session = { mode };
+  pi.registerToolRenderer((name, next) => {
+    const original = next();
+    return session.mode === "native" ? original : toolRows(name, original, session.mode);
+  });
+  if (mode !== "hide") return;
+
+  function close() {
+    const previous = session;
+    session = { mode: "native" };
+    previous.detach?.();
+    previous.line?.clear();
+  }
+  pi.on("session_start", (_, ctx) => {
+    close();
+    const proto = messageComponent();
+    if (!proto || ctx.mode !== "tui" || typeof ctx.ui?.getToolsExpanded !== "function" ||
+        typeof ctx.ui.setWorkingMessage !== "function") return;
+    session = { mode, detach: attachConversationView(proto, ctx.ui), line: runningLine(ctx.ui) };
+  });
+  pi.on("tool_execution_start", event => session.line?.start(event));
+  pi.on("tool_execution_end", event => session.line?.end(event));
+  pi.on("agent_end", () => session.line?.clear());
+  pi.on("session_shutdown", close);
+}

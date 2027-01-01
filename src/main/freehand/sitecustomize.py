@@ -1,6 +1,6 @@
 """imux 给 freehand 的启动注入（只对 imux 开的标签生效，不写 freehand 的任何配置文件）。
 
-imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改八处，每处单独 try，
+imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动加载这个 sitecustomize。它在内存里改以下几处，每处单独 try，
 失败只少这一项、freehand 照常运行。包装 freehand 的函数一律经过同目录 imux_wrap.around：装的时候签名对不上就不装；
 用的时候参数原样交给原函数，imux 加的部分出错只跳过这部分、交回原结果，并把这一项改记为没生效（保温那项在 imux_keepalive.py，
 同样经过它）：
@@ -18,6 +18,7 @@ imux 启动 freehand 时把本目录放进 PYTHONPATH，Python 启动时自动�
    （与 Claude 的 mod 同一套报文，只有 anthropic 接口续得了）。没要求的（后台调用、模型调工具的子进程）不装，也不记这一项。
 7. 全局技能：仅为返回目录列表的旧版补上 `~/.agents/skills`，新版沿用自身的目录和来源。
 8. 后台收件：仅为交互标签安装 imux_inbox，保留输入框草稿。
+9. 工具显示：每轮结束清理活动行。选了隐藏时，命令只出现在输入区的活动行。
 
 不碰它的上下文压缩：它的开关默认关，但关着时上下文快满也会自动压缩（与 Pi 同一套，开关只在另设更早的阈值时才起作用），
 与另外三家一样交给它自己。
@@ -57,6 +58,7 @@ def _is_mcp_child():
 
 _MCP_CHILD = _is_mcp_child()
 _INBOX = os.environ.pop("IMUX_FREEHAND_INBOX", None) == "1" and not _MCP_CHILD
+_HIDE_TOOLS = os.environ.pop("IMUX_FREEHAND_HIDE_TOOLS", None) == "1" and not _MCP_CHILD
 _DIRECT_KEY = "imux_direct"      # 服务上的这一项：要直接列给模型的工具，"*" 是全部
 _FETCH_TIMEOUT_S = 5.0
 _CALL_TIMEOUT_S = 600            # 等服务回答的上限（编译、跑运行配置会久一些）；bash 的超时再多留一点
@@ -334,6 +336,16 @@ def _install_keepalive():
     from freehand.runtime import agent, providers
 
     _keepalive.install(agent, providers, ui, failed=_lost("keepalive"))
+
+
+if not _MCP_CHILD:
+    try:
+        import imux_tool_display
+        from freehand import ui
+        imux_tool_display.install(ui, _HIDE_TOOLS, _lost("display"))
+        _mark("display", True)
+    except Exception:
+        _mark("display", False)
 
 
 if _KEEPALIVE:

@@ -38,8 +38,8 @@ Object.assign(window.UI, (() => {
       <div class="grp">结对编程</div>
       <div class="row">最大轮次：<span class="fld" style="width:90px" data-rounds>5</span></div>
       <div class="row">默认伙伴：<span class="fld" style="width:760px">自动（已启用列表里排在会话自身之后的下一个）▾</span></div>
-      <div class="grp">Project 窗口</div>
-      <div class="row">${cb()}在“新建”菜单中显示 AI 智能体</div>`,
+      <div class="grp">终端显示</div>
+      <div class="row">工具调用：<span class="fld" style="width:290px">隐藏工具调用 ▾</span></div>`,
     mcp: () => `<div class="crumb">工具 › Imux › <b>IDEA MCP</b></div>
       <div style="color:#9a9da3">这些设置只影响 Imux 启动的智能体会话，不修改 CLI 配置文件。</div>
       <div class="grp">连接</div>

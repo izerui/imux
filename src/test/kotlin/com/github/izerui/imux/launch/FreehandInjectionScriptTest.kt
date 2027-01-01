@@ -24,6 +24,164 @@ class FreehandInjectionScriptTest {
         Path.of(System.getProperty("user.home"), ".local/share/uv/tools/freehand-ai/bin/python3")
 
     @Test
+    fun `隐藏时提问仍能作答，中断等待后下一轮不再提示等待回答`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val probe = """
+            import io, time, threading
+            from freehand import ui, questions
+            from freehand.runtime.agent import Cancelled
+            from types import SimpleNamespace
+            c = ui.Console(file=io.StringIO(), width=78)
+            r = ui.Renderer(c, live=True)
+            screen = SimpleNamespace(renderer=r, c=c, turn_t0=time.time(), stopping=False, prompt=None, queued=[])
+            def activity():
+                return "".join(text for style, text in ui.Interactive.activity(screen))
+            args = {"wait":True, "questions":[{"title":"Save?"}]}
+            event = {"name":"request_user_input", "args":args}
+            pending = questions.Questions(threading.RLock(), lambda: None, lambda text: None)
+            r("tool_start", event)
+            waiting = activity()
+            assert "Waiting for your answer" in waiting, waiting
+            def answer():
+                for item in pending.snapshot():
+                    pending.answer(item["id"], ["Later"])
+            result = pending(args, answer)
+            r("tool_end", dict(event, result=result))
+            assert "Save?" in c.file.getvalue() and "Later" in c.file.getvalue()
+            r("tool_start", event)
+            def cancel():
+                if pending.snapshot():
+                    pending.clear()
+                    raise Cancelled()
+            try:
+                pending(args, cancel)
+                raise AssertionError("expected cancellation")
+            except Cancelled:
+                r.interrupted()
+            r.user("continue")
+            r("model_call", {})
+            assert "Waiting for your answer" not in activity(), activity()
+        """.trimIndent()
+        runToolDisplayProbe(probe, hide = true)
+        runToolDisplayProbe(probe, hide = false)
+    }
+
+    @Test
+    fun `Freehand 交互界面各自保留当前命令和最近输出，非交互输出照常显示`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        runToolDisplayProbe("""
+            import io
+            from freehand import ui
+            def view(live):
+                return ui.Renderer(ui.Console(file=io.StringIO(), width=80), live=live, draw_spinner=False)
+            first, second, background = view(True), view(True), view(False)
+            a = {"name":"bash", "args":{"command":"first"}}
+            b = {"name":"bash", "args":{"command":"second"}}
+            first("tool_start", a)
+            second("tool_start", b)
+            assert first.doing() == "first"
+            assert second.doing() == "second"
+            first("tool_end", dict(a, result="answer 1\n[exit 0, 0.1s]"))
+            assert second.doing() == "second"
+            second("tool_end", dict(b, result="answer 2\n[exit 0, 0.1s]"))
+            assert first.c.file.getvalue() == ""
+            assert second.c.file.getvalue() == ""
+            first.expand_last()
+            second.expand_last()
+            assert "answer 1" in first.c.file.getvalue() and "answer 2" not in first.c.file.getvalue()
+            assert "answer 2" in second.c.file.getvalue() and "answer 1" not in second.c.file.getvalue()
+            background("tool_start", a)
+            background("tool_end", dict(a, result="ordinary output\n[exit 0, 0.1s]"))
+            assert "ordinary output" in background.c.file.getvalue()
+        """.trimIndent(), hide = true)
+    }
+
+    @Test
+    fun `Freehand 渲染接口变更后不装半套隐藏，仍能看原生命令摘要`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        runToolDisplayProbe("""
+            import io, sitecustomize
+            from freehand import ui
+            def summary(r):
+                r.tool_start("bash", {"command":"echo native"})
+                r.tool_end("bash", {"command":"echo native"}, "native\n[exit 0, 0.1s]")
+                r.end_group()
+                return r.c.file.getvalue()
+            native = ui.Renderer.__new__(ui.Renderer)
+            ui.Renderer.__init__.__wrapped__(native, ui.Console(file=io.StringIO(), width=80), live=True)
+            expected = summary(native)
+            assert expected.strip()
+            ui.Renderer.replay = lambda self, changed: None
+            c = ui.Console(file=io.StringIO(), width=80)
+            r = ui.Renderer(c, live=True)
+            assert summary(r) == expected, c.file.getvalue()
+            assert sitecustomize._STATUS["display"] is False
+        """.trimIndent(), hide = true)
+    }
+
+    @Test
+    fun `隐藏时命令在活动行替换，失败不留输出，手动展开仍能查看`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val probe = """
+            import io, time, os
+            from freehand import ui
+            from types import SimpleNamespace
+            c = ui.Console(file=io.StringIO(), width=78)
+            r = ui.Renderer(c, live=True)
+            screen = SimpleNamespace(renderer=r, c=c, turn_t0=time.time(), stopping=False, prompt=None, queued=[])
+            def activity():
+                return "".join(text for style, text in ui.Interactive.activity(screen))
+            assert "IMUX_FREEHAND_HIDE_TOOLS" not in os.environ
+            a = {"command":"echo first"}
+            r.tool_start("bash", a)
+            assert "echo first" in activity() and "\n" not in activity()
+            r.tool_end("bash", a, "first\n[exit 0, 0.1s]")
+            b = {"command":"exit 1", "description":"second"}
+            r.tool_start("bash", b)
+            assert "second" in activity() and "first" not in activity()
+            screen.queued.append("next question")
+            assert "next question" in activity()
+            r.tool_end("bash", b, "failure detail\n[exit 1, 0.1s]")
+            r.end_group()
+            assert "second" not in activity()
+            assert c.file.getvalue() == ""
+            r.expand_last()
+            assert "failure detail" in c.file.getvalue()
+            c.file.seek(0)
+            c.file.truncate()
+            r.replay({"kind":"bash", "args":{"_truncated":"long command"}})
+            r.replay({"kind":"bash", "args":{"command":"echo history"}, "result":{"exit_code":0}})
+            r.end_group()
+            assert c.file.getvalue() == ""
+            r.expand_last()
+            assert "echo history" in c.file.getvalue()
+            r.replay({"kind":"assistant", "text":"final answer"})
+            assert "final answer" in c.file.getvalue()
+            screen.queued.clear()
+            r("tool_start", {"name":"bash", "args":{"command":"sleep 999"}})
+            assert "sleep 999" in activity()
+            r.interrupted()
+            r.user("continue")
+            r("model_call", {})
+            assert "sleep 999" not in activity(), activity()
+            r("tool_start", {"name":"bash", "args":{"command":"echo resumed"}})
+            assert "echo resumed" in activity()
+        """.trimIndent()
+        runToolDisplayProbe(probe, hide = true)
+    }
+
+    private fun runToolDisplayProbe(probe: String, hide: Boolean) {
+        val process = ProcessBuilder(python.toString(), "-c", probe).apply {
+            environment()["PYTHONPATH"] = Path.of("src/main/freehand").toAbsolutePath().toString()
+            if (hide) environment()["IMUX_FREEHAND_HIDE_TOOLS"] = "1"
+            else environment().remove("IMUX_FREEHAND_HIDE_TOOLS")
+            redirectErrorStream(true)
+        }.start()
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS))
+        assertEquals("hide=$hide ${process.inputStream.bufferedReader().readText()}", 0, process.exitValue())
+    }
+
+    @Test
     fun `本机的 freehand 加载注入脚本后六项都生效`() {
         assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
         val status = tmp.newFolder("status").toPath()

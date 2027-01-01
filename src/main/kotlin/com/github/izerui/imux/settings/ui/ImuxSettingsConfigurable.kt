@@ -13,6 +13,7 @@ import com.github.izerui.imux.keepalive.durationText
 import com.github.izerui.imux.model.AgentType
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.settings.PluginLanguage
+import com.github.izerui.imux.settings.ToolCallDisplay
 import com.intellij.ide.DataManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -170,9 +171,15 @@ class ImuxSettingsConfigurable : BoundConfigurable("Imux") {
             }
             // 只改终端里怎么显示，不改 AI 收到什么、做什么（折叠附带的「用途说明按界面语言写」是为显示服务的）
             group(ImuxBundle.message("settings.group.display")) {
-                row {
-                    checkBox(ImuxBundle.message("settings.fold.tool.calls.enable"))
-                        .bindSelected(settings.state::foldToolCalls)
+                row(ImuxBundle.message("settings.fold.tool.calls.label")) {
+                    comboBox(ToolCallDisplay.entries, textListCellRenderer("") {
+                        when (it) {
+                            ToolCallDisplay.ORIGINAL -> ImuxBundle.message("settings.fold.tool.calls.original")
+                            ToolCallDisplay.FOLD -> ImuxBundle.message("settings.fold.tool.calls.fold")
+                            ToolCallDisplay.HIDE -> ImuxBundle.message("settings.fold.tool.calls.hide")
+                        }
+                    })
+                        .bindItem({ settings.state.toolCallDisplay }, { mode -> mode?.let { settings.state.toolCallDisplay = it } })
                         .comment(ImuxBundle.message("settings.fold.tool.calls.comment"), maxLineLength = MAX_LINE_LENGTH_WORD_WRAP)
                 }
                 row {

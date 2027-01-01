@@ -78,6 +78,8 @@ internal val DEFAULT_ROOT_CAUSE_GUIDANCE_ZH =
         "重构牵涉太大、会改动用户已定的行为、或超出这次要做的事时，先把根因和两种改法的代价告诉用户，由用户定；用户选了打补丁，就在回复里写明这是补丁、还留着什么隐患。" +
         "审查意见不必条条照改，核实后改不改由你判断：要好几个巧合凑到一起才出现、后果又轻的极端情况，不是非改不可；改起来会让代码明显变复杂、效果却提升不大的，用一条用户能理解的简单规则一刀切，或者不改。但不管改没改，都要在回复里告诉用户：什么情况下会出现、会怎样、你怎么处理的、为什么，不能自己压下不说。可能丢数据、绕过权限或没法挽回的不算在内。同一处被连着提了几轮、越修越偏时，停下来收成一条简单规则，接受极端情况下不完美，不要一种情形一种情形地补。"
 
+enum class ToolCallDisplay { ORIGINAL, FOLD, HIDE }
+
 /**
  * 插件的全局偏好。
  *
@@ -93,6 +95,14 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
     private val languageListeners = EventDispatcher.create(LanguageListener::class.java)
     private val enabledAgentsListeners = EventDispatcher.create(EnabledAgentsListener::class.java)
     private var ideaMcpPortDefaultInitialized = false
+
+    override fun loadState(state: State) {
+        if (!state.foldToolCalls) {
+            state.toolCallDisplay = ToolCallDisplay.ORIGINAL
+            state.foldToolCalls = true
+        }
+        super.loadState(state)
+    }
 
     class State : BaseState() {
         /** 单击即打开会话；false 表示需要双击。 */
@@ -141,11 +151,10 @@ class ImuxSettings : SimplePersistentStateComponent<ImuxSettings.State>(State())
         /** 在浮动图标组一直显示上下文占比和缓存倒计时（执行中也随请求更新），停下后缓存快到期时在终端顶部倒数；关掉后一秒内收起。会话信息弹窗不受影响。 */
         var promptCacheReminderEnabled: Boolean by property(true)
 
-        /**
-         * 参照 Freehand 折叠工具调用：每次调用从开始到做完只占一行，连着的几次用树形连线串起来，输出不显示，ctrl+o 看全部。
-         * 只对能折叠的家生效（[com.github.izerui.imux.model.AgentType.toolFolding]），对之后新开的会话生效：mod 只能在启动时带上。
-         */
+        /** 仅用于读取旧版关闭折叠的偏好，加载后恢复默认值。 */
         var foldToolCalls: Boolean by property(true)
+
+        var toolCallDisplay: ToolCallDisplay by enum(ToolCallDisplay.FOLD)
 
         /** Claude Code 会话每轮对话结束后自动保温（会话保温）；默认开：常常等缓存失效了才想起来接着做。 */
         var cacheKeepaliveAutoEnabled: Boolean by property(true)
