@@ -32,6 +32,7 @@ internal class CodexTabClient(
     private val environment: Map<String, String>,
     private val bound: (String) -> Unit, owners: CodexThreadOwners,
     private val release: () -> Unit,
+    val tools: CodexToolDisplay = CodexToolDisplay(),
 ) : BackgroundSender {
     val clientEnvironment = mapOf(TOKEN_ENV to token)
     private val tab = owners.Tab()
@@ -116,6 +117,7 @@ internal class CodexTabClient(
         if (tab.closed) return
         val message = JsonParser.parseString(raw).asJsonObject
         val method = message.get("method")?.asString
+        tools.request(message)
         // 预测分支继承父线程配置，不能覆盖参数，也不能接管主会话。
         if (method !in OPEN || message.getAsJsonObject("params")?.get("experimentalPredictionMode")
                 ?.takeIf { it.isJsonPrimitive }?.asBoolean == true) {
@@ -262,7 +264,22 @@ internal class CodexTabClient(
             val active = params.getAsJsonObject("turn")["id"].asString
             if (tab.updateTurn(id, active, method == "turn/started")) bound(id)
         }
-        terminal?.send(raw)
+        tools.render(msg, raw, thread)?.let { terminal?.send(it) }
+    }
+
+    suspend fun toolDetails(): String? {
+        val target = thread ?: return null
+        val reply = CompletableDeferred<JsonObject?>()
+        if (!outgoing.trySend { backend ->
+            reply.complete(query(backend, "thread/read", JsonObject().apply {
+                addProperty("threadId", target)
+                addProperty("includeTurns", true)
+            }))
+            null
+        }.isSuccess) return null
+        val result = withTimeoutOrNull(5000) { reply.await() } ?: return null
+        if (target != thread) return null
+        return tools.details(result)
     }
 
     override suspend fun send(sessionId: String?, text: String): BackgroundDelivery = order.withLock {
@@ -306,6 +323,7 @@ internal class CodexTabClient(
             if (!tab.close()) return
         }
         unload.stop()
+        tools.clear()
         first.complete(null)
         queries.values.forEach { it.complete(null) }
         outgoing.close()

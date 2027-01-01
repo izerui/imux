@@ -576,9 +576,22 @@ class AgentTerminalFileEditor(
         }
         ImuxSettings.getInstance().addLanguageListener(this) { languageVersion.update { it + 1 } }
         // 只改提示条、不写模型：开着模态对话框时也照常刷新。
+        val codex = TerminalHost.getInstance(project).codexTab(virtualFile.tabId)
+        val toolLine = codex?.takeIf { it.tools.useActivityLine }?.let {
+            com.intellij.ui.components.JBLabel().apply {
+                border = JBUI.Borders.empty(2, 8)
+                isVisible = false
+            }
+        }
         progressJob = virtualFile.terminalView.coroutineScope.launch(
             Dispatchers.EDT + ModalityState.any().asContextElement()
         ) {
+            if (toolLine != null) launch {
+                codex.tools.line.collect { text ->
+                    toolLine.text = text.orEmpty()
+                    toolLine.isVisible = text != null
+                }
+            }
             val running = SessionMonitor.getInstance(project).runningFlow
             val delivery = noticeOverlay.sink(NoticeSource.DELIVERY)
             launch {
@@ -617,7 +630,34 @@ class AgentTerminalFileEditor(
             if (showingChanged && terminalLayer.isShowing && !disposed) refreshPeer()
             if (showingChanged && terminalLayer.isShowing && !disposed) showSessionLinkGotIt()
         }
-        return terminalLayer
+        if (toolLine == null) return terminalLayer
+        object : DumbAwareAction() {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabled = codex.tools.hiding
+            }
+            override fun actionPerformed(e: AnActionEvent) {
+                virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT) {
+                    val text = kotlinx.coroutines.withContext(Dispatchers.IO) { codex.toolDetails() }
+                    if (disposed || project.isDisposed) return@launch
+                    val title = "Codex · " + ImuxBundle.message("settings.fold.tool.calls.label")
+                    if (text == null) {
+                        com.intellij.openapi.ui.Messages.showErrorDialog(project, ImuxBundle.message("terminal.codex.detailsFailed"), title)
+                        return@launch
+                    }
+                    val snapshot = com.intellij.testFramework.LightVirtualFile(
+                        "$title.txt", com.intellij.openapi.fileTypes.PlainTextFileType.INSTANCE,
+                        text.ifBlank { ImuxBundle.message("clarify.side.answered.empty") },
+                    ).apply { isWritable = false }
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(snapshot, true)
+                }
+            }
+        }.registerCustomShortcutSet(com.intellij.openapi.actionSystem.CustomShortcutSet(
+            javax.swing.KeyStroke.getKeyStroke("ctrl O")), terminalLayer, this)
+        return javax.swing.JPanel(java.awt.BorderLayout()).apply {
+            add(terminalLayer, java.awt.BorderLayout.CENTER)
+            add(toolLine, java.awt.BorderLayout.SOUTH)
+        }
     }
 
     /** 第一次看到浮动图标组时说明一次；平台按 id 记住已看过。 */

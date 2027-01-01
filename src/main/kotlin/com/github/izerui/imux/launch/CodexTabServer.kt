@@ -29,6 +29,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
         shell: String, cwd: String, environment: Map<String, String>,
         start: (ProcessBuilder) -> Process = { it.start() },
         bound: (String) -> Unit,
+        display: com.github.izerui.imux.settings.ToolCallDisplay = com.github.izerui.imux.settings.ToolCallDisplay.ORIGINAL,
     ): CodexTabClient? = lock.withLock {
         val existing = instance?.takeIf { it.job.isActive }
         val active = existing ?: run {
@@ -45,7 +46,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
             throw cancel
         }
         val token = newMcpToken()
-        val tab = CodexTabClient(gateway.port, token, cwd, environment, bound, gateway.owners) {
+        val tab = CodexTabClient(gateway.port, token, cwd, environment, bound, gateway.owners, release = {
             gateway.tabs.remove(token)
             scope.launch(Dispatchers.IO) {
                 lock.withLock {
@@ -55,7 +56,7 @@ internal class CodexTabServer(private val scope: CoroutineScope) {
                     }
                 }
             }
-        }
+        }, tools = CodexToolDisplay(display))
         gateway.tabs[token] = tab
         tab
     }

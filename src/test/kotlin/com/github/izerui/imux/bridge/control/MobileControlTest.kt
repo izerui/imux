@@ -1,5 +1,6 @@
 package com.github.izerui.imux.bridge.control
 
+import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.bridge.core.Binding
 import com.github.izerui.imux.bridge.core.BindingRegistry
 import com.github.izerui.imux.bridge.core.InboundMessage
@@ -7,6 +8,7 @@ import com.github.izerui.imux.bridge.core.InputSource
 import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.model.AgentType
+import com.github.izerui.imux.session.PromptCacheEstimate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -14,6 +16,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 internal class TestMobileOperations(private val target: SessionTarget) : MobileOperations {
     var live = true
@@ -59,6 +64,19 @@ class MobileControlTest {
     private suspend fun MobileController.input(text: String) = route(InboundMessage(id, text, "me", "chat", text), registry.bindingOf(id))
 
     @Test
+    fun `手机会话信息从续缓存时刻倒计时，到期后提示可能失效`() {
+        val start = Instant.parse("2026-12-01T12:00:00Z")
+        val estimate = PromptCacheEstimate(start, PromptCacheEstimate.CLAUDE_DEFAULT)
+        val warmed = start.plusSeconds(240)
+        val expiry = warmed.plusSeconds(300)
+        val clock = expiry.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+        assertEquals(ImuxBundle.message("cache.timer.tip", "3:45", clock, 5L),
+            mobileCacheStatus(estimate, warmed, warmed.plusSeconds(75)))
+        assertEquals(ImuxBundle.message("cache.timer.expired.tip", clock), mobileCacheStatus(estimate, warmed, expiry))
+        assertNull(mobileCacheStatus(null, null, start))
+    }
+
+    @Test
     fun `首条数字只展示未绑定菜单，第二次选定已打开会话才连接`() = runBlocking {
         val controller = controller()
         controller.input("2")
@@ -79,7 +97,12 @@ class MobileControlTest {
             assertEquals(listOf("【1】action.new.session.text", "【3】session.info.title", "【4】bridge.action.disconnect",
                 "【5】bridge.help.section.stop", "【6】bridge.control.projects", "【0】bridge.control.exit"), rows)
             controller.input("3")
-            assertTrue(output.last().contains("【1】action.refresh.text"))
+            assertTrue(output.last().contains("【1】bridge.control.viewAgain"))
+            val before = output.size
+            repeat(2) { controller.input("1") }
+            assertEquals(before + 2, output.size)
+            assertTrue(output.last().contains("【1】bridge.control.viewAgain"))
+            assertTrue(ops.commands.isEmpty())
             controller.input("0")
             assertTrue(output.last().contains("【6】bridge.control.projects"))
             controller.input("0")

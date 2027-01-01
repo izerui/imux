@@ -223,7 +223,7 @@ internal class MobileMenu(private val text: (String) -> String) {
                 "${selected.label} · ${t("restore")}"
             }
             Screen.DETAILS -> {
-                item(1, text("action.refresh.text"), page)
+                item(1, t("viewAgain"), page)
                 "$heading\n${context.tab?.details.orEmpty()}"
             }
         }

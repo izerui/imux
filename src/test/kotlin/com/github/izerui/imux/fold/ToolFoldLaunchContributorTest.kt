@@ -105,8 +105,8 @@ class ToolFoldLaunchContributorTest {
     }
 
     @Test
-    fun `Codex 保持原有界面`() {
-        assertEquals(ToolFolding.NONE, AgentType.CODEX.toolFolding)
+    fun `Codex 通过标签连接处理显示不注入扩展`() {
+        assertEquals(ToolFolding.CODEX_SERVER, AgentType.CODEX.toolFolding)
         for (mode in ToolCallDisplay.entries) {
             val launch = toolFoldLaunch(AgentType.CODEX.toolFolding, mode, found) { "{}" }
             assertTrue(launch.claudePluginDirs.isEmpty())

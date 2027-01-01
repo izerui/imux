@@ -206,7 +206,8 @@ class CodexTabServerTest {
             builder.environment().clear()
             builder.environment().putAll(env)
             builder.start().also { started.add(it) }
-        }, { bindings.offer(it) }))
+        }, { bindings.offer(it) }, display = if (checkSessionTool) com.github.izerui.imux.settings.ToolCallDisplay.HIDE
+            else com.github.izerui.imux.settings.ToolCallDisplay.FOLD))
         val server = acquire(home.path, "first")
         val command = launchCommand("/bin/bash", AgentType.CODEX, McpToolListing.EVERY_TOOL, resumeId,
             initialPrompt = initial, sessionGuidance = "TAB_GUIDANCE", codexTab = server, additionalMcpServers = tools)
@@ -231,6 +232,10 @@ class CodexTabServerTest {
                         .firstOrNull { it.contains("status_call") }
                     assertEquals("Bearer session-first", callsToSession.poll())
                     assertTrue(followUp?.contains("SESSION_STATUS_REPLY") == true)
+                    assertTrue(server.tools.hiding)
+                    assertTrue(server.tools.line.value.orEmpty(), server.tools.line.value?.contains("get_pair_status") == true)
+                    assertFalse(log.readText().contains("get_pair_status"))
+                    assertTrue(server.toolDetails()?.contains("SESSION_STATUS_REPLY") == true)
                 }
             } else {
                 repeat(100) { if (!log.readText().contains("shortcuts")) Thread.sleep(50) }

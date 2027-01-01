@@ -132,8 +132,7 @@ enum class AgentType(
         claimableOnlyWhileWorking = false,
         // IDEA MCP 登记两次：常用的那份直接给，其余那份放在工具搜索后面（见 CodexLaunchFormat）
         mcpToolListing = McpToolListing.COMMON_THEN_SEARCH,
-        // 没有改界面的扩展机制
-        toolFolding = ToolFolding.NONE,
+        toolFolding = ToolFolding.CODEX_SERVER,
     ),
     PI(
         "Pi",
@@ -227,8 +226,8 @@ enum class ToolFolding {
     PI_RENDERER,
     /** Freehand 自带折叠，仅隐藏时加启动注入。 */
     BUILT_IN,
-    /** 不折叠：没有能改画工具调用的扩展机制，或 imux 还没接。 */
-    NONE,
+    /** 原生全屏折叠，隐藏由本标签的 app-server 连接处理。 */
+    CODEX_SERVER,
 }
 
 const val IDEA_MORE_SERVER = "idea_more"

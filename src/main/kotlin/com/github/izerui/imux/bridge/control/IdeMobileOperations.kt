@@ -12,14 +12,19 @@ import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.bridge.terminal.bindingSessionAvailable
 import com.github.izerui.imux.monitor.SessionMonitor
 import com.github.izerui.imux.progress.TurnProgressStore
+import com.github.izerui.imux.session.PromptCacheEstimate
 import com.github.izerui.imux.session.blocksResume
 import com.github.izerui.imux.session.projectGitBranch
+import com.github.izerui.imux.session.readPromptCacheEstimate
 import com.github.izerui.imux.session.readSessionUsage
 import com.github.izerui.imux.session.reading
 import com.github.izerui.imux.settings.ImuxSettings
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
 import com.github.izerui.imux.terminal.TerminalHost
+import com.github.izerui.imux.terminal.keepaliveWarmedAt
+import com.github.izerui.imux.terminal.promptCacheBar
 import com.github.izerui.imux.terminal.startNewSession
+import com.github.izerui.imux.terminal.withKeepalive
 import com.intellij.ide.RecentProjectListActionProvider
 import com.intellij.ide.ReopenProjectAction
 import com.intellij.ide.impl.OpenProjectTask
@@ -43,6 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -146,11 +152,15 @@ internal class IdeMobileOperations(private val bindings: BindingRegistry) : Mobi
         }
         val tab = context.tab ?: return context
         val target = tab.target
-        val (record, peer) = withContext(readEdt) {
+        val (record, peer, warmedAt) = withContext(readEdt) {
             val project = projects().first { it.basePath == target.projectPath }
             val monitor = SessionMonitor.getInstance(project)
-            val key = TerminalHost.getInstance(project).openTabsByTabId().getValue(target.tabId)
-            monitor.model.sessionOf(key) to monitor.peerCoordinator.status(key)?.targetAgentType
+            val file = TerminalHost.getInstance(project).openTerminalFiles().first { it.tabId == target.tabId }
+            Triple(
+                monitor.model.sessionOf(file.sessionKey),
+                monitor.peerCoordinator.status(file.sessionKey)?.targetAgentType,
+                keepaliveWarmedAt(project, file),
+            )
         }
         val extra = withContext(Dispatchers.IO) {
             val usage = try {
@@ -162,6 +172,7 @@ internal class IdeMobileOperations(private val bindings: BindingRegistry) : Mobi
                 projectGitBranch(Path.of(target.projectPath))?.let { "Git · ${it.menuLine()}" },
                 usage?.model?.let { "${ImuxBundle.message("session.info.model")} · ${it.menuLine()}" },
                 usage?.reading(target.agentType)?.fraction?.let { "${ImuxBundle.message("session.info.context")} · ${(it * 100).toInt()}%" },
+                mobileCacheStatus(record?.let { readPromptCacheEstimate(it.agentType, it.filePath) }, warmedAt),
                 peer?.let { "${ImuxBundle.message("action.peer.group.text")} · ${it.displayName}" },
             ).joinToString("\n")
         }
@@ -258,6 +269,9 @@ internal class IdeMobileOperations(private val bindings: BindingRegistry) : Mobi
         return connect(id, expected, MobileCommand.Connect(target, null), current)
     }
 }
+
+internal fun mobileCacheStatus(estimate: PromptCacheEstimate?, warmedAt: Instant?, now: Instant = Instant.now()): String? =
+    estimate?.let { promptCacheBar(it.withKeepalive(warmedAt), now).tooltip }
 
 internal fun distinctProjectLabels(names: Map<String, String>): Map<String, String> {
     val duplicates = names.values.groupingBy { it }.eachCount()

@@ -633,14 +633,16 @@ class TerminalHost(
                                 val shell = resolveShell(System.getenv("SHELL"), SystemInfo.isWindows,
                                     configuredShell = TerminalLocalOptions.getInstance().shellPath)
                                 ApplicationManager.getApplication().getService(CodexTabServer::class.java)
-                                    .acquire(shell, projectPath(), contribution.environment) { id ->
+                                    .acquire(shell, projectPath(), contribution.environment,
+                                        display = com.github.izerui.imux.settings.ImuxSettings.getInstance().state.toolCallDisplay,
+                                        bound = { id ->
                                         scope.launch(Dispatchers.EDT) {
                                             if (!project.isDisposed && codexTab(tabId) != null) {
                                                 com.github.izerui.imux.monitor.SessionMonitor.getInstance(project)
                                                     .codexThreadBound(tabId, id)
                                             }
                                         }
-                                    }
+                                    })
                             } catch (e: java.io.IOException) {
                                 LOG.warn("Codex 本地服务无法准备，保留普通终端", e)
                                 null
