@@ -94,7 +94,7 @@ export async function loadMod({ store = createStore(), version = "2.1.352", hide
       },
     },
     env: { get: async (key) => key === "IMUX_TOOL_HIDE" && hide ? "on" : undefined },
-    clock: { now: async () => 0 },
+    clock: { now: async () => world.now ?? 0 },
     ui: { invalidate: () => {}, resolve: () => ({ Box: "Box", Text: "Text" }) },
     store,
   };
@@ -106,6 +106,7 @@ export async function loadMod({ store = createStore(), version = "2.1.352", hide
   const m = {
     world,
     start: () => hook("session.start")(fake, {}, async () => ({})),
+    finish: (extra = {}) => hook("turn.complete")(fake, extra, async () => ({text:"answer"})),
     /** 同一个进程里换到会话 [id]（`/resume`、`/clear` 等）：Claude Code 不发事件，换了会话 id，接着把新会话的历史重画一遍。 */
     load: async (id, transcript, shown = []) => {
       world.sessionId = id;

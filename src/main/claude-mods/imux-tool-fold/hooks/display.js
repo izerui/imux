@@ -21,7 +21,8 @@ export function rowAction(mode, { surface, component, props }) {
   }
   if (mode !== "hide") return "native";
   switch (component) {
-    case "Spinner": return "activity";
+    case "AbovePrompt": return props.isWorking && !props.hasSurvey && !props.view?.agentId ? "activity" : "native";
+    case "Spinner": return "spinner";
     case "ToolUse":
     case "ToolResult": return activityTool(props.tool) ? "empty" : "native";
     case "ToolGroup": return calls.length && calls.every(call => activityTool(call.tool)) ? "empty" : "native";

@@ -1,5 +1,5 @@
 {
   "name": "imux-tool-fold",
   "version": "1.0.0",
-  "description": "imux can fold Claude Code tool calls into summaries or show just the current call on the terminal’s running line. Press Ctrl+O to see the full tool history."
+  "description": "imux can fold tool calls into summaries or keep the latest call above the prompt until the turn ends. Press Ctrl+O to see the full tool history."
 }

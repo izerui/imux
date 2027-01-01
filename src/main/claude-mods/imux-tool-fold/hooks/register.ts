@@ -1,4 +1,4 @@
-// imux 工具显示 mod：折叠时在记录里画摘要，隐藏时只借用 Claude Code 底部的 Spinner。
+// imux 工具显示 mod：折叠时在记录里画摘要，隐藏时把最近一次调用留在输入框上方直到整轮结束。
 //
 // 参照 Freehand，工具调用从开始到做完始终只占一行：做了什么，行尾在跑时「…」，做完换成 ✓ / ✗ 加用时（写文件、改文件写改了几行）。
 // 终端命令写了用途说明时占两行：第一行说明，第二行缩进写命令；没写说明时命令占那一行。
@@ -21,7 +21,7 @@
 // 这个文件只用纯 JavaScript 语法（也是合法的 TypeScript），元素用全局 `h` 拼，不写 JSX：测试把它原样拷成 .mjs，
 // 在 Node 里用假的 `$` 把每个钩子跑一遍（ToolFoldHooksTest）。Claude Code 要求钩子和用到 `$` 的函数都写在这个入口文件的顶层，
 // 所以状态也放在文件顶层；测试每次加载一份新拷贝，互不影响。
-import { createRunLayout, engineSupported, labelOf, parseTexts, phaseOf, summarize } from "./fold.js";
+import { createRunLayout, engineSupported, parseTexts, phaseOf, summarize } from "./fold.js";
 import { activityTool, rowAction } from "./display.js";
 
 /** 这个 Claude Code 能不能折叠：第一次问时查版本，之后用记下的结果。查不到（接口没有、出错）按不能，照原样画。 */
@@ -85,7 +85,7 @@ function newSession(id) {
   return {
     /** 这是哪个会话（`$.session.id()`）。 */
     id,
-    active: new Map(),
+    latest: null,
     layout: createRunLayout(),
     /** 正在读记录（同一时刻只读一次）。 */
     syncing: null,
@@ -228,7 +228,7 @@ function connector(Text, lead) {
  * 圆点和行尾记号（✓ 绿、✗ 红、已中断黄、转到后台 ↗ 蓝，没做完灰），以及失败的退出码红色。
  * [lead] 为空时画圆点（一串的第一行），否则画这段连线。
  */
-function callRows(Box, Text, line, { lead, more }, width) {
+function callRows(Box, Text, line, { lead, more, marginTop = lead ? 0 : 1 }, width) {
   const pending = line.state === "pending";
   const bullet = lead ? connector(Text, lead) : h(Text, { color: COLORS[line.state], dimColor: pending }, BULLET);
   const tail =
@@ -241,7 +241,6 @@ function callRows(Box, Text, line, { lead, more }, width) {
           line.status ? h(Text, { color: line.state === "failed" ? "error" : ROW_COLOR }, line.status) : "",
         )
       : null;
-  const marginTop = lead ? 0 : 1;
   const head = h(
     Box,
     { flexDirection: "row", width, marginTop: line.detail ? 0 : marginTop },
@@ -266,18 +265,27 @@ async function draw($, e, id, line) {
   return callRows(Box, Text, line, await leadOf($, id), rowWidth(e));
 }
 
-// tool.call 的参数平铺在事件上。只记主会话尚未返回的调用，最新一个结束时自然露出前一个。
+// 一轮只占一个位置。新调用直接替换，旧调用晚返回也不能改写这一行。
 async function showWhileRunning($, e, next) {
   const { tool, tool_use_id: id, agentId, requestMeta, ...input } = e;
   if (agentId !== undefined || !activityTool(tool)) return next(e);
   const state = await current($);
-  state.active.set(id, labelOf(tool, input, state.cwd).replace(/\s+/g, " "));
+  const call = { line: summarize({ tool, input }, undefined, undefined, state.cwd) };
+  state.latest = call;
+  $.ui.invalidate("ui.render");
+  const start = await $.clock.now();
+  let result;
   try {
-    $.ui.invalidate("ui.render");
-    return await next(e);
+    result = await next(e);
+    return result;
   } finally {
-    state.active.delete(id);
-    $.ui.invalidate("ui.render");
+    if (state === session && state.latest === call) {
+      const elapsed = (await $.clock.now()) - start;
+      const output = result?.result ?? result?.text ?? null;
+      const isErrored = !result || result.isError || result.deny !== undefined;
+      call.line = summarize({ tool, input, output, isErrored }, elapsed, await textsOf($), state.cwd);
+      $.ui.invalidate("ui.render");
+    }
   }
 }
 
@@ -287,11 +295,13 @@ async function renderRow($, e, next) {
   if (action === "native") return next(e);
   const { Box, Text } = $.ui.resolve(e);
   if (action === "empty") return h(Box, {});
-  if (action === "activity") {
-    const state = await current($);
-    const label = [...state.active.values()].pop();
-    if (!label) return next(e);
-    return h(Box, { width: rowWidth(e) }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, BULLET + label + " …"));
+  // Spinner 在回复开始流式输出时就会离开，AbovePrompt 才能随整轮保持同一行。
+  if (action === "activity" || action === "spinner") {
+    const call = (await current($)).latest;
+    if (!call) return next(e);
+    if (action === "spinner") return h(Box, {});
+    const line = { ...call.line, label: call.line.label.replace(/\s+/g, " "), detail: undefined };
+    return callRows(Box, Text, line, { marginTop: 0 }, e.props.bodyColumns ?? rowWidth(e));
   }
 
   // 单次调用和 Claude Code 合成的组共用一套排版，参数还没写好时先留空。
@@ -363,6 +373,14 @@ export const register = (on) => {
     return result;
   });
 
+  on("turn.complete", ($, e, next) => {
+    if (e.agentId === undefined && session.latest) {
+      session.latest = null;
+      $.ui.invalidate("ui.render");
+    }
+    return next(e);
+  });
+
   on("tool.call", async ($, e, next) => {
     const id = e.tool_use_id;
     // 只看 session.start 时记下的版本结果，不在这里等：调用不能因为插件慢一拍。
@@ -399,6 +417,7 @@ export const register = (on) => {
   });
 
   on("ui.render", { component: "ToolProgress" }, renderRow);
+  on("ui.render", { component: "AbovePrompt" }, renderRow);
   on("ui.render", { component: "Spinner" }, renderRow);
   on("ui.render", { component: "AssistantMessage" }, renderRow);
   on("ui.render", { component: "TurnDuration" }, renderRow);

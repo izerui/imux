@@ -127,7 +127,7 @@ class PiToolDisplayTest {
     }
 
     @Test
-    fun `Pi 隐藏时只显示正在运行的调用，结束后收起并可展开，折叠时保留摘要`() {
+    fun `Pi 隐藏时保留最近调用到整轮结束，展开显示详情，折叠时保留摘要`() {
         probe("""
             const hooks = {};
             const calls = [];
@@ -181,15 +181,20 @@ class PiToolDisplayTest {
             const second = { toolName:"read", toolCallId:"b", args:{path:"app.kt"} };
             hooks.tool_execution_start(first);
             hooks.tool_execution_start(second);
-            hooks.tool_execution_end(second);
+            hooks.tool_execution_end({...second, durationMs:25});
             hooks.tool_execution_end(first);
-            assert.deepEqual(calls, ["bash echo one", "read app.kt", "bash echo one", undefined]);
+            assert.deepEqual(calls, ["… bash echo one", "… read app.kt", "✓ 25ms read app.kt"]);
+            hooks.agent_end();
+            assert.equal(calls.at(-1), undefined);
             Object.defineProperty(process.stdout, "columns", {value: 40});
             hooks.tool_execution_start({...second, args:{path:"src/" + "x".repeat(150)}});
-            assert.ok(calls.at(-1).startsWith("read src/"));
+            assert.ok(calls.at(-1).startsWith("… read src/"));
             assert.ok(calls.at(-1).length < 40);
-            hooks.tool_execution_end(second);
+            hooks.tool_execution_end({...second, isError:true, durationMs:1200});
+            assert.ok(calls.at(-1).startsWith("✗ 1.2s read src/"));
+            assert.ok(calls.at(-1).length < 40);
             hooks.tool_execution_start(first);
+            assert.equal(calls.at(-1), "… bash echo one");
             hooks.agent_end();
             assert.equal(calls.at(-1), undefined);
             const theme = {fg: (_, s) => s};
@@ -200,6 +205,7 @@ class PiToolDisplayTest {
             assert.equal(call({expanded:true}), "original call");
             assert.equal(pi.view.renderResult({}, {expanded:true}, theme, {}), "original output");
             hooks.tool_execution_start(second);
+            hooks.tool_execution_end(second);
             hooks.session_shutdown();
             assert.equal(calls.at(-1), undefined);
             assert.equal(AssistantMessageComponent.prototype.updateContent, original);

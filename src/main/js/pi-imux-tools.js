@@ -64,6 +64,13 @@ function attachConversationView(proto, ui) {
   };
 }
 
+function summary(text, { isPartial, isError, durationMs }) {
+  if (isPartial) return `… ${text}`;
+  const time = !Number.isFinite(durationMs) || durationMs < 0 ? "" :
+    durationMs < 1000 ? `${Math.round(durationMs)}ms ` : `${(durationMs / 1000).toFixed(1)}s `;
+  return `${isError ? "✗" : "✓"} ${time}${text}`;
+}
+
 function toolRows(name, original, mode) {
   return {
     renderShell: "self",
@@ -74,8 +81,7 @@ function toolRows(name, original, mode) {
       }
       // 回放历史和没有流式参数的调用不会收到 argsComplete。
       if (mode === "hide" || (ctx.isPartial && !ctx.argsComplete && !ctx.executionStarted)) return empty;
-      const mark = ctx.isPartial ? "…" : ctx.isError ? "✗" : "✓";
-      const line = `${mark} ${label(name, args)}`;
+      const line = summary(label(name, args), ctx);
       return new CompactRow(width => [theme.fg(ctx.isError ? "error" : "muted", truncateToWidth(line, width))]);
     },
     renderResult(result, options, theme, ctx) {
@@ -87,26 +93,25 @@ function toolRows(name, original, mode) {
 }
 
 function runningLine(ui) {
-  const active = new Map();
-  function refresh() {
-    const current = [...active.values()].pop();
+  let latest;
+  function show(text) {
     // Pi 在输入框边线上只取换行后的第一行。预留边框、转圈和间距，避免整条路径被挤到下一行。
     const width = Math.max(1, (process.stdout.columns || 80) - 10);
-    ui.setWorkingMessage(current ? truncateToWidth(current, width) : undefined);
+    ui.setWorkingMessage(truncateToWidth(text, width));
   }
   return {
     start(event) {
       if (event.parentToolCallId) return;
-      active.set(event.toolCallId, label(event.toolName, event.args));
-      refresh();
+      latest = { id: event.toolCallId, text: label(event.toolName, event.args) };
+      show(summary(latest.text, { isPartial: true }));
     },
     end(event) {
-      if (active.delete(event.toolCallId)) refresh();
+      if (latest && latest.id === event.toolCallId) show(summary(latest.text, event));
     },
     clear() {
-      if (!active.size) return;
-      active.clear();
-      refresh();
+      if (!latest) return;
+      latest = undefined;
+      ui.setWorkingMessage(undefined);
     },
   };
 }

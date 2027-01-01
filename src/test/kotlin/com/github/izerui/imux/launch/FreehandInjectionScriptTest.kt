@@ -136,6 +136,8 @@ class FreehandInjectionScriptTest {
             r.tool_start("bash", a)
             assert "echo first" in activity() and "\n" not in activity()
             r.tool_end("bash", a, "first\n[exit 0, 0.1s]")
+            r("model_call", {})
+            assert "✓ 0.1s echo first" in activity(), activity()
             b = {"command":"exit 1", "description":"second"}
             r.tool_start("bash", b)
             assert "second" in activity() and "first" not in activity()
@@ -143,8 +145,12 @@ class FreehandInjectionScriptTest {
             assert "next question" in activity()
             r.tool_end("bash", b, "failure detail\n[exit 1, 0.1s]")
             r.end_group()
-            assert "second" not in activity()
+            assert "✗ exit 1 · 0.1s second" in activity(), activity()
             assert c.file.getvalue() == ""
+            r("stream", {"event":"response.output_text.delta", "data":{"delta":"reply"}})
+            assert "✗ exit 1 · 0.1s second" in activity(), activity()
+            r.close_turn(ui.Text("Done"))
+            assert "second" not in activity(), activity()
             r.expand_last()
             assert "failure detail" in c.file.getvalue()
             c.file.seek(0)
@@ -152,6 +158,7 @@ class FreehandInjectionScriptTest {
             r.replay({"kind":"bash", "args":{"_truncated":"long command"}})
             r.replay({"kind":"bash", "args":{"command":"echo history"}, "result":{"exit_code":0}})
             r.end_group()
+            assert "echo history" not in activity()
             assert c.file.getvalue() == ""
             r.expand_last()
             assert "echo history" in c.file.getvalue()

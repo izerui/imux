@@ -18,26 +18,102 @@ class ToolFoldHooksTest {
     val tmp = TemporaryFolder()
 
     @Test
-    fun `隐藏时底部一行显示最近开始的调用，中断退回仍在跑的调用，结束后还原`() {
+    fun `隐藏时保留最后开始的调用，旧调用和子任务结束不覆盖，主轮结束才收起`() {
         assertEquals(
-            """["⏺ 测试 …","⏺ Edit foo.kt …","⏺ 测试 …","NATIVE",0]""",
+            """["⏺ 测试  …","⏺ Edit foo.kt  …","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","NATIVE",0]""",
             run(
                 """
                 const m = await loadMod({hide:true});
                 await m.start();
                 const text = node => typeof node === "string" ? node : node.children.map(text).join("");
                 const rows = [];
-                const snapshot = async () => rows.push(text(await m.render("Spinner", {mode:"tool-use"})));
+                const snapshot = async () => rows.push(text(await m.render("AbovePrompt", {isWorking:true})));
                 await m.call("A", {description:"测试", command:"sleep 5"}, async () => {
                   await snapshot();
                   await m.call("B", {tool:"Edit", file_path:"/p/foo.kt"}, async () => {
                     await snapshot();
+                    m.world.now = 75;
                     throw Error("aborted");
                   }).catch(e => { if(e.message !== "aborted") throw e; });
                   await snapshot();
                 });
                 await snapshot();
+                await m.finish({agentId:"sub"});
+                await snapshot();
+                await m.finish();
+                await snapshot();
                 report([...rows, m.world.reads]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `快速调用之间和回答期间不留空档，中断后下一轮不显示旧调用`() {
+        assertEquals(
+            """["⏺ first  ✓ 25ms","⏺ second  …","⏺ second  ✗ exit 2 · 1.2s","⏺ third  ↗ in background","NATIVE"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+                const row = async () => text(await m.render("AbovePrompt", {isWorking:true}));
+                await m.call("first", {}, async () => { m.world.now = 25; return {result:{}}; });
+                const before = await row();
+                let during;
+                await m.call("second", {description:"second", command:"x".repeat(300)}, async () => {
+                  during = await row();
+                  m.world.now += 1200;
+                  return {isError:true, result:"Error: Exit code 2\nerror"};
+                });
+                await m.render("AssistantMessage", {text:"partial"});
+                const reply = await row();
+                await m.call("third", {}, async () => ({result:{backgroundTaskId:"bg"}}));
+                const background = await row();
+                await m.finish({reason:"aborted"});
+                report([before, during, reply, background, await row()]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `隐藏时改文件保留折叠首行的增删统计`() {
+        assertEquals(
+            """["row",0,"⏺ Edit foo.kt  ✓ +2 −1"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                await m.call("edit", {tool:"Edit", file_path:"/p/foo.kt"}, async () => ({
+                  result:{structuredPatch:[{lines:["-before","+after","+extra"]}]}
+                }));
+                const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+                const row = await m.render("AbovePrompt", {isWorking:true});
+                report([row.props.flexDirection, row.props.marginTop, text(row)]);
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `Claude 有最近调用时只占输入框上方一行，整轮结束后恢复原生运行行`() {
+        assertEquals(
+            """["NATIVE",0,41,"NATIVE","NATIVE","NATIVE","NATIVE"]""",
+            run(
+                """
+                const m = await loadMod({hide:true});
+                await m.start();
+                const spinner = () => m.render("Spinner", {});
+                const row = extra => m.render("AbovePrompt", {isWorking:true, bodyColumns:41, ...extra});
+                const initial = await spinner();
+                await m.call("one");
+                const hidden = (await spinner()).children.length;
+                const width = (await row()).props.width;
+                const survey = await row({hasSurvey:true});
+                const agent = await row({view:{agentId:"sub"}});
+                await m.finish({reason:"error"});
+                report([initial, hidden, width, survey, agent, await spinner(), await row()]);
                 """,
             ),
         )
@@ -139,7 +215,7 @@ class ToolFoldHooksTest {
                 await m.start();
                 await m.call("A", {}, async () => {
                   await m.load("other", []);
-                  report(await m.render("Spinner", {}));
+                  report(await m.render("AbovePrompt", {isWorking:true}));
                 });
                 """,
             ),
