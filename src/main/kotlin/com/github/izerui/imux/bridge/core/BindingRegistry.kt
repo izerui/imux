@@ -46,6 +46,26 @@ class BindingRegistry {
 
     fun unbind(robotId: RobotId): Binding? = changing { byRobot.remove(robotId).let { it to (it != null) } }
 
+    /** A confirmation covers both ends, including the native session (migration preserves epoch). */
+    internal fun replace(
+        robot: RobotId,
+        target: SessionTarget,
+        expected: Binding?,
+        occupant: Binding?,
+    ): Binding? = changing {
+        val actual = byRobot.values.firstOrNull { it.target.tabId == target.tabId && it.robotId != robot }
+        if (byRobot[robot] != expected || actual != occupant) return@changing null to false
+        actual?.let { byRobot.remove(it.robotId) }
+        val bound = Binding(robot, target, ++lastEpoch)
+        byRobot[robot] = bound
+        bound to true
+    }
+
+    internal fun removeCurrent(binding: Binding): Boolean = changing {
+        val removed = byRobot.remove(binding.robotId, binding)
+        removed to removed
+    }
+
     fun bindingOf(robotId: RobotId): Binding? = synchronized(lock) { byRobot[robotId] }
 
     fun bindingForTab(tabId: String): Binding? = synchronized(lock) { byRobot.values.firstOrNull { it.target.tabId == tabId } }

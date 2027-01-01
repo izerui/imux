@@ -1,6 +1,8 @@
 package com.github.izerui.imux.bridge
 
 import com.github.izerui.imux.bridge.channel.ConnectionStatus
+import com.github.izerui.imux.ImuxBundle
+import com.github.izerui.imux.bridge.control.IdeMobileOperations
 import com.github.izerui.imux.bridge.core.Binding
 import com.github.izerui.imux.bridge.core.BindingRegistry
 import com.github.izerui.imux.bridge.core.BridgeRouter
@@ -70,6 +72,7 @@ class BridgeHub(parentScope: CoroutineScope) {
     internal fun mediaChannel(id: RobotId): ChannelAdapter? = channels[id]
     internal fun mediaOwner(id: RobotId): RobotOwner? = owners[id]
 
+    private val control = router.installControl(scope, IdeMobileOperations(bindings)) { ImuxBundle.message(it) }
     private val inbound =
         RobotInboundQueues(scope, onFailure = { LOG.warn("处理入站消息失败", it) }, handle = { router.onInbound(it) })
 
@@ -87,6 +90,7 @@ class BridgeHub(parentScope: CoroutineScope) {
             }
         }
         bindings.onChanged = {
+            control.bindingsChanged()
             store.update { it.withBindings(bindingsToSave(bindings.snapshot())) }
             changed()
         }
@@ -107,6 +111,7 @@ class BridgeHub(parentScope: CoroutineScope) {
         adapter: ChannelAdapter,
         owner: RobotOwner?,
     ) {
+        connectionLost(adapter.robotId)
         channels[adapter.robotId] = adapter
         if (owner != null) owners[adapter.robotId] = owner else owners.remove(adapter.robotId)
     }
@@ -117,6 +122,7 @@ class BridgeHub(parentScope: CoroutineScope) {
      * 先摘渠道再清理：机器人都删了，不再给它的手机发「已断开」。
      */
     fun unregisterRobot(robotId: RobotId) {
+        connectionLost(robotId)
         channels.remove(robotId)
         owners.remove(robotId)
         releaseDeletedRobot(robotId, bindings) { released -> scope.launch { router.onReleased(released, "") } }
@@ -124,9 +130,12 @@ class BridgeHub(parentScope: CoroutineScope) {
 
     /** 停止连接时调用：摘除渠道与本人，但保留绑定，重新连接后继续生效。 */
     fun detachRobot(robotId: RobotId) {
+        connectionLost(robotId)
         channels.remove(robotId)
         owners.remove(robotId)
     }
+
+    internal fun connectionLost(id: RobotId) = control.connectionLost(id)
 
     internal fun launch(block: suspend CoroutineScope.() -> Unit) = scope.launch(block = block)
 

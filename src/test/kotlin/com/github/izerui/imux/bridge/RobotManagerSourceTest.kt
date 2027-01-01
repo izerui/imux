@@ -41,6 +41,12 @@ class RobotManagerReconnectSourceTest {
     private val code = SourceCode("src/main/kotlin/com/github/izerui/imux/bridge/RobotManager.kt")
 
     @Test
+    fun `渠道离开在线状态时废弃手机交互`() {
+        val body = code.compact(code.bodyAfter("private fun setStatus(", '{'))
+        assertTrue(body.contains("if(status!=ConnectionStatus.Online&&status!isConnectionStatus.SendFailing){hub.connectionLost(id)"))
+    }
+
+    @Test
     fun `重新连接先断开再在 IO 上连接`() {
         val body = code.compact(code.bodyAfter("fun reconnect(id: RobotId)", '{'))
         assertTrue(body.contains("scope.launch(Dispatchers.IO){disconnect(id)robot(id)?.let{connect(it)}"))

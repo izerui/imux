@@ -23,6 +23,10 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     private var endedAt: Long? = null
     private var startSequence = 0L
     private var waitingSequence = 0L
+    private var generation = 0L
+
+    @Synchronized
+    fun activeGeneration(): Long? = generation.takeIf { value.active || externalWaiting }
 
     @Synchronized
     fun acceptStartSequence(sequence: Long?): Boolean {
@@ -36,6 +40,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     fun start(at: Long = clock()) {
         if (startedAt?.let { it > at } == true) return
         if (endedAt?.let { it > at } == true) return
+        generation++
         if (value.reportedAt?.let { it > at } != true) value = ProgressSnapshot(active = true)
         runtimeSeenActive = false
         startedAt = at
@@ -86,6 +91,7 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             if (transition.to == TurnState.WORKING) {
                 val firstUnstampedStart = transition.timestampMillis == null && !runtimeSeenActive && value.active
                 if (!firstUnstampedStart) {
+                    generation++
                     value = ProgressSnapshot(active = true)
                 }
                 runtimeSeenActive = true
@@ -107,7 +113,10 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
             // 停止钩子之后运行态仍忙（等后台 agent、后台命令、其它停止钩子让 CLI 继续），就照实显示「执行中」。
             // 不另设宽限期强行收起：进度条与标签图标共用同一个运行态（见 sessionProgressNotice），
             // 图标停了它自然收起；自行收起只会让两者不一致，下一拍又被忙碌采样重开、把已上报的进度清空。
-            if (!value.active) value = ProgressSnapshot(active = true)
+            if (!value.active) {
+                generation++
+                value = ProgressSnapshot(active = true)
+            }
             value = value.copy(active = true, waiting = waiting == true, endReason = null)
             runtimeSeenActive = true
             return
@@ -142,7 +151,10 @@ internal class ProgressRecord(private val clock: () -> Long = System::currentTim
     @Synchronized
     fun report(percent: Int, message: String): Boolean {
         val progress = TurnProgress(percent, message)
-        if (!value.active) value = ProgressSnapshot(active = true)
+        if (!value.active) {
+            generation++
+            value = ProgressSnapshot(active = true)
+        }
         value = value.copy(
             reportedAt = clock(),
             progress = progress,

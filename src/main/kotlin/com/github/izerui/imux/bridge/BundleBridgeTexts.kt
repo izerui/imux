@@ -53,6 +53,7 @@ internal object BundleBridgeTexts : BridgeTexts {
     override fun promptHandledLocally(step: String) = ImuxBundle.message("bridge.status.promptHandledLocally", step)
 
     override fun promptRejected() = ImuxBundle.message("bridge.reply.promptRejected")
+    override fun directTextRequired() = ImuxBundle.message("bridge.control.direct")
 
     override fun released(session: String) = ImuxBundle.message("bridge.status.released", session)
 

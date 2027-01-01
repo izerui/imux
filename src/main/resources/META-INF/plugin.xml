@@ -57,6 +57,7 @@
 
       <p><b>Phone Bridge</b></p>
       <ul>
+        <li>Send <code>/imux</code> from a paired chat to start, resume or switch sessions, open recent projects and close projects other than the last one.</li>
         <li>Continue a session from a Feishu (Lark), WeCom, DingTalk, or WeChat bot: phone messages go straight into the terminal, and each turn's result comes back to your phone</li>
         <li>Sessions can send screenshots, videos, and files to your phone</li>
       </ul>
@@ -80,7 +81,7 @@
         <li><b>结对编程与审查一次</b>：另一个智能体当副驾驶，审查每一轮并把意见发回主会话</li>
         <li><b>先聊再做</b>：动手前，智能体结合项目代码一题一题问清楚，再整理成方案</li>
         <li><b>会话轨迹</b>：把长会话浓缩成进展时间线，标出需求变更、报错和放弃的方案</li>
-        <li><b>手机桥接</b>：用飞书、企业微信、钉钉或微信机器人在手机上接着聊，截图和文件也能发到手机</li>
+        <li><b>手机桥接</b>：用飞书、企业微信、钉钉或微信机器人接着聊、接收截图和文件。已配对的手机发送 <code>/imux</code> 可以新建、恢复或切换会话，打开最近工程、关闭非最后一个工程。</li>
       </ul>
       <p>imux 不托管你的对话：会话历史保存在各 CLI 自己的存储里，卸载插件后完整保留。运行要求：JetBrains IDE 2026.2 及以上，并至少安装 <code>claude</code>、<code>codex</code>、<code>pi</code> 其中一个。</p>
     ]]></description>

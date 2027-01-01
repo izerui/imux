@@ -528,7 +528,7 @@ class DingtalkConnection(
                 is DingtalkInbound.Message ->
                     if (markSeen(event.msgId)) {
                         val attachments = event.media.map { DingtalkAttachment(it, api, download) }
-                        sink.accept(InboundMessage(robotId, event.msgId, event.staffId, event.staffId, event.text.orEmpty(), attachments, event.quote))
+                        sink.accept(InboundMessage(robotId, event.msgId, event.staffId, event.staffId, event.text.orEmpty(), attachments, event.quote, event.source))
                         // 先交出再恢复显示：界面回到“在线”时，这条消息已经交给桥接
                         blockReceive(owner, null)
                     }

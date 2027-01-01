@@ -65,6 +65,17 @@ class TerminalBridgeServiceSourceTest {
     }
 
     @Test
+    fun `恢复时直接登记标签身份并在运行后通知手机`() {
+        val changed = code.compact(code.bodyAfter("private fun onSessionsChanged()", '{'))
+        assertTrue(changed.contains("isTabChange.Reattach->hub.bindings.reattach(binding.robotId,change.tabId)?.let(::reattached)"))
+        assertTrue(changed.contains("TabChange.Keep->if(bindinginawaitingStartup)reattached(binding)"))
+        val reattached = code.compact(code.bodyAfter("private fun reattached(binding: Binding)", '{'))
+        assertTrue(reattached.contains("isTerminalViewSessionState.Running->awaitingStartup.remove(binding)"))
+        assertTrue(reattached.contains("else->{awaitingStartup.add(binding)return}"))
+        assertTrue(reattached.indexOf("notifyConnection{") > reattached.indexOf("awaitingStartup.add(binding)"))
+    }
+
+    @Test
     fun `确定关闭项目和退出应用分别调用同一个关闭通知入口`() {
         val start = code.compactArgs(code.bodyAfter("fun start()", '{'))
         assertTrue(start.contains("subscribe(ProjectCloseListener.TOPIC,bridgeProjectCloseListener(project,::notifyClosing))"))

@@ -242,6 +242,7 @@ class RobotManager(parentScope: CoroutineScope) {
         status: ConnectionStatus,
     ) {
         if (status != ConnectionStatus.Online && status !is ConnectionStatus.SendFailing) {
+            hub.connectionLost(id)
             mediaGenerations.computeIfAbsent(id) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
         }
         // 联调与排障依据：只记状态变化，不记消息内容

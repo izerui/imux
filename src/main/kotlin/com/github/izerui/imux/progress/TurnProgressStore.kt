@@ -30,6 +30,9 @@ internal class TurnProgressStore : Disposable {
     fun snapshot(sessionId: String): ProgressSnapshot =
         entries[sessionId]?.snapshot() ?: ProgressSnapshot()
 
+    @Synchronized
+    fun activeGeneration(sessionId: String): Long? = entries[sessionId]?.activeGeneration()
+
     /** 该会话进度的状态流；会话尚无记录时是空进度，之后的任何变化都会写进同一个流。 */
     @Synchronized
     fun state(sessionId: String): StateFlow<ProgressSnapshot> =

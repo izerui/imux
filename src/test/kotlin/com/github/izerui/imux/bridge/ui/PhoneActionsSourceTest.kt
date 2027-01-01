@@ -18,7 +18,7 @@ class PhoneActionsSourceTest {
 
     @Test
     fun `界面的连接、断开都经绑定服务，不直接改绑定表`() {
-        assertTrue(actions.contains("BindingService.bind(project, robotId, target, title)"))
+        assertTrue(actions.contains("BindingService.bind(project, robotId, target, title, current, occupant)"))
         assertTrue(actions.contains("BindingService.unbind(robotId)"))
         assertTrue(!actions.contains("bindings.bind(") && !actions.contains("bindings.unbind("))
         val settings = SourceCode("src/main/kotlin/com/github/izerui/imux/bridge/ui/RobotsConfigurable.kt").normalized
@@ -26,10 +26,10 @@ class PhoneActionsSourceTest {
     }
 
     @Test
-    fun `绑定服务：先断开占用者再绑定，断开与连接提示在同一协程里按顺序发，并启动观察`() {
+    fun `绑定服务一次替换绑定后启动观察并提交一组通知`() {
         val service = SourceCode("src/main/kotlin/com/github/izerui/imux/bridge/BindingService.kt")
-        val bind = service.compact(service.bodyAfter("fun bind(project: Project, robotId: RobotId, target: SessionTarget, sessionTitle: String,)", '{'))
-        assertTrue(bind.contains("occupant?.let{hub.bindings.unbind(it.robotId)}valresult=hub.bindings.bind(robotId,target)"))
+        val bind = service.compact(service.bodyAfter("occupant: Binding?, ): Binding?", '{'))
+        assertTrue(bind.contains("hub.bindings.replace(robotId,target,expected,occupant)?:returnnull"))
         assertTrue("断开与连接提示按顺序发，并受项目关闭取消", bind.contains("bridge.notifyConnection{hub.router.onRebound(released,binding,"))
         assertTrue("只提交一组连接通知", Regex("bridge\\.notifyConnection").findAll(bind).count() == 1)
         assertTrue("先启动关闭监听再提交通知", bind.contains("valbridge=TerminalBridgeService.getInstance(project)bridge.start()bridge.notifyConnection"))

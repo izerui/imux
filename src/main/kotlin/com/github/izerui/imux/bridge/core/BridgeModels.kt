@@ -53,7 +53,13 @@ data class InboundMessage(
     val attachments: List<InboundAttachment> = emptyList(),
     /** 用户引用的那条消息里的文字；没有引用或引用的不是文字时为 null。 */
     val quote: String? = null,
-)
+    /** 渠道仍知道输入来源，即使取不到被引用的正文，或语音已经转成文字。 */
+    val source: InputSource = InputSource.TEXT,
+) {
+    val standaloneText: Boolean get() = source == InputSource.TEXT && quote == null && attachments.isEmpty()
+}
+
+enum class InputSource { TEXT, REPLY, OTHER }
 
 data class OutboundMessage(
     val robotId: RobotId,
@@ -177,6 +183,7 @@ sealed interface DeliveryResult {
 }
 
 enum class InboundOutcome {
+    MANAGED,
     NOT_PAIRED,
     UNAUTHORIZED,
     DUPLICATE,

@@ -1,5 +1,7 @@
 package com.github.izerui.imux.bridge.channel.dingtalk
 
+import com.github.izerui.imux.bridge.core.InputSource
+
 import com.github.izerui.imux.bridge.core.AttachmentKind
 import com.github.izerui.imux.bridge.json.flag
 import com.github.izerui.imux.bridge.json.obj
@@ -45,6 +47,7 @@ sealed interface DingtalkInbound {
         val text: String?,
         val media: List<DingtalkMediaRef>,
         val quote: String?,
+        val source: InputSource = InputSource.TEXT,
     ) : DingtalkInbound
 
     /** 没有 senderStaffId：机器人可能未发布，既无法回复也无法配对。 */
@@ -143,7 +146,12 @@ object DingtalkEvents {
         }
         val body = text?.takeIf(String::isNotBlank)
         if (body == null && media.isEmpty()) return null
-        return DingtalkInbound.Message(msgId, staffId, body, media, quote(quoteContainer))
+        val source = when {
+            json.string("msgtype") != "text" -> InputSource.OTHER
+            quoteContainer?.flag("isReplyMsg") == true -> InputSource.REPLY
+            else -> InputSource.TEXT
+        }
+        return DingtalkInbound.Message(msgId, staffId, body, media, quote(quoteContainer), source)
     }
 
     /** 被引用消息的文字；引用的不是文字时为 null。 */

@@ -68,6 +68,8 @@ class TerminalBridgeService(
     private val peerEvents = Dispatchers.IO.limitedParallelism(1)
     private val seenTabs = ConcurrentHashMap.newKeySet<String>()
     private val pendingReleases = ConcurrentHashMap.newKeySet<RobotId>()
+    // 仅在 EDT 对账。标签出现就登记身份，只有连接通知等到终端启动。
+    private val awaitingStartup = mutableSetOf<Binding>()
     // 终端状态变化（启动、CLI 退出）回到 EDT 重新对账：刷新界面，CLI 退出时解绑
     private val sessionStates = SessionStateObserver(scope) {
         ApplicationManager.getApplication()
@@ -193,10 +195,11 @@ class TerminalBridgeService(
         }.toMap())
         seenTabs += open.keys
         val terminated = terminatedTabs(host, open)
+        awaitingStartup.removeAll { it.target.tabId !in open || hub.bindings.bindingOf(it.robotId) != it }
         for (binding in bindingsInProject()) {
             if (binding.target.tabId in open) SessionTitles.remember(binding)
             when (val change = tabChangeFor(binding, open, seenTabs, projectClosing || project.isDisposed, terminated)) {
-                TabChange.Keep -> Unit
+                TabChange.Keep -> if (binding in awaitingStartup) reattached(binding)
                 is TabChange.Reattach -> hub.bindings.reattach(binding.robotId, change.tabId)?.let(::reattached)
                 TabChange.Release -> scheduleRelease(binding)
             }
@@ -208,8 +211,18 @@ class TerminalBridgeService(
     /** 同一个会话在新标签里恢复（IDE 重启、项目重新打开）：告诉手机连接已自动恢复。 */
     private fun reattached(binding: Binding) {
         if (projectClosing || project.isDisposed) return
-        LOG.info("会话标签恢复，机器人 ${binding.robotId.value} 自动接回")
         SessionTitles.remember(binding)
+        val host = TerminalHost.getInstance(project)
+        val key = host.openTabsByTabId()[binding.target.tabId] ?: return
+        when (host.terminalViewOf(key)?.sessionState?.value) {
+            is TerminalViewSessionState.Running -> awaitingStartup.remove(binding)
+            is TerminalViewSessionState.Terminated -> return scheduleRelease(binding)
+            else -> {
+                awaitingStartup.add(binding)
+                return
+            }
+        }
+        LOG.info("会话标签恢复，机器人 ${binding.robotId.value} 自动接回")
         val title = SessionTitles.of(binding)
         notifyConnection { hub.router.onReattached(binding, project.name, binding.target.agentType.displayName, title) }
     }

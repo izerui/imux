@@ -1,6 +1,5 @@
 package com.github.izerui.imux.bridge
 
-import com.github.izerui.imux.bridge.core.BindResult
 import com.github.izerui.imux.bridge.core.Binding
 import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.core.SessionTarget
@@ -24,16 +23,15 @@ object BindingService {
         robotId: RobotId,
         target: SessionTarget,
         sessionTitle: String,
+        expected: Binding?,
+        occupant: Binding?,
     ): Binding? {
-        val occupant = hub.bindings.bindingForTab(target.tabId)?.takeIf { it.robotId != robotId }
-        occupant?.let { hub.bindings.unbind(it.robotId) }
-        val result = hub.bindings.bind(robotId, target) as? BindResult.Bound
-        val replaced = result?.replaced?.takeIf { it.target.tabId != target.tabId }
+        val binding = hub.bindings.replace(robotId, target, expected, occupant) ?: return null
+        val replaced = expected?.takeIf { it.target.tabId != target.tabId }
         val released = listOfNotNull(occupant, replaced).map { it to SessionTitles.of(it) }
-        val binding = result?.binding
         val bridge = TerminalBridgeService.getInstance(project)
         bridge.start()
-        // 断开与连接的提示在同一个协程里按顺序发；占用者已经断开，即使这次绑定没成功它的手机也要收到断开提示
+        // 断开与连接的提示按顺序发。
         bridge.notifyConnection { hub.router.onRebound(released, binding, project.name, target.agentType.displayName, sessionTitle) }
         return binding
     }
@@ -53,8 +51,7 @@ object BindingService {
         binding: Binding,
         sessionTitle: String,
     ): Boolean {
-        if (hub.bindings.bindingOf(binding.robotId)?.epoch != binding.epoch) return false
-        hub.bindings.unbind(binding.robotId) ?: return false
+        if (!hub.bindings.removeCurrent(binding)) return false
         hub.launch { hub.router.onReleased(binding, sessionTitle) }
         return true
     }

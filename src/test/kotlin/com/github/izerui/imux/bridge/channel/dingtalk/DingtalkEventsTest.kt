@@ -1,5 +1,7 @@
 package com.github.izerui.imux.bridge.channel.dingtalk
 
+import com.github.izerui.imux.bridge.core.InputSource
+
 import com.github.izerui.imux.bridge.core.AttachmentKind
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -114,7 +116,7 @@ class DingtalkEventsTest {
             add("content", JsonObject().apply { add("richText", items) })
         }
         assertEquals(
-            DingtalkInbound.Message("m1", "u1", "第一段第二段", listOf(DingtalkMediaRef(AttachmentKind.IMAGE, "p1", null)), null),
+            DingtalkInbound.Message("m1", "u1", "第一段第二段", listOf(DingtalkMediaRef(AttachmentKind.IMAGE, "p1", null)), null, InputSource.OTHER),
             DingtalkEvents.message(data("richText", body)),
         )
     }
@@ -142,11 +144,11 @@ class DingtalkEventsTest {
     @Test
     fun `语音有转写时作为文字，没有时作为音频附件`() {
         assertEquals(
-            DingtalkInbound.Message("m1", "u1", "跑一下单测", emptyList(), null),
+            DingtalkInbound.Message("m1", "u1", "跑一下单测", emptyList(), null, InputSource.OTHER),
             DingtalkEvents.message(data("audio", content("downloadCode" to "a1", "recognition" to "跑一下单测"))),
         )
         assertEquals(
-            DingtalkInbound.Message("m1", "u1", null, listOf(DingtalkMediaRef(AttachmentKind.AUDIO, "a1", null)), null),
+            DingtalkInbound.Message("m1", "u1", null, listOf(DingtalkMediaRef(AttachmentKind.AUDIO, "a1", null)), null, InputSource.OTHER),
             DingtalkEvents.message(data("audio", content("downloadCode" to "a1", "recognition" to " "))),
         )
     }

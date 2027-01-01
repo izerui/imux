@@ -1,6 +1,7 @@
 package com.github.izerui.imux.bridge.terminal
 
 import com.github.izerui.imux.bridge.core.Binding
+import com.github.izerui.imux.bridge.core.BindingRegistry
 import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.model.AgentType
@@ -9,6 +10,18 @@ import org.junit.Test
 
 class BindingLifecycleTest {
     private val binding = Binding(RobotId("r"), SessionTarget("/p", "tab-1", AgentType.CLAUDE, "s1"), epoch = 1)
+
+    @Test
+    fun `恢复标签未启动就关闭时解绑，关闭工程则保留绑定`() {
+        val registry = BindingRegistry()
+        registry.bind(binding.robotId, binding.target.copy(tabId = "restored:s1"))
+        val restored = registry.bindingOf(binding.robotId)!!
+        val seen = setOf("new")
+        val change = tabChangeFor(restored, mapOf("new" to "s1"), seen, false) as TabChange.Reattach
+        val real = registry.reattach(binding.robotId, change.tabId)!!
+        assertEquals(TabChange.Release, tabChangeFor(real, emptyMap(), seen, false))
+        assertEquals(TabChange.Keep, tabChangeFor(real, emptyMap(), seen, true))
+    }
 
     @Test
     fun `标签仍开着则保持`() {

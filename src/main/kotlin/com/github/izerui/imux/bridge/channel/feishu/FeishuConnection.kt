@@ -622,7 +622,8 @@ class FeishuConnection(
                 message.senderOpenId,
                 text,
                 attachments,
-                quote
+                quote,
+                message.source,
             )
         )
     }

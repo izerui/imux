@@ -1,5 +1,7 @@
 package com.github.izerui.imux.bridge.channel.weixin
 
+import com.github.izerui.imux.bridge.core.InputSource
+
 import com.github.izerui.imux.bridge.core.AttachmentKind
 import com.github.izerui.imux.bridge.json.obj
 import com.github.izerui.imux.bridge.json.objects
@@ -29,6 +31,7 @@ data class WeixinMessage(
     val text: String?,
     val media: List<WeixinMediaRef>,
     val quote: String?,
+    val source: InputSource = InputSource.TEXT,
 ) {
     override fun toString(): String = "WeixinMessage(messageId=$messageId, fromUserId=$fromUserId, media=${media.size}, quote=${quote != null})"
 }
@@ -61,6 +64,11 @@ object WeixinEvents {
             text = text,
             media = media,
             quote = items.firstNotNullOfOrNull(::quote),
+            source = when {
+                items.size != 1 || type(items.single()) != ITEM_TEXT -> InputSource.OTHER
+                items.single().has("ref_msg") -> InputSource.REPLY
+                else -> InputSource.TEXT
+            },
         )
     }
 

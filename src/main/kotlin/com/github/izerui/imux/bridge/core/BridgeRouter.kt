@@ -1,5 +1,9 @@
 package com.github.izerui.imux.bridge.core
 
+import com.github.izerui.imux.bridge.control.MobileController
+import com.github.izerui.imux.bridge.control.MobileOperations
+import com.github.izerui.imux.bridge.control.Routing
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -69,8 +73,50 @@ class BridgeRouter(
 
     /** 各标签挂起的 hook 请求，只在 [lock] 内访问；与 [tabs] 分开存放，清掉轮次状态时不会漏回还挂着的请求。 */
     private val hookQueues = HashMap<String, HookPromptQueue>()
-    private val reviewMenus = CodexReviewDialogs(sessionPort, texts, reviewDeliveryScope) { binding, message, current ->
+    private var control: MobileController? = null
+    private val reviewMenus = CodexReviewDialogs(sessionPort, texts, reviewDeliveryScope,
+        paused = { control?.managing(it) == true }, onPaused = { control?.remind(it) },
+        ended = { control?.promptEnded(it) == true }) { binding, message, current ->
         send(binding, message, stillRelevant = current)
+    }
+
+    internal fun installControl(scope: CoroutineScope, operations: MobileOperations, text: (String) -> String): MobileController =
+        MobileController(scope, operations, bindings::bindingOf, text, send = { id, body, current ->
+            val owner = ownerOf(id)
+            val channel = channelOf(id)
+            if (owner == null || channel == null) false else {
+                fun valid() = current() && ownerOf(id) == owner && channelOf(id) === channel
+                valid() && deliver(channel, OutboundMessage(id, owner.chatId, body), ::valid)
+            }
+        }, pending = { binding ->
+            synchronized(lock) { hookQueues[binding.target.tabId]?.head() != null } || reviewMenus.pending(binding)
+        }, resume = ::resumePrompts, warn = onWarning, pauseAnswers = ::pauseAnswers).also { control = it }
+
+    /** 作答资格仅属于当前展示。清掉在途推送的身份，迟到的发送结果不能让旧问题重新可答。 */
+    private fun pauseAnswers(binding: Binding) {
+        synchronized(lock) {
+            if (bindings.bindingOf(binding.robotId) != binding) return
+            hookQueues[binding.target.tabId]?.head()?.let {
+                it.pushedEpoch = null
+                it.pushing = null
+            }
+        }
+        reviewMenus.pause(binding)
+    }
+
+    private suspend fun resumePrompts(binding: Binding) {
+        submitLock(binding.robotId).withLock {
+            if (bindings.bindingOf(binding.robotId) != binding) return
+            val next = synchronized(lock) {
+                hookQueues[binding.target.tabId]?.nextPush(binding)
+            }
+            push(binding, next)
+            if (sessionPort.supportsReviewMenu(binding.target)) {
+                reviewMenus.forget(binding)
+                val screen = sessionPort.readReview(binding.target)
+                if (screen is ReviewScreen.Open) reviewMenus.observe(binding, screen.menu)
+            }
+        }
     }
 
     /** 加锁提交阶段的结果。 */
@@ -82,6 +128,7 @@ class BridgeRouter(
 
         /** hook 请求挂着时回复带了附件（或请求刚被电脑端了结），没有作答。 */
         data object PromptRejected : SubmitPhase
+        data object DirectTextRequired : SubmitPhase
 
         /** 终端停在手机无法作答的框上，这句没有贴进终端。 */
         data object DialogOpen : SubmitPhase
@@ -107,11 +154,13 @@ class BridgeRouter(
         if (!markSeen(message.robotId, message.externalMessageId)) return InboundOutcome.DUPLICATE
 
         val typed = message.text.trim()
+        val binding = bindings.bindingOf(message.robotId)
+        val routing = control?.route(message, binding)
+        if (routing == Routing.HANDLED) return InboundOutcome.MANAGED
         if (typed.isEmpty() && message.attachments.isEmpty()) {
             reply(message.robotId, owner, texts.emptyInput())
             return InboundOutcome.EMPTY
         }
-        val binding = bindings.bindingOf(message.robotId)
         if (binding == null) {
             reply(message.robotId, owner, texts.unbound())
             return InboundOutcome.UNBOUND
@@ -141,7 +190,7 @@ class BridgeRouter(
                 // 在锁内取定目标标签：之后所有回显登记与清除都用它，不再回读可能已换绑的绑定
                 val tabId = current.target.tabId
                 // Stop words apply even to a custom review text field.
-                if (message.attachments.isEmpty() && TerminalKeys.isStop(message.text)) {
+                if (routing == Routing.STOP || message.attachments.isEmpty() && TerminalKeys.isStop(message.text)) {
                     return@withLock try {
                         stop(current)
                     } catch (e: CancellationException) {
@@ -150,7 +199,9 @@ class BridgeRouter(
                     }
                 }
                 if (sessionPort.supportsReviewMenu(current.target)) {
-                    when (reviewMenus.answer(current, typed, message.attachments.isEmpty(), message.quote)) {
+                    val canChoose = message.standaloneText ||
+                        (message.source != InputSource.OTHER && message.attachments.isEmpty() && !message.quote.isNullOrBlank())
+                    when (reviewMenus.answer(current, typed, canChoose, message.quote)) {
                         ReviewReply.ACCEPTED -> return@withLock SubmitPhase.Done(SubmitResult.SUBMITTED_TO_TERMINAL)
                         ReviewReply.REJECTED -> return@withLock SubmitPhase.ReviewReplyRejected
                         ReviewReply.OFFLINE -> return@withLock SubmitPhase.Done(SubmitResult.OFFLINE)
@@ -161,6 +212,7 @@ class BridgeRouter(
                 when (val gate = gate(current)) {
                     is Gate.Answer -> {
                         if (message.attachments.isNotEmpty()) return@withLock SubmitPhase.PromptRejected
+                        if (!message.standaloneText) return@withLock SubmitPhase.DirectTextRequired
                         return@withLock answerHook(current, gate.head, message.text)
                     }
                     is Gate.Blocked -> return@withLock gate.phase
@@ -194,6 +246,10 @@ class BridgeRouter(
             }
             SubmitPhase.PromptRejected -> {
                 reply(message.robotId, owner, texts.promptRejected())
+                InboundOutcome.PROMPT_REJECTED
+            }
+            SubmitPhase.DirectTextRequired -> {
+                reply(message.robotId, owner, texts.directTextRequired())
                 InboundOutcome.PROMPT_REJECTED
             }
             SubmitPhase.DialogOpen -> {
@@ -431,7 +487,7 @@ class BridgeRouter(
         pushAfter(next) {
             if (respond) entry.respond(HookDecision.Pass)
             binding ?: return
-            if (entry.mayHaveReached(binding.epoch)) send(binding, notice(entry.request))
+            if (control?.promptEnded(binding) == true || entry.mayHaveReached(binding.epoch)) send(binding, notice(entry.request))
             push(binding, next)
         }
     }
@@ -473,7 +529,9 @@ class BridgeRouter(
         pushAfter(next) {
             released.forEach { it.respond(HookDecision.Pass) }
             binding ?: return
-            released.filter { it.mayHaveReached(binding.epoch) }.forEach { send(binding, texts.hookExpired(it.request.step)) }
+            val reminded = control?.promptEnded(binding) == true
+            released.filter { it.mayHaveReached(binding.epoch) || (reminded && it === released.first()) }
+                .forEach { send(binding, texts.hookExpired(it.request.step)) }
             push(binding, next)
         }
     }
@@ -501,7 +559,7 @@ class BridgeRouter(
             synchronized(lock) {
                 val queue = hookQueues[tabId]
                 // 取队首与作答之间电脑端已了结：这句不再算作答，按带附件那样提示，免得误贴进终端
-                if (queue == null || queue.head() !== entry) return SubmitPhase.PromptRejected
+                if (queue == null || queue.head() !== entry || entry.pushedEpoch != binding.epoch) return SubmitPhase.PromptRejected
                 val (decision, ack) =
                     when (request.kind) {
                         PromptKind.QUESTION -> {
@@ -546,7 +604,7 @@ class BridgeRouter(
      */
     private fun HookPromptQueue.nextPush(binding: Binding): HookPromptQueue.Push? {
         val entry = head() ?: return null
-        if (entry.mayHaveReached(binding.epoch)) return null
+        if (entry.pushedEpoch == binding.epoch || entry.pushing?.epoch == binding.epoch) return null
         val text = promptText(binding, entry) ?: return null
         return HookPromptQueue.Push(entry, binding.epoch, text).also { entry.pushing = it }
     }
@@ -583,11 +641,16 @@ class BridgeRouter(
         push ?: return false
         var delivered = false
         try {
-            delivered = send(binding, push.text)
+            if (control?.managing(binding) == true) control?.remind(binding)
+            else delivered = send(binding, push.text, stillRelevant = {
+                control?.managing(binding) != true && synchronized(lock) { push.entry.pushing === push }
+            })
         } finally {
             synchronized(lock) {
-                if (push.entry.pushing === push) push.entry.pushing = null
-                if (delivered) push.entry.pushedEpoch = push.epoch
+                if (push.entry.pushing === push) {
+                    push.entry.pushing = null
+                    if (delivered) push.entry.pushedEpoch = push.epoch
+                }
             }
         }
         return delivered

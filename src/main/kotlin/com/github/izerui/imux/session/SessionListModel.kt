@@ -210,6 +210,12 @@ class SessionListModel(
 
     internal fun sessionsById(): Map<String, AgentSession> = sessions.associate { it.id to displayed(it) }
 
+    /** 复用会话库的最近活动顺序，只为要展示的记录取标题。 */
+    internal fun recentSessions(limit: Int, include: (AgentSession) -> Boolean): List<AgentSession> =
+        sessions.asSequence().filter(include).take(limit).map(::displayed).toList()
+
+    internal fun hasSession(id: String): Boolean = id in knownIds
+
     fun entries(agentType: AgentType): List<ListEntry> {
         val existing =
             sessions

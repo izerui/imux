@@ -1,5 +1,7 @@
 package com.github.izerui.imux.bridge.channel.wecom
 
+import com.github.izerui.imux.bridge.core.InputSource
+
 import com.github.izerui.imux.bridge.core.AttachmentKind
 import com.github.izerui.imux.bridge.json.obj
 import com.github.izerui.imux.bridge.json.objects
@@ -35,6 +37,7 @@ sealed interface WecomFrame {
         val text: String?,
         val media: List<WecomMediaRef> = emptyList(),
         val quote: String? = null,
+        val source: InputSource = InputSource.TEXT,
     ) : WecomFrame
 
     data object Kicked : WecomFrame
@@ -178,6 +181,11 @@ object WecomProtocol {
             text = text,
             media = media,
             quote = quote,
+            source = when {
+                body.string("msgtype") != "text" -> InputSource.OTHER
+                body.has("quote") -> InputSource.REPLY
+                else -> InputSource.TEXT
+            },
         )
     }
 

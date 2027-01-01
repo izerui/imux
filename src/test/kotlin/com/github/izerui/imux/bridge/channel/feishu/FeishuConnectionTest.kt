@@ -34,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -294,6 +295,7 @@ class FeishuConnectionTest {
             gate.complete(Unit)
             withTimeout(2_000) { while (received.isEmpty() || acks(transport).isEmpty()) delay(5) }
             assertEquals("原话", received.single().quote)
+            assertFalse(received.single().standaloneText)
             assertEquals("""{"code":200}""", String(acks(transport).single().payload!!, Charsets.UTF_8))
         }
 
@@ -526,6 +528,7 @@ class FeishuConnectionTest {
             withTimeout(5_000) { while (received.isEmpty()) delay(5) }
             assertEquals("跑一下单测", received.single().text)
             assertTrue(received.single().attachments.isEmpty())
+            assertFalse(received.single().standaloneText)
         }
 
     @Test

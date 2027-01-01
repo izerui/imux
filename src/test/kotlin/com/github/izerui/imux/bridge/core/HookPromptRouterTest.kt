@@ -1,6 +1,7 @@
 package com.github.izerui.imux.bridge.core
 
 import com.github.izerui.imux.bridge.transcript.ClaudeTranscriptDecoder
+import com.github.izerui.imux.bridge.control.TestMobileOperations
 import com.github.izerui.imux.model.AgentType
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +191,133 @@ class HookPromptRouterTest {
     ) = InboundMessage(robot, id, owner.senderId, owner.chatId, text)
 
     private fun sentTexts() = channel.sent.map { it.text }
+
+    @Test
+    fun `进入管理后重连，第一条数字只重显权限，下一条才可批准`() = runBlocking {
+        bind()
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        val pending = request(1)
+        router.onInbound(inbound("open", "/imux"))
+        control.connectionLost(robot)
+        router.onInbound(inbound("stale", "1"))
+        assertTrue(pending.decisions.isEmpty())
+        assertEquals(2, sentTexts().count { it.startsWith("HOOK_PERMISSION") })
+        router.onInbound(inbound("fresh", "1"))
+        assertEquals(listOf<HookDecision>(HookDecision.Allow()), pending.decisions)
+    }
+
+    @Test
+    fun `未打开管理菜单直接重连后首次数字不能批准旧权限`() = runBlocking {
+        bind()
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        val pending = request(1)
+        control.connectionLost(robot)
+        router.onInbound(inbound("stale", "1"))
+        assertTrue(pending.decisions.isEmpty())
+        assertEquals(2, sentTexts().count { it.startsWith("HOOK_PERMISSION") })
+    }
+
+    @Test
+    fun `手机看过权限重连后电脑拒绝仍通知手机`() = runBlocking {
+        bind()
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        request(1)
+        control.connectionLost(robot)
+        router.onHookClosed(target.tabId, 1)
+        assertTrue(sentTexts().last().startsWith("HOOK_DENIED_LOCALLY"))
+    }
+
+    @Test
+    fun `退出管理后引用待答提醒的编号不能批准权限`() = runBlocking {
+        bind()
+        router.installControl(this, TestMobileOperations(target)) { it }
+        router.onInbound(inbound("open", "/imux"))
+        val pending = request(1)
+        val reminder = sentTexts().last()
+        router.onInbound(inbound("exit", "0"))
+        router.onInbound(inbound("old", "1").copy(quote = reminder))
+        assertTrue(pending.decisions.isEmpty())
+        router.onInbound(inbound("fresh", "1"))
+        assertEquals(listOf<HookDecision>(HookDecision.Allow()), pending.decisions)
+    }
+
+    @Test
+    fun `跨会话引用旧审查和缺少原文的数字都不能批准当前权限`() = runBlocking {
+        bind()
+        router.installControl(this, TestMobileOperations(target)) { it }
+        val pending = request(1)
+        val old = inbound("old", "1").copy(quote = "[imux-123456789abc] Select a review preset")
+        assertEquals(InboundOutcome.PROMPT_REJECTED, router.onInbound(old))
+        assertTrue(pending.decisions.isEmpty())
+        val missing = inbound("missing", "1").copy(source = InputSource.REPLY)
+        assertEquals(InboundOutcome.PROMPT_REJECTED, router.onInbound(missing))
+        assertTrue(pending.decisions.isEmpty())
+        router.onInbound(inbound("fresh", "1"))
+        assertEquals(listOf<HookDecision>(HookDecision.Allow()), pending.decisions)
+    }
+
+    @Test
+    fun `菜单发送失败后原会话继续接收普通任务`() = runBlocking {
+        bind()
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        try {
+            channel.down = true
+            router.onInbound(inbound("open", "/imux"))
+            channel.down = false
+            router.onInbound(inbound("task", "继续"))
+            assertEquals(listOf("继续"), port.submitted)
+        } finally {
+            control.forget(robot)
+        }
+    }
+
+    @Test
+    fun `菜单中收到权限请求先提醒，返回和退出不授权，重显后才允许作答`() = runBlocking {
+        bind()
+        router.installControl(this, TestMobileOperations(target)) { it }
+        router.onInbound(inbound("m1", "/imux"))
+        val oldMenu = sentTexts().last()
+        val pending = request(1)
+        assertTrue(sentTexts().last().endsWith("bridge.control.pending"))
+        router.onInbound(inbound("m2", "1"))
+        router.onInbound(inbound("m3", "0"))
+        assertTrue(pending.decisions.isEmpty())
+        assertFalse(sentTexts().any { it.startsWith("HOOK_PERMISSION") })
+        router.onInbound(inbound("m4", "0"))
+        assertTrue(sentTexts().last().startsWith("HOOK_PERMISSION"))
+        assertEquals(InboundOutcome.MANAGED, router.onInbound(inbound("old", "1").copy(quote = oldMenu)))
+        assertTrue(pending.decisions.isEmpty())
+        router.onInbound(inbound("m5", "1"))
+        assertEquals(listOf<HookDecision>(HookDecision.Allow()), pending.decisions)
+        assertTrue(port.submitted.isEmpty())
+    }
+
+    @Test
+    fun `先收到权限再打开菜单，重显失败后数字不能允许执行`() = runBlocking {
+        bind()
+        router.installControl(this, TestMobileOperations(target)) { it }
+        val pending = request(1)
+        router.onInbound(inbound("m1", "/imux"))
+        channel.down = true
+        router.onInbound(inbound("m2", "0"))
+        channel.down = false
+        assertEquals(InboundOutcome.PROMPT_REJECTED, router.onInbound(inbound("m3", "1")))
+        assertTrue(pending.decisions.isEmpty())
+        assertTrue(port.submitted.isEmpty())
+    }
+
+    @Test
+    fun `离线附件只引导恢复，未授权菜单不返回工程名称`() = runBlocking {
+        bind()
+        val control = router.installControl(this, TestMobileOperations(target).apply { live = false }) { it }
+        assertEquals(InboundOutcome.UNAUTHORIZED, router.onInbound(inbound("m1", "/imux").copy(senderId = "other")))
+        assertTrue(sentTexts().isEmpty())
+        val message = inbound("m2", "").copy(attachments = listOf(FakeAttachment()))
+        assertEquals(InboundOutcome.MANAGED, router.onInbound(message))
+        assertTrue(sentTexts().single().contains("bridge.control.unsent"))
+        assertTrue(port.submitted.isEmpty())
+        control.forget(robot)
+    }
 
     /** 一个请求与它收到的决定。 */
     private class Pending(val request: HookRequest) {

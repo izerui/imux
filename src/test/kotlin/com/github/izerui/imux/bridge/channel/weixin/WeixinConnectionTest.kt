@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -112,6 +113,18 @@ class WeixinConnectionTest {
     private suspend fun awaitPolls(n: Int) = withTimeout(2_000) { while (pollCount() < n) delay(5) }
 
     private fun send(conn: WeixinConnection) = runBlocking { conn.send(OutboundMessage(RobotId("r"), "u@im.wechat", "结论")) }
+
+    @Test
+    fun `微信仅提供引用编号时保留回复来源`() = runBlocking {
+        start(connection())
+        val message = JsonParser.parseString(text("10", "1")).asJsonObject
+        message.getAsJsonArray("item_list")[0].asJsonObject.add("ref_msg", JsonParser.parseString("""{"svr_id":"42"}"""))
+        polls.send(updates(message.toString()))
+        withTimeout(2_000) { while (received.isEmpty()) delay(5) }
+        assertEquals("1", received.single().text)
+        assertEquals(null, received.single().quote)
+        assertFalse(received.single().standaloneText)
+    }
 
     @Test
     fun `首次成功报在线，消息按序交出`() =

@@ -1,6 +1,7 @@
 package com.github.izerui.imux.bridge.core
 
 import com.github.izerui.imux.bridge.channel.ConnectionStatus
+import com.github.izerui.imux.bridge.control.TestMobileOperations
 import com.github.izerui.imux.bridge.transcript.ClaudeTranscriptDecoder
 import com.github.izerui.imux.bridge.transcript.CodexTranscriptDecoder
 import com.github.izerui.imux.model.AgentType
@@ -366,6 +367,64 @@ class BridgeRouterTest {
             resume.complete(Unit)
             push.join()
         }
+    }
+
+    @Test
+    fun `审查期间切入管理再重连，旧编号不能直接选择范围`() = runBlocking {
+        val binding = (registry.bind(robot, target) as BindResult.Bound).binding
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        port.reviewMenu = CodexReviewMenu("Select a review preset", listOf("base", "changes"), 0)
+        router.onCodexReviewMenu(binding, port.reviewMenu)
+        router.onInbound(inbound("open", "/imux"))
+        control.connectionLost(robot)
+        router.onInbound(inbound("stale", "1"))
+        assertTrue(port.reviewAnswers.isEmpty())
+        assertEquals(2, sentTexts().count { it.contains("Select a review preset") })
+        router.onInbound(inbound("fresh", "2"))
+        assertEquals(listOf("2"), port.reviewAnswers)
+    }
+
+    @Test
+    fun `重连后电脑关闭已经展示过的审查菜单仍通知手机`() = runBlocking {
+        val binding = (registry.bind(robot, target) as BindResult.Bound).binding
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        port.reviewMenu = CodexReviewMenu("Select a review preset", listOf("base", "changes"), 0)
+        router.onCodexReviewMenu(binding, port.reviewMenu)
+        control.connectionLost(robot)
+        port.reviewMenu = null
+        router.onCodexReviewMenu(binding, null)
+        assertEquals(2, sentTexts().size)
+        assertTrue(sentTexts().last().contains("Select a review preset"))
+    }
+
+    @Test
+    fun `电脑更换绑定后第一条普通消息交给新会话`() = runBlocking {
+        registry.bind(robot, target)
+        val control = router.installControl(this, TestMobileOperations(target)) { it }
+        try {
+            router.onInbound(inbound("open", "/imux"))
+            registry.bind(robot, target.copy(tabId = "new", sessionId = "new-session"))
+            router.onInbound(inbound("task", "继续"))
+            assertEquals(listOf("new" to "继续"), port.submitted)
+        } finally {
+            control.forget(robot)
+        }
+    }
+
+    @Test
+    fun `退出手机管理的零不取消审查，重显后才接受编号`() = runBlocking {
+        val binding = (registry.bind(robot, target) as BindResult.Bound).binding
+        router.installControl(this, TestMobileOperations(target)) { it }
+        router.onInbound(inbound("m1", "/imux"))
+        port.reviewMenu = CodexReviewMenu("Select a review preset", listOf("base", "changes"), 0)
+        router.onCodexReviewMenu(binding, port.reviewMenu)
+        assertTrue(sentTexts().last().endsWith("bridge.control.pending"))
+        router.onInbound(inbound("m2", "0"))
+        assertTrue(port.reviewAnswers.isEmpty())
+        assertTrue(sentTexts().last().contains("Select a review preset"))
+        router.onInbound(inbound("m3", "2"))
+        assertEquals(listOf("2"), port.reviewAnswers)
+        assertTrue(port.submitted.isEmpty())
     }
 
     @Test

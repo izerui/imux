@@ -14,17 +14,23 @@ internal class CodexReviewDialogs(
     private val port: TerminalSessionPort,
     private val texts: BridgeTexts,
     private val deliveryScope: CoroutineScope? = null,
+    private val paused: (Binding) -> Boolean = { false },
+    private val onPaused: suspend (Binding) -> Unit = {},
+    private val ended: (Binding) -> Boolean = { false },
     private val deliver: suspend (Binding, String, () -> Boolean) -> Boolean,
 ) {
     private data class Dialog(
         val binding: Binding,
         val menu: CodexReviewMenu,
+        val previouslyShown: Boolean = false,
         val reference: String = "[imux-${UUID.randomUUID().toString().takeLast(12)}]",
         @Volatile var delivered: Boolean = false,
         @Volatile var pushing: Boolean = false,
         @Volatile var answered: Boolean = false,
         @Volatile var closed: Boolean = false,
-    )
+    ) {
+        val shown get() = previouslyShown || delivered
+    }
 
     private val dialogs = ConcurrentHashMap<RobotId, Dialog>()
     private val deliveryLocks = ConcurrentHashMap<RobotId, Mutex>()
@@ -45,6 +51,16 @@ internal class CodexReviewDialogs(
         dialogs.computeIfPresent(binding.robotId) { _, dialog -> dialog.takeUnless { it.binding == binding } }
     }
 
+    fun pause(binding: Binding) {
+        dialogs.computeIfPresent(binding.robotId) { _, dialog ->
+            if (dialog.binding == binding && !dialog.closed && !dialog.answered) Dialog(binding, dialog.menu, dialog.shown) else dialog
+        }
+    }
+
+    fun pending(binding: Binding): Boolean = dialogs[binding.robotId]?.let {
+        it.binding == binding && !it.closed && !it.answered
+    } == true
+
     private suspend fun send(binding: Binding, text: String) = dispatch(binding) { deliver(binding, text) { true } }
 
     suspend fun observe(binding: Binding, menu: CodexReviewMenu?) = prepare(binding, menu)?.invoke()
@@ -56,9 +72,9 @@ internal class CodexReviewDialogs(
             if (previous != null && !previous.closed) {
                 val notify = synchronized(previous) {
                     previous.closed = true
-                    previous.delivered && !previous.answered
+                    previous.shown && !previous.answered
                 }
-                if (notify) return { send(binding, texts.reviewClosed(previous.menu.title)) }
+                if (ended(binding) || notify) return { send(binding, texts.reviewClosed(previous.menu.title)) }
             }
             return null
         }
@@ -69,18 +85,19 @@ internal class CodexReviewDialogs(
             if (previous != null && !previous.closed && previous.menu.title != menu.title) {
                 synchronized(previous) {
                     previous.closed = true
-                    if (previous.delivered && !previous.answered) closedTitle = previous.menu.title
+                    if (previous.shown && !previous.answered) closedTitle = previous.menu.title
                 }
             }
             Dialog(binding, menu).also { dialogs[binding.robotId] = it }
         }
+        if (paused(binding)) return { onPaused(binding) }
         if (dialog.pushing || dialog.delivered) return null
         dialog.pushing = true
         val work: suspend () -> Unit = {
             try {
                 closedTitle?.let { deliver(binding, texts.reviewClosed(it)) { true } }
                 val accepted = deliver(binding, "${dialog.reference} ${listing(menu)}") {
-                    dialogs[binding.robotId] === dialog && !dialog.closed && !dialog.answered
+                    dialogs[binding.robotId] === dialog && !dialog.closed && !dialog.answered && !paused(binding)
                 }
                 val closedDuringSend = synchronized(dialog) {
                     dialog.delivered = accepted

@@ -15,8 +15,13 @@ internal class HookPromptQueue {
         /** 到达时间（毫秒），与会话记录里工具结果的时间比先后，见 [matchResult]。 */
         val arrivedAt: Long,
     ) {
-        /** 已送达手机时的绑定代次；没送达过为 null。只有送达给当前代次的，手机的回复才算作答。 */
+        /** 当前可作答的展示。重连会撤销作答资格，但电脑端的处理结果仍需通知看过问题的人。 */
         var pushedEpoch: Long? = null
+            set(value) {
+                field = value
+                if (value != null) shownEpoch = value
+            }
+        private var shownEpoch: Long? = null
 
         /**
          * 正在进行的推送（发送中、限频重试中），送达、失败或被取消后由发起者清除；防止同一队首被并发重复推送。
@@ -25,7 +30,7 @@ internal class HookPromptQueue {
         var pushing: Push? = null
 
         /** 手机可能已经看到（已送达或还在路上）：电脑端了结、作废时据此决定要不要告诉手机。 */
-        fun mayHaveReached(epoch: Long): Boolean = pushedEpoch == epoch || pushing?.epoch == epoch
+        fun mayHaveReached(epoch: Long): Boolean = shownEpoch == epoch || pushing?.epoch == epoch
 
         /** 提问已答的题：题目原文 → 答案，按题目顺序。 */
         val answers = ArrayList<Pair<String, String>>()

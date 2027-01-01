@@ -117,6 +117,7 @@ interface BridgeTexts {
 
     /** 推给手机的确认还挂着时回复带了附件，没有作答。 */
     fun promptRejected(): String
+    fun directTextRequired(): String = promptRejected()
 
     /** [session] 是写好的「💬 工程 · 智能体 · 标题」，与连接提示同一写法。 */
     fun released(session: String): String

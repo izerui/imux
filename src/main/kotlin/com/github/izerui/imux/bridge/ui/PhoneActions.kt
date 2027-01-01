@@ -10,6 +10,7 @@ import com.github.izerui.imux.bridge.channel.ConnectionStatus
 import com.github.izerui.imux.bridge.core.RobotId
 import com.github.izerui.imux.bridge.core.SessionTarget
 import com.github.izerui.imux.terminal.AgentTerminalVirtualFile
+import com.github.izerui.imux.terminal.TerminalHost
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.options.ShowSettingsUtil
@@ -38,7 +39,15 @@ internal object PhoneOperations {
     ) {
         val robot = RobotManager.getInstance().robot(robotId) ?: return
         val title = SessionTitles.of(project, file)
-        val current = BridgeHub.getInstance().bindings.bindingOf(robotId)
+        val bindings = BridgeHub.getInstance().bindings
+        val current = bindings.bindingOf(robotId)
+        val occupant = bindings.bindingForTab(file.tabId)?.takeIf { it.robotId != robotId }
+        val target = SessionTarget(
+            project.basePath ?: System.getProperty("user.home"),
+            file.tabId,
+            file.agentType,
+            file.sessionId
+        )
         if (current != null && current.target.tabId != file.tabId && !confirmReplace(
                 project,
                 robot.name,
@@ -46,13 +55,14 @@ internal object PhoneOperations {
                 title
             )
         ) return
-        val target = SessionTarget(
-            project.basePath ?: System.getProperty("user.home"),
-            file.tabId,
-            file.agentType,
-            file.sessionId
-        )
-        BindingService.bind(project, robotId, target, title) ?: return
+        if (project.isDisposed) return
+        if (TerminalHost.getInstance(project).fileFor(file.terminalView) !== file ||
+            file.sessionId != target.sessionId || RobotManager.getInstance().robot(robotId)?.owner() != robot.owner() ||
+            BindingService.bind(project, robotId, target, title, current, occupant) == null
+        ) {
+            BridgeNotifications.info(project, ImuxBundle.message("bridge.notify.changed"))
+            return
+        }
         // 机器人手机连接异常时如实说明：会话已连上，但要等连接恢复才能收发
         val status = RobotManager.getInstance().statusOf(robotId)
         val notice =

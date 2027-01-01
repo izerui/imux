@@ -1,5 +1,7 @@
 package com.github.izerui.imux.bridge.channel.feishu
 
+import com.github.izerui.imux.bridge.core.InputSource
+
 import com.github.izerui.imux.bridge.core.AttachmentKind
 import com.github.izerui.imux.bridge.json.obj
 import com.github.izerui.imux.bridge.json.objects
@@ -23,6 +25,7 @@ data class FeishuMessage(
     val text: String?,
     val media: List<FeishuMediaRef>,
     val parentId: String?,
+    val source: InputSource = InputSource.TEXT,
 )
 
 /** 飞书事件解析（docs/superpowers/specs/2026-10-28-feishu-channel-design.md 第 6 节）。纯函数。 */
@@ -43,7 +46,13 @@ object FeishuEvents {
         val content = message.string("content")?.let(::parseObject) ?: return null
         val (text, media) = contentOf(message.string("message_type"), content)
         if (text == null && media.isEmpty()) return null
-        return FeishuMessage(messageId, openId, text, media, message.string("parent_id")?.takeIf(String::isNotEmpty))
+        val parent = message.string("parent_id")?.takeIf(String::isNotEmpty)
+        val source = when {
+            message.string("message_type") != "text" -> InputSource.OTHER
+            parent != null -> InputSource.REPLY
+            else -> InputSource.TEXT
+        }
+        return FeishuMessage(messageId, openId, text, media, parent, source)
     }
 
     /** 被引用消息的文字：只取文本与富文本，其余返回 null。 */

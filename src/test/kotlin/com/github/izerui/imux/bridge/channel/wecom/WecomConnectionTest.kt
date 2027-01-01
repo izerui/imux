@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
@@ -344,6 +345,16 @@ class WecomConnectionTest {
             assertEquals(stoppedIdx, statuses1.lastIndex)
             assertTrue(ConnectionStatus.Online in statuses2)
         }
+
+    @Test
+    fun `企业微信语音转写成数字不能作为独立菜单选择`() {
+        startAndAwaitOnline(connection())
+        transports.first().emit(
+            """{"cmd":"aibot_msg_callback","headers":{"req_id":"R"},"body":{"msgid":"m1","chattype":"single","from":{"userid":"u1"},"msgtype":"voice","voice":{"content":"1"}}}""",
+        )
+        assertEquals("1", received.single().text)
+        assertFalse(received.single().standaloneText)
+    }
 
     @Test
     fun `引用文字随消息转交`() {

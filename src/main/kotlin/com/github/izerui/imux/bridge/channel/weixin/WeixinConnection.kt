@@ -321,6 +321,7 @@ class WeixinConnection(
                     message.text.orEmpty(),
                     attachments,
                     message.quote,
+                    message.source,
                 ),
             )
         } catch (e: CancellationException) {
