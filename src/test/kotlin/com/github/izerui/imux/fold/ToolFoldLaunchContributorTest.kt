@@ -103,6 +103,8 @@ class ToolFoldLaunchContributorTest {
         assertEquals(mapOf("IMUX_FREEHAND_TOOL_DISPLAY" to "hide", TEXTS_ENV to "{}"), launch(ToolCallDisplay.HIDE).environment)
         assertTrue(launch(ToolCallDisplay.ORIGINAL).environment.isEmpty())
         assertEquals(mapOf("IMUX_FREEHAND_TOOL_DISPLAY" to "fold", TEXTS_ENV to "{}"), launch(ToolCallDisplay.FOLD).environment)
+        val zh = JsonParser.parseString(toolFoldTexts(PluginLanguage.SIMPLIFIED_CHINESE, AgentType.FREEHAND.toolFolding)).asJsonObject
+        assertEquals("超时", zh["timeout"].asString)
     }
 
     @Test

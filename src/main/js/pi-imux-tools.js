@@ -109,21 +109,25 @@ function toolRows(name, original, mode) {
 
 function runningLine(ui) {
   let latest;
-  function show(event) {
+  function show() {
     // Pi 在输入框边线上只取换行后的第一行。预留边框、转圈和间距，避免整条路径被挤到下一行。
-    ui.setWorkingMessage(summary(latest.text, event, process.stdout.columns || 80, 10));
+    ui.setWorkingMessage(summary(latest.text, latest, process.stdout.columns || 80, 10));
   }
   return {
     start(event) {
       if (event.parentToolCallId) return;
-      latest = { id: event.toolCallId, text: label(event.toolName, event.args) };
-      show({ isPartial: true });
+      if (!latest) process.stdout.on("resize", show);
+      latest = { id: event.toolCallId, text: label(event.toolName, event.args), isPartial: true };
+      show();
     },
     end(event) {
-      if (latest && latest.id === event.toolCallId) show(event);
+      if (!latest || latest.id !== event.toolCallId) return;
+      latest = { ...latest, isPartial: false, isError: event.isError, durationMs: event.durationMs };
+      show();
     },
     clear() {
       if (!latest) return;
+      process.stdout.off("resize", show);
       latest = undefined;
       ui.setWorkingMessage(undefined);
     },

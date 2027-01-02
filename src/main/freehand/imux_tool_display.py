@@ -1,5 +1,6 @@
 """Freehand 工具显示。每个交互 Renderer 独立安装，后台调用和用户自己的命令照原样。"""
 
+import re
 from types import MethodType
 
 from imux_wrap import around
@@ -14,22 +15,39 @@ def _duration(seconds):
     return f"{total}s" if total < 60 else f"{total // 60}m {total % 60}s"
 
 
-def _summary(ui, args, result, texts):
+def _status(code, seconds, killed, texts):
+    took = _duration(seconds) if seconds is not None else ""
+    if killed:
+        reason = texts.get("timeout", "timed out")
+    elif code == 0:
+        return f"✓ {took}".rstrip()
+    elif code is not None:
+        reason = texts.get("exitCode", "exit {n}").replace("{n}", str(code))
+    else:
+        reason = texts.get("failed", "failed")
+    return "✗ " + " · ".join(filter(None, (reason, took)))
+
+
+def _live_status(ui, result, texts):
+    if result is None:
+        return "…"
+    if result == ui.STOPPED:
+        return texts.get("interrupted", "interrupted")
+    # 现场只有 Freehand 追加的末行，命令正文可能也包含状态字样。
+    tail = result.rpartition("\n")[2]
+    timeout = re.fullmatch(r"\[killed after (\d+(?:\.\d+)?)s timeout\]", tail)
+    if timeout:
+        return _status(None, float(timeout[1]), True, texts)
+    exit_status = re.fullmatch(r"\[exit (-?\d+)(?:, (\d+(?:\.\d+)?)s)?\]", tail)
+    if exit_status:
+        return _status(int(exit_status[1]), float(exit_status[2]) if exit_status[2] else None, False, texts)
+    return _status(None, None, False, texts)
+
+
+def _summary(ui, args, status):
     name = args.get("description") or args.get("command") or "bash"
     label = ui.clean(" ".join(str(name).split()))
-    if result is None:
-        return label, "…"
-    if result == ui.STOPPED:
-        return label, texts.get("interrupted", "interrupted")
-    _, ok, status = ui.bash_parts(result)
-    parts = status.split(" · ")
-    if parts[-1].endswith("s") and parts[-1][:-1].replace(".", "", 1).isdigit():
-        parts[-1] = _duration(float(parts[-1][:-1]))
-    if parts[0].startswith("exit "):
-        parts[0] = texts.get("exitCode", "exit {n}").replace("{n}", parts[0][5:])
-    elif not ok:
-        parts[0] = texts.get("failed", "failed")
-    return label, ("✓ " if ok else "✗ ") + " · ".join(parts)
+    return label, status
 
 
 def _fit(ui, summary, width):
@@ -79,8 +97,21 @@ def install(ui, mode, failed, texts):
                     return result
                 if main.live_blocks:
                     return "Running"
-                summary = _summary(ui, group.calls[-1]["args"], None, texts)
+                summary = _summary(ui, group.calls[-1]["args"], "…")
                 return _activity(ui, summary, main.c.width)
+
+            def replayed(result, named, ctx):
+                # 回放时原生渲染器把缺失的 duration_s 写成 0.0s，摘要直接使用记录中的字段。
+                entry = named["entry"]
+                saved = entry.get("result")
+                group = main.group
+                if entry["kind"] == "bash" and saved and group and group.calls:
+                    call = group.calls[-1]
+                    if call["args"] is entry["args"]:
+                        call["imux_status"] = _status(saved.get("exit_code"), saved.get("duration_s"),
+                                                       saved.get("killed"), texts)
+                        group.block.changed()
+                return result
 
             # Freehand 的新命令和历史回放都生成同一种命令组，展开仍用原生详情。
             def folded(original, named, context):
@@ -92,10 +123,12 @@ def install(ui, mode, failed, texts):
                     if index:
                         block.append("\n")
                     lead = "• " if not index else "└ " if index == len(calls) - 1 else "├ "
-                    summary = _summary(ui, call["args"], call["result"], texts)
+                    status = call.get("imux_status") or _live_status(ui, call["result"], texts)
+                    summary = _summary(ui, call["args"], status)
                     block.append(lead + _fit(ui, summary, int(main.c.width * 0.95) - 2))
                 return block
             methods["group_text"] = around(renderer.group_text, needs=("self", "g"), after=folded, failed=failed)
+            methods["replay"] = around(renderer.replay, needs=("self", "entry"), after=replayed, failed=failed)
             methods["tool_start"] = around(renderer.tool_start, needs=("self", "name"), after=grouped, failed=failed)
             methods["doing"] = around(renderer.doing, after=doing, failed=failed)
         vars(main).update({name: MethodType(method, main) for name, method in methods.items()})
@@ -132,7 +165,7 @@ def _command_methods(ui, main, commands, failed, texts):
         # 只记录现场开始的调用，历史回放不会占用下一轮的活动行。
         nonlocal latest
         if args["self"] is commands:
-            latest = _summary(ui, args["args"], None, texts)
+            latest = _summary(ui, args["args"], "…")
         return result
 
     def replay(args, ctx):
@@ -148,7 +181,7 @@ def _command_methods(ui, main, commands, failed, texts):
     def ended(result, args, ctx):
         nonlocal latest
         if args["self"] is commands and latest:
-            latest = _summary(ui, args["args"], args["result"], texts)
+            latest = _summary(ui, args["args"], _live_status(ui, args["result"], texts))
         return remember(result, args, ctx)
 
     def doing(result, args, ctx):

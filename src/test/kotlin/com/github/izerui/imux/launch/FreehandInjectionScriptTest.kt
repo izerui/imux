@@ -213,9 +213,44 @@ class FreehandInjectionScriptTest {
         """.trimIndent(), hide = false, fold = true)
     }
 
+    @Test
+    fun `历史命令缺少用时不补零，实际为零和超时显示记录值`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        runToolDisplayProbe("""
+            import io
+            from freehand import ui
+            def replay(result):
+                c = ui.Console(file=io.StringIO(), width=65)
+                r = ui.Renderer(c, live=True, draw_spinner=False)
+                r.replay({"kind":"bash","args":{"command":"job"},"result":result})
+                r.end_group()
+                return c.file.getvalue().strip()
+            assert replay({"exit_code":0}) == "• job  ✓"
+            assert replay({"exit_code":1}) == "• job  ✗ exit 1"
+            assert replay({"exit_code":0,"duration_s":0}) == "• job  ✓ 0ms"
+            assert replay({"killed":True,"duration_s":60}) == "• job  ✗ 超时 · 1m 0s"
+            assert replay({"killed":True}) == "• job  ✗ 超时"
+        """.trimIndent(), hide = false, fold = true)
+    }
+
+    @Test
+    fun `隐藏行保留现场命令的超时原因和秒数`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        runToolDisplayProbe("""
+            import io
+            from freehand import ui
+            r = ui.Renderer(ui.Console(file=io.StringIO(), width=65), live=True, draw_spinner=False)
+            args = {"command":"job"}
+            r.tool_start("bash", args)
+            r.tool_end("bash", args, "output\n[killed after 12s timeout]")
+            assert r.doing() == "job  ✗ 超时 · 12s", r.doing()
+        """.trimIndent(), hide = true)
+    }
+
     private fun runToolDisplayProbe(probe: String, hide: Boolean, fold: Boolean = false) {
         val process = ProcessBuilder(python.toString(), "-c", probe).apply {
             environment()["PYTHONPATH"] = Path.of("src/main/freehand").toAbsolutePath().toString()
+            environment()["IMUX_TOOL_FOLD_TEXTS"] = """{"timeout":"超时"}"""
             if (hide) environment()["IMUX_FREEHAND_TOOL_DISPLAY"] = "hide"
             else if (fold) environment()["IMUX_FREEHAND_TOOL_DISPLAY"] = "fold"
             else environment().remove("IMUX_FREEHAND_TOOL_DISPLAY")

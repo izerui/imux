@@ -34,7 +34,9 @@ import java.nio.file.Path
  */
 class ToolFoldLaunchContributor : TerminalLaunchContributor {
     override suspend fun prepare(project: Project, tabId: String, agentType: AgentType): TerminalLaunchContribution =
-        toolFoldLaunch(agentType.toolFolding, ImuxSettings.getInstance().state.toolCallDisplay, ::bundledClaudeModDir) { toolFoldTexts() }
+        toolFoldLaunch(agentType.toolFolding, ImuxSettings.getInstance().state.toolCallDisplay, ::bundledClaudeModDir) {
+            toolFoldTexts(folding = agentType.toolFolding)
+        }
 }
 
 internal const val TOOL_FOLD_MOD = "imux-tool-fold"
@@ -94,7 +96,7 @@ internal fun toolFoldLaunch(
 }
 
 /** mod 的文案，按 imux 界面语言；数字的位置写成 mod 认的 `{n}`。 */
-internal fun toolFoldTexts(language: PluginLanguage? = null): String {
+internal fun toolFoldTexts(language: PluginLanguage? = null, folding: ToolFolding = ToolFolding.CLAUDE_MOD): String {
     fun text(key: String, vararg params: Any) =
         if (language == null) ImuxBundle.message(key, *params) else ImuxBundle.message(language, key, *params)
     return JsonObject().apply {
@@ -103,5 +105,6 @@ internal fun toolFoldTexts(language: PluginLanguage? = null): String {
         addProperty("interrupted", text("toolFold.interrupted"))
         addProperty("background", text("toolFold.background"))
         addProperty("timedOut", text("toolFold.timedOut"))
+        if (folding == ToolFolding.BUILT_IN) addProperty("timeout", text("toolFold.timeout"))
     }.toString()
 }
