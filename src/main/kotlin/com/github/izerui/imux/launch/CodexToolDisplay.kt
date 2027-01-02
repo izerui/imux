@@ -150,8 +150,8 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         }
 
         @Synchronized fun message(id: String?, phase: String?) {
-            if (turn != id || phase == "commentary") return
-            // 明确的最终答复结束活动行生命周期。未标阶段的模型还可能继续调用工具。
+            if (turn != id) return
+            // 每段回复前都收起上一条。只有最终回答才停止接收本轮后续工具事件。
             if (phase == "final_answer") {
                 reset(null)
                 return

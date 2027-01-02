@@ -38,6 +38,8 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
+import com.intellij.openapi.fileEditor.impl.EditorWindow
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.util.Disposer
@@ -285,6 +287,7 @@ class TerminalHost(
             { tabId -> newCommand(agentType, sessionId, initialPrompt, tabId) },
             tabTitle,
             sessionId,
+            appendTab = true,
             onSettled = onSettled,
         )
     }
@@ -600,6 +603,7 @@ class TerminalHost(
         sessionId: String?,
         selectAsCurrent: Boolean = true,
         preparedTabId: String? = null,
+        appendTab: Boolean = false,
         onSettled: ((AgentTerminalVirtualFile?) -> Unit)? = null,
     ) {
         discardIfTerminated(key)
@@ -654,7 +658,7 @@ class TerminalHost(
                             if (project.isDisposed || projectClosing) return@withContext
                             launchContributions[tabId] = contribution
                             toolListings[tabId] = plan
-                            open(key, agentType, command, tabTitle, sessionId, select, tabId, onSettled)
+                            open(key, agentType, command, tabTitle, sessionId, select, tabId, appendTab, onSettled)
                             attached = files[key]?.tabId == tabId
                             if (attached) {
                                 val lease = checkNotNull(contribution)
@@ -700,7 +704,7 @@ class TerminalHost(
             }
         onSettled?.invoke(file)
         if (selectAsCurrent) {
-            openSelected(file)
+            openSelected(file, appendTab)
         } else {
             openWithoutSelecting(file)
         }
@@ -738,7 +742,7 @@ class TerminalHost(
      * 也不能先 `currentWindow = 它所在的组`：那只接受活动窗口里的组，独立窗口里的会抛 IllegalArgumentException。
      * 所以直接在它所在的组里选中，再把那个窗口提到前面——平台复用已开着的独立窗口时也是这三步。
      */
-    private fun openSelected(file: AgentTerminalVirtualFile) {
+    private fun openSelected(file: AgentTerminalVirtualFile, appendTab: Boolean = false) {
         val manager = FileEditorManagerEx.getInstanceEx(project)
         selectOpenedTab(
             windows = manager.windows.asList(),
@@ -748,7 +752,13 @@ class TerminalHost(
                 window.requestFocus(true)
                 window.toFront()
             },
-            open = { manager.openFile(file, true) },
+            open = {
+                val window = if (appendTab) manager.currentWindow else null
+                val opened = window != null && openAtEnd(window.tabCount) { method, options ->
+                    method.invoke(manager, file, window, options)
+                }
+                if (!opened && !manager.isFileOpen(file)) manager.openFile(file, true)
+            },
         )
     }
 
@@ -1138,4 +1148,30 @@ internal fun <W> selectOpenedTab(
 ) {
     val window = windows.firstOrNull(isOpenIn)
     if (window != null) select(window) else open()
+}
+
+/**
+ * 公开的打开请求不能指定位置。内部 FileEditorOpenOptions 在 263 多了一个构造参数，
+ * 因此按运行时的 copy 参数保留默认值，只替换唯一的整数 index。接口变化时退回普通打开。
+ */
+internal fun openAtEnd(tabCount: Int, open: (java.lang.reflect.Method, Any) -> Unit): Boolean {
+    return try {
+        val type = Class.forName("com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions")
+        val defaults = type.getMethod("withRequestFocus").invoke(type.getConstructor().newInstance())
+        val copy = type.methods.singleOrNull { it.name == "copy" } ?: return false
+        if (copy.parameterTypes.count { it == Int::class.javaPrimitiveType } != 1) return false
+        val args = copy.parameterTypes.mapIndexed { i, parameter ->
+            if (parameter == Int::class.javaPrimitiveType) tabCount
+            else type.getMethod("component${i + 1}").invoke(defaults)
+        }
+        val options = copy.invoke(defaults, *args.toTypedArray())
+        if (type.getField("index").getInt(options) != tabCount) return false
+        val method = FileEditorManagerEx::class.java.getMethod("openFile", VirtualFile::class.java, EditorWindow::class.java, type)
+        open(method, options)
+        true
+    } catch (_: ReflectiveOperationException) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
 }

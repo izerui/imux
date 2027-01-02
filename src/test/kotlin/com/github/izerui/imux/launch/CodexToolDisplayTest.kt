@@ -76,7 +76,7 @@ class CodexToolDisplayTest {
         assertEquals(item(command), display.receive(item(command)))
     }
 
-    @Test fun `后来的工具替换前一个，进度说明不清行，最终回复第一个字之前清空`() {
+    @Test fun `隐藏时进度说明和最终回答在转发前清行，中途仍能显示下一次调用`() {
         val display = connected()
         display.receive(start)
         assertNull(display.receive(item(command)))
@@ -87,12 +87,23 @@ class CodexToolDisplayTest {
         assertEquals("idea.build  …", display.line.value?.text)
         display.receive(item(failure, "completed"))
         display.receive(item(command, "completed"))
-        val note = item("""{"type":"agentMessage","id":"note","phase":"commentary"}""")
-        assertEquals(note, display.receive(note))
         assertEquals("idea.build  ✗ failed · 1.3s", display.line.value?.text)
-        val answer = item("""{"type":"agentMessage","id":"answer","phase":"final_answer"}""")
-        assertEquals(answer, display.receive(answer))
+        fun reply(id: String, phase: String) {
+            val message = item("""{"type":"agentMessage","id":"$id","phase":"$phase"}""")
+            val sent = mutableListOf<String>()
+            display.forward(json(message), message, "t") {
+                assertNull(display.line.value)
+                sent.add(it)
+            }
+            assertEquals(listOf(message), sent)
+        }
+        reply("note", "commentary")
+        val progress = """{"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"r","itemId":"note","delta":"正在检查"}}"""
+        assertEquals(progress, display.receive(progress))
         assertNull(display.line.value)
+        display.receive(item(command))
+        assertEquals("echo one  …", display.line.value?.text)
+        reply("answer", "final_answer")
         val delta = """{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"answer"}}"""
         assertEquals(delta, display.receive(delta))
         display.receive(start.replace("started", "completed"))

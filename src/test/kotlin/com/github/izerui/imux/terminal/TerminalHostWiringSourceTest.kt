@@ -73,10 +73,10 @@ class TerminalHostWiringSourceTest {
     fun `新建会话的结果如实回报：开成交出标签，途中取消与没建起来都回没开成`() {
         assertTrue(host.compact(host.bodyAfter("fun openNew(", '{')).contains("onSettled=onSettled"))
         val open = host.compact(host.bodyAfter("private fun open(", '{'))
-        assertTrue("排队准备好之后接着带上", open.contains("open(key,agentType,command,tabTitle,sessionId,select,tabId,onSettled)"))
+        assertTrue("排队准备好之后接着带上", open.contains("open(key,agentType,command,tabTitle,sessionId,select,tabId,appendTab,onSettled)"))
         assertTrue("途中取消", open.contains("pending.invokeOnCompletion{onSettled(null)}pending.start()"))
         assertTrue("没建起来", open.contains("launchFailed(key,tabTitle,e)onSettled?.invoke(null)"))
-        assertTrue("开成，切过去之前就交出标签", open.indexOf("onSettled?.invoke(file)") in 0 until open.indexOf("openSelected(file)"))
+        assertTrue("开成，切过去之前就交出标签", open.indexOf("onSettled?.invoke(file)") in 0 until open.indexOf("openSelected(file,appendTab)"))
     }
 
     /**
@@ -91,7 +91,27 @@ class TerminalHostWiringSourceTest {
         assertTrue(select, select.contains("window.setSelectedComposite(file, true)"))
         assertTrue(select, select.contains("window.toFront()"))
         assertTrue(host.bodyAfter("fun rebindKey(", '{').contains("if (activateMigrated) openSelected(file)"))
-        assertTrue(host.bodyAfter("private fun open(", '{').contains("openSelected(file)"))
+        assertTrue(host.bodyAfter("private fun open(", '{').contains("openSelected(file, appendTab)"))
+    }
+
+    @Test
+    fun `新建会话向当前组末尾追加，续聊和恢复沿用原位置规则`() {
+        assertTrue(host.bodyAfter("fun openNew(", '{').contains("appendTab = true"))
+        assertFalse(host.bodyAfter("fun openResume(", '{').contains("appendTab"))
+        assertFalse(host.bodyAfter("fun restoreTabs(", '{').contains("appendTab"))
+        val select = host.bodyAfter("private fun openSelected(", '{')
+        assertTrue(select.contains("if (appendTab) manager.currentWindow else null"))
+        assertTrue(select.contains("openAtEnd(window.tabCount)"))
+    }
+
+    @Test
+    fun `已有四个标签时平台打开请求指定第五个位置并聚焦`() {
+        assertTrue(openAtEnd(4) { method, options ->
+            assertTrue(method.name == "openFile")
+            assertTrue(options.javaClass.getField("index").getInt(options) == 4)
+            assertTrue(options.javaClass.getField("requestFocus").getBoolean(options))
+            assertTrue(options.javaClass.getField("selectAsCurrent").getBoolean(options))
+        })
     }
 
     /**
