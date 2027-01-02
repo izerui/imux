@@ -127,6 +127,31 @@ class PiToolDisplayTest {
     }
 
     @Test
+    fun `Pi 隐藏活动行与折叠首行显示相同的命令和失败耗时`() {
+        probe("""
+            const hooks = {};
+            const pi = {
+              on: (name, handler) => hooks[name] = handler,
+              registerToolRenderer: factory => pi.view = factory("bash", () => ({})),
+            };
+            const args = {command:"echo 'a  b'"};
+            const result = {isError:true, durationMs:25};
+            process.env.IMUX_PI_TOOL_DISPLAY = "fold";
+            install(pi);
+            const [row] = pi.view.renderCall(args, {fg:(_, text) => text}, result).render(100);
+            assert.equal(row, "bash echo 'a b'  ✗ failed · 25ms");
+            process.env.IMUX_PI_TOOL_DISPLAY = "hide";
+            install(pi);
+            let latest;
+            hooks.session_start({}, {mode:"tui", ui:{getToolsExpanded:()=>false, setWorkingMessage:s=>latest=s}});
+            hooks.tool_execution_start({toolName:"bash", toolCallId:"a", args});
+            hooks.tool_execution_end({toolCallId:"a", ...result});
+            assert.equal(latest, row);
+            hooks.session_shutdown();
+        """.trimIndent())
+    }
+
+    @Test
     fun `Pi 隐藏时正文开始清行，展开显示详情，折叠时保留摘要`() {
         probe("""
             const hooks = {};

@@ -161,14 +161,19 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         }
 
         private fun begin(id: String, item: JsonObject) {
-            running[id] = Running(item, System.nanoTime())
+            // wait 本身没有任务说明。开始等待时取一次，子线程先结束也不丢失说明。
+            val target = if (item.text("type") == "collabAgentToolCall" && item.text("tool") == "wait")
+                item.array("receiverThreadIds")?.singleOrNull()?.takeIf { it.isJsonPrimitive }?.asString else null
+            val task = target?.let { running["agent:$it"]?.item?.text("prompt") }
+            val visible = if (task == null) item else item.deepCopy().apply { addProperty("prompt", task) }
+            running[id] = Running(visible, System.nanoTime())
             latest = id
-            line.value = pending(item)
+            line.value = pending(visible)
         }
 
         private fun end(id: String, item: JsonObject): CodexToolRow? {
             val call = running.remove(id) ?: return null
-            val summary = completed(item, (System.nanoTime() - call.started) / 1_000_000)
+            val summary = completed(item, (System.nanoTime() - call.started) / 1_000_000, call.item)
             if (mode == ToolCallDisplay.FOLD) line.value = running.values.lastOrNull()?.let { pending(it.item) }
             else if (latest == id) line.value = summary
             return summary
@@ -186,7 +191,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
             if (item.text("type") == "collabAgentToolCall" && item.text("tool") == "spawnAgent") {
                 item.obj("agentsStates")?.entrySet()?.forEach { (child, state) ->
                     if (state.asObject()?.text("status") in setOf("pendingInit", "running")) {
-                        agentStarted(child, child.takeLast(8), ownsLine)
+                        agentStarted(child, child.takeLast(8), ownsLine, item.text("prompt"))
                     }
                 }
             }
@@ -202,13 +207,23 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         }
 
         // spawnAgent 完成只表示已发出任务。实际生命周期由子线程或主会话的活动通知结束。
-        private fun agentStarted(child: String, path: String, show: Boolean) {
+        private fun agentStarted(child: String, path: String, show: Boolean, prompt: String? = null) {
             val key = "agent:$child"
-            if (key in running) return
+            // 子线程的启动通知可能先到，随后只补任务说明，不重新计时或抢占活动行。
+            val existing = running[key]
+            if (existing != null) {
+                if (prompt != null) {
+                    val updated = existing.item.deepCopy().apply { addProperty("prompt", prompt) }
+                    running[key] = existing.copy(item = updated)
+                    if (latest == key) line.value = pending(updated)
+                }
+                return
+            }
             val agent = JsonObject().apply {
                 addProperty("type", "subAgentActivity")
                 addProperty("agentPath", path)
                 addProperty("agentThreadId", child)
+                if (prompt != null) addProperty("prompt", prompt)
             }
             if (show) begin(key, agent) else running[key] = Running(agent, System.nanoTime())
         }
@@ -281,24 +296,52 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
 
     private fun JsonObject.hidden() = text("type") in tools || text("type") in setOf("reasoning", "functionCallOutput", "subAgentActivity")
 
-    private fun label(item: JsonObject): String = with(item) {
+    // 只取能说明操作目标的字段，避免将凭据或整段文件内容拼进摘要。
+    private fun toolTarget(tool: String, args: JsonObject): String = with(args) {
+        if (tool == "imux_session.report_progress") {
+            return listOfNotNull(text("percent")?.let { "$it%" }, text("message")).joinToString(" ")
+        }
+        val subject = text("symbol") ?: text("q") ?: text("query") ?: text("pattern") ?: text("configurationName")
+        val path = text("file") ?: text("filePath") ?: text("file_path") ?: text("path")
+        val location = path?.let {
+            val file = it.substringAfterLast('/').substringAfterLast('\\')
+            listOfNotNull(file, text("line") ?: text("offset")).joinToString(":")
+        }
+        val files = array("files") ?: array("filesToRebuild")
+        val targets = files?.asList()?.mapNotNull {
+            if (it.isJsonPrimitive) it.asString.substringAfterLast('/').substringAfterLast('\\') else null
+        }?.joinToString(", ")
+        listOfNotNull(subject, location ?: targets).joinToString(" ")
+    }
+
+    private fun label(item: JsonObject, started: JsonObject? = null): String = with(item) {
         val name = when (val type = text("type")) {
             "commandExecution" -> text("command")
             "fileChange" -> array("changes")?.firstOrNull()?.asObject()?.text("path")
-            "mcpToolCall", "dynamicToolCall" -> listOfNotNull(text("server") ?: text("namespace"), text("tool")).joinToString(".")
+            "mcpToolCall", "dynamicToolCall" -> {
+                val tool = listOfNotNull(text("server") ?: text("namespace"), text("tool")).joinToString(".")
+                val args = obj("arguments") ?: started?.obj("arguments")
+                listOfNotNull(tool, args?.let { toolTarget(tool, it) }).joinToString(" ")
+            }
+            "collabAgentToolCall" -> {
+                val targets = array("receiverThreadIds")?.asList()?.mapNotNull {
+                    if (it.isJsonPrimitive) it.asString.takeLast(8) else null
+                }?.joinToString(", ")?.ifBlank { null }
+                listOfNotNull(text("tool"), targets, text("prompt") ?: started?.text("prompt")).joinToString(" ")
+            }
             "webSearch" -> text("query")
-            "subAgentActivity" -> "spawnAgent ${text("agentPath").orEmpty()}"
+            "subAgentActivity" -> listOfNotNull("spawnAgent", text("agentPath"), text("prompt")).joinToString(" ")
             "imageView" -> text("path")
             else -> text("tool") ?: type
         }
         (name?.takeIf { it.isNotBlank() } ?: text("type").orEmpty()).take(1024).replace(whitespace, " ").trim()
     }
 
-    private fun completed(item: JsonObject, elapsed: Long?): CodexToolRow = with(item) {
+    private fun completed(item: JsonObject, elapsed: Long?, started: JsonObject? = null): CodexToolRow = with(item) {
         val state = text("status") ?: text("kind")
         if (state == "inProgress") return pending(item)
         if (state in setOf("interrupted", "cancelled", "canceled")) {
-            return CodexToolRow(label(item), ImuxBundle.message("toolFold.interrupted"))
+            return CodexToolRow(label(item, started), ImuxBundle.message("toolFold.interrupted"))
         }
         val exit = text("exitCode")?.toIntOrNull()
         val failed = state in setOf("failed", "declined", "error") ||
@@ -309,7 +352,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
                 else ImuxBundle.message("toolFold.failed")
             "✗ " + listOfNotNull(reason, took).joinToString(" · ")
         } else listOfNotNull("✓", took).joinToString(" ")
-        CodexToolRow(label(item), status)
+        CodexToolRow(label(item, started), status)
     }
 
     private fun pending(item: JsonObject) = CodexToolRow(label(item), "…")

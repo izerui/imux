@@ -120,6 +120,22 @@ class FreehandInjectionScriptTest {
     }
 
     @Test
+    fun `Freehand 隐藏活动行和折叠首行保留命令及退出码`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val probe = """
+            import io
+            from freehand import ui
+            r = ui.Renderer(ui.Console(file=io.StringIO(), width=100), live=True, draw_spinner=False)
+            args = {"command":"echo 'a  b'"}
+            r.tool_start("bash", args)
+            r.tool_end("bash", args, "detail\n[exit 1, 0.1s]")
+        """.trimIndent()
+        val expected = "echo 'a b'  ✗ exit 1 · 100ms"
+        runToolDisplayProbe("$probe\nassert r.doing() == \"$expected\", r.doing()", hide = true)
+        runToolDisplayProbe("$probe\nassert r.group_text(r.group).plain == \"• $expected\"", hide = false, fold = true)
+    }
+
+    @Test
     fun `隐藏时命令在活动行替换，失败不留输出，手动展开仍能查看`() {
         assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
         val probe = """

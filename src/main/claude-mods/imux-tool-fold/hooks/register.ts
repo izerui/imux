@@ -246,7 +246,7 @@ function callRows(Box, Text, line, { lead, more, marginTop = lead ? 0 : 1 }, wid
     Box,
     { flexDirection: "row", width, marginTop: line.detail ? 0 : marginTop },
     h(Box, { flexShrink: 0 }, bullet),
-    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.label)),
+    h(Box, { flexShrink: 1 }, h(Text, { color: ROW_COLOR, wrap: "truncate-end" }, line.label.replace(/[\r\n\t]+/g, " "))),
     tail ? h(Box, { flexShrink: 0 }, tail) : null,
   );
   if (!line.detail) return head;
@@ -301,8 +301,7 @@ async function renderRow($, e, next) {
     const call = (await current($)).latest;
     if (!call) return next(e);
     if (action === "spinner") return h(Box, {});
-    const line = { ...call.line, label: call.line.label.replace(/\s+/g, " "), detail: undefined };
-    return callRows(Box, Text, line, { marginTop: 0 }, rowWidth(e, e.props.bodyColumns));
+    return callRows(Box, Text, { ...call.line, detail: undefined }, { marginTop: 0 }, rowWidth(e, e.props.bodyColumns));
   }
 
   // 单次调用和 Claude Code 合成的组共用一套排版，参数还没写好时先留空。

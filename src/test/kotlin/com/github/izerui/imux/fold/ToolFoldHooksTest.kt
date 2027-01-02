@@ -18,6 +18,47 @@ class ToolFoldHooksTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun `隐藏的命令与折叠首行一致，保留引号内空格，有用途时只留用途`() {
+        val rows = run(
+            """
+            const hidden = await loadMod({hide:true});
+            const folded = await loadMod();
+            await hidden.start();
+            await folded.start();
+            const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+            const rows = [];
+            for (const input of [{command:"echo 'a  b'"}, {command:"./gradlew test", description:"运行测试"}]) {
+              const id = input.command;
+              const tree = await folded.render("ToolUse", {tool:"Bash", tool_use_id:id, input});
+              const head = input.description ? tree.children[0] : tree;
+              await hidden.call(id, input, async () => {
+                rows.push([text(head), text(await hidden.render("AbovePrompt", {isWorking:true}))]);
+                return {result:{}};
+              });
+            }
+            report(rows);
+            """,
+        )
+        assertEquals("""[["⏺ echo 'a  b'  …","⏺ echo 'a  b'  …"],["⏺ 运行测试  …","⏺ 运行测试  …"]]""", rows)
+    }
+
+    @Test
+    fun `隐藏时子代理显示任务说明，不显示完整提示词`() {
+        val row = run(
+            """
+            const m = await loadMod({hide:true});
+            await m.start();
+            const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+            await m.call("A", {tool:"Agent", description:"检查文件", prompt:"详细指令"}, async () => {
+              report(text(await m.render("AbovePrompt", {isWorking:true})));
+              return {result:{}};
+            });
+            """,
+        )
+        assertEquals(""""⏺ Agent 检查文件  …"""", row)
+    }
+
+    @Test
     fun `隐藏时保留最后开始的调用，旧调用和子任务结束不覆盖，无正文时主轮结束收起`() {
         assertEquals(
             """["⏺ 测试  …","⏺ Edit foo.kt  …","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","NATIVE",0]""",

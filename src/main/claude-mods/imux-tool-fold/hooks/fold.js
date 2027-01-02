@@ -331,6 +331,7 @@ export function summarize(props, durationMs, texts = DEFAULT_TEXTS, cwd = "") {
 export function callLabel(tool, input, cwd) {
   if (SHELL_TOOLS.has(tool) || FILE_TOOLS.has(tool) || isMcp(tool)) return labelOf(tool, input, cwd);
   const args = input !== null && typeof input === "object" ? input : {};
+  if (tool === "Agent" && purposeOf(args)) return `${tool} ${clip(purposeOf(args), MAX_TEXT_CHARS)}`;
   // 代码导航：操作名，查符号时写要查的名字，否则写文件和行号（`LSP findReferences src/a.ts:12`）。
   if (tool === "LSP" && typeof args.operation === "string") {
     if (args.operation === "workspaceSymbol") return `${tool} ${args.operation} ${shortValue(args.query ?? "")}`;

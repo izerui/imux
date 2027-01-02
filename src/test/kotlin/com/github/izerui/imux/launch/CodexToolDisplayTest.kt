@@ -112,6 +112,90 @@ class CodexToolDisplayTest {
         assertNull(display.line.value?.text)
     }
 
+    @Test fun `隐藏活动行和折叠记录显示工具目标，省略无关参数`() {
+        val call = """{"type":"mcpToolCall","server":"imux_code","tool":"find_references","id":"a","arguments":{"file":"src/Main.kt","line":12,"symbol":"run","token":"secret"},"durationMs":71}"""
+        val expected = "imux_code.find_references run Main.kt:12"
+        val hidden = connected()
+        hidden.receive(start)
+        hidden.receive(item(call))
+        assertEquals("$expected  …", hidden.line.value?.text)
+        hidden.receive(item(call, "completed"))
+        assertEquals("$expected  ✓ 71ms", hidden.line.value?.text)
+        val fold = connected(ToolCallDisplay.FOLD)
+        fold.receive(start)
+        fold.receive(item(call))
+        val row = fold.receive(item(call, "completed"))!!
+        assertTrue(row.contains("$expected  ✓ 71ms"))
+        assertFalse(row.contains("secret"))
+        val history = fold.receive("""{"id":4,"result":{"thread":{"turns":[{"items":[$call]}]}}}""")!!
+        assertTrue(history.contains("$expected  ✓ 71ms"))
+        hidden.receive(item("""{"type":"dynamicToolCall","id":"b","tool":"search","arguments":{"q":"one\ntwo"}}"""))
+        assertEquals("search one two  …", hidden.line.value?.text)
+    }
+
+    @Test fun `进度上报替换后台命令后仍能看到百分比和说明，折叠记录保留同样内容`() {
+        val progress = """{"type":"mcpToolCall","id":"p","server":"imux_session","tool":"report_progress","arguments":{"percent":50,"message":"后台命令已启动，等待子代理 Locke 回传统计结果"},"durationMs":8}"""
+        val label = "imux_session.report_progress 50% 后台命令已启动，等待子代理 Locke 回传统计结果"
+        val hidden = connected()
+        hidden.receive(start)
+        hidden.receive(item(command))
+        hidden.receive(item(progress))
+        assertEquals("$label  …", hidden.line.value?.text)
+        hidden.receive(item(progress, "completed"))
+        hidden.receive(item(command, "completed"))
+        val graphics = java.awt.image.BufferedImage(1000, 32, java.awt.image.BufferedImage.TYPE_INT_RGB).createGraphics()
+        try {
+            assertEquals("$label  ✓ 8ms", hidden.line.value!!.fit(1000, graphics.fontMetrics::stringWidth))
+        } finally {
+            graphics.dispose()
+        }
+        val fold = connected(ToolCallDisplay.FOLD)
+        fold.columns = 120
+        fold.receive(start)
+        fold.receive(item(progress))
+        assertTrue(fold.receive(item(progress, "completed"))!!.contains("$label  ✓ 8ms"))
+        hidden.receive(item(progress.replace("imux_session", "other")))
+        assertEquals("other.report_progress  …", hidden.line.value?.text)
+    }
+
+    @Test fun `等待单个子代理时保留任务直到等待结束`() {
+        val display = connected()
+        display.receive(start)
+        val spawn = """{"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","prompt":"统计 README 行数","agentsStates":{"child-12345678":{"status":"running"}}}"""
+        display.receive(item(spawn))
+        display.receive(item(spawn, "completed"))
+        val wait = """{"type":"collabAgentToolCall","id":"w","tool":"wait","receiverThreadIds":["child-12345678"],"prompt":null,"durationMs":1200}"""
+        display.receive(item(wait))
+        assertEquals("wait 12345678 统计 README 行数  …", display.line.value?.text)
+        display.receive("""{"method":"turn/completed","params":{"threadId":"child-12345678","turn":{"status":"completed"}}}""")
+        display.receive(item(wait, "completed"))
+        assertEquals("wait 12345678 统计 README 行数  ✓ 1.2s", display.line.value?.text)
+    }
+
+    @Test fun `隐藏行从启动到运行保留任务，等待时显示目标短号`() {
+        val display = connected()
+        display.receive(start)
+        val spawn = """{"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","prompt":"统计 README 行数","agentsStates":{"child-12345678":{"status":"running"}}}"""
+        display.receive(item(spawn))
+        assertEquals("spawnAgent 统计 README 行数  …", display.line.value?.text)
+        display.receive(item(spawn, "completed"))
+        assertEquals("spawnAgent 12345678 统计 README 行数  …", display.line.value?.text)
+        display.receive(item("""{"type":"collabAgentToolCall","id":"w","tool":"waitAgent","receiverThreadIds":["child-12345678","child-abcdefgh"]}"""))
+        assertEquals("waitAgent 12345678, abcdefgh  …", display.line.value?.text)
+    }
+
+    @Test fun `子代理活动先到时保留名称并补上任务`() {
+        val display = connected()
+        display.receive(start)
+        val spawn = """{"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","prompt":"检查改动","agentsStates":{"child":{"status":"running"}}}"""
+        display.receive(item(spawn))
+        display.receive(item("""{"type":"subAgentActivity","agentThreadId":"child","kind":"started","agentPath":"review"}"""))
+        display.receive(item(spawn, "completed"))
+        assertEquals("spawnAgent review 检查改动  …", display.line.value?.text)
+        display.receive(item("""{"type":"mcpToolCall","id":"b","server":"idea","tool":"lint_files","arguments":{"files":["src/Main.kt","test\\Other.kt"]}}"""))
+        assertEquals("idea.lint_files Main.kt, Other.kt  …", display.line.value?.text)
+    }
+
     @Test fun `子代理启动请求返回后仍显示运行中，子线程结束才完成`() {
         for (mode in listOf(ToolCallDisplay.FOLD, ToolCallDisplay.HIDE)) {
             val display = connected(mode)
