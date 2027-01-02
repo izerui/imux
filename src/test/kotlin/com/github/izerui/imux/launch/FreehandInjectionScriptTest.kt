@@ -120,6 +120,45 @@ class FreehandInjectionScriptTest {
     }
 
     @Test
+    fun `Freehand 折叠和隐藏只强调状态及退出码，命令和耗时用次要色`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        val probe = """
+            import io, time
+            from types import SimpleNamespace
+            from freehand import ui
+            c = ui.Console(file=io.StringIO(), width=100)
+            r = ui.Renderer(c, live=True, draw_spinner=False)
+            screen = SimpleNamespace(renderer=r, c=c, turn_t0=time.time(), stopping=False, prompt=None, queued=[])
+            args = {"command":"echo ✓"}
+            r.tool_start("bash", args)
+            running = ui.Interactive.activity(screen)
+            assert running[0][0] == "class:dim" and ("class:dim", "…") in running, running
+            r.tool_end("bash", args, "detail\n[exit 1, 0.1s]")
+        """.trimIndent()
+        runToolDisplayProbe(probe + "\n" + """
+            fragments = ui.Interactive.activity(screen)
+            assert fragments[0][0] == "class:err", fragments
+            assert ("class:dim", "echo ✓  ") in fragments, fragments
+            assert ("class:err", "✗ exit 1") in fragments, fragments
+            assert ("class:dim", " · 100ms") in fragments, fragments
+            r.tool_start("bash", args)
+            r.tool_end("bash", args, "[exit 0, 0.2s]")
+            assert ("class:ok", "✓") in ui.Interactive.activity(screen)
+        """.trimIndent(), hide = true)
+        runToolDisplayProbe(probe + "\n" + """
+            r.tool_start("bash", args)
+            r.tool_end("bash", args, "[exit 0, 0.2s]")
+            block = r.group_text(r.group)
+            spans = [(s.style, block.plain[s.start:s.end]) for s in block.spans]
+            assert ("dim", "echo ✓  ") in spans, spans
+            assert ("err", "✗ exit 1") in spans, spans
+            assert ("dim", " · 100ms") in spans, spans
+            assert ("ok", "✓") in spans, spans
+            assert ("dim", "└ ") in spans, spans
+        """.trimIndent(), hide = false, fold = true)
+    }
+
+    @Test
     fun `Freehand 隐藏活动行和折叠首行保留命令及退出码`() {
         assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
         val probe = """

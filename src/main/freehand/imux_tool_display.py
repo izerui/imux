@@ -65,6 +65,34 @@ def _activity(ui, summary, columns):
     return _fit(ui, summary, width)
 
 
+def _parts(text, status):
+    # Rich 与输入框使用同名的主题色。按已知状态切分，命令本身也可能含有 ✓ 或 ✗。
+    tone = {"✓": "ok", "✗": "err", "…": "dim"}.get(status[:1], "warn")
+    if not text.endswith(status):
+        return tone, [("dim", text)]
+    mark = status.partition(" · ")[0] if tone == "err" else status[:1] if tone == "ok" else status
+    pieces = [("dim", text[:-len(status)]), (tone, mark), ("dim", status[len(mark):])]
+    return tone, [(style, part) for style, part in pieces if part]
+
+
+def _paint_activity(result, named, ctx):
+    screen = named["self"]
+    current = getattr(screen.renderer, "_imux_tool_summary", None)
+    if not current or screen.stopping or not result:
+        return result
+    summary = current()
+    if not summary:
+        return result
+    # 原生 activity 将 doing() 拆成逐字流光，后面还有时钟和排队消息。只替换匹配的工具段。
+    text, status = summary
+    shown = text if text.endswith("…") else text + "…"
+    end = 1 + len(shown)
+    if "".join(part for _, part in result[1:end]) != shown:
+        return result
+    tone, parts = _parts(shown if status == "…" else text, status)
+    return [("class:" + tone, result[0][1]), *(("class:" + style, part) for style, part in parts), *result[end:]]
+
+
 def install(ui, mode, failed, texts):
     renderer = ui.Renderer
 
@@ -92,14 +120,18 @@ def install(ui, mode, failed, texts):
                     main.tool = None
                 return result
 
-            def doing(result, args, ctx):
+            def current():
                 group = main.group
                 if main.tool or main.retrying or not group or not group.calls or group.calls[-1]["result"] is not None:
-                    return result
+                    return None
                 if main.live_blocks:
-                    return "Running"
+                    return "Running", "…"
                 summary = _summary(ui, group.calls[-1]["args"], "…")
-                return _activity(ui, summary, main.c.width)
+                return _activity(ui, summary, main.c.width), "…"
+
+            def doing(result, args, ctx):
+                visible = current()
+                return visible[0] if visible else result
 
             def replayed(result, named, ctx):
                 # 回放时原生渲染器把缺失的 duration_s 写成 0.0s，摘要直接使用记录中的字段。
@@ -126,16 +158,22 @@ def install(ui, mode, failed, texts):
                     lead = "• " if not index else "└ " if index == len(calls) - 1 else "├ "
                     status = call.get("imux_status") or _live_status(ui, call["result"], texts)
                     summary = _summary(ui, call["args"], status)
-                    block.append(lead + _fit(ui, summary, int(main.c.width * 0.95) - 2))
+                    tone, parts = _parts(_fit(ui, summary, int(main.c.width * 0.95) - 2), status)
+                    block.append(lead, style="dim" if index else tone)
+                    for style, part in parts:
+                        block.append(part, style=style)
                 return block
             methods["group_text"] = around(renderer.group_text, needs=("self", "g"), after=folded, failed=failed)
             methods["replay"] = around(renderer.replay, needs=("self", "entry"), after=replayed, failed=failed)
             methods["tool_start"] = around(renderer.tool_start, needs=("self", "name"), after=grouped, failed=failed)
             methods["doing"] = around(renderer.doing, after=doing, failed=failed)
+            main._imux_tool_summary = current
         vars(main).update({name: MethodType(method, main) for name, method in methods.items()})
         return result
 
-    renderer.__init__ = around(renderer.__init__, needs=("self", "live"), after=attach, failed=failed)
+    init = around(renderer.__init__, needs=("self", "live"), after=attach, failed=failed)
+    ui.Interactive.activity = around(ui.Interactive.activity, needs=("self",), after=_paint_activity, failed=failed)
+    renderer.__init__ = init
 
 
 def _command_methods(ui, main, commands, failed, texts):
@@ -185,10 +223,14 @@ def _command_methods(ui, main, commands, failed, texts):
             latest = _summary(ui, args["args"], _live_status(ui, args["result"], texts))
         return remember(result, args, ctx)
 
-    def doing(result, args, ctx):
+    def current():
         if not latest or main.tool or main.retrying:
-            return result
-        return _activity(ui, latest, main.c.width)
+            return None
+        return _activity(ui, latest, main.c.width), latest[1]
+
+    def doing(result, args, ctx):
+        visible = current()
+        return visible[0] if visible else result
 
     def writing(args, ctx):
         nonlocal latest
@@ -202,4 +244,5 @@ def _command_methods(ui, main, commands, failed, texts):
         "replay": around(renderer.replay, needs=("self", "entry"), before=replay, after=remember, failed=failed),
         "doing": around(renderer.doing, after=doing, failed=failed),
     })
+    main._imux_tool_summary = current
     return methods

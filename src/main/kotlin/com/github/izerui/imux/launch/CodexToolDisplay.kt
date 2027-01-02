@@ -13,6 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
 internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = { ToolCallDisplay.ORIGINAL }) {
     private val activity = Activity()
     val line = activity.line.asStateFlow()
+    // TUI 只接收 Markdown。按本标签实际发出的单行摘要识别折叠记录，避免给普通回复着色。
+    val foldedStatuses = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 4096
+    })
     @Volatile var columns = 80
     @Volatile private var mode = ToolCallDisplay.ORIGINAL
     val compact get() = mode != ToolCallDisplay.ORIGINAL
@@ -287,6 +291,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
     // 不把命令作为 Markdown 执行，也不写回模型、会话文件或 Ctrl+O 读到的原始工具记录。
     private fun folded(item: JsonObject, row: CodexToolRow) = JsonObject().apply {
         val summary = row.fit(columns)
+        foldedStatuses[summary] = row.status
         val fence = "`".repeat(1 + (backticks.findAll(summary).maxOfOrNull { it.value.length } ?: 0))
         add("id", item["id"])
         addProperty("type", "agentMessage")

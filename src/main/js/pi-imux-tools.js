@@ -94,12 +94,14 @@ function failureText() {
 }
 const failed = failureText();
 
-function summary(text, { isPartial, isError, durationMs }, width, reserved = 0) {
+function summary(text, { isPartial, isError, durationMs }, width, theme, reserved = 0) {
   const time = duration(durationMs);
-  const status = isPartial ? "…" : isError
-    ? [`✗ ${failed}`, time].filter(Boolean).join(" · ") : ["✓", time].filter(Boolean).join(" ");
-  const room = Math.floor(width * 0.95) - reserved - visibleWidth(status) - 2;
-  return room > 0 ? `${truncateToWidth(text, room, "…")}  ${status}` : status;
+  const mark = isPartial ? "…" : isError ? `✗ ${failed}` : "✓";
+  const tail = isPartial || !time ? "" : (isError ? " · " : " ") + time;
+  const room = Math.floor(width * 0.95) - reserved - visibleWidth(mark + tail) - 2;
+  const fg = (key, value) => value && theme?.fg ? theme.fg(key, value) : value;
+  const head = room > 0 ? fg("muted", truncateToWidth(text, room, "…")) + "  " : "";
+  return head + fg(isPartial ? "muted" : isError ? "error" : "success", mark) + fg("muted", tail);
 }
 
 function toolRows(name, original, mode) {
@@ -113,7 +115,7 @@ function toolRows(name, original, mode) {
       // 回放历史和没有流式参数的调用不会收到 argsComplete。
       if (mode === "hide" || (ctx.isPartial && !ctx.argsComplete && !ctx.executionStarted)) return empty;
       const text = label(name, args);
-      return new CompactRow(width => [theme.fg(ctx.isError ? "error" : "muted", summary(text, ctx, width))]);
+      return new CompactRow(width => [summary(text, ctx, width, theme)]);
     },
     renderResult(result, options, theme, ctx) {
       if (!options.expanded) return empty;
@@ -127,7 +129,7 @@ function runningLine(ui) {
   let latest;
   function show() {
     // Pi 在输入框边线上只取换行后的第一行。预留边框、转圈和间距，避免整条路径被挤到下一行。
-    ui.setWorkingMessage(summary(latest.text, latest, process.stdout.columns || 80, 10));
+    ui.setWorkingMessage(summary(latest.text, latest, process.stdout.columns || 80, ui.theme, 10));
   }
   return {
     start(event) {

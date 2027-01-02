@@ -127,6 +127,38 @@ class PiToolDisplayTest {
     }
 
     @Test
+    fun `Pi 折叠和隐藏按主题区分工具文字、成功标记和失败原因`() {
+        probe("""
+            const hooks = {};
+            const pi = {
+              on: (name, handler) => hooks[name] = handler,
+              registerToolRenderer: factory => pi.view = factory("bash", () => ({})),
+            };
+            process.env.IMUX_PI_TOOL_DISPLAY = "fold";
+            install(pi);
+            const fold = pi.view;
+            process.env.IMUX_PI_TOOL_DISPLAY = "hide";
+            install(pi);
+            let latest;
+            const theme = {fg:(key, value) => "[" + key + ":" + value + "]"};
+            hooks.session_start({}, {mode:"tui", ui:{theme,getToolsExpanded:()=>false,setWorkingMessage:s=>latest=s}});
+            const args = {command:"ls"};
+            for (const [isError, expected] of [
+              [false,"[muted:bash ls]  [success:✓][muted: 20ms]"],
+              [true,"[muted:bash ls]  [error:✗ failed][muted: · 20ms]"]
+            ]) {
+              const result = {isError, durationMs:20};
+              assert.deepEqual(fold.renderCall(args, theme, result).render(100), [expected]);
+              hooks.tool_execution_start({toolName:"bash",toolCallId:"a",args});
+              assert.equal(latest, "[muted:bash ls]  [muted:…]");
+              hooks.tool_execution_end({toolCallId:"a", ...result});
+              assert.equal(latest, expected);
+            }
+            hooks.session_shutdown();
+        """.trimIndent())
+    }
+
+    @Test
     fun `Pi 隐藏活动行与折叠首行显示相同的命令和失败耗时`() {
         probe("""
             const hooks = {};

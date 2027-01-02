@@ -6,6 +6,10 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.InlayModel
+import com.intellij.execution.process.ConsoleHighlighter
+import com.intellij.openapi.editor.colors.EditorColorsScheme
+import com.intellij.openapi.editor.markup.TextAttributes
+import java.awt.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -17,6 +21,37 @@ class CodexToolLineTest {
         Proxy.newProxyInstance(javaClass.classLoader, arrayOf(T::class.java)) { _, method, args ->
             call(method.name, args ?: emptyArray())
         } as T
+
+    @Test fun `深浅主题随背景减淡工具文字，状态按终端配色，耗时保持次要色`() {
+        fun checkTheme(fg: Color, bg: Color) {
+            val palette = mapOf(ConsoleHighlighter.GREEN to Color.GREEN, ConsoleHighlighter.RED to Color.RED,
+                ConsoleHighlighter.YELLOW to Color.YELLOW)
+            val scheme = stub<EditorColorsScheme> { method, args ->
+                when (method) {
+                    "getDefaultForeground" -> fg
+                    "getDefaultBackground" -> bg
+                    "getAttributes" -> TextAttributes().apply { foregroundColor = palette[args[0]] }
+                    else -> error(method)
+                }
+            }
+            fun colors(status: String) = buildMap<String, Color> {
+                toolFragments(scheme, "• echo ✓  $status", status) { part, color -> put(part, color) }
+            }
+            val success = colors("✓ 20ms")
+            val muted = success.getValue(" echo ✓  ")
+            assertEquals(true, muted.red in 1..254 && kotlin.math.abs(muted.red - fg.red) < 128)
+            assertEquals(muted, success[" 20ms"])
+            assertEquals(Color.GREEN, success["•"])
+            assertEquals(Color.GREEN, success["✓"])
+            val failure = colors("✗ exit 2 · 1.2s")
+            assertEquals(Color.RED, failure["✗ exit 2"])
+            assertEquals(muted, failure[" · 1.2s"])
+            assertEquals(muted, colors("…")["…"])
+            assertEquals(Color.YELLOW, colors("interrupted")["•"])
+        }
+        checkTheme(Color.WHITE, Color.BLACK)
+        checkTheme(Color.BLACK, Color.WHITE)
+    }
 
     @Test fun `替换工具只重画一行，流式回答期间保留，结束时释放`() {
         SwingUtilities.invokeAndWait {

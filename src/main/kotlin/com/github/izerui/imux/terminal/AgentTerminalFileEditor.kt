@@ -578,7 +578,7 @@ class AgentTerminalFileEditor(
         ImuxSettings.getInstance().addLanguageListener(this) { languageVersion.update { it + 1 } }
         // 只改提示条、不写模型：开着模态对话框时也照常刷新。
         val codex = TerminalHost.getInstance(project).codexTab(virtualFile.tabId)
-        val toolLine = codex?.let { CodexToolLine() }
+        val toolLine = codex?.let { CodexToolLine(it.tools.foldedStatuses) }
         codexToolLine = toolLine
         toolLine?.bind(observedEditor)
         progressJob = virtualFile.terminalView.coroutineScope.launch(

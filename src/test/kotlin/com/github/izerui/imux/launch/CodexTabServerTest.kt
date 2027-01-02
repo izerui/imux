@@ -311,6 +311,11 @@ class CodexTabServerTest {
         val command = launchCommand("/bin/bash", AgentType.CODEX, McpToolListing.EVERY_TOOL, resumeId,
             initialPrompt = initial, sessionGuidance = "TAB_GUIDANCE", codexTab = server, additionalMcpServers = tools)
         val log = home.resolve("screen")
+        fun checkFoldedColorTarget() {
+            val screen = log.readText().replace(Regex("\u001B\\[[0-?]*[ -/]*[@-~]"), "")
+            val summary = server.tools.foldedStatuses.keys.first { it.contains("get_pair_status") }
+            assertTrue(screen.takeLast(900), screen.contains("• $summary"))
+        }
         val terminal = ProcessBuilder(listOf("/usr/bin/python3", "-c", PTY) + command).apply {
             directory(home)
             environment().clear()
@@ -343,6 +348,7 @@ class CodexTabServerTest {
                         repeat(40) { if (!log.readText().contains("get_pair_status")) Thread.sleep(50) }
                         assertTrue(log.readText().takeLast(600), log.readText().contains("get_pair_status"))
                         assertTrue(log.readText().contains("✓"))
+                        checkFoldedColorTarget()
                     }
                     assertFalse(log.readText().contains("SESSION_STATUS_REPLY"))
                     assertTrue(server.toolDetails()?.contains("SESSION_STATUS_REPLY") == true)
@@ -362,6 +368,7 @@ class CodexTabServerTest {
                 val screen = log.readText()
                 assertTrue(screen.takeLast(500), screen.contains("STATUS_TASK"))
                 assertEquals(screen.takeLast(500), display == ToolCallDisplay.FOLD, screen.contains("get_pair_status"))
+                if (display == ToolCallDisplay.FOLD) checkFoldedColorTarget()
                 assertFalse(screen.contains("SESSION_STATUS_REPLY"))
                 assertTrue(server.toolDetails()?.contains("SESSION_STATUS_REPLY") == true)
                 assertNull(server.tools.line.value)
