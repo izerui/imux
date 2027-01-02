@@ -153,13 +153,20 @@ function shortValue(value) {
 /** 多行命令在一行里各行之间的记号：只看第一行常常看不出在做什么（`python3 -c "`、`cat <<EOF`）。 */
 export const LINE_BREAK = " ⏎ ";
 
+// MCP 的参数顺序由调用方决定。只从操作目标中选取，进度说明也仅限本插件的进度工具。
+const MCP_TARGETS = new Set([
+  "file", "filePath", "file_path", "path", "files", "paths", "filesToRebuild", "line", "column", "symbol",
+  "q", "query", "pattern", "limit", "offset", "direction", "depth", "configurationName", "min_severity",
+  "max_results", "timeout", "percent", "agent", "enabled",
+]);
+
 /**
  * 这一行写的「做了什么」。
  * - 写文件、改文件：工具名加路径（工程目录里的写相对路径）；
  * - 终端命令：写 Claude 给这条命令写的用途说明（`description`，如「Run full test suite」），一眼看懂；命令另由 [detailOf]
  *   缩进写在下一行，实际跑了什么照样看得见。没写说明时写命令本身（见 [commandText]），只有这一行。终端放不下时截掉多少由画的一侧定。
  *   Claude 先写命令、再写说明，说明写出来之前的那一瞬先显示命令；
- * - MCP 工具：`服务 · 工具` 加前两个参数（`mcp__idea__search_symbol` → `idea · search_symbol q="Foo"`）。
+ * - MCP 工具：`服务 · 工具` 加前两个可展示参数（`mcp__idea__search_symbol` → `idea · search_symbol q="Foo"`）。
  */
 export function labelOf(tool, input, cwd) {
   const args = input !== null && typeof input === "object" ? input : {};
@@ -176,6 +183,7 @@ export function labelOf(tool, input, cwd) {
   const parts = String(tool).split("__");
   const name = parts.length >= 3 ? `${parts[1]} · ${parts.slice(2).join("__")}` : String(tool);
   const shown = Object.entries(args)
+    .filter(([key]) => MCP_TARGETS.has(key) || (tool === "mcp__imux_session__report_progress" && key === "message"))
     .slice(0, 2)
     .map(([key, value]) => `${key}=${shortValue(value)}`)
     .join(" ");

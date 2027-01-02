@@ -43,6 +43,28 @@ class ToolFoldHooksTest {
     }
 
     @Test
+    fun `MCP 隐藏和折叠跳过令牌及正文，保留后面的操作目标`() {
+        val rows = run(
+            """
+            const tool = "mcp__idea__lookup";
+            const input = {token:"TEST_TOKEN", content:"TEST_BODY", message:"private", file:"a.kt", line:5};
+            const text = node => typeof node === "string" ? node : node.children.map(text).join("");
+            const hidden = await loadMod({hide:true});
+            const fold = await loadMod();
+            await hidden.start();
+            await fold.start();
+            const rows = [text(await fold.render("ToolUse", {tool, tool_use_id:"A", input}))];
+            await hidden.call("A", {tool, ...input}, async () => {
+              rows.push(text(await hidden.render("AbovePrompt", {isWorking:true})));
+              return {result:{}};
+            });
+            report(rows);
+            """,
+        )
+        assertEquals("""["⏺ idea · lookup file=\"a.kt\" line=5  …","⏺ idea · lookup file=\"a.kt\" line=5  …"]""", rows)
+    }
+
+    @Test
     fun `隐藏时子代理显示任务说明，不显示完整提示词`() {
         val row = run(
             """
