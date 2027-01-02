@@ -634,7 +634,7 @@ class TerminalHost(
                                     configuredShell = TerminalLocalOptions.getInstance().shellPath)
                                 ApplicationManager.getApplication().getService(CodexTabServer::class.java)
                                     .acquire(shell, projectPath(), contribution.environment,
-                                        display = com.github.izerui.imux.settings.ImuxSettings.getInstance().state.toolCallDisplay,
+                                        display = { com.github.izerui.imux.settings.ImuxSettings.getInstance().state.toolCallDisplay },
                                         bound = { id ->
                                         scope.launch(Dispatchers.EDT) {
                                             if (!project.isDisposed && codexTab(tabId) != null) {

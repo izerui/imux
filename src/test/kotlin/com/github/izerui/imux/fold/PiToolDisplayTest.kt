@@ -95,7 +95,7 @@ class PiToolDisplayTest {
         val dir = tmp.newFolder()
         File(dir, "tools.mjs").writeText(File("src/main/js/pi-imux-tools.js").readText())
         val tui = File(dir, "node_modules/@earendil-works/pi-tui").apply { mkdirs() }
-        File(tui, "index.js").writeText("exports.Text = class {}; exports.truncateToWidth = (s, w) => s.slice(0, w);")
+        File(tui, "index.js").writeText("exports.Text = class {}; exports.visibleWidth = s => s.length; exports.truncateToWidth = (s, w, e) => s.length > w ? s.slice(0, w-1) + e : s;")
         val agent = File(dir, "node_modules/@earendil-works/pi-coding-agent").apply { mkdirs() }
         File(agent, "index.js").writeText("""
             exports.AssistantMessageComponent = class {
@@ -183,18 +183,18 @@ class PiToolDisplayTest {
             hooks.tool_execution_start(second);
             hooks.tool_execution_end({...second, durationMs:25});
             hooks.tool_execution_end(first);
-            assert.deepEqual(calls, ["… bash echo one", "… read app.kt", "✓ 25ms read app.kt"]);
+            assert.deepEqual(calls, ["bash echo one  …", "read app.kt  …", "read app.kt  ✓ 25ms"]);
             hooks.agent_end();
             assert.equal(calls.at(-1), undefined);
             Object.defineProperty(process.stdout, "columns", {value: 40});
             hooks.tool_execution_start({...second, args:{path:"src/" + "x".repeat(150)}});
-            assert.ok(calls.at(-1).startsWith("… read src/"));
+            assert.ok(calls.at(-1).startsWith("read src/"));
             assert.ok(calls.at(-1).length < 40);
             hooks.tool_execution_end({...second, isError:true, durationMs:1200});
-            assert.ok(calls.at(-1).startsWith("✗ 1.2s read src/"));
+            assert.ok(calls.at(-1).endsWith("…  ✗ failed · 1.2s"));
             assert.ok(calls.at(-1).length < 40);
             hooks.tool_execution_start(first);
-            assert.equal(calls.at(-1), "… bash echo one");
+            assert.equal(calls.at(-1), "bash echo one  …");
             hooks.agent_end();
             assert.equal(calls.at(-1), undefined);
             const theme = {fg: (_, s) => s};
@@ -222,8 +222,11 @@ class PiToolDisplayTest {
             const folded = new AssistantMessageComponent();
             folded.updateContent(message);
             assert.deepEqual(folded.render(80), ["note", "answer"]);
-            assert.deepEqual(call({isPartial:false, argsComplete:false}).render(40), ["✓ bash echo one"]);
-            assert.deepEqual(call({isPartial:false, isError:true}).render(40), ["✗ bash echo one"]);
+            assert.deepEqual(call({isPartial:false, argsComplete:false}).render(40), ["bash echo one  ✓"]);
+            assert.deepEqual(call({isPartial:false, isError:true}).render(40), ["bash echo one  ✗ failed"]);
+            const narrow = pi.view.renderCall({command:"x".repeat(150)}, theme, {isPartial:false, durationMs:25}).render(40);
+            assert.equal(narrow[0].length, 38);
+            assert.ok(narrow[0].endsWith("…  ✓ 25ms"));
         """.trimIndent())
     }
 }

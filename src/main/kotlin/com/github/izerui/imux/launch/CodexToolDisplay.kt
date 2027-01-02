@@ -1,6 +1,8 @@
 package com.github.izerui.imux.launch
 
+import com.github.izerui.imux.ImuxBundle
 import com.github.izerui.imux.settings.ToolCallDisplay
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,18 +10,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
 /** 每个终端一份。只投影发给 TUI 的消息，后台、审批请求和持久化记录保持原样。 */
-internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCallDisplay.ORIGINAL) {
-    val useFullscreen = requested == ToolCallDisplay.FOLD
-    val useActivityLine = requested == ToolCallDisplay.HIDE
+internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = { ToolCallDisplay.ORIGINAL }) {
     private val activity = Activity()
     val line = activity.line.asStateFlow()
-    @Volatile var hiding = false
-        private set
+    @Volatile var columns = 80
+    @Volatile private var mode = ToolCallDisplay.ORIGINAL
+    val compact get() = mode != ToolCallDisplay.ORIGINAL
     private val requests = ConcurrentHashMap<String, String>()
     private var compatible = false
 
     fun request(message: JsonObject) {
-        if (requested == ToolCallDisplay.ORIGINAL) return
         val method = message.text("method") ?: return
         val id = message["id"] ?: return
         when (method) {
@@ -27,32 +27,26 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
                 val client = message.obj("params")?.obj("clientInfo")
                 if (client?.text("name") != "codex-tui" || !supported(client.text("version"))) return
             }
-            "config/read", "thread/turns/list", "thread/items/list", "thread/items/read" -> Unit
+            "thread/turns/list", "thread/items/list", "thread/items/read" -> Unit
             else -> return
         }
         requests[id.toString()] = method
     }
 
     fun render(msg: JsonObject, raw: String, thread: String?): String? {
-        if (requested == ToolCallDisplay.ORIGINAL) return raw
         val method = msg.text("method")
         val response = if (method == null) msg["id"]?.let { requests.remove(it.toString()) } else null
         val result = msg.obj("result")
         if (response == "initialize") {
             compatible = supported(result?.text("userAgent")?.substringBefore(' ')?.substringAfter('/', ""))
-            hiding = compatible && requested == ToolCallDisplay.HIDE
         }
         if (!compatible) return raw
-        if (useFullscreen) {
-            if (response != "config/read") return raw
-            val tui = result?.obj("config")?.obj("tui") ?: return raw
-            if (!tui.has("fullscreen_transcript") || !tui.has("collapse_turn_details")) return raw
-            tui.addProperty("alternate_screen", "always")
-            tui.addProperty("fullscreen_transcript", true)
-            tui.addProperty("collapse_turn_details", true)
-            return msg.toString()
+        val params = msg.obj("params")
+        // 恢复时按当前设置画历史。轮内固定一种排版，避免同一次调用的开始和结束落到不同视图。
+        if (activity.select(thread) || (method == "turn/started" && params?.text("threadId") == thread)) {
+            mode = preference()
         }
-        activity.select(thread)
+        if (!compact) return raw
         // 有 id 的服务端请求可能在等用户批准，不参与显示过滤。
         if (method != null && msg.has("id")) return raw
         if (result != null) {
@@ -62,11 +56,17 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             when (response) {
                 "thread/turns/list" -> result.array("data")?.forEach { it.asObject()?.let(::filterTurn) }
                 "thread/items/list", "thread/items/read" ->
-                    result.array("data")?.asList()?.removeIf { it.asObject()?.obj("item")?.hidden() == true }
+                    result.array("data")?.asList()?.removeIf { entry ->
+                        val wrapper = entry.asObject() ?: return@removeIf false
+                        val item = wrapper.obj("item") ?: return@removeIf false
+                        val visible = project(item) ?: return@removeIf true
+                        wrapper.add("item", visible)
+                        false
+                    }
             }
             return if (history != null || result.has("turn") || response != null) msg.toString() else raw
         }
-        val p = msg.obj("params") ?: return raw
+        val p = params ?: return raw
         if (thread == null || p.text("threadId") != thread) return raw
         when (method) {
             "turn/started", "turn/completed" -> {
@@ -80,8 +80,12 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             "item/started", "item/completed" -> {
                 val item = p.obj("item") ?: return raw
                 if (!item.hidden()) return raw
-                if (item.text("type") in tools) activity.update(p, item, method == "item/started")
-                return null
+                if (item.text("type") !in tools) return null
+                val starting = method == "item/started"
+                val summary = activity.update(p, item, starting)
+                if (starting || mode == ToolCallDisplay.HIDE) return null
+                p.add("item", folded(item, summary ?: completed(item, null)))
+                return msg.toString()
             }
             "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction",
             "item/fileChange/outputDelta", "item/fileChange/patchUpdated", "item/mcpToolCall/progress",
@@ -96,19 +100,18 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
 
     data class Snapshot(val turn: String? = null, val running: Map<String, JsonObject> = emptyMap())
 
-    /** 只持有尚未结束的输入。完成时释放输入，底部保留最近开始那次的摘要。 */
+    /** 只持有尚未结束的输入。完成时释放输入，活动行保留最近开始那次的摘要。 */
     private inner class Activity {
-        val line = MutableStateFlow<String?>(null)
-        private val running = linkedMapOf<String, JsonObject>()
+        val line = MutableStateFlow<CodexToolRow?>(null)
+        private val running = linkedMapOf<String, Running>()
         private var thread: String? = null
         private var turn: String? = null
         private var latest: String? = null
-        private var started = 0L
-
-        @Synchronized fun select(id: String?) {
-            if (thread == id) return
+        @Synchronized fun select(id: String?): Boolean {
+            if (thread == id) return false
             reset(null)
             thread = id
+            return true
         }
 
         @Synchronized fun reset(id: String?) {
@@ -122,25 +125,53 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
             if (id == turn) reset(null)
         }
 
-        @Synchronized fun update(params: JsonObject, item: JsonObject, starting: Boolean) {
-            if (turn == null || turn != params.text("turnId")) return
-            val id = item.text("id") ?: return
+        @Synchronized fun update(params: JsonObject, item: JsonObject, starting: Boolean): CodexToolRow? {
+            if (turn == null || turn != params.text("turnId")) return null
+            val id = item.text("id") ?: return null
             if (starting) {
-                running[id] = item
+                running[id] = Running(item, System.nanoTime())
                 latest = id
-                started = System.nanoTime()
                 line.value = pending(item)
-            } else if (running.remove(id) != null && latest == id) {
-                line.value = completed(item, (System.nanoTime() - started) / 1_000_000)
+                return null
             }
+            val call = running.remove(id) ?: return null
+            val summary = completed(item, (System.nanoTime() - call.started) / 1_000_000)
+            if (mode == ToolCallDisplay.FOLD) line.value = running.values.lastOrNull()?.let { pending(it.item) }
+            else if (latest == id) line.value = summary
+            return summary
         }
 
         @Synchronized fun snapshot(target: String) =
-            if (target == thread) Snapshot(turn, running.toMap()) else Snapshot()
+            if (target == thread) Snapshot(turn, running.mapValues { it.value.item }) else Snapshot()
     }
 
+    private data class Running(val item: JsonObject, val started: Long)
+
     private fun filterTurn(body: JsonObject) {
-        body.array("items")?.asList()?.removeIf { it.asObject()?.hidden() == true }
+        val items = body.array("items") ?: return
+        val rows = JsonArray()
+        for (value in items) {
+            val item = value.asObject()
+            if (item == null) rows.add(value) else project(item)?.let(rows::add)
+        }
+        body.add("items", rows)
+    }
+
+    private fun project(item: JsonObject): JsonObject? = when {
+        !item.hidden() -> item
+        mode == ToolCallDisplay.FOLD && item.text("type") in tools -> folded(item, completed(item, null))
+        else -> null
+    }
+
+    // 普通滚动视图的原生工具块总会另画输出。只给终端一条行内代码摘要，保留原 id，
+    // 不把命令作为 Markdown 执行，也不写回模型、会话文件或 Ctrl+O 读到的原始工具记录。
+    private fun folded(item: JsonObject, row: CodexToolRow) = JsonObject().apply {
+        val summary = row.fit(columns)
+        val fence = "`".repeat(1 + (backticks.findAll(summary).maxOfOrNull { it.value.length } ?: 0))
+        add("id", item["id"])
+        addProperty("type", "agentMessage")
+        addProperty("phase", "commentary")
+        addProperty("text", "$fence $summary $fence")
     }
 
     private fun JsonObject.hidden() = text("type") in tools || text("type") in setOf("reasoning", "functionCallOutput", "subAgentActivity")
@@ -157,16 +188,25 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
         (name?.takeIf { it.isNotBlank() } ?: text("type").orEmpty()).take(1024).replace(whitespace, " ").trim()
     }
 
-    private fun completed(item: JsonObject, elapsed: Long?): String = with(item) {
+    private fun completed(item: JsonObject, elapsed: Long?): CodexToolRow = with(item) {
+        val state = text("status")
+        if (state == "inProgress") return pending(item)
+        if (state in setOf("interrupted", "cancelled", "canceled")) {
+            return CodexToolRow(label(item), ImuxBundle.message("toolFold.interrupted"))
+        }
         val exit = text("exitCode")?.toIntOrNull()
-        val failed = text("status") in setOf("failed", "declined", "cancelled", "canceled", "interrupted", "error") ||
+        val failed = state in setOf("failed", "declined", "error") ||
             text("success") == "false" || (exit != null && exit != 0) || obj("error") != null
-        val ms = text("durationMs")?.toLongOrNull() ?: elapsed
-        listOfNotNull(if (failed) "✗" else "✓", exit?.takeIf { it != 0 }?.let { "($it)" },
-            ms?.let { if (it < 1000) "${it}ms" else "${it / 100 / 10.0}s" }, label(item)).joinToString(" ")
+        val took = toolDuration(text("durationMs")?.toLongOrNull() ?: elapsed)
+        val status = if (failed) {
+            val reason = if (exit != null && exit != 0) ImuxBundle.message("toolFold.exitCode", exit.toString())
+                else ImuxBundle.message("toolFold.failed")
+            "✗ " + listOfNotNull(reason, took).joinToString(" · ")
+        } else listOfNotNull("✓", took).joinToString(" ")
+        CodexToolRow(label(item), status)
     }
 
-    private fun pending(item: JsonObject) = "… ${label(item)}"
+    private fun pending(item: JsonObject) = CodexToolRow(label(item), "…")
 
     fun details(result: JsonObject, snapshot: Snapshot): String? {
         val turns = result.obj("thread")?.array("turns") ?: return null
@@ -174,7 +214,7 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
         val remaining = snapshot.running.toMutableMap()
         return buildString {
             fun appendCall(item: JsonObject, running: Boolean) {
-                appendLine(if (running) pending(item) else completed(item, null))
+                appendLine((if (running) pending(item) else completed(item, null)).text)
                 appendLine(item.text("aggregatedOutput") ?: item.toString())
                 appendLine()
             }
@@ -192,12 +232,7 @@ internal class CodexToolDisplay(private val requested: ToolCallDisplay = ToolCal
     }
 
     companion object {
-        fun forLaunch(mode: ToolCallDisplay, client: String?, server: String?): CodexToolDisplay {
-            // 折叠要在拼命令前决定是否去掉 --no-alt-screen，其余模式只需连接时协商。
-            if (mode == ToolCallDisplay.FOLD && !(supported(client) && supported(server))) return CodexToolDisplay()
-            return CodexToolDisplay(mode)
-        }
-
+        private val backticks = Regex("`+")
         private val tools = setOf("commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall",
             "webSearch", "imageView", "sleep", "imageGeneration")
         private val whitespace = Regex("[\\p{Cntrl}\\s]+")

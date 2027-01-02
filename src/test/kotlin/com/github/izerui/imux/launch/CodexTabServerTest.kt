@@ -36,22 +36,18 @@ import java.util.concurrent.TimeUnit
 class CodexTabServerTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    @Test fun `折叠启动前检查客户端和服务版本，旧版和未知版本沿用原样参数`() {
-        fun command(shell: String, client: String?, service: String?, mode: ToolCallDisplay = ToolCallDisplay.FOLD): List<String> {
-            val display = CodexToolDisplay.forLaunch(mode, client, service)
+    @Test fun `折叠和隐藏沿用原样模式的滚动终端参数`() {
+        fun command(shell: String, mode: ToolCallDisplay): List<String> {
+            val display = CodexToolDisplay { mode }
             return CodexTabClient(8000, "token", "/work", emptyMap(), {}, CodexThreadOwners(), {}, display).use {
                 launchCommand(shell, AgentType.CODEX, McpToolListing.EVERY_TOOL, null, codexTab = it)
             }
         }
-        val current = "0.180.0"
         for (shell in listOf("/bin/bash", "powershell.exe")) {
-            val original = command(shell, current, current, ToolCallDisplay.ORIGINAL)
+            val original = command(shell, ToolCallDisplay.ORIGINAL)
             assertTrue(original.last().contains("--no-alt-screen"))
-            assertEquals(original, command(shell, "0.179.9", current))
-            assertEquals(original, command(shell, current, "0.179.9"))
-            assertEquals(original, command(shell, null, current))
-            assertEquals(original, command(shell, current, null))
-            assertFalse(command(shell, current, current).last().contains("--no-alt-screen"))
+            assertEquals(original, command(shell, ToolCallDisplay.FOLD))
+            assertEquals(original, command(shell, ToolCallDisplay.HIDE))
         }
     }
 
@@ -79,7 +75,7 @@ class CodexTabServerTest {
             }
         }
         val tab = CodexTabClient(8000, "token", "/work", emptyMap(), {}, CodexThreadOwners(), {},
-            CodexToolDisplay(ToolCallDisplay.HIDE))
+            CodexToolDisplay { ToolCallDisplay.HIDE })
         val terminal = object : WebSocketClient(URI("ws://127.0.0.1")) {
             override fun onOpen(handshake: ServerHandshake) = Unit
             override fun onClose(code: Int, reason: String, remote: Boolean) = Unit
@@ -94,7 +90,7 @@ class CodexTabServerTest {
                 assertTrue(tab.attach(this, terminal, upstream.port, "test"))
                 tab.forward("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-tui","version":"0.180.0"}}}""")
                 tab.forward("""{"id":2,"method":"thread/start","params":{}}""")
-                tab.tools.line.first { it == "… sleep 3" }
+                tab.tools.line.first { it?.text == "sleep 3  …" }
                 val details = async { tab.toolDetails() }
                 val read = requests.receive()
                 assertEquals("thread/read", read["method"].asString)
@@ -107,7 +103,7 @@ class CodexTabServerTest {
                 assertEquals(BackgroundDelivery.ACCEPTED, delivery.await())
                 assertFalse(details.isCompleted)
                 socket.send("""{"id":${read["id"]},"result":{"thread":{"turns":[]}}}""")
-                assertTrue(details.await()!!.contains("… sleep 3"))
+                assertTrue(details.await()!!.contains("sleep 3  …"))
                 tab.close()
             }
         } finally {
@@ -146,7 +142,17 @@ class CodexTabServerTest {
     }
 
     @Test fun `原生终端调用 imux_session 查询结对状态并把结果交给模型`() {
-        exerciseTerminal("STATUS_TASK", checkSessionTool = true)
+        exerciseTerminal("STATUS_TASK", checkSessionTool = true, display = ToolCallDisplay.HIDE)
+    }
+
+    @Test fun `关闭全屏的普通终端保留工具摘要且不展开返回值`() {
+        exerciseTerminal("STATUS_TASK", checkSessionTool = true, display = ToolCallDisplay.FOLD)
+    }
+
+    @Test fun `恢复同一条工具记录时折叠保留摘要，隐藏只在详情里保留结果`() {
+        val id = exerciseTerminal("STATUS_TASK", checkSessionTool = true, display = ToolCallDisplay.HIDE)
+        assertEquals(id, exerciseTerminal("FOLD_REPLAY", id, display = ToolCallDisplay.FOLD, replayTool = true))
+        assertEquals(id, exerciseTerminal("HIDE_REPLAY", id, display = ToolCallDisplay.HIDE, replayTool = true))
     }
 
     @Test fun `关闭服务后用新服务恢复原会话，按正式编号直接传话`() {
@@ -187,7 +193,8 @@ class CodexTabServerTest {
     }
 
     private fun exerciseTerminal(initial: String?, resumeId: String? = null, twoTabs: Boolean = false,
-                                 checkSessionTool: Boolean = false): String = runBlocking {
+                                 checkSessionTool: Boolean = false, display: ToolCallDisplay = ToolCallDisplay.FOLD,
+                                 replayTool: Boolean = false): String = runBlocking {
         val codex = listOf("/opt/homebrew/bin/codex", "/usr/local/bin/codex").firstOrNull { Files.isExecutable(Path.of(it)) }
         assumeTrue("需要本机 Codex 和 Python PTY", codex != null && Files.isExecutable(Path.of("/usr/bin/python3")))
         val home = tmp.root.canonicalFile
@@ -281,6 +288,8 @@ class CodexTabServerTest {
             wire_api="responses"
             [projects."${home.path}"]
             trust_level="trusted"
+            [tui]
+            fullscreen_transcript=false
         """.trimIndent())
         val pool = CodexTabServer(this)
         val bindings = LinkedBlockingQueue<String>()
@@ -295,7 +304,7 @@ class CodexTabServerTest {
             builder.environment().clear()
             builder.environment().putAll(env)
             builder.start().also { started.add(it) }
-        }, { bindings.offer(it) }, display = if (checkSessionTool) ToolCallDisplay.HIDE else ToolCallDisplay.FOLD))
+        }, { bindings.offer(it) }, display = { display }))
         val server = acquire(home.path, "first")
         val command = launchCommand("/bin/bash", AgentType.CODEX, McpToolListing.EVERY_TOOL, resumeId,
             initialPrompt = initial, sessionGuidance = "TAB_GUIDANCE", codexTab = server, additionalMcpServers = tools)
@@ -320,21 +329,37 @@ class CodexTabServerTest {
                         .firstOrNull { it.contains("status_call") }
                     assertEquals("Bearer session-first", callsToSession.poll())
                     assertTrue(followUp?.contains("SESSION_STATUS_REPLY") == true)
-                    assertTrue(server.tools.hiding)
-                    assertTrue(server.tools.line.value.orEmpty(), server.tools.line.value?.contains("get_pair_status") == true)
-                    assertFalse(log.readText().contains("get_pair_status"))
+                    assertTrue(server.tools.compact)
+                    if (display == ToolCallDisplay.HIDE) {
+                        assertTrue(server.tools.line.value?.text.orEmpty(), server.tools.line.value?.text?.contains("get_pair_status") == true)
+                        assertFalse(log.readText().contains("get_pair_status"))
+                    } else {
+                        repeat(40) { if (!log.readText().contains("get_pair_status")) Thread.sleep(50) }
+                        assertTrue(log.readText().takeLast(600), log.readText().contains("get_pair_status"))
+                        assertTrue(log.readText().contains("✓"))
+                    }
+                    assertFalse(log.readText().contains("SESSION_STATUS_REPLY"))
                     assertTrue(server.toolDetails()?.contains("SESSION_STATUS_REPLY") == true)
                 }
             } else {
                 repeat(100) { if (!log.readText().contains("shortcuts")) Thread.sleep(50) }
                 assertTrue(log.readText().takeLast(500), log.readText().contains("shortcuts"))
             }
-            val draft = if (resumeId == null) "NEW_DRAFT" else "RESUMED_DRAFT"
-            val message = if (resumeId == null) "NEW_INCOMING" else "RESUMED_INCOMING"
+            val prefix = if (resumeId == null) "NEW" else "RESUMED_$initial"
+            val draft = "${prefix}_DRAFT"
+            val message = "${prefix}_INCOMING"
             terminal.outputStream.write("\u001b[200~$draft\u001b[201~".toByteArray())
             terminal.outputStream.flush()
             repeat(40) { if (!log.readText().contains(draft)) Thread.sleep(50) }
             assertTrue(log.readText().takeLast(500), log.readText().contains(draft))
+            if (replayTool) {
+                val screen = log.readText()
+                assertTrue(screen.takeLast(500), screen.contains("STATUS_TASK"))
+                assertEquals(screen.takeLast(500), display == ToolCallDisplay.FOLD, screen.contains("get_pair_status"))
+                assertFalse(screen.contains("SESSION_STATUS_REPLY"))
+                assertTrue(server.toolDetails()?.contains("SESSION_STATUS_REPLY") == true)
+                assertNull(server.tools.line.value)
+            }
             assertEquals(BackgroundDelivery.UNAVAILABLE, server.send("wrong-id", "WRONG_TARGET"))
             assertEquals(BackgroundDelivery.ACCEPTED, server.send(resumeId, message))
             val calls = generateSequence { requests.poll(4, TimeUnit.SECONDS) }.take(3).onEach {

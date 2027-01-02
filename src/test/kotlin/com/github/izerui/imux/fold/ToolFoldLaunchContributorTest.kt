@@ -84,10 +84,11 @@ class ToolFoldLaunchContributorTest {
     fun `Pi 折叠和隐藏加载渲染扩展，原样或缺文件时不加载`() {
         val script = Path.of("/pi/scripts/pi-imux-tools.js")
         fun launch(mode: ToolCallDisplay, file: Path? = script) =
-            toolFoldLaunch(AgentType.PI.toolFolding, mode, found, { file }) { error("不需要 Claude 文案") }
+            toolFoldLaunch(AgentType.PI.toolFolding, mode, found, { file }) { "localized" }
         val hide = launch(ToolCallDisplay.HIDE)
         assertEquals(listOf(script), hide.piExtensions)
         assertEquals("hide", hide.environment["IMUX_PI_TOOL_DISPLAY"])
+        assertEquals("localized", hide.environment[TEXTS_ENV])
         val fold = launch(ToolCallDisplay.FOLD)
         assertEquals(listOf(script), fold.piExtensions)
         assertEquals("fold", fold.environment["IMUX_PI_TOOL_DISPLAY"])
@@ -97,11 +98,11 @@ class ToolFoldLaunchContributorTest {
     }
 
     @Test
-    fun `Freehand 仅隐藏时启用注入`() {
+    fun `Freehand 折叠和隐藏传递对应显示方式与文案`() {
         fun launch(mode: ToolCallDisplay) = toolFoldLaunch(AgentType.FREEHAND.toolFolding, mode, found) { "{}" }
-        assertEquals(mapOf("IMUX_FREEHAND_HIDE_TOOLS" to "1"), launch(ToolCallDisplay.HIDE).environment)
+        assertEquals(mapOf("IMUX_FREEHAND_TOOL_DISPLAY" to "hide", TEXTS_ENV to "{}"), launch(ToolCallDisplay.HIDE).environment)
         assertTrue(launch(ToolCallDisplay.ORIGINAL).environment.isEmpty())
-        assertTrue(launch(ToolCallDisplay.FOLD).environment.isEmpty())
+        assertEquals(mapOf("IMUX_FREEHAND_TOOL_DISPLAY" to "fold", TEXTS_ENV to "{}"), launch(ToolCallDisplay.FOLD).environment)
     }
 
     @Test

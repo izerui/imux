@@ -99,7 +99,7 @@ class ToolFoldHooksTest {
     @Test
     fun `Claude 有最近调用时只占输入框上方一行，整轮结束后恢复原生运行行`() {
         assertEquals(
-            """["NATIVE",0,41,"NATIVE","NATIVE","NATIVE","NATIVE"]""",
+            """["NATIVE",0,41,190,36,"NATIVE","NATIVE","NATIVE","NATIVE"]""",
             run(
                 """
                 const m = await loadMod({hide:true});
@@ -110,10 +110,14 @@ class ToolFoldHooksTest {
                 await m.call("one");
                 const hidden = (await spinner()).children.length;
                 const width = (await row()).props.width;
+                const limited = async (columns, bodyColumns) => (await m.render("AbovePrompt",
+                  {isWorking:true, bodyColumns}, {viewport:{columns}})).props.width;
+                const wide = await limited(200, 198);
+                const narrow = await limited(42, 36);
                 const survey = await row({hasSurvey:true});
                 const agent = await row({view:{agentId:"sub"}});
                 await m.finish({reason:"error"});
-                report([initial, hidden, width, survey, agent, await spinner(), await row()]);
+                report([initial, hidden, width, wide, narrow, survey, agent, await spinner(), await row()]);
                 """,
             ),
         )

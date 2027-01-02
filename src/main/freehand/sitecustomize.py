@@ -58,7 +58,8 @@ def _is_mcp_child():
 
 _MCP_CHILD = _is_mcp_child()
 _INBOX = os.environ.pop("IMUX_FREEHAND_INBOX", None) == "1" and not _MCP_CHILD
-_HIDE_TOOLS = os.environ.pop("IMUX_FREEHAND_HIDE_TOOLS", None) == "1" and not _MCP_CHILD
+_TOOL_DISPLAY = os.environ.pop("IMUX_FREEHAND_TOOL_DISPLAY", None)
+_TOOL_TEXTS = os.environ.pop("IMUX_TOOL_FOLD_TEXTS", None)
 _DIRECT_KEY = "imux_direct"      # 服务上的这一项：要直接列给模型的工具，"*" 是全部
 _FETCH_TIMEOUT_S = 5.0
 _CALL_TIMEOUT_S = 600            # 等服务回答的上限（编译、跑运行配置会久一些）；bash 的超时再多留一点
@@ -342,7 +343,7 @@ if not _MCP_CHILD:
     try:
         import imux_tool_display
         from freehand import ui
-        imux_tool_display.install(ui, _HIDE_TOOLS, _lost("display"))
+        imux_tool_display.install(ui, _TOOL_DISPLAY, _lost("display"), json.loads(_TOOL_TEXTS or "{}"))
         _mark("display", True)
     except Exception:
         _mark("display", False)

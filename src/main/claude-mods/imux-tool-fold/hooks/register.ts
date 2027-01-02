@@ -202,9 +202,10 @@ const ROW_SHARE = 0.95;
  * 不给 Box 写 `width: "80%"`：Claude Code 的排版按装这一行的那个框算百分比，那个框又按内容定宽，
  * 结果一行只剩半截（真机：90 格的终端里一行只画到 47 格）。所以按格数算好再写死。
  */
-function rowWidth(e) {
+function rowWidth(e, available) {
   const columns = e.viewport?.columns;
-  return typeof columns === "number" && columns > 0 ? Math.floor(columns * ROW_SHARE) : undefined;
+  if (typeof columns !== "number" || columns <= 0) return available;
+  return Math.min(available ?? columns, Math.floor(columns * ROW_SHARE));
 }
 
 /**
@@ -301,7 +302,7 @@ async function renderRow($, e, next) {
     if (!call) return next(e);
     if (action === "spinner") return h(Box, {});
     const line = { ...call.line, label: call.line.label.replace(/\s+/g, " "), detail: undefined };
-    return callRows(Box, Text, line, { marginTop: 0 }, e.props.bodyColumns ?? rowWidth(e));
+    return callRows(Box, Text, line, { marginTop: 0 }, rowWidth(e, e.props.bodyColumns));
   }
 
   // 单次调用和 Claude Code 合成的组共用一套排版，参数还没写好时先留空。

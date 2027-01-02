@@ -1,4 +1,4 @@
-import { Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import * as codingAgent from "@earendil-works/pi-coding-agent";
 
 class CompactRow {
@@ -64,11 +64,26 @@ function attachConversationView(proto, ui) {
   };
 }
 
-function summary(text, { isPartial, isError, durationMs }) {
-  if (isPartial) return `… ${text}`;
-  const time = !Number.isFinite(durationMs) || durationMs < 0 ? "" :
-    durationMs < 1000 ? `${Math.round(durationMs)}ms ` : `${(durationMs / 1000).toFixed(1)}s `;
-  return `${isError ? "✗" : "✓"} ${time}${text}`;
+function duration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 10000) return `${(ms / 1000).toFixed(1)}s`;
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function failureText() {
+  try { return JSON.parse(process.env.IMUX_TOOL_FOLD_TEXTS || "{}")?.failed || "failed"; }
+  catch { return "failed"; }
+}
+const failed = failureText();
+
+function summary(text, { isPartial, isError, durationMs }, width, reserved = 0) {
+  const time = duration(durationMs);
+  const status = isPartial ? "…" : isError
+    ? [`✗ ${failed}`, time].filter(Boolean).join(" · ") : ["✓", time].filter(Boolean).join(" ");
+  const room = Math.floor(width * 0.95) - reserved - visibleWidth(status) - 2;
+  return room > 0 ? `${truncateToWidth(text, room, "…")}  ${status}` : status;
 }
 
 function toolRows(name, original, mode) {
@@ -81,8 +96,8 @@ function toolRows(name, original, mode) {
       }
       // 回放历史和没有流式参数的调用不会收到 argsComplete。
       if (mode === "hide" || (ctx.isPartial && !ctx.argsComplete && !ctx.executionStarted)) return empty;
-      const line = summary(label(name, args), ctx);
-      return new CompactRow(width => [theme.fg(ctx.isError ? "error" : "muted", truncateToWidth(line, width))]);
+      const text = label(name, args);
+      return new CompactRow(width => [theme.fg(ctx.isError ? "error" : "muted", summary(text, ctx, width))]);
     },
     renderResult(result, options, theme, ctx) {
       if (!options.expanded) return empty;
@@ -94,19 +109,18 @@ function toolRows(name, original, mode) {
 
 function runningLine(ui) {
   let latest;
-  function show(text) {
+  function show(event) {
     // Pi 在输入框边线上只取换行后的第一行。预留边框、转圈和间距，避免整条路径被挤到下一行。
-    const width = Math.max(1, (process.stdout.columns || 80) - 10);
-    ui.setWorkingMessage(truncateToWidth(text, width));
+    ui.setWorkingMessage(summary(latest.text, event, process.stdout.columns || 80, 10));
   }
   return {
     start(event) {
       if (event.parentToolCallId) return;
       latest = { id: event.toolCallId, text: label(event.toolName, event.args) };
-      show(summary(latest.text, { isPartial: true }));
+      show({ isPartial: true });
     },
     end(event) {
-      if (latest && latest.id === event.toolCallId) show(summary(latest.text, event));
+      if (latest && latest.id === event.toolCallId) show(event);
     },
     clear() {
       if (!latest) return;

@@ -5,7 +5,48 @@ from types import MethodType
 from imux_wrap import around
 
 
-def install(ui, hide, failed):
+def _duration(seconds):
+    if seconds < 1:
+        return f"{round(seconds * 1000)}ms"
+    if seconds < 10:
+        return f"{seconds:.1f}s"
+    total = int(seconds + 0.5)
+    return f"{total}s" if total < 60 else f"{total // 60}m {total % 60}s"
+
+
+def _summary(ui, args, result, texts):
+    name = args.get("description") or args.get("command") or "bash"
+    label = ui.clean(" ".join(str(name).split()))
+    if result is None:
+        return label, "…"
+    if result == ui.STOPPED:
+        return label, texts.get("interrupted", "interrupted")
+    _, ok, status = ui.bash_parts(result)
+    parts = status.split(" · ")
+    if parts[-1].endswith("s") and parts[-1][:-1].replace(".", "", 1).isdigit():
+        parts[-1] = _duration(float(parts[-1][:-1]))
+    if parts[0].startswith("exit "):
+        parts[0] = texts.get("exitCode", "exit {n}").replace("{n}", parts[0][5:])
+    elif not ok:
+        parts[0] = texts.get("failed", "failed")
+    return label, ("✓ " if ok else "✗ ") + " · ".join(parts)
+
+
+def _fit(ui, summary, width):
+    label, status = summary
+    room = width - ui.tui.get_cwidth(status) - 2
+    return f"{ui.tui.fit(label, room)}  {status}" if room > 0 else status
+
+
+def _activity(ui, summary, columns):
+    # 原生活动行还要画圆点、整轮时钟和间距。正在执行时省略号由 Freehand 添加。
+    width = min(int(columns * 0.95) - 3, columns - 16)
+    if summary[1] == "…":
+        return ui.tui.fit(summary[0], max(1, width - 1))
+    return _fit(ui, summary, width)
+
+
+def install(ui, mode, failed, texts):
     renderer = ui.Renderer
 
     def attach(result, args, ctx):
@@ -14,7 +55,7 @@ def install(ui, hide, failed):
             return result
 
         commands = None
-        if hide:
+        if mode == "hide":
             from rich.console import Console
 
             # 由 Freehand 的非交互渲染器解析命令和回放结果。它不建交互命令组，
@@ -24,14 +65,46 @@ def install(ui, hide, failed):
                 raise TypeError("unsupported Freehand command renderer")
 
         # 全部签名检查通过后才安装，不改其他实例的方法。
-        methods = _command_methods(ui, main, commands, failed)
+        methods = _command_methods(ui, main, commands, failed, texts)
+        if mode == "fold":
+            def grouped(result, args, ctx):
+                # 命令组已经保存完整输入。原生 tool 还会在活动行下面重复画命令和输出。
+                if args["name"] == "bash" and main.group and not main.expanded:
+                    main.tool = None
+                return result
+
+            def doing(result, args, ctx):
+                group = main.group
+                if main.tool or main.retrying or not group or not group.calls or group.calls[-1]["result"] is not None:
+                    return result
+                if main.live_blocks:
+                    return "Running"
+                summary = _summary(ui, group.calls[-1]["args"], None, texts)
+                return _activity(ui, summary, main.c.width)
+
+            # Freehand 的新命令和历史回放都生成同一种命令组，展开仍用原生详情。
+            def folded(original, named, context):
+                if main.expanded:
+                    return original
+                calls = named["g"].calls
+                block = ui.Text()
+                for index, call in enumerate(calls):
+                    if index:
+                        block.append("\n")
+                    lead = "• " if not index else "└ " if index == len(calls) - 1 else "├ "
+                    summary = _summary(ui, call["args"], call["result"], texts)
+                    block.append(lead + _fit(ui, summary, int(main.c.width * 0.95) - 2))
+                return block
+            methods["group_text"] = around(renderer.group_text, needs=("self", "g"), after=folded, failed=failed)
+            methods["tool_start"] = around(renderer.tool_start, needs=("self", "name"), after=grouped, failed=failed)
+            methods["doing"] = around(renderer.doing, after=doing, failed=failed)
         vars(main).update({name: MethodType(method, main) for name, method in methods.items()})
         return result
 
     renderer.__init__ = around(renderer.__init__, needs=("self", "live"), after=attach, failed=failed)
 
 
-def _command_methods(ui, main, commands, failed):
+def _command_methods(ui, main, commands, failed, texts):
     latest = None
 
     def finish_turn(named, state, error):
@@ -59,9 +132,7 @@ def _command_methods(ui, main, commands, failed):
         # 只记录现场开始的调用，历史回放不会占用下一轮的活动行。
         nonlocal latest
         if args["self"] is commands:
-            command = args["args"]
-            label = command.get("description") or command.get("command") or "bash"
-            latest = ui.clean(" ".join(str(label).split()))
+            latest = _summary(ui, args["args"], None, texts)
         return result
 
     def replay(args, ctx):
@@ -77,18 +148,17 @@ def _command_methods(ui, main, commands, failed):
     def ended(result, args, ctx):
         nonlocal latest
         if args["self"] is commands and latest:
-            _, ok, status = ui.bash_parts(args["result"])
-            latest = f"{'✓' if ok else '✗'} {status} {latest}"
+            latest = _summary(ui, args["args"], args["result"], texts)
         return remember(result, args, ctx)
 
     def doing(result, args, ctx):
         if not latest or main.tool or main.retrying:
             return result
-        return latest
+        return _activity(ui, latest, main.c.width)
 
     methods.update({
         "tool_start": around(renderer.tool_start, needs=("self", "name", "args"), before=route, after=started, failed=failed),
-        "tool_end": around(renderer.tool_end, needs=("self", "name", "result"), before=route, after=ended, failed=failed),
+        "tool_end": around(renderer.tool_end, needs=("self", "name", "args", "result"), before=route, after=ended, failed=failed),
         "replay": around(renderer.replay, needs=("self", "entry"), before=replay, after=remember, failed=failed),
         "doing": around(renderer.doing, after=doing, failed=failed),
     })

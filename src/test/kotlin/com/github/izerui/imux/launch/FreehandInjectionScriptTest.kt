@@ -131,13 +131,13 @@ class FreehandInjectionScriptTest {
             screen = SimpleNamespace(renderer=r, c=c, turn_t0=time.time(), stopping=False, prompt=None, queued=[])
             def activity():
                 return "".join(text for style, text in ui.Interactive.activity(screen))
-            assert "IMUX_FREEHAND_HIDE_TOOLS" not in os.environ
+            assert "IMUX_FREEHAND_TOOL_DISPLAY" not in os.environ
             a = {"command":"echo first"}
             r.tool_start("bash", a)
             assert "echo first" in activity() and "\n" not in activity()
             r.tool_end("bash", a, "first\n[exit 0, 0.1s]")
             r("model_call", {})
-            assert "✓ 0.1s echo first" in activity(), activity()
+            assert "echo first  ✓ 100ms" in activity(), activity()
             b = {"command":"exit 1", "description":"second"}
             r.tool_start("bash", b)
             assert "second" in activity() and "first" not in activity()
@@ -145,14 +145,22 @@ class FreehandInjectionScriptTest {
             assert "next question" in activity()
             r.tool_end("bash", b, "failure detail\n[exit 1, 0.1s]")
             r.end_group()
-            assert "✗ exit 1 · 0.1s second" in activity(), activity()
+            assert "second  ✗ exit 1 · 100ms" in activity(), activity()
             assert c.file.getvalue() == ""
             r("stream", {"event":"response.output_text.delta", "data":{"delta":"reply"}})
-            assert "✗ exit 1 · 0.1s second" in activity(), activity()
+            assert "second  ✗ exit 1 · 100ms" in activity(), activity()
             r.close_turn(ui.Text("Done"))
             assert "second" not in activity(), activity()
             r.expand_last()
             assert "failure detail" in c.file.getvalue()
+            c.width = 42
+            long = {"command":"读" * 80}
+            r.tool_start("bash", long)
+            r.tool_end("bash", long, "ok\n[exit 0, 0.1s]")
+            assert "读…  ✓ 100ms" in activity(), activity()
+            c.width = 78
+            assert r.doing().count("读") > 10 and r.doing().endswith("✓ 100ms")
+            r.close_turn(ui.Text("Done"))
             c.file.seek(0)
             c.file.truncate()
             r.replay({"kind":"bash", "args":{"_truncated":"long command"}})
@@ -177,11 +185,40 @@ class FreehandInjectionScriptTest {
         runToolDisplayProbe(probe, hide = true)
     }
 
-    private fun runToolDisplayProbe(probe: String, hide: Boolean) {
+    @Test
+    fun `折叠时新命令与历史命令用相同摘要，展开可读失败输出`() {
+        assumeTrue("本机没装 freehand，跳过", Files.isExecutable(python))
+        runToolDisplayProbe("""
+            import io
+            from freehand import ui
+            def folded(replay):
+                c = ui.Console(file=io.StringIO(), width=52)
+                r = ui.Renderer(c, live=True, draw_spinner=False)
+                for name, code, took in [("first",0,0.3),("second",1,65.1)]:
+                    args = {"command":name}
+                    if replay:
+                        r.replay({"kind":"bash","args":args,"result":{"exit_code":code,"duration_s":took}})
+                    else:
+                        r.tool_start("bash", args)
+                        assert r.doing() == name and r.tool is None, r.doing()
+                        r.tool_end("bash", args, f"detail\n[exit {code}, {took}s]")
+                compact = r.group_text(r.group).plain
+                if not replay:
+                    r.expanded = True
+                    assert "detail" in r.group_text(r.group).plain
+                return compact
+            expected = "• first  ✓ 300ms\n└ second  ✗ exit 1 · 1m 5s"
+            assert folded(False) == expected, folded(False)
+            assert folded(True) == expected, folded(True)
+        """.trimIndent(), hide = false, fold = true)
+    }
+
+    private fun runToolDisplayProbe(probe: String, hide: Boolean, fold: Boolean = false) {
         val process = ProcessBuilder(python.toString(), "-c", probe).apply {
             environment()["PYTHONPATH"] = Path.of("src/main/freehand").toAbsolutePath().toString()
-            if (hide) environment()["IMUX_FREEHAND_HIDE_TOOLS"] = "1"
-            else environment().remove("IMUX_FREEHAND_HIDE_TOOLS")
+            if (hide) environment()["IMUX_FREEHAND_TOOL_DISPLAY"] = "hide"
+            else if (fold) environment()["IMUX_FREEHAND_TOOL_DISPLAY"] = "fold"
+            else environment().remove("IMUX_FREEHAND_TOOL_DISPLAY")
             redirectErrorStream(true)
         }.start()
         assertTrue(process.waitFor(30, TimeUnit.SECONDS))

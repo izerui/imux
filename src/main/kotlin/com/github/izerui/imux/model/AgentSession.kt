@@ -224,7 +224,7 @@ enum class ToolFolding {
     CLAUDE_MOD,
     /** Pi 扩展接管工具显示，展开时仍交给原来的渲染器。 */
     PI_RENDERER,
-    /** Freehand 自带折叠，仅隐藏时加启动注入。 */
+    /** Freehand 原生命令组负责实时和历史调用，注入脚本负责折叠与隐藏。 */
     BUILT_IN,
     /** 原生全屏折叠，隐藏由本标签的 app-server 连接处理。 */
     CODEX_SERVER,

@@ -21,7 +21,7 @@ import java.nio.file.Path
  * 折叠时保留调用摘要，隐藏时只在运行状态行显示当前调用。
  * 各家怎么做看 [AgentType.toolFolding]：Claude Code 启动时用 `--plugin-dir` 带上打包的 mod（`src/main/claude-mods/imux-tool-fold`），
  * 文案按 imux 界面语言放进 [TEXTS_ENV]，并要求模型按界面语言写终端命令的用途说明（[GuidanceCapability.TOOL_DESCRIPTION_LANGUAGE]）；
- * Pi 由扩展接管渲染，Freehand 沿用内置折叠，仅隐藏时加注入。Codex 由 CodexTabClient 接管，无需扩展。
+ * Pi 由扩展接管渲染，Freehand 在原生命令组中排版。Codex 由 CodexTabClient 接管，无需扩展。
  * 设置里关掉后，之后新开的会话不再带 mod，与原来完全一样；已经开着的会话要重开才变（mod 只能在启动时带上）。
  * 启动前不查 Claude Code 的版本（查要起进程，会拖慢打开）：mod 自己在会话里问版本，不够新就照原样画，
  * 最低版本见 mod 的 `fold.js` 里的 `MIN_ENGINE`。更旧的、不加载 mod 的版本（2.1.286 之前）带上也只是被忽略。
@@ -82,11 +82,12 @@ internal fun toolFoldLaunch(
             val script = if (display == ToolCallDisplay.ORIGINAL) null else piScript()
             if (script == null) TerminalLaunchContribution() else TerminalLaunchContribution(
                 piExtensions = listOf(script),
-                environment = mapOf("IMUX_PI_TOOL_DISPLAY" to if (hide) "hide" else "fold"),
+                environment = mapOf("IMUX_PI_TOOL_DISPLAY" to if (hide) "hide" else "fold", TEXTS_ENV to texts()),
             )
         }
-        ToolFolding.BUILT_IN -> if (hide) {
-            TerminalLaunchContribution(environment = mapOf("IMUX_FREEHAND_HIDE_TOOLS" to "1"))
+        ToolFolding.BUILT_IN -> if (display != ToolCallDisplay.ORIGINAL) {
+            TerminalLaunchContribution(environment = mapOf("IMUX_FREEHAND_TOOL_DISPLAY" to if (hide) "hide" else "fold",
+                TEXTS_ENV to texts()))
         } else TerminalLaunchContribution()
         ToolFolding.CODEX_SERVER -> TerminalLaunchContribution()
     }

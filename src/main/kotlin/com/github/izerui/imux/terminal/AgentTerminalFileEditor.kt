@@ -196,6 +196,7 @@ class AgentTerminalFileEditor(
     private var activeModelJob: Job? = null
     private var keyEventsJob: Job? = null
     private var progressJob: Job? = null
+    private var codexToolLine: CodexToolLine? = null
     private var cacheJob: Job? = null
     private var followBottomOnActivation = false
     private var disposed = false
@@ -577,20 +578,14 @@ class AgentTerminalFileEditor(
         ImuxSettings.getInstance().addLanguageListener(this) { languageVersion.update { it + 1 } }
         // 只改提示条、不写模型：开着模态对话框时也照常刷新。
         val codex = TerminalHost.getInstance(project).codexTab(virtualFile.tabId)
-        val toolLine = codex?.takeIf { it.tools.useActivityLine }?.let {
-            com.intellij.ui.components.JBLabel().apply {
-                border = JBUI.Borders.empty(2, 8)
-                isVisible = false
-            }
-        }
+        val toolLine = codex?.let { CodexToolLine() }
+        codexToolLine = toolLine
+        toolLine?.bind(observedEditor)
         progressJob = virtualFile.terminalView.coroutineScope.launch(
             Dispatchers.EDT + ModalityState.any().asContextElement()
         ) {
             if (toolLine != null) launch {
-                codex.tools.line.collect { text ->
-                    toolLine.text = text.orEmpty()
-                    toolLine.isVisible = text != null
-                }
+                codex.tools.line.collect(toolLine::show)
             }
             val running = SessionMonitor.getInstance(project).runningFlow
             val delivery = noticeOverlay.sink(NoticeSource.DELIVERY)
@@ -630,11 +625,11 @@ class AgentTerminalFileEditor(
             if (showingChanged && terminalLayer.isShowing && !disposed) refreshPeer()
             if (showingChanged && terminalLayer.isShowing && !disposed) showSessionLinkGotIt()
         }
-        if (toolLine == null) return terminalLayer
+        if (codex == null) return terminalLayer
         object : DumbAwareAction() {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) {
-                e.presentation.isEnabled = codex.tools.hiding
+                e.presentation.isEnabled = codex.tools.compact
             }
             override fun actionPerformed(e: AnActionEvent) {
                 virtualFile.terminalView.coroutineScope.launch(Dispatchers.EDT) {
@@ -654,10 +649,7 @@ class AgentTerminalFileEditor(
             }
         }.registerCustomShortcutSet(com.intellij.openapi.actionSystem.CustomShortcutSet(
             javax.swing.KeyStroke.getKeyStroke("ctrl O")), terminalLayer, this)
-        return javax.swing.JPanel(java.awt.BorderLayout()).apply {
-            add(terminalLayer, java.awt.BorderLayout.CENTER)
-            add(toolLine, java.awt.BorderLayout.SOUTH)
-        }
+        return terminalLayer
     }
 
     /** 第一次看到浮动图标组时说明一次；平台按 id 记住已看过。 */
@@ -1036,6 +1028,9 @@ class AgentTerminalFileEditor(
     private fun refreshScrollButton() {
         val host = TerminalHost.getInstance(project)
         val editor = host.currentTerminalEditor(virtualFile.terminalView)
+        host.codexTab(virtualFile.tabId)?.tools?.let { tools ->
+            virtualFile.terminalView.gridSize?.columns?.takeIf { it > 0 }?.let { tools.columns = it }
+        }
         if (editor !== observedEditor) {
             if (observedEditor?.isDisposed == false) {
                 observedEditor?.scrollingModel?.removeVisibleAreaListener(visibleAreaListener)
@@ -1045,6 +1040,7 @@ class AgentTerminalFileEditor(
             imeCompositionSupport?.dispose()
             imeCompositionSupport = null
             observedEditor = editor
+            codexToolLine?.bind(editor)
             trailOutsideClicks.bindEditor(editor?.let(::terminalClickTargets).orEmpty())
             editor?.scrollingModel?.addVisibleAreaListener(visibleAreaListener)
             editor?.addEditorMouseListener(editorMouseListener)
@@ -1102,6 +1098,8 @@ class AgentTerminalFileEditor(
         keyEventsJob = null
         progressJob?.cancel()
         progressJob = null
+        codexToolLine?.bind(null)
+        codexToolLine = null
         cacheJob?.cancel()
         cacheJob = null
         if (observedEditor?.isDisposed == false) {

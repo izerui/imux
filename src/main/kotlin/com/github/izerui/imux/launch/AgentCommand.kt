@@ -78,8 +78,7 @@ internal fun launchCommand(
     val script = if (codexTab != null) {
         require(agentType.usesTabAppServer)
         codexTab.configure(ideaMcp, toolListing, additionalMcpServers, guidance)
-        val remote = "codex --remote ws://127.0.0.1:${codexTab.port} --remote-auth-token-env ${CodexTabClient.TOKEN_ENV}" +
-            if (codexTab.tools.useFullscreen) "" else " --no-alt-screen"
+        val remote = "codex --remote ws://127.0.0.1:${codexTab.port} --remote-auth-token-env ${CodexTabClient.TOKEN_ENV} --no-alt-screen"
         format.interactiveScript(InteractiveLaunch(dialect, remote, null, null, resumeId, newSession, emptyList(), null, emptyList()))
     } else withIdeaMcpArguments(dialect, agentType, toolListing, ideaMcp, null, additionalMcpServers) { argument ->
         val cli = format.interactiveCli(dialect, injecting = argument != null || guidanceArgument != null)
