@@ -16,9 +16,25 @@ function expandedContext(ctx) {
   return ctx.lastComponent instanceof CompactRow ? { ...ctx, lastComponent: undefined } : ctx;
 }
 
+// 只显示操作目标，避免把文件内容、凭据等参数带入活动行。
+const targetKeys = new Set([
+  "path", "pattern", "query", "q", "file", "filePath", "file_path", "symbol", "line", "column",
+  "offset", "limit", "direction", "depth", "max_results", "min_severity", "configurationName", "timeout",
+  "glob", "ignoreCase", "literal", "context", "percent",
+]);
+const fileListKeys = new Set(["files", "filesToRebuild", "paths"]);
+
 function label(name, args) {
-  const detail = args?.command || args?.path || args?.pattern || args?.query || "";
-  return `${name} ${detail}`.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
+  const singleLine = text => text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ").trim();
+  if (args?.command) {
+    const purpose = typeof args.description === "string" && args.description.trim();
+    return singleLine(purpose || `${name} ${args.command}`);
+  }
+  const targets = Object.entries(args ?? {}).filter(([key, value]) =>
+    (targetKeys.has(key) && ["string", "boolean", "number"].includes(typeof value)) ||
+    (fileListKeys.has(key) && Array.isArray(value) && value.every(path => typeof path === "string")));
+  if (targets.length === 1 && targets[0][0] === "path") return singleLine(`${name} ${args.path}`);
+  return singleLine([name, ...targets.map(([key, value]) => `${key}=${JSON.stringify(value)}`)].join(" "));
 }
 
 // 只改视图。Pi 把带 toolCall 的整轮错误放在工具行里，收起后让回复本身显示错误。

@@ -126,11 +126,11 @@ class FreehandInjectionScriptTest {
             import io
             from freehand import ui
             r = ui.Renderer(ui.Console(file=io.StringIO(), width=100), live=True, draw_spinner=False)
-            args = {"command":"echo 'a  b'"}
+            args = {"command":"echo 'a  b'", "description":"  "}
             r.tool_start("bash", args)
             r.tool_end("bash", args, "detail\n[exit 1, 0.1s]")
         """.trimIndent()
-        val expected = "echo 'a b'  ✗ exit 1 · 100ms"
+        val expected = "echo 'a  b'  ✗ exit 1 · 100ms"
         runToolDisplayProbe("$probe\nassert r.doing() == \"$expected\", r.doing()", hide = true)
         runToolDisplayProbe("$probe\nassert r.group_text(r.group).plain == \"• $expected\"", hide = false, fold = true)
     }

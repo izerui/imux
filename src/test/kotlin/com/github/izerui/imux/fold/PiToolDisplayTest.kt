@@ -138,8 +138,12 @@ class PiToolDisplayTest {
             const result = {isError:true, durationMs:25};
             process.env.IMUX_PI_TOOL_DISPLAY = "fold";
             install(pi);
-            const [row] = pi.view.renderCall(args, {fg:(_, text) => text}, result).render(100);
-            assert.equal(row, "bash echo 'a b'  ✗ failed · 25ms");
+            const folded = pi.view;
+            const render = input => folded.renderCall(input, {fg:(_, text) => text}, result).render(100)[0];
+            const row = render(args);
+            assert.equal(row, "bash echo 'a  b'  ✗ failed · 25ms");
+            const described = {...args, description:"测试输出"};
+            assert.equal(render(described), "测试输出  ✗ failed · 25ms");
             process.env.IMUX_PI_TOOL_DISPLAY = "hide";
             install(pi);
             let latest;
@@ -147,6 +151,13 @@ class PiToolDisplayTest {
             hooks.tool_execution_start({toolName:"bash", toolCallId:"a", args});
             hooks.tool_execution_end({toolCallId:"a", ...result});
             assert.equal(latest, row);
+            hooks.tool_execution_start({toolName:"bash", toolCallId:"b", args:described});
+            hooks.tool_execution_end({toolCallId:"b", ...result});
+            assert.equal(latest, render(described));
+            hooks.tool_execution_start({toolName:"grep", toolCallId:"c", args:{pattern:"Foo", path:"src"}});
+            assert.equal(latest, 'grep pattern="Foo" path="src"  …');
+            hooks.tool_execution_start({toolName:"find_references", toolCallId:"d", args:{file:"app.kt", line:5, token:"secret"}});
+            assert.equal(latest, 'find_references file="app.kt" line=5  …');
             hooks.session_shutdown();
         """.trimIndent())
     }

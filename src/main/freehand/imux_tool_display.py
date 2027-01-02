@@ -45,8 +45,9 @@ def _live_status(ui, result, texts):
 
 
 def _summary(ui, args, status):
-    name = args.get("description") or args.get("command") or "bash"
-    label = ui.clean(" ".join(str(name).split()))
+    purpose = str(args.get("description") or "").strip()
+    name = purpose or args.get("command") or "bash"
+    label = ui.clean(re.sub(r"[\r\n\t]+", " ", str(name)).strip())
     return label, status
 
 

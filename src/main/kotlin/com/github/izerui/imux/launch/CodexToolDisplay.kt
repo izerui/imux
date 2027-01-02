@@ -301,23 +301,32 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         if (tool == "imux_session.report_progress") {
             return listOfNotNull(text("percent")?.let { "$it%" }, text("message")).joinToString(" ")
         }
-        val subject = text("symbol") ?: text("q") ?: text("query") ?: text("pattern") ?: text("configurationName")
-        val path = text("file") ?: text("filePath") ?: text("file_path") ?: text("path")
-        val location = path?.let {
-            val file = it.substringAfterLast('/').substringAfterLast('\\')
-            listOfNotNull(file, text("line") ?: text("offset")).joinToString(":")
-        }
-        val files = array("files") ?: array("filesToRebuild")
-        val targets = files?.asList()?.mapNotNull {
-            if (it.isJsonPrimitive) it.asString.substringAfterLast('/').substringAfterLast('\\') else null
-        }?.joinToString(", ")
-        listOfNotNull(subject, location ?: targets).joinToString(" ")
+        entrySet().mapNotNull { (key, value) ->
+            when {
+                key in targetKeys && value.isJsonPrimitive -> "$key=$value"
+                key in fileListKeys && value.isJsonArray && value.asJsonArray.all { it.isJsonPrimitive } -> "$key=$value"
+                else -> null
+            }
+        }.joinToString(" ")
     }
+
+    // 文件变更事件没有 shell 命令，直接显示协议里的操作和目标，不回显补丁正文。
+    private fun fileChangeLabel(changes: JsonArray?): String? = changes?.mapNotNull { entry ->
+        val change = entry.asObject() ?: return@mapNotNull null
+        val path = change.text("path") ?: return@mapNotNull null
+        val kind = change.obj("kind")
+        when (kind?.text("type")) {
+            "add" -> "Write $path"
+            "delete" -> "Delete $path"
+            "update" -> kind.text("move_path")?.let { "Move $path → $it" } ?: "Edit $path"
+            else -> "apply_patch $path"
+        }
+    }?.joinToString(" · ")
 
     private fun label(item: JsonObject, started: JsonObject? = null): String = with(item) {
         val name = when (val type = text("type")) {
-            "commandExecution" -> text("command")
-            "fileChange" -> array("changes")?.firstOrNull()?.asObject()?.text("path")
+            "commandExecution" -> text("command") ?: started?.text("command")
+            "fileChange" -> fileChangeLabel(array("changes") ?: started?.array("changes"))
             "mcpToolCall", "dynamicToolCall" -> {
                 val tool = listOfNotNull(text("server") ?: text("namespace"), text("tool")).joinToString(".")
                 val args = obj("arguments") ?: started?.obj("arguments")
@@ -329,9 +338,9 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
                 }?.joinToString(", ")?.ifBlank { null }
                 listOfNotNull(text("tool"), targets, text("prompt") ?: started?.text("prompt")).joinToString(" ")
             }
-            "webSearch" -> text("query")
+            "webSearch" -> listOfNotNull("WebSearch", text("query")).joinToString(" ")
             "subAgentActivity" -> listOfNotNull("spawnAgent", text("agentPath"), text("prompt")).joinToString(" ")
-            "imageView" -> text("path")
+            "imageView" -> listOfNotNull("ViewImage", text("path")).joinToString(" ")
             else -> text("tool") ?: type
         }
         (name?.takeIf { it.isNotBlank() } ?: text("type").orEmpty()).take(1024).replace(whitespace, " ").trim()
@@ -384,7 +393,12 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         private val backticks = Regex("`+")
         private val tools = setOf("commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall",
             "webSearch", "imageView", "sleep", "imageGeneration")
-        private val whitespace = Regex("[\\p{Cntrl}\\s]+")
+        private val targetKeys = setOf(
+            "symbol", "q", "query", "pattern", "configurationName", "file", "filePath", "file_path", "path",
+            "line", "column", "offset", "limit", "direction", "depth", "max_results", "min_severity", "timeout",
+        )
+        private val fileListKeys = setOf("files", "filesToRebuild", "paths")
+        private val whitespace = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]+")
         private val version = Regex("""0\.(\d+)\.\d+""")
         private fun supported(value: String?) = (version.matchEntire(value.orEmpty())?.groupValues?.get(1)?.toIntOrNull() ?: 0) >= 180
         private fun JsonElement.asObject() = takeIf { isJsonObject }?.asJsonObject

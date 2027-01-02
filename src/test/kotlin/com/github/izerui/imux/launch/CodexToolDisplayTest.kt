@@ -112,9 +112,40 @@ class CodexToolDisplayTest {
         assertNull(display.line.value?.text)
     }
 
+    @Test fun `文件变更显示操作和路径，隐藏行与折叠记录不会只剩第一个文件`() {
+        val change = """{"type":"fileChange","id":"f","changes":[{"path":"/private/tmp/review.go","kind":{"type":"update"},"diff":"private content"},{"path":"new.go","kind":{"type":"add"}},{"path":"old.go","kind":{"type":"delete"}},{"path":"a.go","kind":{"type":"update","move_path":"b.go"}}],"durationMs":0}"""
+        val expected = "Edit /private/tmp/review.go · Write new.go · Delete old.go · Move a.go → b.go"
+        val hidden = connected()
+        hidden.receive(start)
+        hidden.receive(item(change))
+        assertEquals("$expected  …", hidden.line.value?.text)
+        hidden.receive(item(change, "completed"))
+        assertEquals("$expected  ✓ 0ms", hidden.line.value?.text)
+        val fold = connected(ToolCallDisplay.FOLD)
+        fold.columns = 160
+        fold.receive(start)
+        fold.receive(item(change))
+        val visible = fold.receive(item(change, "completed"))!!
+        assertTrue(visible.contains("$expected  ✓ 0ms"))
+        assertFalse(visible.contains("private content"))
+        val history = fold.receive("""{"id":2,"result":{"thread":{"turns":[{"items":[$change]}]}}}""")!!
+        assertTrue(history.contains("$expected  ✓ 0ms"))
+    }
+
+    @Test fun `命令保留引号内的空格，图片和搜索显示操作名`() {
+        val display = connected()
+        display.receive(start)
+        display.receive(item(command.replace("echo one", "rg -n 'a  b' src")))
+        assertEquals("rg -n 'a  b' src  …", display.line.value?.text)
+        display.receive(item("""{"type":"imageView","id":"i","path":"a.png"}"""))
+        assertEquals("ViewImage a.png  …", display.line.value?.text)
+        display.receive(item("""{"type":"webSearch","id":"w","query":"Kotlin"}"""))
+        assertEquals("WebSearch Kotlin  …", display.line.value?.text)
+    }
+
     @Test fun `隐藏活动行和折叠记录显示工具目标，省略无关参数`() {
         val call = """{"type":"mcpToolCall","server":"imux_code","tool":"find_references","id":"a","arguments":{"file":"src/Main.kt","line":12,"symbol":"run","token":"secret"},"durationMs":71}"""
-        val expected = "imux_code.find_references run Main.kt:12"
+        val expected = """imux_code.find_references file="src/Main.kt" line=12 symbol="run""""
         val hidden = connected()
         hidden.receive(start)
         hidden.receive(item(call))
@@ -122,15 +153,17 @@ class CodexToolDisplayTest {
         hidden.receive(item(call, "completed"))
         assertEquals("$expected  ✓ 71ms", hidden.line.value?.text)
         val fold = connected(ToolCallDisplay.FOLD)
+        fold.columns = 140
         fold.receive(start)
         fold.receive(item(call))
         val row = fold.receive(item(call, "completed"))!!
-        assertTrue(row.contains("$expected  ✓ 71ms"))
+        assertTrue(json(row)["params"].asJsonObject["item"].asJsonObject["text"].asString.contains("$expected  ✓ 71ms"))
         assertFalse(row.contains("secret"))
         val history = fold.receive("""{"id":4,"result":{"thread":{"turns":[{"items":[$call]}]}}}""")!!
-        assertTrue(history.contains("$expected  ✓ 71ms"))
+        val turn = json(history)["result"].asJsonObject["thread"].asJsonObject["turns"].asJsonArray[0].asJsonObject
+        assertTrue(turn["items"].asJsonArray[0].asJsonObject["text"].asString.contains("$expected  ✓ 71ms"))
         hidden.receive(item("""{"type":"dynamicToolCall","id":"b","tool":"search","arguments":{"q":"one\ntwo"}}"""))
-        assertEquals("search one two  …", hidden.line.value?.text)
+        assertEquals("""search q="one\ntwo"  …""", hidden.line.value?.text)
     }
 
     @Test fun `进度上报替换后台命令后仍能看到百分比和说明，折叠记录保留同样内容`() {
@@ -193,7 +226,7 @@ class CodexToolDisplayTest {
         display.receive(item(spawn, "completed"))
         assertEquals("spawnAgent review 检查改动  …", display.line.value?.text)
         display.receive(item("""{"type":"mcpToolCall","id":"b","server":"idea","tool":"lint_files","arguments":{"files":["src/Main.kt","test\\Other.kt"]}}"""))
-        assertEquals("idea.lint_files Main.kt, Other.kt  …", display.line.value?.text)
+        assertEquals("""idea.lint_files files=["src/Main.kt","test\\Other.kt"]  …""", display.line.value?.text)
     }
 
     @Test fun `子代理启动请求返回后仍显示运行中，子线程结束才完成`() {
