@@ -18,7 +18,7 @@ class ToolFoldHooksTest {
     val tmp = TemporaryFolder()
 
     @Test
-    fun `隐藏时保留最后开始的调用，旧调用和子任务结束不覆盖，主轮结束才收起`() {
+    fun `隐藏时保留最后开始的调用，旧调用和子任务结束不覆盖，无正文时主轮结束收起`() {
         assertEquals(
             """["⏺ 测试  …","⏺ Edit foo.kt  …","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","⏺ Edit foo.kt  ✗ failed · 75ms","NATIVE",0]""",
             run(
@@ -49,9 +49,9 @@ class ToolFoldHooksTest {
     }
 
     @Test
-    fun `快速调用之间和回答期间不留空档，中断后下一轮不显示旧调用`() {
+    fun `隐藏时主会话正文首段前清行，后续工具重新显示，中断后清行`() {
         assertEquals(
-            """["⏺ first  ✓ 25ms","⏺ second  …","⏺ second  ✗ exit 2 · 1.2s","⏺ third  ↗ in background","NATIVE"]""",
+            """["⏺ first  ✓ 25ms","⏺ second  …","⏺ second  ✗ exit 2 · 1.2s","answer","NATIVE","done","⏺ third  ↗ in background","NATIVE"]""",
             run(
                 """
                 const m = await loadMod({hide:true});
@@ -66,12 +66,22 @@ class ToolFoldHooksTest {
                   m.world.now += 1200;
                   return {isError:true, result:"Error: Exit code 2\nerror"};
                 });
-                await m.render("AssistantMessage", {text:"partial"});
+                async function* stream() {
+                  yield {kind:"engine"};
+                  yield {kind:"text", text:"answer"};
+                  return "done";
+                }
+                for await (const part of m.step(stream(), {agentId:"sub"})) {}
+                const main = m.step(stream());
+                await main.next();
+                const pending = await row();
+                const first = (await main.next()).value.text;
                 const reply = await row();
+                const result = (await main.next()).value;
                 await m.call("third", {}, async () => ({result:{backgroundTaskId:"bg"}}));
                 const background = await row();
                 await m.finish({reason:"aborted"});
-                report([before, during, reply, background, await row()]);
+                report([before, during, pending, first, reply, result, background, await row()]);
                 """,
             ),
         )

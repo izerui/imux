@@ -1,4 +1,4 @@
-// imux 工具显示 mod：折叠时在记录里画摘要，隐藏时把最近一次调用留在输入框上方直到整轮结束。
+// imux 工具显示 mod：折叠时在记录里画摘要，隐藏时把最近一次调用留到正文开始。
 //
 // 参照 Freehand，工具调用从开始到做完始终只占一行：做了什么，行尾在跑时「…」，做完换成 ✓ / ✗ 加用时（写文件、改文件写改了几行）。
 // 终端命令写了用途说明时占两行：第一行说明，第二行缩进写命令；没写说明时命令占那一行。
@@ -296,7 +296,7 @@ async function renderRow($, e, next) {
   if (action === "native") return next(e);
   const { Box, Text } = $.ui.resolve(e);
   if (action === "empty") return h(Box, {});
-  // Spinner 在回复开始流式输出时就会离开，AbovePrompt 才能随整轮保持同一行。
+  // 活动行占用 AbovePrompt 时让原生 Spinner 让位。
   if (action === "activity" || action === "spinner") {
     const call = (await current($)).latest;
     if (!call) return next(e);
@@ -360,6 +360,28 @@ async function saveBreak($, sessionId, id) {
   }
 }
 
+function clearActivity($) {
+  if (!session.latest) return;
+  session.latest = null;
+  $.ui.invalidate("ui.render");
+}
+
+// AssistantMessage 在整段写完后才渲染。直接在主会话交出第一段正文前清行。
+async function* onStep($, e, next) {
+  const stream = next(e);
+  if (!session.latest || e.agentId !== undefined) return yield* stream;
+  try {
+    while (true) {
+      const part = await stream.next();
+      if (part.done) return part.value;
+      if (part.value.kind === "text" && part.value.text) clearActivity($);
+      yield part.value;
+    }
+  } finally {
+    await stream.return?.();
+  }
+}
+
 export const register = (on) => {
   // 进程里第一个会话开始（包括带着 --resume 打开）：查一次版本；能折叠就读一遍记录，算好连线后重画，
   // 把插件加载好之前按原样画的历史记录换掉。
@@ -374,11 +396,9 @@ export const register = (on) => {
     return result;
   });
 
+  on("turn.step", onStep);
   on("turn.complete", ($, e, next) => {
-    if (e.agentId === undefined && session.latest) {
-      session.latest = null;
-      $.ui.invalidate("ui.render");
-    }
+    if (e.agentId === undefined) clearActivity($);
     return next(e);
   });
 

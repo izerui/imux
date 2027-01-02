@@ -271,7 +271,7 @@ internal class CodexTabClient(
             val active = params.getAsJsonObject("turn")["id"].asString
             if (tab.updateTurn(id, active, method == "turn/started")) bound(id)
         }
-        tools.render(msg, raw, thread)?.let { terminal?.send(it) }
+        tools.forward(msg, raw, thread) { terminal?.send(it) }
     }
 
     suspend fun toolDetails(): String? {

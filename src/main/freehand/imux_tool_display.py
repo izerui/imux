@@ -189,7 +189,13 @@ def _command_methods(ui, main, commands, failed, texts):
             return result
         return _activity(ui, latest, main.c.width)
 
+    def writing(args, ctx):
+        nonlocal latest
+        if args["kind"] == "text" and args["text"]:
+            latest = None
+
     methods.update({
+        "write": around(renderer.write, needs=("self", "text", "kind"), before=writing, failed=failed),
         "tool_start": around(renderer.tool_start, needs=("self", "name", "args"), before=route, after=started, failed=failed),
         "tool_end": around(renderer.tool_end, needs=("self", "name", "args", "result"), before=route, after=ended, failed=failed),
         "replay": around(renderer.replay, needs=("self", "entry"), before=replay, after=remember, failed=failed),

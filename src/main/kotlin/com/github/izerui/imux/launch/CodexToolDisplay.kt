@@ -33,7 +33,11 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
         requests[id.toString()] = method
     }
 
-    fun render(msg: JsonObject, raw: String, thread: String?): String? {
+    fun forward(msg: JsonObject, raw: String, thread: String?, send: (String) -> Unit) {
+        render(msg, raw, thread, send)?.let(send)
+    }
+
+    private fun render(msg: JsonObject, raw: String, thread: String?, send: (String) -> Unit): String? {
         val method = msg.text("method")
         val response = if (method == null) msg["id"]?.let { requests.remove(it.toString()) } else null
         val result = msg.obj("result")
@@ -67,7 +71,16 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
             return if (history != null || result.has("turn") || response != null) msg.toString() else raw
         }
         val p = params ?: return raw
-        if (thread == null || p.text("threadId") != thread) return raw
+        val source = p.text("threadId") ?: return raw
+        if (thread == null) return raw
+        if (source != thread) {
+            // 只有主会话明确启动的子代理才参与活动行。标题、预测等辅助线程不参与。
+            if (method == "turn/completed" || method == "thread/closed") {
+                // 子线程通知仍要原样送达，主会话另收一条执行结果。
+                activity.agentFinished(source, p.obj("turn")?.text("status") ?: "interrupted")?.let(send)
+            }
+            return raw
+        }
         when (method) {
             "turn/started", "turn/completed" -> {
                 val body = p.obj("turn") ?: return raw
@@ -79,6 +92,13 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
             "thread/closed" -> clear()
             "item/started", "item/completed" -> {
                 val item = p.obj("item") ?: return raw
+                when (item.text("type")) {
+                    "agentMessage" -> {
+                        if (mode == ToolCallDisplay.HIDE) activity.message(p.text("turnId"), item.text("phase"))
+                        return raw
+                    }
+                    "subAgentActivity" -> return activity.agentEvent(p, item)
+                }
                 if (!item.hidden()) return raw
                 if (item.text("type") !in tools) return null
                 val starting = method == "item/started"
@@ -87,7 +107,11 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
                 p.add("item", folded(item, summary ?: completed(item, null)))
                 return msg.toString()
             }
-            "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction",
+            "item/commandExecution/terminalInteraction" -> {
+                activity.interact(p)
+                return null
+            }
+            "item/commandExecution/outputDelta",
             "item/fileChange/outputDelta", "item/fileChange/patchUpdated", "item/mcpToolCall/progress",
             "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta" -> return null
         }
@@ -100,7 +124,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
 
     data class Snapshot(val turn: String? = null, val running: Map<String, JsonObject> = emptyMap())
 
-    /** 只持有尚未结束的输入。完成时释放输入，活动行保留最近开始那次的摘要。 */
+    /** 同一轮只显示一个位置。进行中的命令与子代理按开始顺序记下，完成时释放输入。 */
     private inner class Activity {
         val line = MutableStateFlow<CodexToolRow?>(null)
         private val running = linkedMapOf<String, Running>()
@@ -125,20 +149,98 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
             if (id == turn) reset(null)
         }
 
-        @Synchronized fun update(params: JsonObject, item: JsonObject, starting: Boolean): CodexToolRow? {
-            if (turn == null || turn != params.text("turnId")) return null
-            val id = item.text("id") ?: return null
-            if (starting) {
-                running[id] = Running(item, System.nanoTime())
-                latest = id
-                line.value = pending(item)
-                return null
+        @Synchronized fun message(id: String?, phase: String?) {
+            if (turn != id || phase == "commentary") return
+            // 明确的最终答复结束活动行生命周期。未标阶段的模型还可能继续调用工具。
+            if (phase == "final_answer") {
+                reset(null)
+                return
             }
+            latest = null
+            line.value = null
+        }
+
+        private fun begin(id: String, item: JsonObject) {
+            running[id] = Running(item, System.nanoTime())
+            latest = id
+            line.value = pending(item)
+        }
+
+        private fun end(id: String, item: JsonObject): CodexToolRow? {
             val call = running.remove(id) ?: return null
             val summary = completed(item, (System.nanoTime() - call.started) / 1_000_000)
             if (mode == ToolCallDisplay.FOLD) line.value = running.values.lastOrNull()?.let { pending(it.item) }
             else if (latest == id) line.value = summary
             return summary
+        }
+
+        @Synchronized fun update(params: JsonObject, item: JsonObject, starting: Boolean): CodexToolRow? {
+            if (turn == null || turn != params.text("turnId")) return null
+            val id = item.text("id") ?: return null
+            if (starting) {
+                begin(id, item)
+                return null
+            }
+            val ownsLine = latest == id
+            val summary = end(id, item)
+            if (item.text("type") == "collabAgentToolCall" && item.text("tool") == "spawnAgent") {
+                item.obj("agentsStates")?.entrySet()?.forEach { (child, state) ->
+                    if (state.asObject()?.text("status") in setOf("pendingInit", "running")) {
+                        agentStarted(child, child.takeLast(8), ownsLine)
+                    }
+                }
+            }
+            return summary
+        }
+
+        @Synchronized fun interact(params: JsonObject) {
+            if (turn == null || turn != params.text("turnId")) return
+            val process = params.text("processId") ?: return
+            val call = running.entries.lastOrNull { it.value.item.text("processId") == process } ?: return
+            latest = call.key
+            line.value = pending(call.value.item)
+        }
+
+        // spawnAgent 完成只表示已发出任务。实际生命周期由子线程或主会话的活动通知结束。
+        private fun agentStarted(child: String, path: String, show: Boolean) {
+            val key = "agent:$child"
+            if (key in running) return
+            val agent = JsonObject().apply {
+                addProperty("type", "subAgentActivity")
+                addProperty("agentPath", path)
+                addProperty("agentThreadId", child)
+            }
+            if (show) begin(key, agent) else running[key] = Running(agent, System.nanoTime())
+        }
+
+        @Synchronized fun agentEvent(params: JsonObject, item: JsonObject): String? {
+            if (turn == null || turn != params.text("turnId")) return null
+            val child = item.text("agentThreadId") ?: return null
+            when (val kind = item.text("kind")) {
+                "started", "interacted" -> agentStarted(child, item.text("agentPath") ?: child.takeLast(8), true)
+                "completed", "interrupted" -> return agentFinished(child, kind)
+            }
+            return null
+        }
+
+        @Synchronized fun agentFinished(child: String, status: String): String? {
+            val key = "agent:$child"
+            val agent = running[key]?.item?.deepCopy() ?: return null
+            agent.addProperty("status", status)
+            val summary = end(key, agent) ?: return null
+            if (mode != ToolCallDisplay.FOLD) return null
+            // end 已移除该任务。主会话和子线程先后报告同一结果时只写一次。
+            agent.addProperty("id", "imux-agent-${java.util.UUID.randomUUID()}")
+            val params = JsonObject().apply {
+                addProperty("threadId", thread)
+                addProperty("turnId", turn)
+                addProperty("completedAtMs", System.currentTimeMillis())
+                add("item", folded(agent, summary))
+            }
+            return JsonObject().apply {
+                addProperty("method", "item/completed")
+                add("params", params)
+            }.toString()
         }
 
         @Synchronized fun snapshot(target: String) =
@@ -159,6 +261,9 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
 
     private fun project(item: JsonObject): JsonObject? = when {
         !item.hidden() -> item
+        mode == ToolCallDisplay.FOLD && item.text("type") == "subAgentActivity" &&
+            item.text("kind") in setOf("completed", "interrupted") ->
+            folded(item, completed(item, null))
         mode == ToolCallDisplay.FOLD && item.text("type") in tools -> folded(item, completed(item, null))
         else -> null
     }
@@ -182,6 +287,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
             "fileChange" -> array("changes")?.firstOrNull()?.asObject()?.text("path")
             "mcpToolCall", "dynamicToolCall" -> listOfNotNull(text("server") ?: text("namespace"), text("tool")).joinToString(".")
             "webSearch" -> text("query")
+            "subAgentActivity" -> "spawnAgent ${text("agentPath").orEmpty()}"
             "imageView" -> text("path")
             else -> text("tool") ?: type
         }
@@ -189,7 +295,7 @@ internal class CodexToolDisplay(private val preference: () -> ToolCallDisplay = 
     }
 
     private fun completed(item: JsonObject, elapsed: Long?): CodexToolRow = with(item) {
-        val state = text("status")
+        val state = text("status") ?: text("kind")
         if (state == "inProgress") return pending(item)
         if (state in setOf("interrupted", "cancelled", "canceled")) {
             return CodexToolRow(label(item), ImuxBundle.message("toolFold.interrupted"))

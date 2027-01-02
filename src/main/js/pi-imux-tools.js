@@ -161,6 +161,9 @@ export default function toolDisplay(pi) {
   });
   pi.on("tool_execution_start", event => session.line?.start(event));
   pi.on("tool_execution_end", event => session.line?.end(event));
+  pi.on("message_update", ({ assistantMessageEvent }) => {
+    if (assistantMessageEvent?.type === "text_delta" && assistantMessageEvent.delta) session.line?.clear();
+  });
   pi.on("agent_end", () => session.line?.clear());
   pi.on("session_shutdown", close);
 }

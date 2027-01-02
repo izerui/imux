@@ -7,7 +7,9 @@ import org.junit.Test
 
 class CodexToolDisplayTest {
     private fun json(text: String) = JsonParser.parseString(text).asJsonObject
-    private fun CodexToolDisplay.receive(text: String, thread: String = "t") = render(json(text), text, thread)
+    private fun CodexToolDisplay.messages(text: String, thread: String = "t") =
+        buildList<String> { forward(json(text), text, thread) { add(it) } }
+    private fun CodexToolDisplay.receive(text: String, thread: String = "t") = messages(text, thread).lastOrNull()
     private fun connected(
         mode: ToolCallDisplay = ToolCallDisplay.HIDE, client: String = "0.180.0", server: String = "0.180.0",
         preference: () -> ToolCallDisplay = { mode },
@@ -74,7 +76,7 @@ class CodexToolDisplayTest {
         assertEquals(item(command), display.receive(item(command)))
     }
 
-    @Test fun `后来的工具替换前一个，旧调用结束不抢行，回答结束才清空`() {
+    @Test fun `后来的工具替换前一个，进度说明不清行，最终回复第一个字之前清空`() {
         val display = connected()
         display.receive(start)
         assertNull(display.receive(item(command)))
@@ -85,13 +87,78 @@ class CodexToolDisplayTest {
         assertEquals("idea.build  …", display.line.value?.text)
         display.receive(item(failure, "completed"))
         display.receive(item(command, "completed"))
-        val answer = """{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"answer"}}"""
-        assertEquals(answer, display.receive(answer))
+        val note = item("""{"type":"agentMessage","id":"note","phase":"commentary"}""")
+        assertEquals(note, display.receive(note))
         assertEquals("idea.build  ✗ failed · 1.3s", display.line.value?.text)
+        val answer = item("""{"type":"agentMessage","id":"answer","phase":"final_answer"}""")
+        assertEquals(answer, display.receive(answer))
+        assertNull(display.line.value)
+        val delta = """{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"answer"}}"""
+        assertEquals(delta, display.receive(delta))
         display.receive(start.replace("started", "completed"))
         assertNull(display.line.value?.text)
         display.receive(item(command, "completed"))
         assertNull(display.line.value?.text)
+    }
+
+    @Test fun `子代理启动请求返回后仍显示运行中，子线程结束才完成`() {
+        for (mode in listOf(ToolCallDisplay.FOLD, ToolCallDisplay.HIDE)) {
+            val display = connected(mode)
+            display.receive(start)
+            val spawn = """{"type":"collabAgentToolCall","id":"spawn","tool":"spawnAgent","status":"inProgress"}"""
+            display.receive(item(spawn))
+            assertEquals("spawnAgent  …", display.line.value?.text)
+            display.receive(item("""{"type":"collabAgentToolCall","id":"spawn","tool":"spawnAgent","status":"completed","agentsStates":{"child":{"status":"pendingInit"}}}""", "completed"))
+            assertEquals("spawnAgent child  …", display.line.value?.text)
+            val finished = """{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"sub","status":"completed"}}}"""
+            display.receive(finished.replace("child", "unrelated"))
+            assertEquals("spawnAgent child  …", display.line.value?.text)
+            display.receive(finished)
+            if (mode == ToolCallDisplay.HIDE) assertTrue(display.line.value!!.text.startsWith("spawnAgent child  ✓"))
+            else assertNull(display.line.value)
+        }
+    }
+
+    @Test fun `折叠保留启动后的子代理失败结果，转发原通知，重复结束不再写一次`() {
+        val display = connected(ToolCallDisplay.FOLD)
+        display.receive(start)
+        val spawn = """{"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","status":"completed","agentsStates":{"child":{"status":"running"}}}"""
+        display.receive(item(spawn))
+        assertTrue(display.receive(item(spawn, "completed"))!!.contains("spawnAgent  ✓"))
+        val failed = """{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"sub","status":"failed"}}}"""
+        val messages = display.messages(failed)
+        assertEquals(2, messages.size)
+        val event = json(messages.first())
+        assertEquals("item/completed", event["method"].asString)
+        val params = event.getAsJsonObject("params")
+        assertEquals("t", params["threadId"].asString)
+        assertEquals("r", params["turnId"].asString)
+        assertTrue(params.getAsJsonObject("item")["text"].asString.contains("spawnAgent child  ✗"))
+        assertEquals(failed, messages.last())
+        assertNull(display.line.value)
+        assertTrue(display.messages(item("""{"type":"subAgentActivity","agentThreadId":"child","kind":"completed"}""", "completed")).isEmpty())
+    }
+
+    @Test fun `子代理活动按线程配对，后台命令在回复后完成不重新显示`() {
+        val display = connected()
+        display.receive(start)
+        val child = """{"type":"subAgentActivity","id":"s","kind":"started","agentThreadId":"child","agentPath":"review"}"""
+        display.receive(item(child, "completed"))
+        assertEquals("spawnAgent review  …", display.line.value?.text)
+        val bg = """{"type":"commandExecution","command":"sleep 3","processId":"55","status":"inProgress","id":"bg"}"""
+        display.receive(item(bg))
+        assertEquals("sleep 3  …", display.line.value?.text)
+        display.receive(item(child.replace("started", "completed"), "completed"))
+        assertEquals("sleep 3  …", display.line.value?.text)
+        display.receive(item(command))
+        display.receive("""{"method":"item/commandExecution/terminalInteraction","params":{"threadId":"t","turnId":"r","processId":"55"}}""")
+        assertEquals("sleep 3  …", display.line.value?.text)
+        display.receive(item("""{"type":"agentMessage","id":"answer","phase":"final_answer"}"""))
+        assertNull(display.line.value)
+        display.receive(item(bg.replace("inProgress", "completed"), "completed"))
+        assertNull(display.line.value)
+        display.receive(item(child, "completed"))
+        assertNull(display.line.value)
     }
 
     @Test fun `折叠和隐藏都先为行尾预留空间，按终端格数截短中文命令`() {

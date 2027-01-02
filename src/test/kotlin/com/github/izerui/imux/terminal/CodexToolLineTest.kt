@@ -66,7 +66,8 @@ class CodexToolLineTest {
             assertEquals(1, created)
             assertEquals(3, repainted)
             text = "• partial answer"
-            line.show(CodexToolRow("second", "✗ 55ms"))
+            line.show(CodexToolRow("third", "…"))
+            assertEquals(4, repainted)
             assertEquals(0, disposed)
             line.show(null)
             line.bind(null)
@@ -76,13 +77,21 @@ class CodexToolLineTest {
 
     @Test fun `工具行跟着对话末尾的运行提示移动，输入框和状态栏不参与定位`() {
         val screen = mutableListOf("› TEST_QUERY", "", "◦ Working (1s • esc to interrupt)", "", "─────", "› draft", "─────", "gpt")
-        assertEquals(2, codexActivityRow(screen.size, screen::get))
+        assertEquals(2, codexActivityRow(screen.size, line = screen::get))
         screen.addAll(2, listOf("• echo one  ✓ 71ms", "", "• idea.build  ✓ 82ms", ""))
         screen[6] = "• Working (3s • esc to interrupt)"
-        assertEquals(6, codexActivityRow(screen.size, screen::get))
+        assertEquals(6, codexActivityRow(screen.size, line = screen::get))
         screen[6] = "◦ Working (3s • esc to …"
-        assertEquals(6, codexActivityRow(screen.size, screen::get))
+        assertEquals(6, codexActivityRow(screen.size, line = screen::get))
         screen[6] = "• FINAL_ANSWER"
-        assertNull(codexActivityRow(screen.size, screen::get))
+        assertNull(codexActivityRow(screen.size, keepPosition = true, line = screen::get))
+        assertEquals(7, codexActivityRow(screen.size, line = screen::get))
+    }
+
+    @Test fun `没有英文运行提示时在当前输入框上方显示，不回到旧的运行提示`() {
+        val screen = listOf("• Working (1s • esc to interrupt)", "› earlier", "• 准备检查", "",
+            "─────", "› draft", "second line", "─────", "shortcuts")
+        assertEquals(3, codexActivityRow(screen.size, line = screen::get))
+        assertNull(codexActivityRow(screen.size, keepPosition = true, line = screen::get))
     }
 }

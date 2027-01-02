@@ -127,7 +127,7 @@ class PiToolDisplayTest {
     }
 
     @Test
-    fun `Pi 隐藏时保留最近调用到整轮结束，展开显示详情，折叠时保留摘要`() {
+    fun `Pi 隐藏时正文开始清行，展开显示详情，折叠时保留摘要`() {
         probe("""
             const hooks = {};
             const calls = [];
@@ -184,7 +184,11 @@ class PiToolDisplayTest {
             hooks.tool_execution_end({...second, durationMs:25});
             hooks.tool_execution_end(first);
             assert.deepEqual(calls, ["bash echo one  …", "read app.kt  …", "read app.kt  ✓ 25ms"]);
-            hooks.agent_end();
+            const update = (type, delta) => hooks.message_update({assistantMessageEvent:{type, delta}});
+            update("thinking_delta", "note");
+            update("text_delta", "");
+            assert.equal(calls.at(-1), "read app.kt  ✓ 25ms");
+            update("text_delta", "reply");
             assert.equal(calls.at(-1), undefined);
             const listeners = process.stdout.listenerCount("resize");
             Object.defineProperty(process.stdout, "columns", {value: 40, writable:true});

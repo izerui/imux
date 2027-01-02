@@ -49,25 +49,26 @@ internal class CodexToolLine : EditorCustomElementRenderer, DocumentListener {
     }
 
     override fun documentChanged(event: DocumentEvent) {
-        // 工具通知可能先于原生运行提示到达。只在还没找到位置时等下一帧。
-        if (row == null || queued || inlay?.isValid == true) return
+        // 终端重画时原嵌入点可以仍然有效，但已经不在当前对话末尾。
+        if (row == null || queued) return
         queued = true
         SwingUtilities.invokeLater {
             queued = false
-            if (row != null) place()
+            if (row != null) place(redraw = false)
         }
     }
 
-    private fun place() {
+    private fun place(redraw: Boolean = true) {
         val current = editor?.takeUnless { it.isDisposed } ?: return
         val doc = current.document
         val text = doc.charsSequence
-        val row = codexActivityRow(doc.lineCount) { index ->
+        val previous = inlay?.takeIf { it.isValid }
+        val anchor = codexActivityRow(doc.lineCount, keepPosition = previous != null) { index ->
             text.subSequence(doc.getLineStartOffset(index), doc.getLineEndOffset(index))
-        } ?: return
-        val offset = doc.getLineStartOffset(row)
-        if (inlay?.isValid == true && inlay?.offset == offset) {
-            inlay?.repaint()
+        }
+        val offset = anchor?.let(doc::getLineStartOffset)
+        if (offset == null || previous?.offset == offset) {
+            if (redraw) previous?.repaint()
             return
         }
         removeLine()
@@ -91,10 +92,25 @@ internal class CodexToolLine : EditorCustomElementRenderer, DocumentListener {
     }
 }
 
-/** 从终端尾部定位 Codex 的活动行，不依赖对话内容或用户输入的行数。 */
-internal fun codexActivityRow(count: Int, line: (Int) -> CharSequence): Int? =
-    (count - 1 downTo maxOf(0, count - 120)).firstOrNull { index ->
-        val row = line(index).trimStart()
-        (row.startsWith("• ") || row.startsWith("◦ ")) &&
-            (row.startsWith("Working (", 2) || row.contains("esc to interrupt"))
+/** 以输入框上沿为对话边界。流式回复会撤掉运行提示，此时原位更新，首次绘制用输入框前的空行。 */
+internal fun codexActivityRow(count: Int, keepPosition: Boolean = false, line: (Int) -> CharSequence): Int? {
+    val first = maxOf(0, count - 120)
+    for (index in count - 1 downTo first) {
+        val row = line(index).trim()
+        if (row.startsWith("›") || row.startsWith("❯")) {
+            if (index == 0) continue
+            val border = line(index - 1).trim()
+            if (border.length < 3 || !border.all { it == '─' }) continue
+            val above = (index - 2 downTo first).firstOrNull { line(it).isNotBlank() }
+            if (above != null && isActivity(line(above).trim())) return above
+            if (keepPosition) return null
+            return if (index >= 2 && line(index - 2).isBlank()) index - 2 else index - 1
+        }
+        if (isActivity(row)) return index
     }
+    return null
+}
+
+private fun isActivity(row: CharSequence): Boolean =
+    (row.startsWith("• ") || row.startsWith("◦ ")) &&
+        (row.startsWith("Working (", 2) || row.contains("esc to interrupt"))

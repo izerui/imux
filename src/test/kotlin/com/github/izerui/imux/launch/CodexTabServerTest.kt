@@ -207,6 +207,7 @@ class CodexTabServerTest {
         http.executor = executor
         val toolRequested = java.util.concurrent.atomic.AtomicBoolean()
         val callsToSession = LinkedBlockingQueue<String>()
+        val finishTool = CountDownLatch(1)
         http.createContext("/session") { exchange ->
             val message = JsonParser.parseReader(exchange.requestBody.reader()).asJsonObject
             val auth = exchange.requestHeaders.getFirst("Authorization")
@@ -214,6 +215,7 @@ class CodexTabServerTest {
                 val protocol = SessionMcpProtocol(object : SessionToolsBackend {
                     override suspend fun status(): McpToolResult {
                         callsToSession.offer(auth ?: "missing")
+                        check(finishTool.await(10, TimeUnit.SECONDS))
                         return McpToolResult(JsonObject().apply { addProperty("partner", "SESSION_STATUS_REPLY") })
                     }
                     override suspend fun enable(agent: String?) = error("unexpected enable")
@@ -325,9 +327,13 @@ class CodexTabServerTest {
                 assertTrue(first.contains("TAB_GUIDANCE"))
                 if (checkSessionTool) {
                     assertTrue(first.contains("get_pair_status"))
+                    assertEquals("Bearer session-first", callsToSession.poll(5, TimeUnit.SECONDS))
+                    val running = withTimeout(3000) { server.tools.line.first { it != null } }!!
+                    assertTrue(running.text, running.label.contains("get_pair_status"))
+                    assertEquals("…", running.status)
+                    finishTool.countDown()
                     val followUp = generateSequence { requests.poll(5, TimeUnit.SECONDS) }.take(3)
                         .firstOrNull { it.contains("status_call") }
-                    assertEquals("Bearer session-first", callsToSession.poll())
                     assertTrue(followUp?.contains("SESSION_STATUS_REPLY") == true)
                     assertTrue(server.tools.compact)
                     if (display == ToolCallDisplay.HIDE) {
@@ -454,6 +460,7 @@ class CodexTabServerTest {
                 }
             }
         } finally {
+            finishTool.countDown()
             release.countDown()
             terminal.descendants().use { it.toList().asReversed().forEach { child -> child.destroyForcibly() } }
             terminal.destroyForcibly().waitFor()

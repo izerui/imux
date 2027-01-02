@@ -147,8 +147,10 @@ class FreehandInjectionScriptTest {
             r.end_group()
             assert "second  ✗ exit 1 · 100ms" in activity(), activity()
             assert c.file.getvalue() == ""
-            r("stream", {"event":"response.output_text.delta", "data":{"delta":"reply"}})
+            r("stream", {"event":"response.output_text.delta", "data":{"delta":""}})
             assert "second  ✗ exit 1 · 100ms" in activity(), activity()
+            r("stream", {"event":"response.output_text.delta", "data":{"delta":"reply"}})
+            assert "second" not in activity(), activity()
             r.close_turn(ui.Text("Done"))
             assert "second" not in activity(), activity()
             r.expand_last()
